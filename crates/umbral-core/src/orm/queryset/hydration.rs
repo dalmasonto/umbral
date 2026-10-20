@@ -1072,15 +1072,128 @@ where
     match pool {
         DbPool::Sqlite(pool) => {
             let (sql, args) = q.build_sqlx(SqliteQueryBuilder);
-            sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, args)
+            // `query_with` + manual `from_row`, NOT `query_as_with`: the
+            // diagnostic showed the `QueryAs` fetch path costs ~50 µs more
+            // than the same query + manual decode for 25 rows, while the
+            // decode itself (9.6 µs in-memory vs the metadata decoder's
+            // 31.3 µs) is the fast part.
+            let rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, args)
                 .fetch_all(pool)
-                .await
+                .await?;
+            let mut out = Vec::with_capacity(rows.len());
+            for row in &rows {
+                out.push(<T as sqlx::FromRow<'_, sqlx::sqlite::SqliteRow>>::from_row(row)?);
+            }
+            Ok(out)
         }
         DbPool::Postgres(pool) => {
             let (sql, args) = q.build_sqlx(PostgresQueryBuilder);
-            sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, args)
+            let rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, args)
                 .fetch_all(pool)
-                .await
+                .await?;
+            let mut out = Vec::with_capacity(rows.len());
+            for row in &rows {
+                out.push(<T as sqlx::FromRow<'_, sqlx::postgres::PgRow>>::from_row(row)?);
+            }
+            Ok(out)
         }
     }
+}
+
+/// Benchmark-only wrapper around the JSON prefetch path, so a diagnostic test
+/// can compare it with [`__fetch_typed_by_pk`] on the same rows. Same query,
+/// same filters — the only difference is the decode.
+#[doc(hidden)]
+pub async fn __bench_fetch_related_as_json<T: Model>(
+    ids: &[JsonValue],
+    pool: &DbPool,
+) -> Result<Vec<JsonValue>, sqlx::Error> {
+    // Use the SAME cached metadata source as the typed helper, so the
+    // benchmark isolates the decode (the real JSON path resolves its target
+    // meta through `registered_models()`, which is slower, not faster).
+    let (pk_name, pk_ty, soft_delete) =
+        match crate::migrate::model_meta_ref_for_table(T::TABLE) {
+            Some(meta) => {
+                let pk = meta.pk_column().ok_or_else(|| {
+                    sqlx::Error::Protocol(format!(
+                        "umbral::orm::__bench_fetch_related_as_json: model `{}` has no primary key",
+                        T::NAME
+                    ))
+                })?;
+                (pk.name.clone(), pk.ty, meta.soft_delete)
+            }
+            None => {
+                let meta = crate::migrate::ModelMeta::for_::<T>();
+                let pk = meta.pk_column().ok_or_else(|| {
+                    sqlx::Error::Protocol(format!(
+                        "umbral::orm::__bench_fetch_related_as_json: model `{}` has no primary key",
+                        T::NAME
+                    ))
+                })?;
+                (pk.name.clone(), pk.ty, meta.soft_delete)
+            }
+        };
+    fetch_related_as_json_by_pk(T::TABLE, &pk_name, pk_ty, soft_delete, ids, pool).await
+}
+
+/// Benchmark-only: run the same query as the prefetch helpers and return RAW
+/// rows (no model/JSON decode). SQLite-only; the diagnostic is SQLite-only.
+#[doc(hidden)]
+pub async fn __bench_fetch_raw<T: Model>(
+    ids: &[JsonValue],
+    pool: &DbPool,
+) -> Result<Vec<sqlx::sqlite::SqliteRow>, sqlx::Error> {
+    let (pk_name, pk_ty, soft_delete) =
+        match crate::migrate::model_meta_ref_for_table(T::TABLE) {
+            Some(meta) => {
+                let pk = meta.pk_column().ok_or_else(|| {
+                    sqlx::Error::Protocol("__bench_fetch_raw: no primary key".into())
+                })?;
+                (pk.name.clone(), pk.ty, meta.soft_delete)
+            }
+            None => {
+                let meta = crate::migrate::ModelMeta::for_::<T>();
+                let pk = meta.pk_column().ok_or_else(|| {
+                    sqlx::Error::Protocol("__bench_fetch_raw: no primary key".into())
+                })?;
+                (pk.name.clone(), pk.ty, meta.soft_delete)
+            }
+        };
+    let mut seavals: Vec<sea_query::Value> = Vec::with_capacity(ids.len());
+    for id in ids {
+        if id.is_null() {
+            continue;
+        }
+        if let Ok(v) = crate::orm::write::json_to_sea_value(pk_ty, id, false, &pk_name, None) {
+            seavals.push(v);
+        }
+    }
+    let mut q = sea_query::Query::select();
+    q.column(sea_query::Asterisk)
+        .from(crate::db::router::schema_qualified_table(T::TABLE))
+        .and_where(
+            sea_query::Expr::col(sea_query::Alias::new(&pk_name))
+                .is_in(seavals.into_iter().map(sea_query::SimpleExpr::Value)),
+        );
+    if soft_delete {
+        q.and_where(sea_query::Expr::col(sea_query::Alias::new("deleted_at")).is_null());
+    }
+    let DbPool::Sqlite(pool) = pool else {
+        return Err(sqlx::Error::Protocol(
+            "__bench_fetch_raw: SQLite only".into(),
+        ));
+    };
+    let (sql, args) = q.build_sqlx(SqliteQueryBuilder);
+    sqlx::query_with::<sqlx::Sqlite, _>(&sql, args)
+        .fetch_all(pool)
+        .await
+}
+
+/// Benchmark-only: the metadata row→JSON decode on an already-fetched row.
+#[doc(hidden)]
+pub fn __bench_decode_row_json<T: Model>(
+    row: &sqlx::sqlite::SqliteRow,
+    meta: &crate::migrate::ModelMeta,
+) -> Result<JsonValue, sqlx::Error> {
+    prefetch_row_to_json(row, Some(meta))
 }
