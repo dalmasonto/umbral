@@ -27,9 +27,19 @@ umbral-admin = { path = "../umbral-admin", version = "0.0.13", optional = true }
 umbral-auth = { path = "../umbral-auth", version = "0.0.13", optional = true, default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Execution engine (apalis-dev): the worker loop, lifecycle, timeout,
+# catch-panic and concurrency layers. Storage stays ours — `TaskRow` /
+# `PeriodicTask` remain the tables (admin, result backend, migrations
+# unchanged); a `CustomBackend` over `TaskRow` adapts them to Apalis.
+apalis = { version = "1", default-features = false, features = ["retry", "timeout", "catch-panic", "limit", "tracing"] }
+apalis-core = { version = "1", default-features = false, features = ["serde"] }
+apalis-cron = { version = "1", default-features = false, features = ["serde", "cron"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+tower = { version = "0.5", features = ["util"] }
+tower-layer = "0.3"
 chrono = { version = "0.4", features = ["serde"] }
 cron = "0.12"
-sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio", "chrono"] }
+sqlx = { version = "0.8", features = ["sqlite", "postgres", "runtime-tokio", "chrono"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "time", "sync", "macros"] }
 tracing = "0.1"
 clap = { version = "4" }

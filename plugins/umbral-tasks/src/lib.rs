@@ -3,7 +3,16 @@
 //! you run alongside the web server.
 //! v1 uses the application's own SQLite/Postgres pool as the broker, so
 //! a fresh umbral project gets background work for the cost of one
-//! `.plugin(TasksPlugin)` line.
+//! `.plugin(TasksPlugin)` line. Execution is delegated to
+//! [Apalis](https://github.com/apalis-dev/apalis) (`apalis` +
+//! `apalis-cron`): this crate keeps its own storage models
+//! ([`TaskRow`] / [`PeriodicTask`] — admin, result backend and
+//! migrations unchanged) and adapts them to Apalis through a
+//! `CustomBackend` (claim/reclaim fetcher + insert sink), letting
+//! Apalis own the worker loop, timeout, catch-panic, concurrency and
+//! graceful-shutdown lifecycle. The ack layer writes each attempt's
+//! outcome back to its row, so retries stay durable (pending +
+//! backed-off `run_at`, re-claimed later) exactly as before.
 //!
 //! ## Surface
 //!
@@ -834,6 +843,20 @@ pub struct WorkerOptions {
     /// [`tokio::task::spawn_blocking`] inside the handler so the async
     /// wrapper stays cancellable.
     pub task_timeout: Option<Duration>,
+    /// Max handlers in flight at once (Apalis concurrency limit).
+    /// Defaults to `1` — the historical one-task-at-a-time behaviour.
+    /// Raise it (paired with [`Self::parallelize`] staying enabled) to
+    /// drain independent tasks in parallel; claims are still atomic,
+    /// so N slots claim N different rows.
+    pub concurrency: usize,
+    /// Spawn each claimed handler on its own tokio task (Apalis
+    /// `parallelize(tokio::spawn)`) instead of running it inline on
+    /// the worker loop. Defaults to `true`: a panicking or
+    /// timeout-cancelled handler then cannot stall the loop, and
+    /// [`Self::concurrency`] > 1 has something to run concurrently.
+    /// Turn it off only to keep handler execution on the worker task
+    /// itself (e.g. thread-local-sensitive handlers).
+    pub parallelize: bool,
 }
 
 impl Default for WorkerOptions {
@@ -852,6 +875,8 @@ impl Default for WorkerOptions {
             retry_backoff_base: DEFAULT_RETRY_BACKOFF_BASE,
             retry_backoff_max: DEFAULT_RETRY_BACKOFF_MAX,
             task_timeout: Some(DEFAULT_TASK_TIMEOUT),
+            concurrency: 1,
+            parallelize: true,
         }
     }
 }
@@ -867,43 +892,63 @@ impl Default for WorkerOptions {
 /// would tear down the entire process, HTTP server included. A library
 /// function must never call `process::exit`; it returns and lets the
 /// caller decide what happens next.
-pub async fn run_worker(mut opts: WorkerOptions) {
+pub async fn run_worker(opts: WorkerOptions) {
+    use apalis::prelude::{WorkerBuilder, WorkerBuilderExt};
+    use apalis_core::worker::ext::ack::AcknowledgementExt;
+    use apalis_core::worker::ext::parallelize::ParallelizeLayer;
+
+    register_discovered();
     let policy = RetryPolicy {
         backoff_base: opts.retry_backoff_base,
         backoff_max: opts.retry_backoff_max,
         task_timeout: opts.task_timeout,
     };
-    loop {
-        if *opts.shutdown.borrow() {
-            // Cooperative shutdown — hand control back to the caller
-            // instead of killing the process.
-            return;
-        }
-        // Reclaim orphaned tasks before claiming a new one so that a
-        // crashed-worker's row becomes visible in the same iteration.
-        if let Err(e) = reclaim_orphaned_tasks_with(opts.visibility_timeout, policy).await {
-            tracing::error!(error = %e, "umbral-tasks: orphan reclaim failed");
-        }
-        match run_worker_once_with(policy).await {
-            Ok(true) => {}
-            Ok(false) => {
-                // Queue empty: sleep before polling again. Cancellable
-                // by the shutdown signal flipping in the meantime.
-                tokio::select! {
-                    _ = tokio::time::sleep(opts.poll_interval) => {}
-                    _ = opts.shutdown.changed() => {}
+    // Already shutting down: nothing to run.
+    let shutdown_rx = opts.shutdown.clone();
+    if *shutdown_rx.borrow() {
+        return;
+    }
+    if let Err(e) = reclaim_orphaned_tasks_with(opts.visibility_timeout, policy).await {
+        tracing::error!(error = %e, "umbral-tasks: startup orphan reclaim failed");
+    }
+    let backend = task_backend(opts.poll_interval, opts.visibility_timeout, policy);
+    let ack = TaskAck {
+        policy,
+        done: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    };
+    let worker = WorkerBuilder::new("umbral-tasks-worker")
+        .backend(backend)
+        .option_layer(
+            opts.parallelize
+                .then(|| ParallelizeLayer::new(tokio::spawn)),
+        )
+        .ack_with(ack)
+        .concurrency(opts.concurrency.max(1))
+        .option_layer(opts.task_timeout.map(apalis::layers::TimeoutLayer::new))
+        .layer(
+            apalis::layers::catch_panic::CatchPanicLayer::with_panic_handler(
+                |p: &Box<dyn std::any::Any + Send>| {
+                    apalis::layers::catch_panic::PanicError(format!("handler panicked: {p:?}"))
+                },
+            ),
+        )
+        .build(task_handler);
+    // Bridge the caller's watch channel into Apalis graceful shutdown:
+    // when it flips (or closes), stop the worker gracefully.
+    let result = worker
+        .run_with_ctx(move |ctx| {
+            let mut rx = shutdown_rx.clone();
+            async move {
+                let _ = rx.changed().await;
+                if *rx.borrow() || rx.has_changed().unwrap_or(false) {
+                    let _ = ctx.stop();
                 }
+                Ok(())
             }
-            Err(e) => {
-                // Worker-level error (DB unavailable, etc). Log and
-                // sleep so we don't hot-loop on a persistent fault.
-                tracing::error!(error = %e, "umbral-tasks: worker iteration failed");
-                tokio::select! {
-                    _ = tokio::time::sleep(opts.poll_interval) => {}
-                    _ = opts.shutdown.changed() => {}
-                }
-            }
-        }
+        })
+        .await;
+    if let Err(e) = result {
+        tracing::error!(error = %e, "umbral-tasks: worker exited with error");
     }
 }
 
@@ -1019,10 +1064,65 @@ pub async fn run_worker_once() -> Result<bool, TaskError> {
 /// timeout). The worker loop threads its [`WorkerOptions`] knobs through
 /// here.
 pub async fn run_worker_once_with(policy: RetryPolicy) -> Result<bool, TaskError> {
+    use apalis::prelude::{TaskSink, WorkerBuilder, WorkerBuilderExt};
+    use apalis_core::worker::ext::ack::AcknowledgementExt;
+    use apalis_core::worker::ext::parallelize::ParallelizeLayer;
+
+    register_discovered();
     let Some(row) = claim_one().await? else {
         return Ok(false);
     };
-    process_one(row, policy).await?;
+    // Drive exactly this claimed row through an Apalis worker (single
+    // attempt — no retry layer: `run_worker_once*` is the deterministic
+    // one-step driver tests/cron use, and its ack still writes the
+    // durable outcome/backoff). Timeout + catch-panic apply, so its
+    // observable behaviour matches the long-running worker's.)
+    let mut storage = apalis::prelude::MemoryStorage::<TaskJob>::new();
+    let job = TaskJob::from_row(&row);
+    let snapshot = job.clone();
+    storage
+        .push_task(
+            apalis::prelude::TaskBuilder::new(job)
+                .attempt(row.attempts.max(0) as usize)
+                .max_attempts(row.max_attempts.max(0) as usize)
+                .data(TaskJobSnapshot(snapshot))
+                .build(),
+        )
+        .await
+        .map_err(|e| TaskError::Other(format!("umbral-tasks: push claimed task: {e}")))?;
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let ack = TaskAck {
+        policy,
+        done: done.clone(),
+    };
+    let worker = WorkerBuilder::new("umbral-tasks-once")
+        .backend(storage)
+        .layer(ParallelizeLayer::new(tokio::spawn))
+        .ack_with(ack)
+        .concurrency(1)
+        .option_layer(policy.task_timeout.map(apalis::layers::TimeoutLayer::new))
+        .layer(
+            apalis::layers::catch_panic::CatchPanicLayer::with_panic_handler(
+                |p: &Box<dyn std::any::Any + Send>| {
+                    apalis::layers::catch_panic::PanicError(format!("handler panicked: {p:?}"))
+                },
+            ),
+        )
+        .build(task_handler);
+    // Stop as soon as the single attempt has been acked.
+    let done2 = done.clone();
+    let _ = worker
+        .run_with_ctx(move |ctx| {
+            let done2 = done2.clone();
+            async move {
+                while !done2.load(std::sync::atomic::Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+                let _ = ctx.stop();
+                Ok(())
+            }
+        })
+        .await;
     Ok(true)
 }
 
@@ -1128,132 +1228,309 @@ async fn claim_one() -> Result<Option<TaskRow>, TaskError> {
     .await
 }
 
-/// Run the handler for a claimed row and write back the terminal state.
-async fn process_one(row: TaskRow, policy: RetryPolicy) -> Result<(), TaskError> {
+/// The unit of work Apalis moves around: one claimed [`TaskRow`]'s
+/// dispatch inputs. `attempts`/`max_attempts` are snapshotted from the
+/// claimed row so the ack layer can decide exhausted-vs-retry without
+/// an extra SELECT.
+#[derive(Debug, Clone)]
+struct TaskJob {
+    id: i64,
+    name: String,
+    payload: String,
+    attempts: i64,
+    max_attempts: i64,
+}
+
+impl TaskJob {
+    fn from_row(row: &TaskRow) -> Self {
+        Self {
+            id: row.id,
+            name: row.name.clone(),
+            payload: row.payload.clone(),
+            attempts: row.attempts,
+            max_attempts: row.max_attempts,
+        }
+    }
+}
+
+/// The Apalis handler: look the job up by name in the registry and run
+/// it. A missing handler is a non-retriable `AbortError` (the ack layer
+/// maps it to a terminal failure, exactly as the old `process_one`
+/// matched on `TaskError::HandlerNotFound`). Handler errors come back
+/// verbatim so the ack stores them in `error` unchanged. Panics and
+/// timeouts never reach here — the catch-panic / timeout layers turn
+/// them into errors first.
+async fn task_handler(job: TaskJob) -> Result<Option<String>, apalis::prelude::BoxDynError> {
+    use apalis::prelude::BoxDynError;
     let handler = {
         let guard = handlers()
             .read()
             .expect("umbral-tasks: handler registry poisoned");
-        guard
-            .get(row.name.as_str())
-            .map(|h| h(&row.payload))
-            .map(|fut| (fut,))
+        guard.get(job.name.as_str()).map(|h| h(&job.payload))
     };
-    // Resolve to a typed `TaskError` so the retry decision can match on
-    // the variant rather than inspect the error string.  The `err_msg`
-    // string is kept separate from the variant so handler-returned
-    // strings are stored verbatim in the `error` column (preserving the
-    // original behaviour), while the variant drives the non-retriable
-    // check without depending on the Display text.
-    let result: Result<Option<String>, (TaskError, String)> = match handler {
-        Some((fut,)) => {
-            // Catch panics so one bad handler doesn't take the worker
-            // down. `tokio::task::spawn` gives us the JoinHandle whose
-            // join error carries panic payloads we can stringify. Wrap the
-            // spawned handle in `tokio::time::timeout` so an overrunning
-            // handler is cancelled (its task dropped) and recorded as a
-            // retriable failure rather than pinning the worker.
-            let join = tokio::task::spawn(fut);
-            let outcome = match policy.task_timeout {
-                Some(limit) => tokio::time::timeout(limit, join).await,
-                None => Ok(join.await),
-            };
-            match outcome {
-                Ok(Ok(Ok(result_json))) => Ok(result_json),
-                Ok(Ok(Err(msg))) => Err((TaskError::Other(msg.clone()), msg)),
-                Ok(Err(join)) if join.is_panic() => {
-                    let msg = format!("handler panicked: {:?}", join.into_panic());
-                    Err((TaskError::HandlerPanicked(msg.clone()), msg))
-                }
-                Ok(Err(join)) => {
-                    let msg = format!("handler join error: {join}");
-                    Err((TaskError::Other(msg.clone()), msg))
-                }
-                Err(_elapsed) => {
-                    // Timed out. The `JoinHandle` is dropped here, which
-                    // aborts the still-running handler task. Treat as a
-                    // retriable failure (backed off below).
-                    let secs = policy
-                        .task_timeout
-                        .map(|d| d.as_secs_f64())
-                        .unwrap_or_default();
-                    let msg = format!("umbral-tasks: handler timed out after {secs:.3}s");
-                    tracing::warn!(task = %row.name, id = row.id, timeout_s = secs, "umbral-tasks: handler timed out");
-                    Err((TaskError::Other(msg.clone()), msg))
-                }
-            }
-        }
-        None => {
-            let err = TaskError::HandlerNotFound(row.name.clone());
-            let msg = err.to_string();
-            Err((err, msg))
-        }
-    };
-
-    let now = Utc::now();
-    match result {
-        Ok(result_json) => {
-            let mut patch = serde_json::Map::new();
-            patch.insert(
-                "status".to_string(),
-                serde_json::Value::String(STATUS_SUCCEEDED.to_string()),
-            );
-            patch.insert("completed_at".to_string(), serde_json::to_value(now)?);
-            patch.insert("error".to_string(), serde_json::Value::Null);
-            // Persist the handler's serialized return value into the result
-            // backend. `None` (no result string) is stored as SQL NULL.
-            patch.insert(
-                "result".to_string(),
-                match result_json {
-                    Some(s) => serde_json::Value::String(s),
-                    None => serde_json::Value::Null,
-                },
-            );
-            TaskRow::objects()
-                .filter(task_row::ID.eq(row.id))
-                .update_values(patch)
-                .await?;
-        }
-        Err((err, err_msg)) => {
-            // `HandlerNotFound` is non-retriable — a missing handler
-            // won't appear on the next attempt unless the operator
-            // changes the code. Match on the typed variant so this
-            // decision is robust to any future change in the Display
-            // text.
-            let exhausted = row.attempts >= row.max_attempts;
-            let non_retriable = matches!(err, TaskError::HandlerNotFound(_));
-            let mut patch = serde_json::Map::new();
-            if exhausted || non_retriable {
-                patch.insert(
-                    "status".to_string(),
-                    serde_json::Value::String(STATUS_FAILED.to_string()),
-                );
-                patch.insert("completed_at".to_string(), serde_json::to_value(now)?);
-                patch.insert("error".to_string(), serde_json::Value::String(err_msg));
-            } else {
-                // Reset to pending so a later worker iteration retries.
-                // `attempts` already incremented in `claim_one`, so the
-                // count is accurate. Clear `started_at` so the next claim
-                // stamps a fresh timestamp, and push `run_at` into the
-                // future by the exponential backoff so the row isn't
-                // re-claimed until the delay elapses (delayed retry
-                // backoff instead of the old immediate re-queue).
-                let run_at = policy.next_run_at(row.attempts, now);
-                patch.insert(
-                    "status".to_string(),
-                    serde_json::Value::String(STATUS_PENDING.to_string()),
-                );
-                patch.insert("started_at".to_string(), serde_json::Value::Null);
-                patch.insert("run_at".to_string(), serde_json::to_value(run_at)?);
-                patch.insert("error".to_string(), serde_json::Value::String(err_msg));
-            }
-            TaskRow::objects()
-                .filter(task_row::ID.eq(row.id))
-                .update_values(patch)
-                .await?;
-        }
+    match handler {
+        Some(fut) => fut.await.map_err(|msg| -> BoxDynError { msg.into() }),
+        None => Err(
+            apalis_core::error::AbortError::new(TaskError::HandlerNotFound(job.name.clone()))
+                .into(),
+        ),
     }
-    Ok(())
+}
+
+/// Extract the stored error text + retriable classification from an
+/// attempt's `Err`, mirroring the old `process_one` write-back: handler
+/// strings verbatim, timeouts explained, panics labelled, missing
+/// handlers non-retriable.
+fn classify_attempt_error(err: &apalis::prelude::BoxDynError) -> (String, bool) {
+    if let Some(abort) = err.downcast_ref::<apalis_core::error::AbortError>() {
+        use std::error::Error as _;
+        if let Some(TaskError::HandlerNotFound(_)) =
+            abort.source().and_then(|s| s.downcast_ref::<TaskError>())
+        {
+            return (abort.to_string(), false);
+        }
+        return (abort.to_string(), false);
+    }
+    if let Some(_panic) = err.downcast_ref::<apalis::layers::catch_panic::PanicError>() {
+        return (format!("handler panicked: {err}"), true);
+    }
+    if err.to_string().contains("Elapsed") || err.is::<tower::timeout::error::Elapsed>() {
+        return ("umbral-tasks: handler timed out".to_string(), true);
+    }
+    (err.to_string(), true)
+}
+
+/// Apalis acknowledger: writes one attempt's outcome back to its
+/// `TaskRow`. This is the durable-retry seam — a retriable failure
+/// resets the row to `pending` with a backed-off `run_at`, so the
+/// backend re-claims it later; terminal outcomes stamp
+/// `completed_at`. (Apalis's in-process retry layer is deliberately
+/// NOT used: it would re-run the handler immediately in-memory,
+/// bypassing the durable backoff `run_at` and inflating the attempt
+/// counter — see the module docs.)
+#[derive(Clone)]
+struct TaskAck {
+    policy: RetryPolicy,
+    done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl apalis::prelude::Acknowledge<Option<String>> for TaskAck {
+    type Error = std::io::Error;
+    type Future =
+        std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Self::Error>> + Send>>;
+
+    fn ack(
+        &mut self,
+        res: &Result<Option<String>, apalis::prelude::BoxDynError>,
+        ctx: &apalis::prelude::ExecutionContext,
+    ) -> Self::Future {
+        // `TaskAck` is cloned per call by the layer; snapshot everything
+        // the async write-back needs (ctx borrows don't live long enough).
+        let job: Option<TaskJob> = ctx
+            .data()
+            .get::<TaskJobSnapshot>()
+            .map(|s| s.0.clone())
+            .or_else(|| {
+                // MemoryStorage path (run_worker_once): the TaskBuilder
+                // carried no snapshot; recover the row id from the task id.
+                use apalis::prelude::TaskId;
+                match ctx.task_id() {
+                    Some(TaskId::Int(id)) => Some(TaskJob {
+                        id: *id as i64,
+                        name: String::new(),
+                        payload: String::new(),
+                        attempts: ctx.attempt() as i64,
+                        max_attempts: ctx.max_attempts().unwrap_or(0) as i64,
+                    }),
+                    _ => None,
+                }
+            });
+        let policy = self.policy;
+        let done = self.done.clone();
+        let outcome = match res {
+            Ok(result_json) => Ok(result_json.clone()),
+            Err(e) => Err(classify_attempt_error(e)),
+        };
+        Box::pin(async move {
+            let Some(job) = job else {
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+                return Ok(());
+            };
+            let now = Utc::now();
+            let mut patch = serde_json::Map::new();
+            match outcome {
+                Ok(result_json) => {
+                    patch.insert(
+                        "status".to_string(),
+                        serde_json::Value::String(STATUS_SUCCEEDED.to_string()),
+                    );
+                    patch.insert(
+                        "completed_at".to_string(),
+                        serde_json::to_value(now).unwrap_or(serde_json::Value::Null),
+                    );
+                    patch.insert("error".to_string(), serde_json::Value::Null);
+                    patch.insert(
+                        "result".to_string(),
+                        match result_json {
+                            Some(s) => serde_json::Value::String(s),
+                            None => serde_json::Value::Null,
+                        },
+                    );
+                }
+                Err((err_msg, retriable)) => {
+                    let exhausted = job.attempts >= job.max_attempts;
+                    if exhausted || !retriable {
+                        patch.insert(
+                            "status".to_string(),
+                            serde_json::Value::String(STATUS_FAILED.to_string()),
+                        );
+                        patch.insert(
+                            "completed_at".to_string(),
+                            serde_json::to_value(now).unwrap_or(serde_json::Value::Null),
+                        );
+                        patch.insert("error".to_string(), serde_json::Value::String(err_msg));
+                    } else {
+                        let run_at = policy.next_run_at(job.attempts, now);
+                        patch.insert(
+                            "status".to_string(),
+                            serde_json::Value::String(STATUS_PENDING.to_string()),
+                        );
+                        patch.insert("started_at".to_string(), serde_json::Value::Null);
+                        patch.insert(
+                            "run_at".to_string(),
+                            serde_json::to_value(run_at).unwrap_or(serde_json::Value::Null),
+                        );
+                        patch.insert("error".to_string(), serde_json::Value::String(err_msg));
+                    }
+                }
+            }
+            let _ = TaskRow::objects()
+                .filter(task_row::ID.eq(job.id))
+                .update_values(patch)
+                .await;
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        })
+    }
+}
+
+/// Cloneable snapshot of a [`TaskJob`] carried in the task's extensions
+/// so the ack layer can find the row to write back.
+#[derive(Clone)]
+struct TaskJobSnapshot(TaskJob);
+
+/// Build the Apalis backend over `TaskRow`: the fetcher claims due rows
+/// (with orphan reclaim first, at the caller's poll cadence) and the
+/// sink inserts new rows. `enqueue` keeps writing rows directly; the
+/// sink exists so the backend is a complete `TaskSink` (and future
+/// `apalis-board` exposure has somewhere to push).
+#[allow(clippy::implied_bounds_in_impls)]
+fn task_backend(
+    poll_interval: Duration,
+    visibility_timeout: Duration,
+    policy: RetryPolicy,
+    ) -> impl apalis::prelude::Backend<
+        Task = apalis::prelude::Task<TaskJob>,
+        Error = apalis_core::backend::custom::CustomBackendError,
+    > + apalis_core::backend::TaskSink<TaskJob, apalis_core::backend::finalize::Ephemeral>
+       + apalis_core::backend::BackendConfig<
+        Args = TaskJob,
+        Kind = apalis_core::backend::finalize::Ephemeral,
+        Layer = tower_layer::Identity,
+    > + Send
+       + 'static {
+    use apalis::prelude::{BackendBuilder, TaskBuilder, TaskId};
+    use futures_util::{FutureExt, StreamExt, sink, stream};
+
+    let db = TaskDb;
+    BackendBuilder::new_with_cfg(TaskBackendConfig {
+        poll_interval,
+        visibility_timeout,
+        policy,
+    })
+    .database(db)
+    .fetcher(|db, cfg, _worker| {
+        let cfg = cfg.clone();
+        let db = db.clone();
+        stream::unfold(db, move |db| {
+            let cfg = cfg.clone();
+            async move {
+                tokio::time::sleep(cfg.poll_interval).await;
+                if let Err(e) =
+                    reclaim_orphaned_tasks_with(cfg.visibility_timeout, cfg.policy).await
+                {
+                    tracing::error!(error = %e, "umbral-tasks: orphan reclaim failed");
+                }
+                match claim_one().await {
+                    Ok(Some(row)) => {
+                        let job = TaskJob::from_row(&row);
+                        let snapshot = job.clone();
+                        let task = TaskBuilder::new(job)
+                            .task_id(TaskId::Int(row.id.max(0) as u64))
+                            .attempt(row.attempts.max(0) as usize)
+                            .max_attempts(row.max_attempts.max(0) as usize)
+                            .priority(row.priority.unwrap_or(0).max(0) as usize)
+                            .data(TaskJobSnapshot(snapshot))
+                            .build();
+                        Some((Ok::<_, apalis::prelude::BoxDynError>(Some(task)), db))
+                    }
+                    Ok(None) => Some((Ok(None), db)),
+                    Err(e) => Some((
+                        Err::<Option<apalis::prelude::Task<TaskJob>>, _>(
+                            Box::new(e) as apalis::prelude::BoxDynError
+                        ),
+                        db,
+                    )),
+                }
+            }
+            .boxed()
+        })
+        .boxed()
+    })
+    .sink(|db, _cfg| {
+        let db = db.clone();
+        sink::unfold(db, |db, task: apalis::prelude::Task<TaskJob>| {
+            async move {
+                let job = task.args;
+                let now = Utc::now();
+                let _ = TaskRow::objects()
+                    .create(TaskRow {
+                        id: 0,
+                        name: job.name.clone(),
+                        payload: job.payload.clone(),
+                        status: STATUS_PENDING.to_string(),
+                        attempts: 0,
+                        max_attempts: job.max_attempts,
+                        scheduled_for: now,
+                        run_at: Some(now),
+                        started_at: None,
+                        completed_at: None,
+                        error: None,
+                        result: None,
+                        priority: Some(0),
+                        created_at: now,
+                    })
+                    .await;
+                Ok::<_, apalis::prelude::BoxDynError>(db)
+            }
+            .boxed()
+        })
+    })
+    .build()
+    .expect("umbral-tasks: TaskRow backend misconfigured")
+}
+
+/// Marker "database" for the [`TaskRow`] backend: the fetcher/sink talk
+/// to the ambient pool through the ORM, so there is no handle to carry.
+#[derive(Clone)]
+struct TaskDb;
+
+/// Fetcher/sink configuration for [`task_backend`].
+#[derive(Clone)]
+struct TaskBackendConfig {
+    poll_interval: Duration,
+    visibility_timeout: Duration,
+    policy: RetryPolicy,
 }
 
 // =========================================================================
@@ -1672,14 +1949,56 @@ impl Default for BeatOptions {
 /// until `opts.shutdown` flips. Like [`run_worker`], it never calls
 /// `process::exit` — it returns so a single-binary deployment that spawned
 /// it can tear down cleanly.
-pub async fn run_beat(mut opts: BeatOptions) {
+pub async fn run_beat(opts: BeatOptions) {
+    use apalis::prelude::WorkerBuilder;
+    use apalis_cron::{CronScheduler, Tick};
+
     if let Err(e) = sync_registered_periodic().await {
         tracing::error!(error = %e, "umbral-tasks: beat startup sync failed");
     }
-    loop {
-        if *opts.shutdown.borrow() {
-            return;
+    // One immediate tick at startup (the old loop synced then ticked
+    // before sleeping). `Tick` is second-granular, so "fire now" can't
+    // be expressed through the cron backend — its first polled tick is
+    // already in the past and Apalis rejects it as `OutOfRange`,
+    // killing the worker. Fire directly here; the cron-paced loop
+    // below handles every subsequent tick.
+    match fire_due_periodic().await {
+        Ok(fired) if fired > 0 => {
+            tracing::info!(count = fired, "umbral-tasks: beat fired periodic tasks");
         }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::error!(error = %e, "umbral-tasks: beat tick failed");
+        }
+    }
+    /// Interval schedule for `apalis-cron`: ticks every `poll_interval`.
+    /// (The per-row cron/interval semantics live in `PeriodicTask` and
+    /// are evaluated by [`fire_due_periodic`]; this scheduler only paces
+    /// the ticks, replacing the hand-rolled sleep loop.)
+    ///
+    /// `Tick` carries whole **seconds**, so a sub-second
+    /// `poll_interval` would collapse to a near-instant tick and the
+    /// beat would busy-fire. The interval is therefore clamped to a
+    /// 1-second minimum — beat resolution was always second-granular
+    /// (cron expressions are), and the historical default is 5s.
+    #[derive(Clone)]
+    struct BeatSchedule {
+        interval_secs: u64,
+    }
+    impl apalis_cron::Schedule<apalis_cron::timezone::Utc> for BeatSchedule {
+        fn next_tick(
+            &mut self,
+            tz: &apalis_cron::timezone::Utc,
+        ) -> Option<Tick<apalis_cron::timezone::Utc>> {
+            let now = chrono::Utc::now().with_timezone(tz);
+            let next = now + chrono::Duration::seconds(self.interval_secs as i64);
+            Some(Tick::new(next.timestamp().max(0) as u64))
+        }
+    }
+    let scheduler = CronScheduler::new(BeatSchedule {
+        interval_secs: opts.poll_interval.as_secs().max(1),
+    });
+    async fn beat_tick(_tick: Tick) -> Result<(), apalis::prelude::BoxDynError> {
         match fire_due_periodic().await {
             Ok(fired) if fired > 0 => {
                 tracing::info!(count = fired, "umbral-tasks: beat fired periodic tasks");
@@ -1689,11 +2008,28 @@ pub async fn run_beat(mut opts: BeatOptions) {
                 tracing::error!(error = %e, "umbral-tasks: beat tick failed");
             }
         }
-        tokio::select! {
-            _ = tokio::time::sleep(opts.poll_interval) => {}
-            _ = opts.shutdown.changed() => {}
-        }
+        Ok(())
     }
+    let worker = WorkerBuilder::new("umbral-tasks-beat")
+        .backend(scheduler)
+        .build(beat_tick);
+    // Bridge the caller's watch channel into Apalis graceful shutdown.
+    let shutdown_rx = opts.shutdown.clone();
+    if *shutdown_rx.borrow() {
+        return;
+    }
+    let _ = worker
+        .run_with_ctx(move |ctx| {
+            let mut rx = shutdown_rx.clone();
+            async move {
+                let _ = rx.changed().await;
+                if *rx.borrow() || rx.has_changed().unwrap_or(false) {
+                    let _ = ctx.stop();
+                }
+                Ok(())
+            }
+        })
+        .await;
 }
 
 /// Single beat step for tests / cron-driven beats: sync the registered
