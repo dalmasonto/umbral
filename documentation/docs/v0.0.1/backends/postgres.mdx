@@ -23,7 +23,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = App::builder()
         .settings(settings)
         .database("default", pool)
-        .plugin(blog::BlogPlugin)
+        .routes(Routes::new().get("/", || async { "hello, postgres" }))
         .build()?;
 
     app.serve("127.0.0.1:8000".parse::<std::net::SocketAddr>()?).await?;
