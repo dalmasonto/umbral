@@ -321,10 +321,13 @@ task is pushed forward by `run_at` too, so a job that keeps crashing its worker
 doesn't get retried in a tight loop.
 
 <Callout type="info">
-Per-task backoff overrides (and a per-task `timeout`, see below) are accepted on
-`EnqueueOptions` as a forward-compatible surface but are not yet persisted to the
-row in v1 - the worker applies its worker-level defaults to every task. Persisting
-per-task overrides as columns is a tracked follow-up (`planning/features.md` #82).
+**Per-task overrides.** `EnqueueOptions::backoff_base` / `backoff_max` (see
+`timeout` below) are persisted on the row (`backoff_base_ms` / `backoff_max_ms`)
+and win over the worker-level knobs for that task only; `NULL` (unset or a
+legacy row) inherits the worker defaults. A schedule can likewise carry a
+claim priority for everything it fires via
+`TasksPlugin::periodic_with_priority(.., priority)` (`PeriodicSpec::priority`,
+synced onto `PeriodicTask` like the other fields).
 </Callout>
 
 ## Per-task timeout
@@ -343,6 +346,11 @@ run_worker(WorkerOptions {
     ..WorkerOptions::default()
 }).await;
 ```
+
+A single long-running task can override it without raising the bound for every
+other task - `EnqueueOptions::timeout` is persisted on the row
+(`timeout_ms`) and wins over the worker-level timeout for that task (and only
+that task); unset inherits the worker default:
 
 This is distinct from the visibility timeout below: `task_timeout` fails a
 *running* handler promptly, whereas the visibility timeout only reclaims a row
@@ -631,8 +639,6 @@ The signals docs page is at [`/docs/v0.0.1/plugins/signals`](/docs/v0.0.1/plugin
 
 ## What is NOT in v1
 
-- **Per-task backoff / timeout persistence.** `EnqueueOptions` accepts the fields
-  but the worker applies worker-level defaults in v1 (see the callout above). #82.
 - **Status enum.** Status is stored as a plain string (`pending`, `running`,
   `succeeded`, `failed`) because the M3 derive doesn't support enum `SqlType` yet.
 
