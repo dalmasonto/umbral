@@ -994,6 +994,43 @@ where
         models
     }
 
+    /// Boot-time warning when verification/reset mail would go to the
+    /// stderr-only `ConsoleMailer`: outside Dev/Test nothing is
+    /// delivered (bodies suppressed), so a forgotten `.mailer(...)`
+    /// surfaces at boot instead of as silent auth-mail loss in prod.
+    fn system_checks(&self) -> Vec<umbral::check::SystemCheck> {
+        let has_mailer = self
+            .mailer
+            .0
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false);
+        vec![umbral::check::SystemCheck {
+            id: "auth.mailer_configured",
+            run: Box::new(move |ctx: &umbral::check::CheckContext<'_>| {
+                if has_mailer {
+                    return Vec::new();
+                }
+                if matches!(
+                    ctx.settings.environment,
+                    umbral::Environment::Dev | umbral::Environment::Test
+                ) {
+                    return Vec::new();
+                }
+                vec![umbral::check::SystemCheckFinding {
+                    check_id: "auth.mailer_configured",
+                    severity: umbral::check::Severity::Warning,
+                    location: umbral::check::CheckLocation::Plugin { plugin: "auth" },
+                    message: "no AuthMailer wired — verification codes and password-reset                               links go to the stderr-only ConsoleMailer (bodies suppressed                               outside Dev/Test); nothing is delivered".to_string(),
+                    hint: Some(
+                        "wire a mailer: `.mailer(umbral_email::auth_mailer())` for the                          built-in SMTP/API backends, `.mailer(umbral_tasks::auth_mailer())`                          for task-backed delivery, or any `AuthMailer` impl / async closure                          (e.g. a SentinMail HTTP client matching on `OutgoingMail.kind`)."
+                            .to_string(),
+                    ),
+                }]
+            }),
+        }]
+    }
+
     fn templates_dirs(&self) -> Vec<std::path::PathBuf> {
         // The auth plugin ships its own templates (email bodies, future
         // HTML auth forms). They live under `plugins/umbral-auth/templates/`

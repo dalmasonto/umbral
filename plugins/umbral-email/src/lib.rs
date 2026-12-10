@@ -1234,7 +1234,8 @@ pub use auth_adapter::AuthEmailMailer;
 /// AuthPlugin::<AuthUser>::default().mailer(umbral_email::auth_mailer());
 ///
 /// // Or combine with the task-backed mailer (gaps4 #82a) for retry/backoff:
-/// AuthPlugin::<AuthUser>::default().mailer_via_task_with(umbral_email::auth_mailer());
+/// AuthPlugin::<AuthUser>::default()
+///     .mailer(umbral_tasks::auth_mailer_with(umbral_email::auth_mailer()));
 /// ```
 #[cfg(feature = "auth")]
 pub fn auth_mailer() -> AuthEmailMailer {
