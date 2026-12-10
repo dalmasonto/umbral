@@ -147,6 +147,50 @@ App::builder()
 
 That's the whole contract: a struct, one `deliver` method, one builder call. `deliver` receives the high-level `EmailMessage` (its `from` filled in), so you compose whatever shape your provider wants.
 
+### Example: SentinMail (or any HTTP provider)
+
+SentinMail ([sentinmail.app](https://sentinmail.app)) — like Resend/Postmark/SES — is a ten-line `EmailBackend` impl: POST the resolved message to its API with your key. Because a custom backend takes over `send()` app-wide, auth mail routes through it too when you wire `umbral_email::auth_mailer()` (see [Auth mailer](/docs/v0.0.1/auth/mailer)):
+
+```rust
+use umbral_email::{EmailBackend, EmailError, EmailMessage, EmailPlugin};
+
+struct SentinMailClient { key: String, from: String }
+
+#[async_trait::async_trait]
+impl EmailBackend for SentinMailClient {
+    async fn deliver(&self, message: &EmailMessage) -> Result<(), EmailError> {
+        let client = reqwest::Client::new();
+        let resp = client
+            .post("https://api.sentinmail.app/v1/send")
+            .bearer_auth(&self.key)
+            .json(&serde_json::json!({
+                "from": self.from,
+                "to": message.to,
+                "subject": message.subject,
+                "html": message.html_body,
+                "text": message.text_body,
+            }))
+            .send()
+            .await
+            .map_err(|e| EmailError::Backend(e.to_string()))?;
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            Err(EmailError::Backend(format!("sentinmail HTTP {}", resp.status())))
+        }
+    }
+}
+
+let app = App::builder()
+    .plugin(EmailPlugin::with_backend(SentinMailClient {
+        key: std::env::var("SENTINMAIL_API_KEY")?,
+        from: "noreply@acme.test".into(),
+    }))
+    .build()?;
+```
+
+Prefer provider-hosted templates to rendered bodies? Skip this seam and wire a closure straight into auth instead — match on `OutgoingMail.kind` (`EmailVerification { code }` / `PasswordReset { reset_url }`) and call your provider's template endpoint with the code/URL as variables. See [Auth mailer → Full control](/docs/v0.0.1/auth/mailer#full-control-build-each-email-yourself).
+
 <Callout type="info">
 Your backend fully replaces the settings-driven dispatch — a bare app still gets Console in dev / SMTP in prod with zero code, but once you register a custom backend it is used everywhere `send()` is called. The header-injection guard still runs first, so a custom transport is never handed an unvalidated subject or recipient. Report failures with `EmailError::Backend(String)`.
 </Callout>

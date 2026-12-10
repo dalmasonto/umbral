@@ -10,6 +10,17 @@ umbral-auth never talks to an SMTP server or a mail API directly. When a flow ne
 
 <Callout type="info">umbral-auth does not depend on umbral-email or any mail crate. Pass any sender you like - an async closure, a type that implements `AuthMailer`, or the umbral-email one-liner below.</Callout>
 
+## Which emails exist
+
+umbral-auth sends exactly **two** kinds of email today — there is no welcome, magic-link, or notification email built in (add those as your own tasks/jobs if you need them):
+
+| Email | When | `MailKind` | Template (overridable) | Lifetime |
+|---|---|---|---|---|
+| **Email verification** | Registration (with `require_verified_email()`), resend endpoint | `EmailVerification { code }` | `auth/email/verify_code.{html,txt}` | 6-digit code, 15 min, 5 attempts |
+| **Password reset** | Password-forgot endpoint (always 202 — no enumeration) | `PasswordReset { reset_url }` | `auth/email/reset_link.{html,txt}` | Tokenized link, 1 hour, single-use |
+
+Both are rendered from the shipped templates (drop same-named files in your app's `templates/` dir to override — new projects scaffold starter copies) and handed to your mailer as one `OutgoingMail` each. If no mailer is wired, `ConsoleMailer` prints them to stderr in Dev/Test and suppresses bodies (with a loud warning) elsewhere; a boot-time `auth.mailer_configured` check warns when no mailer is wired outside Dev/Test.
+
 ## What your mailer receives
 
 Your sender is called with one [`OutgoingMail`] per email. It carries **both** a framework-rendered body *and* the semantic kind plus its raw data - so you can either forward the rendered body as-is, or ignore it and build the message yourself.
