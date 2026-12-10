@@ -156,6 +156,10 @@ impl AuthMailer for SmtpMailer {
 AuthPlugin::new().mailer(SmtpMailer { /* ... */ });
 ```
 
+## Worked example: SentinMail
+
+A complete, tested integration (typed client over the full SentinMail REST API + `AuthMailer`/`EmailBackend` adapters, saved-template auth mail with `[[code]]`/`[[reset_url]]` variables) lives in [`examples/sentinmail/`](https://github.com/dalmasonto/umbral/tree/main/examples/sentinmail). Copy it into your app and adapt to your provider — the auth pattern (match on `kind`, pass merge variables, `is_transactional: true`) is identical for Resend/Postmark/SES-style APIs. Env: `SENTINMAIL_API_KEY`, `SENTINMAIL_SMTP_CONFIG_ID`; `SENTINMAIL_DRY_RUN=1` for CI. See also [Email plugin → SentinMail](/docs/v0.0.1/plugins/email#worked-example-sentinmail).
+
 ## Sending off-request with `umbral_tasks::auth_mailer()`
 
 Every mailer above runs **inline**: the request handler awaits `AuthMailer::send` directly, so a slow or failing SMTP/provider call blocks the HTTP response, with no retry. Enable umbral-tasks' `auth-mailer` cargo feature and wire its adapter instead to send through the task queue:

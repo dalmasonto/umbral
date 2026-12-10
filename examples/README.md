@@ -29,6 +29,10 @@ cargo run
 
 Workspace-level commands (`cargo build`, `cargo test` at the repo root) do not touch the examples. That's intentional. To verify every example builds, walk them explicitly.
 
+## Examples in this directory
+
+- **`sentinmail/`** — worked SentinMail integration (example only, not framework code): `EmailBackend` + `AuthMailer` adapters over the full REST API (`X-API-Key` auth, send-to-list/receivers/custom, subscribers, lists, templates, SMTP configs, campaigns, webhooks, suppressions, segments, media, public subscribe). Copy it and adapt to your provider. See `examples/sentinmail/src/lib.rs`.
+
 ## What belongs here
 
 - Minimal "hello world" apps exercising one feature at a time.

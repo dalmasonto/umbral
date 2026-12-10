@@ -147,49 +147,39 @@ App::builder()
 
 That's the whole contract: a struct, one `deliver` method, one builder call. `deliver` receives the high-level `EmailMessage` (its `from` filled in), so you compose whatever shape your provider wants.
 
-### Example: SentinMail (or any HTTP provider)
+### Worked example: SentinMail
 
-SentinMail ([sentinmail.app](https://sentinmail.app)) — like Resend/Postmark/SES — is a ten-line `EmailBackend` impl: POST the resolved message to its API with your key. Because a custom backend takes over `send()` app-wide, auth mail routes through it too when you wire `umbral_email::auth_mailer()` (see [Auth mailer](/docs/v0.0.1/auth/mailer)):
+A complete, tested SentinMail integration ships as an **example crate** (not framework code): [`examples/sentinmail/`](https://github.com/dalmasonto/umbral/tree/main/examples/sentinmail). Copy it into your app and point it at your provider, or adapt it to Resend/Postmark/SES-style APIs the same way.
+
+It covers the full SentinMail REST surface ([docs.sentinmail.app](https://docs.sentinmail.app)) with `X-API-Key` auth:
+
+- **Sends:** `send/to-list/`, `send/to-receivers/` (saved templates + `[[variables]]`), `send/custom/` (inline subject/HTML), `is_transactional` bypass, scheduling, campaigns (get/resume/cancel/analytics/export)
+- **Subscribers & lists:** CRUD, search, bulk CSV import/delete, export, list management, suppressions, segments
+- **Templates & SMTP configs:** CRUD + `smtp/validate`
+- **Webhooks:** endpoint CRUD + typed event payloads (`delivered/opened/clicked/bounced/unsubscribed`)
+- **Media, sent-emails, events,** and the **public** subscribe/confirm/unsubscribe endpoints + hosted subscribe-page URL
+
+Two adapters plug it into umbral:
 
 ```rust
-use umbral_email::{EmailBackend, EmailError, EmailMessage, EmailPlugin};
+use umbral::prelude::*;
+use umbral_auth::{AuthPlugin, AuthUser};
+use umbral_email::EmailPlugin;
+use sentinmail_example::{SentinMailAuthMailer, SentinMailBackend, SentinMailClient};
 
-struct SentinMailClient { key: String, from: String }
-
-#[async_trait::async_trait]
-impl EmailBackend for SentinMailClient {
-    async fn deliver(&self, message: &EmailMessage) -> Result<(), EmailError> {
-        let client = reqwest::Client::new();
-        let resp = client
-            .post("https://api.sentinmail.app/v1/send")
-            .bearer_auth(&self.key)
-            .json(&serde_json::json!({
-                "from": self.from,
-                "to": message.to,
-                "subject": message.subject,
-                "html": message.html_body,
-                "text": message.text_body,
-            }))
-            .send()
-            .await
-            .map_err(|e| EmailError::Backend(e.to_string()))?;
-        if resp.status().is_success() {
-            Ok(())
-        } else {
-            Err(EmailError::Backend(format!("sentinmail HTTP {}", resp.status())))
-        }
-    }
-}
-
-let app = App::builder()
-    .plugin(EmailPlugin::with_backend(SentinMailClient {
-        key: std::env::var("SENTINMAIL_API_KEY")?,
-        from: "noreply@acme.test".into(),
-    }))
+let client = SentinMailClient::from_env()?; // SENTINMAIL_API_KEY + SENTINMAIL_SMTP_CONFIG_ID
+App::builder()
+    // every umbral_email::send() -> SentinMail custom send (transactional)
+    .plugin(EmailPlugin::with_backend(SentinMailBackend::new(client.clone())))
+    // auth mail -> your saved SentinMail templates ([[code]] / [[reset_url]])
+    .plugin(
+        AuthPlugin::<AuthUser>::default()
+            .mailer(SentinMailAuthMailer::new(client).with_templates("VERIFY_TMPL", "RESET_TMPL")),
+    )
     .build()?;
 ```
 
-Prefer provider-hosted templates to rendered bodies? Skip this seam and wire a closure straight into auth instead — match on `OutgoingMail.kind` (`EmailVerification { code }` / `PasswordReset { reset_url }`) and call your provider's template endpoint with the code/URL as variables. See [Auth mailer → Full control](/docs/v0.0.1/auth/mailer#full-control-build-each-email-yourself).
+Without saved template ids the auth mailer falls back to the custom endpoint with the framework-rendered bodies. Set `SENTINMAIL_DRY_RUN=1` to log requests instead of sending (CI/tests). Full code + request-shape tests: [`examples/sentinmail/src/lib.rs`](https://github.com/dalmasonto/umbral/blob/main/examples/sentinmail/src/lib.rs).
 
 <Callout type="info">
 Your backend fully replaces the settings-driven dispatch — a bare app still gets Console in dev / SMTP in prod with zero code, but once you register a custom backend it is used everywhere `send()` is called. The header-injection guard still runs first, so a custom transport is never handed an unvalidated subject or recipient. Report failures with `EmailError::Backend(String)`.
