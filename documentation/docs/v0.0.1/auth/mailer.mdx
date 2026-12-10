@@ -140,7 +140,9 @@ For a sender that holds state (an SMTP pool, an API client), implement the trait
 use umbral_auth::{AuthMailer, AuthMailError, OutgoingMail, MailKind};
 
 #[derive(Clone)]
-pub struct SmtpMailer { /* client, from-address, ... */ }
+pub struct SmtpMailer {
+    client: MySmtpClient, // your pool / API client — whatever you hold state in
+}
 
 #[async_trait::async_trait]
 impl AuthMailer for SmtpMailer {
@@ -153,7 +155,7 @@ impl AuthMailer for SmtpMailer {
     }
 }
 
-AuthPlugin::new().mailer(SmtpMailer { /* ... */ });
+AuthPlugin::<AuthUser>::default().mailer(SmtpMailer { client });
 ```
 
 ## Worked example: SentinMail
@@ -165,6 +167,7 @@ A complete, tested integration (typed client over the full SentinMail REST API +
 Every mailer above runs **inline**: the request handler awaits `AuthMailer::send` directly, so a slow or failing SMTP/provider call blocks the HTTP response, with no retry. Enable umbral-tasks' `auth-mailer` cargo feature and wire its adapter instead to send through the task queue:
 
 ```rust
+use umbral::prelude::*;
 use umbral_auth::{AuthPlugin, AuthUser};
 use umbral_tasks::TasksPlugin;
 
@@ -180,9 +183,11 @@ App::builder()
 `.mailer(umbral_tasks::auth_mailer())` makes `AuthMailer::send` **enqueue** the `OutgoingMail` as a task and return immediately — the request finishes as soon as the row is written. A built-in task, run by the `tasks-worker` process, dequeues it and does the real delivery, with the queue's retries and backoff. Delivery defaults to `ConsoleMailer` (the same zero-config dev default); pass a real mailer to `auth_mailer_with` to pick what it delivers through instead, without touching umbral-auth at all:
 
 ```rust
+use umbral_auth::{AuthPlugin, AuthUser};
+
 // Task-backed AND delegated to umbral-email's configured backend:
 AuthPlugin::<AuthUser>::default()
-    .mailer(umbral_tasks::auth_mailer_with(umbral_email::auth_mailer()))
+    .mailer(umbral_tasks::auth_mailer_with(umbral_email::auth_mailer()));
 ```
 
 <Callout type="warning">Requires `TasksPlugin` registered in the SAME binary as `AuthPlugin` — both the web process and any separate `tasks-worker` process. Without it the enqueued row has no handler: the worker marks it `failed`, or (with no worker running at all) it just sits `pending` — queued, never delivered.</Callout>
