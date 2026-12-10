@@ -1254,6 +1254,25 @@ first thing a `default-src 'self'` Content-Security-Policy blocks.
             "templates/500.html",
             include_str!("../assets/scaffold/templates/500.html"),
         ),
+        // Auth email starter copies (umbral-auth renders these names;
+        // editing them here overrides the plugin-shipped defaults —
+        // app templates dir wins, first-match-wins).
+        (
+            "templates/auth/email/verify_code.html",
+            include_str!("../assets/scaffold/templates/auth/email/verify_code.html"),
+        ),
+        (
+            "templates/auth/email/verify_code.txt",
+            include_str!("../assets/scaffold/templates/auth/email/verify_code.txt"),
+        ),
+        (
+            "templates/auth/email/reset_link.html",
+            include_str!("../assets/scaffold/templates/auth/email/reset_link.html"),
+        ),
+        (
+            "templates/auth/email/reset_link.txt",
+            include_str!("../assets/scaffold/templates/auth/email/reset_link.txt"),
+        ),
         (
             "styles/input.css",
             include_str!("../assets/scaffold/styles/input.css"),
