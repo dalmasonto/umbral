@@ -12,8 +12,8 @@ importers:
         specifier: ^0.454.0
         version: 0.454.0(svelte@5.55.1)
       specra:
-        specifier: 0.2.58
-        version: 0.2.58(@sveltejs/kit@2.55.0(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.55.1)(vite@6.4.1(jiti@2.6.1)(lightningcss@1.32.0)))(svelte@5.55.1)(typescript@5.9.3)(vite@6.4.1(jiti@2.6.1)(lightningcss@1.32.0)))(svelte@5.55.1)
+        specifier: 0.2.68
+        version: 0.2.68(@sveltejs/kit@2.55.0(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.55.1)(vite@6.4.1(jiti@2.6.1)(lightningcss@1.32.0)))(svelte@5.55.1)(typescript@5.9.3)(vite@6.4.1(jiti@2.6.1)(lightningcss@1.32.0)))(svelte@5.55.1)
     devDependencies:
       '@sveltejs/adapter-static':
         specifier: ^3.0.0
@@ -1550,8 +1550,8 @@ packages:
   space-separated-tokens@2.0.2:
     resolution: {integrity: sha512-PEGlAwrG8yXGXRjW32fGbg66JAlOAwbObuqVoJpv/mRgoWDQfgH1wDPvtzWyUSNAXBGSk8h755YDbbcEy3SH2Q==}
 
-  specra@0.2.58:
-    resolution: {integrity: sha512-CswmAV8pXH1tfPzoFAEQuPQAz9Q4N6uSBUs6D5OPQRxj+gzI5Qy7kWg7o/kHazz7oLgjEJaAqvQhqTA2koBxmg==}
+  specra@0.2.68:
+    resolution: {integrity: sha512-NfalCx9KkM+N0Pn49zvs+4dNW5x7QZI8u9faR6YpAhkyxOY1RVdnAEJFFs38oowUr5AzSQ4HHkYts/+aE/26kw==}
     peerDependencies:
       '@sveltejs/kit': ^2.0.0
       svelte: ^5.0.0
@@ -3471,7 +3471,7 @@ snapshots:
 
   space-separated-tokens@2.0.2: {}
 
-  specra@0.2.58(@sveltejs/kit@2.55.0(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.55.1)(vite@6.4.1(jiti@2.6.1)(lightningcss@1.32.0)))(svelte@5.55.1)(typescript@5.9.3)(vite@6.4.1(jiti@2.6.1)(lightningcss@1.32.0)))(svelte@5.55.1):
+  specra@0.2.68(@sveltejs/kit@2.55.0(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.55.1)(vite@6.4.1(jiti@2.6.1)(lightningcss@1.32.0)))(svelte@5.55.1)(typescript@5.9.3)(vite@6.4.1(jiti@2.6.1)(lightningcss@1.32.0)))(svelte@5.55.1):
     dependencies:
       '@sveltejs/kit': 2.55.0(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.55.1)(vite@6.4.1(jiti@2.6.1)(lightningcss@1.32.0)))(svelte@5.55.1)(typescript@5.9.3)(vite@6.4.1(jiti@2.6.1)(lightningcss@1.32.0))
       bits-ui: 1.8.0(svelte@5.55.1)
@@ -3479,6 +3479,7 @@ snapshots:
       clsx: 2.1.1
       date-fns: 4.1.0
       embla-carousel-svelte: 8.6.0(svelte@5.55.1)
+      github-slugger: 2.0.0
       gray-matter: 4.0.3
       hast-util-to-html: 9.0.5
       js-yaml: 4.1.1

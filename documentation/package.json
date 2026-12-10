@@ -20,7 +20,7 @@
     "@tailwindcss/postcss": "^4.1.9",
     "@tailwindcss/typography": "^0.5.19",
     "postcss": "^8.5",
-    "specra": "0.2.67",
+    "specra": "0.2.68",
     "svelte": "^5.0.0",
     "svelte-check": "^4.0.0",
     "tailwindcss": "^4.1.9",
