@@ -24,42 +24,42 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use tokio::sync::{Mutex, OnceCell};
 
 use umbral_tasks::{
-    EnqueueOptions, PeriodicSpec, RetryPolicy, STATUS_FAILED, STATUS_PENDING,
-    STATUS_SUCCEEDED, Schedule, TaskRow, TasksPlugin, _clear_handlers_for_tests, enqueue,
-    fire_due_periodic, register_handler, run_worker_once_with, sync_periodic_specs,
+    _clear_handlers_for_tests, EnqueueOptions, PeriodicSpec, RetryPolicy, STATUS_FAILED,
+    STATUS_PENDING, STATUS_SUCCEEDED, Schedule, TaskRow, TasksPlugin, enqueue, fire_due_periodic,
+    register_handler, run_worker_once_with, sync_periodic_specs,
 };
 
 static BOOT: OnceCell<()> = OnceCell::const_new();
 
 async fn boot() {
     BOOT.get_or_init(|| async {
-            let settings = umbral::Settings::from_env().expect("figment defaults load");
-            let tmp = tempfile::tempdir().expect("tempdir");
-            let path = tmp.path().join("tasks_per_task.sqlite");
-            std::mem::forget(tmp);
-            let pool = SqlitePoolOptions::new()
-                .max_connections(5)
-                .connect_with(
-                    SqliteConnectOptions::new()
-                        .busy_timeout(Duration::from_secs(5))
-                        .filename(&path)
-                        .create_if_missing(true),
-                )
-                .await
-                .expect("sqlite tempfile pool");
+        let settings = umbral::Settings::from_env().expect("figment defaults load");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("tasks_per_task.sqlite");
+        std::mem::forget(tmp);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(5)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .busy_timeout(Duration::from_secs(5))
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
+            .await
+            .expect("sqlite tempfile pool");
 
-            umbral::App::builder()
-                .settings(settings)
-                .database("default", pool)
-                .plugin(TasksPlugin::default())
-                .build()
-                .expect("App::build with TasksPlugin");
+        umbral::App::builder()
+            .settings(settings)
+            .database("default", pool)
+            .plugin(TasksPlugin::default())
+            .build()
+            .expect("App::build with TasksPlugin");
 
-            umbral::migrate::create_tables_for_tests()
-                .await
-                .expect("create the test schema");
-        })
-        .await;
+        umbral::migrate::create_tables_for_tests()
+            .await
+            .expect("create the test schema");
+    })
+    .await;
 }
 
 async fn fetch(id: i64) -> TaskRow {
@@ -73,8 +73,14 @@ async fn fetch(id: i64) -> TaskRow {
 
 async fn drain_queue() {
     let pool = umbral::db::pool();
-    sqlx::query("DELETE FROM task_row").execute(&pool).await.expect("drain task_row");
-    sqlx::query("DELETE FROM periodic_task").execute(&pool).await.expect("drain periodic_task");
+    sqlx::query("DELETE FROM task_row")
+        .execute(&pool)
+        .await
+        .expect("drain task_row");
+    sqlx::query("DELETE FROM periodic_task")
+        .execute(&pool)
+        .await
+        .expect("drain periodic_task");
 }
 
 static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -137,10 +143,16 @@ async fn per_task_timeout_override_is_enforced() {
     );
 
     let row = fetch(id).await;
-    assert_eq!(row.status, STATUS_FAILED, "timed-out task is terminal at max_attempts=1");
+    assert_eq!(
+        row.status, STATUS_FAILED,
+        "timed-out task is terminal at max_attempts=1"
+    );
     assert_eq!(row.attempts, 1);
     let err = row.error.expect("timeout recorded");
-    assert!(err.contains("timed out"), "error explains the timeout: {err:?}");
+    assert!(
+        err.contains("timed out"),
+        "error explains the timeout: {err:?}"
+    );
 }
 
 /// Inverse: a task with NO per-task override inherits the worker-level
@@ -169,7 +181,11 @@ async fn task_without_override_inherits_worker_timeout() {
     };
     let processed = run_worker_once_with(policy).await.expect("worker step");
     assert!(processed);
-    assert_eq!(fetch(id).await.status, STATUS_SUCCEEDED, "ran to completion, no timeout");
+    assert_eq!(
+        fetch(id).await.status,
+        STATUS_SUCCEEDED,
+        "ran to completion, no timeout"
+    );
 }
 
 // =========================================================================
@@ -242,9 +258,10 @@ async fn periodic_priority_is_carried_onto_fired_tasks() {
     drain_queue().await;
     _clear_handlers_for_tests();
 
-    register_handler("pt_fire", |_payload: &str| async move {
-        Ok::<(), String>(())
-    });
+    register_handler(
+        "pt_fire",
+        |_payload: &str| async move { Ok::<(), String>(()) },
+    );
 
     let spec = PeriodicSpec {
         name: "pt_prio_schedule".to_string(),
@@ -253,7 +270,9 @@ async fn periodic_priority_is_carried_onto_fired_tasks() {
         payload: "{}".to_string(),
         priority: Some(7),
     };
-    sync_periodic_specs(std::slice::from_ref(&spec)).await.expect("sync");
+    sync_periodic_specs(std::slice::from_ref(&spec))
+        .await
+        .expect("sync");
 
     // Force the schedule due, then fire.
     let pool = umbral::db::pool();
@@ -271,11 +290,20 @@ async fn periodic_priority_is_carried_onto_fired_tasks() {
         .fetch_one(&pool)
         .await
         .expect("fired row");
-    assert_eq!(row.priority, Some(7), "fired task carries the schedule priority");
+    assert_eq!(
+        row.priority,
+        Some(7),
+        "fired task carries the schedule priority"
+    );
 
     // Re-sync with a different priority: upsert updates the column.
-    let spec2 = PeriodicSpec { priority: Some(-2), ..spec.clone() };
-    sync_periodic_specs(std::slice::from_ref(&spec2)).await.expect("re-sync");
+    let spec2 = PeriodicSpec {
+        priority: Some(-2),
+        ..spec.clone()
+    };
+    sync_periodic_specs(std::slice::from_ref(&spec2))
+        .await
+        .expect("re-sync");
     let stored: Option<i32> =
         sqlx::query_scalar("SELECT priority FROM periodic_task WHERE name = 'pt_prio_schedule'")
             .fetch_one(&pool)

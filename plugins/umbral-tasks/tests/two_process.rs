@@ -71,8 +71,8 @@ async fn drain_queue() {
 
 /// Build (once) and locate the `two_proc_worker` fixture binary.
 async fn worker_binary() -> PathBuf {
-    let fixture_manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/support/two_proc_worker/Cargo.toml");
+    let fixture_manifest =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/two_proc_worker/Cargo.toml");
     let out = StdCommand::new(env!("CARGO"))
         .args(["build", "--manifest-path"])
         .arg(&fixture_manifest)

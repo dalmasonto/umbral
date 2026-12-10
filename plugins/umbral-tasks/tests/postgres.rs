@@ -28,8 +28,8 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 use umbral_tasks::{
-    EnqueueOptions, STATUS_SUCCEEDED, TaskState, TasksPlugin, WorkerOptions,
-    _clear_handlers_for_tests, enqueue, register_handler, run_worker, task_status,
+    _clear_handlers_for_tests, EnqueueOptions, STATUS_SUCCEEDED, TaskState, TasksPlugin,
+    WorkerOptions, enqueue, register_handler, run_worker, task_status,
 };
 
 static TEST_LOCK: OnceLock<AsyncMutex<()>> = OnceLock::new();
@@ -38,7 +38,9 @@ async fn test_lock() -> tokio::sync::MutexGuard<'static, ()> {
 }
 
 fn pg_url() -> Option<String> {
-    std::env::var("UMBRAL_TEST_PG_URL").ok().filter(|s| !s.is_empty())
+    std::env::var("UMBRAL_TEST_PG_URL")
+        .ok()
+        .filter(|s| !s.is_empty())
 }
 
 /// Drain the `task_row`/`periodic_task` tables. A just-stopped worker
@@ -46,7 +48,10 @@ fn pg_url() -> Option<String> {
 /// timeout so the drain waits for it to commit rather than wedging.
 async fn drain(pool: &sqlx::PgPool) {
     for attempt in 0..10 {
-        match sqlx::query("SET LOCAL lock_timeout = '2s'").execute(pool).await {
+        match sqlx::query("SET LOCAL lock_timeout = '2s'")
+            .execute(pool)
+            .await
+        {
             _ => {}
         }
         let r1 = sqlx::query("DELETE FROM task_row").execute(pool).await;
@@ -83,8 +88,7 @@ async fn boot_pg(base_url: &str) -> sqlx::PgPool {
 
             // `database_url` must name the same backend as the pool (the
             // builder cross-checks); point it at the shared test DB.
-            let mut settings =
-                umbral::Settings::from_env().expect("figment defaults load");
+            let mut settings = umbral::Settings::from_env().expect("figment defaults load");
             settings.database_url = base_url.to_string();
             umbral::App::builder()
                 .settings(settings)
@@ -96,6 +100,18 @@ async fn boot_pg(base_url: &str) -> sqlx::PgPool {
             umbral::migrate::create_tables_for_tests()
                 .await
                 .expect("create pg schema");
+            // The shared test DB predates the per-task override columns
+            // (features #82); `create_tables_for_tests` only creates
+            // missing tables. Add them additively so a long-lived
+            // container/test DB matches the current models.
+            for ddl in [
+                "ALTER TABLE task_row ADD COLUMN IF NOT EXISTS timeout_ms BIGINT",
+                "ALTER TABLE task_row ADD COLUMN IF NOT EXISTS backoff_base_ms BIGINT",
+                "ALTER TABLE task_row ADD COLUMN IF NOT EXISTS backoff_max_ms BIGINT",
+                "ALTER TABLE periodic_task ADD COLUMN IF NOT EXISTS priority INTEGER",
+            ] {
+                let _ = sqlx::query(ddl).execute(&pool).await;
+            }
             pool
         })
         .await
@@ -114,18 +130,33 @@ impl FromStrPub for PgConnectOptions {
 
 static ORDER: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 fn reset_order() {
-    ORDER.get_or_init(|| Mutex::new(Vec::new())).lock().unwrap().clear();
+    ORDER
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap()
+        .clear();
 }
 fn observed() -> Vec<String> {
-    ORDER.get().map(|m| m.lock().unwrap().clone()).unwrap_or_default()
+    ORDER
+        .get()
+        .map(|m| m.lock().unwrap().clone())
+        .unwrap_or_default()
 }
 
 fn register_recorder() {
     register_handler("pg_record", |payload: &str| {
         let v: serde_json::Value = serde_json::from_str(payload).unwrap_or(serde_json::Value::Null);
-        let label = v.get("label").and_then(|l| l.as_str()).unwrap_or("?").to_string();
+        let label = v
+            .get("label")
+            .and_then(|l| l.as_str())
+            .unwrap_or("?")
+            .to_string();
         async move {
-            ORDER.get_or_init(|| Mutex::new(Vec::new())).lock().unwrap().push(label);
+            ORDER
+                .get_or_init(|| Mutex::new(Vec::new()))
+                .lock()
+                .unwrap()
+                .push(label);
             Ok::<(), String>(())
         }
     });
@@ -139,7 +170,10 @@ async fn wait_terminal(id: i64, bound: Duration) -> umbral_tasks::TaskStatus {
                 return st;
             }
         }
-        assert!(tokio::time::Instant::now() < deadline, "task {id} not terminal in {bound:?}");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "task {id} not terminal in {bound:?}"
+        );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 }
@@ -163,7 +197,8 @@ async fn two_racing_worker_loops_claim_exactly_once_on_postgres() {
     drain(&pool).await;
 
     static RUNS: OnceLock<AtomicUsize> = OnceLock::new();
-    RUNS.get_or_init(|| AtomicUsize::new(0)).store(0, Ordering::SeqCst);
+    RUNS.get_or_init(|| AtomicUsize::new(0))
+        .store(0, Ordering::SeqCst);
     register_handler("pg_race", |_payload: &str| async move {
         RUNS.get().unwrap().fetch_add(1, Ordering::SeqCst);
         Ok::<(), String>(())
@@ -171,7 +206,11 @@ async fn two_racing_worker_loops_claim_exactly_once_on_postgres() {
 
     let mut ids = Vec::new();
     for _ in 0..20 {
-        ids.push(enqueue("pg_race", serde_json::json!({}), Default::default()).await.expect("enqueue"));
+        ids.push(
+            enqueue("pg_race", serde_json::json!({}), Default::default())
+                .await
+                .expect("enqueue"),
+        );
     }
 
     let (tx1, rx1) = tokio::sync::watch::channel(false);
@@ -190,7 +229,10 @@ async fn two_racing_worker_loops_claim_exactly_once_on_postgres() {
     for id in &ids {
         let st = wait_terminal(*id, Duration::from_secs(15)).await;
         assert_eq!(st.state, TaskState::Success, "task {id} succeeded");
-        assert_eq!(st.attempts, 1, "task {id} claimed exactly once (attempts=1)");
+        assert_eq!(
+            st.attempts, 1,
+            "task {id} claimed exactly once (attempts=1)"
+        );
     }
     assert_eq!(
         RUNS.get().unwrap().load(Ordering::SeqCst),
@@ -200,8 +242,14 @@ async fn two_racing_worker_loops_claim_exactly_once_on_postgres() {
 
     let _ = tx1.send(true);
     let _ = tx2.send(true);
-    tokio::time::timeout(Duration::from_secs(5), w1).await.expect("w1 stops").expect("w1 joined");
-    tokio::time::timeout(Duration::from_secs(5), w2).await.expect("w2 stops").expect("w2 joined");
+    tokio::time::timeout(Duration::from_secs(5), w1)
+        .await
+        .expect("w1 stops")
+        .expect("w1 joined");
+    tokio::time::timeout(Duration::from_secs(5), w2)
+        .await
+        .expect("w2 stops")
+        .expect("w2 joined");
 
     // No row left running/pending.
     let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM task_row WHERE status <> 'succeeded'")
@@ -252,7 +300,10 @@ async fn pg_null_priority_row_leads_the_drain() {
     enqueue(
         "pg_record",
         serde_json::json!({ "label": "explicit_1" }),
-        EnqueueOptions { priority: Some(1), ..Default::default() },
+        EnqueueOptions {
+            priority: Some(1),
+            ..Default::default()
+        },
     )
     .await
     .expect("enqueue explicit");
@@ -269,11 +320,18 @@ async fn pg_null_priority_row_leads_the_drain() {
     });
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while observed().len() < 2 {
-        assert!(tokio::time::Instant::now() < deadline, "drain timed out: {:?}", observed());
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "drain timed out: {:?}",
+            observed()
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let _ = tx.send(true);
-    tokio::time::timeout(Duration::from_secs(5), w).await.expect("worker stops").expect("joined");
+    tokio::time::timeout(Duration::from_secs(5), w)
+        .await
+        .expect("worker stops")
+        .expect("joined");
 
     assert_eq!(
         observed(),
@@ -305,7 +363,10 @@ async fn pg_priority_then_fifo_drain_order() {
         enqueue(
             "pg_record",
             serde_json::json!({ "label": label }),
-            EnqueueOptions { priority: Some(prio), ..Default::default() },
+            EnqueueOptions {
+                priority: Some(prio),
+                ..Default::default()
+            },
         )
         .await
         .expect("enqueue");
@@ -322,11 +383,18 @@ async fn pg_priority_then_fifo_drain_order() {
     });
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while observed().len() < 4 {
-        assert!(tokio::time::Instant::now() < deadline, "drain timed out: {:?}", observed());
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "drain timed out: {:?}",
+            observed()
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let _ = tx.send(true);
-    tokio::time::timeout(Duration::from_secs(5), w).await.expect("worker stops").expect("joined");
+    tokio::time::timeout(Duration::from_secs(5), w)
+        .await
+        .expect("worker stops")
+        .expect("joined");
 
     assert_eq!(
         observed(),
@@ -364,7 +432,8 @@ async fn pg_orphaned_running_row_is_reclaimed_and_completes() {
     drain(&pool).await;
 
     static RAN: OnceLock<AtomicBool> = OnceLock::new();
-    RAN.get_or_init(|| AtomicBool::new(false)).store(false, Ordering::SeqCst);
+    RAN.get_or_init(|| AtomicBool::new(false))
+        .store(false, Ordering::SeqCst);
     register_handler("pg_reclaim", |_payload: &str| async move {
         RAN.get().unwrap().store(true, Ordering::SeqCst);
         Ok::<(), String>(())
@@ -400,10 +469,20 @@ async fn pg_orphaned_running_row_is_reclaimed_and_completes() {
     });
 
     let st = wait_terminal(id, Duration::from_secs(10)).await;
-    assert_eq!(st.state, TaskState::Success, "orphaned row reclaimed and completed: {st:?}");
-    assert!(RAN.get().unwrap().load(Ordering::SeqCst), "handler ran after reclaim");
+    assert_eq!(
+        st.state,
+        TaskState::Success,
+        "orphaned row reclaimed and completed: {st:?}"
+    );
+    assert!(
+        RAN.get().unwrap().load(Ordering::SeqCst),
+        "handler ran after reclaim"
+    );
 
     let _ = tx.send(true);
-    tokio::time::timeout(Duration::from_secs(5), w).await.expect("worker stops").expect("joined");
+    tokio::time::timeout(Duration::from_secs(5), w)
+        .await
+        .expect("worker stops")
+        .expect("joined");
     let _ = Arc::new(Notify::new());
 }

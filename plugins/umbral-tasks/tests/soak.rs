@@ -15,8 +15,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use tokio::sync::{Mutex, OnceCell};
 
 use umbral_tasks::{
-    EnqueueOptions, STATUS_SUCCEEDED, TaskRow, TasksPlugin, WorkerOptions,
-    _clear_handlers_for_tests, enqueue, register_handler, run_worker,
+    _clear_handlers_for_tests, EnqueueOptions, STATUS_SUCCEEDED, TaskRow, TasksPlugin,
+    WorkerOptions, enqueue, register_handler, run_worker,
 };
 
 static BOOT: OnceCell<()> = OnceCell::const_new();
@@ -74,10 +74,17 @@ fn soak_n() -> usize {
 
 static ORDER: OnceLock<StdMutex<Vec<i64>>> = OnceLock::new();
 fn reset_order() {
-    ORDER.get_or_init(|| StdMutex::new(Vec::new())).lock().unwrap().clear();
+    ORDER
+        .get_or_init(|| StdMutex::new(Vec::new()))
+        .lock()
+        .unwrap()
+        .clear();
 }
 fn observed() -> Vec<i64> {
-    ORDER.get().map(|m| m.lock().unwrap().clone()).unwrap_or_default()
+    ORDER
+        .get()
+        .map(|m| m.lock().unwrap().clone())
+        .unwrap_or_default()
 }
 
 /// Enqueue N tasks through the loop and assert: all succeed, each
@@ -94,7 +101,11 @@ async fn soak_drains_n_tasks_exactly_once_in_fifo_order() {
         let v: serde_json::Value = serde_json::from_str(payload).unwrap_or(serde_json::Value::Null);
         let n = v.get("n").and_then(|x| x.as_i64()).unwrap_or(-1);
         async move {
-            ORDER.get_or_init(|| StdMutex::new(Vec::new())).lock().unwrap().push(n);
+            ORDER
+                .get_or_init(|| StdMutex::new(Vec::new()))
+                .lock()
+                .unwrap()
+                .push(n);
             Ok::<(), String>(())
         }
     });
@@ -152,7 +163,10 @@ async fn soak_drains_n_tasks_exactly_once_in_fifo_order() {
     let seen = observed();
     assert_eq!(seen.len(), n, "every task delivered exactly once");
     let expected_order: Vec<i64> = (0..n as i64).collect();
-    assert_eq!(seen, expected_order, "FIFO within the default priority band");
+    assert_eq!(
+        seen, expected_order,
+        "FIFO within the default priority band"
+    );
 
     let rows: Vec<TaskRow> = sqlx::query_as("SELECT * FROM task_row ORDER BY id")
         .fetch_all(&umbral::db::pool())

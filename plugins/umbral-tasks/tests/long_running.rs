@@ -17,8 +17,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use tokio::sync::{Mutex, Notify, OnceCell};
 
 use umbral_tasks::{
-    BeatOptions, EnqueueOptions, PeriodicSpec, Schedule, STATUS_SUCCEEDED, TaskRow, TaskState,
-    TasksPlugin, WorkerOptions, _clear_handlers_for_tests, enqueue, register_handler, run_beat,
+    _clear_handlers_for_tests, BeatOptions, EnqueueOptions, PeriodicSpec, STATUS_SUCCEEDED,
+    Schedule, TaskRow, TaskState, TasksPlugin, WorkerOptions, enqueue, register_handler, run_beat,
     run_worker, sync_periodic_specs, task_status,
 };
 
@@ -115,7 +115,9 @@ async fn run_worker_drains_flaky_task_with_durable_retries_then_stops_on_shutdow
     _clear_handlers_for_tests();
 
     static CALLS: OnceLock<AtomicUsize> = OnceLock::new();
-    CALLS.get_or_init(|| AtomicUsize::new(0)).store(0, Ordering::SeqCst);
+    CALLS
+        .get_or_init(|| AtomicUsize::new(0))
+        .store(0, Ordering::SeqCst);
     register_handler("loop_flaky", |_payload: &str| async move {
         let n = CALLS.get().unwrap().fetch_add(1, Ordering::SeqCst) + 1;
         if n < 3 {
@@ -184,7 +186,8 @@ async fn run_worker_with_shutdown_already_set_returns_without_processing() {
     _clear_handlers_for_tests();
 
     static RAN: OnceLock<AtomicBool> = OnceLock::new();
-    RAN.get_or_init(|| AtomicBool::new(false)).store(false, Ordering::SeqCst);
+    RAN.get_or_init(|| AtomicBool::new(false))
+        .store(false, Ordering::SeqCst);
     register_handler("never_runs", |_payload: &str| async move {
         RAN.get().unwrap().store(true, Ordering::SeqCst);
         Ok::<(), String>(())
@@ -234,8 +237,12 @@ async fn concurrency_four_runs_four_handlers_in_parallel_exactly_once() {
     static MAX_IN_FLIGHT: OnceLock<AtomicUsize> = OnceLock::new();
     let started = STARTED.get_or_init(|| Arc::new(Notify::new())).clone();
     let release = RELEASE.get_or_init(|| Arc::new(Notify::new())).clone();
-    IN_FLIGHT.get_or_init(|| AtomicUsize::new(0)).store(0, Ordering::SeqCst);
-    MAX_IN_FLIGHT.get_or_init(|| AtomicUsize::new(0)).store(0, Ordering::SeqCst);
+    IN_FLIGHT
+        .get_or_init(|| AtomicUsize::new(0))
+        .store(0, Ordering::SeqCst);
+    MAX_IN_FLIGHT
+        .get_or_init(|| AtomicUsize::new(0))
+        .store(0, Ordering::SeqCst);
 
     register_handler("parallel_probe", |_payload: &str| async move {
         let now = IN_FLIGHT.get().unwrap().fetch_add(1, Ordering::SeqCst) + 1;

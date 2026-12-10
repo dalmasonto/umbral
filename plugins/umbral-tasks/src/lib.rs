@@ -1510,16 +1510,16 @@ fn task_backend(
     poll_interval: Duration,
     visibility_timeout: Duration,
     policy: RetryPolicy,
-    ) -> impl apalis::prelude::Backend<
-        Task = apalis::prelude::Task<TaskJob>,
-        Error = apalis_core::backend::custom::CustomBackendError,
-    > + apalis_core::backend::TaskSink<TaskJob, apalis_core::backend::finalize::Ephemeral>
-       + apalis_core::backend::BackendConfig<
-        Args = TaskJob,
-        Kind = apalis_core::backend::finalize::Ephemeral,
-        Layer = tower_layer::Identity,
-    > + Send
-       + 'static {
+) -> impl apalis::prelude::Backend<
+    Task = apalis::prelude::Task<TaskJob>,
+    Error = apalis_core::backend::custom::CustomBackendError,
+> + apalis_core::backend::TaskSink<TaskJob, apalis_core::backend::finalize::Ephemeral>
++ apalis_core::backend::BackendConfig<
+    Args = TaskJob,
+    Kind = apalis_core::backend::finalize::Ephemeral,
+    Layer = tower_layer::Identity,
+> + Send
++ 'static {
     use apalis::prelude::{BackendBuilder, TaskBuilder, TaskId};
     use futures_util::{FutureExt, StreamExt, sink, stream};
 
@@ -1989,10 +1989,7 @@ pub async fn sync_periodic_specs(specs: &[PeriodicSpec]) -> Result<u64, TaskErro
                     "schedule".to_string(),
                     serde_json::Value::String(storage.clone()),
                 );
-                patch.insert(
-                    "priority".to_string(),
-                    serde_json::to_value(spec.priority)?,
-                );
+                patch.insert("priority".to_string(), serde_json::to_value(spec.priority)?);
                 patch.insert("updated_at".to_string(), serde_json::to_value(now)?);
                 // Only recompute `next_run` when the schedule actually
                 // changed — otherwise an unchanged re-sync would keep
