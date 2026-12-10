@@ -9,10 +9,15 @@ badge: new
 
 # GraphQL
 
+Expose your models as a GraphQL schema with one plugin line, then query across relations in a single request:
+
 ```rust
-GraphqlPlugin::new()
-    .expose("post")
-    .expose("auth_user")
+use umbral::prelude::*;
+use umbral_graphql::GraphqlPlugin;
+
+App::builder()
+    .plugin(GraphqlPlugin::new().expose("post").expose("auth_user"))
+    .build()?;
 ```
 
 ```graphql
