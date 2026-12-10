@@ -24,7 +24,7 @@ async fn send_welcome_email(user_id: i64) -> Result<()> {
 send_welcome_email::enqueue(user.id).await?;
 ```
 
-**DB-backed broker.** The broker owns a `tasks` table (queue name, payload, status, attempt count, scheduled-for timestamp, result) provisioned by a plugin migration. Enqueue is an insert; the worker claims rows with `SELECT … FOR UPDATE SKIP LOCKED` so multiple workers don't double-execute. The engine choice — `underway` (Postgres-native, already shaped this way) vs `apalis` (multi-backend, would need its Postgres adapter) — is an open question; the surface above doesn't change either way.
+**DB-backed broker.** The broker owns a `tasks` table (queue name, payload, status, attempt count, scheduled-for timestamp, result) provisioned by a plugin migration. Enqueue is an insert; the worker claims rows with `SELECT … FOR UPDATE SKIP LOCKED` so multiple workers don't double-execute. **Engine: settled — [`apalis`](https://github.com/apalis-dev/apalis) (apalis-dev).** Execution runs on Apalis behind our own storage models: a `CustomBackend` over `TaskRow` (claim+reclaim fetcher, insert sink) with ack/timeout/catch-panic/concurrency layers; `apalis-cron` paces beat ticks. The `underway` alternative was dropped without a benchmark — Apalis won on ecosystem maturity and backend-agnostic design. Durable retries are preserved by writing each attempt's outcome back to the row (ack layer), not via Apalis' in-process retry layer.
 
 **Worker process.** `cargo run -p umbral-cli -- worker` boots the framework (settings, pool, plugins, `on_ready`) without binding the HTTP listener, then loops: claim a batch, dispatch each row to the registered `Task` impl, mark success/failure. Concurrency is a thread pool sized from settings.
 
@@ -40,7 +40,7 @@ Promote to a deep spec at M9 entry, once the migration engine (M5) and the plugi
 
 ## Open questions
 
-- **Engine choice: `underway` vs `apalis`.** `underway` is Postgres-native and already implements the `FOR UPDATE SKIP LOCKED` shape we want; `apalis` offers a backend-agnostic abstraction that maps onto a future pluggable-broker design. Settle by benchmarking the worker loop on a non-trivial workload at M9.
+- ~~**Engine choice: `underway` vs `apalis`.**~~ **Resolved: `apalis`.** Shipped in umbral-tasks (Apalis 1.3 `CustomBackend` over `TaskRow`; `apalis-cron` for beat). See the DB-backed broker section above.
 - **Pluggable broker for future Redis support.** The plugin should expose a `Broker` trait so a third party can ship `umbral-tasks-redis` later without changing user code. The shape of that trait — and whether it's worth defining before a second backend exists — is open.
 - **Result storage strategy.** Three options: drop results, store them in the `tasks` row (cheap, bounded), or write them to a separate `task_results` table with TTL. Decision lives with the deep spec.
 - **`#[task]` and serde.** Arg types must be `Serialize + Deserialize`, but compile-time enforcement (so a non-serde arg fails at macro expansion, not at first enqueue) needs proc-macro work; how strict to be is open.

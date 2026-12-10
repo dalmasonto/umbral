@@ -26,7 +26,7 @@ Code that cannot work as written, swallows failures, or contradicts its own docs
 - **File:** `plugins/umbral-tasks/src/lib.rs:60-63, 420-496`
 - **Evidence:** `STATUS_RUNNING` doc: *"a crashed worker leaves the row in this state until manual cleanup or a future timeout-watcher reclaims it."* Nothing implements that watcher; `claim_one` only ever selects `status='pending'`. Also, if `process_one`'s terminal-state `update_values` fails (DB hiccup at `:457`/`:489`), the executed task also stays `running` forever.
 - **Why it matters:** This is at-most-once delivery, not the "with retries" durability the module header advertises. A SIGKILL/OOM/deploy during any task silently strands it; nothing retries or surfaces it. The `attempts` counter is incremented in `claim_one` precisely so a reclaim could be safe — the reclaim just doesn't exist.
-- **Fix:** `started_at` is already stamped — have the worker loop reclaim rows where `status='running' AND started_at < now() - timeout` back to `pending`, or fold into the planned apalis migration. Log a gaps entry until then.
+- **Fix:** ~~`started_at` is already stamped — have the worker loop reclaim rows where `status='running' AND started_at < now() - timeout` back to `pending`, or fold into the planned apalis migration.~~ **DONE:** orphan reclaim shipped (`reclaim_orphaned_tasks_with`, visibility-timeout leases) and the worker now runs on Apalis (ack-layer durable retries).
 
 ## BROKEN-3 — Core signals: a panicking sync handler poisons the registry mutex and bricks every ORM write
 > **✅ FIXED** (`23ad8b0`) — poison-recovering lock + `catch_unwind` per handler; regression test.
@@ -109,13 +109,13 @@ Code that cannot work as written, swallows failures, or contradicts its own docs
 `umbral-tasks`, `umbral-email`, `umbral-signals`, `umbral-static` contain **zero** raw sqlx. Tasks goes fully through the ORM — exemplary.
 
 ## Directed-question answers
-- **Tasks semantics:** effectively **at-most-once**. Crash after claim → task lost (BROKEN-2). Two Postgres workers → duplicate execution (BROKEN-1). Retries exist only for handler-returned `Err` within the same healthy worker, with **no backoff** (immediate re-eligibility — backoff tracked in features.md #43).
+- **Tasks semantics:** ~~effectively **at-most-once**. Crash after claim → task lost (BROKEN-2). Two Postgres workers → duplicate execution (BROKEN-1). Retries exist only for handler-returned `Err` within the same healthy worker, with **no backoff**~~ **RESOLVED:** at-least-once everywhere — conditional claim + `FOR UPDATE SKIP LOCKED` (exactly-once claim, PG-tested), orphan reclaim after the visibility timeout, durable exponential-backoff retries via the ack layer. See `plugins/umbral-tasks/tests/` (long_running, postgres, two_process, soak).
 - **Email:** **really sends** — `lettre::AsyncSmtpTransport::starttls_relay` on 587 with default cert verification; **no TLS bypass** (no `danger_accept_invalid_certs`). Console fallback loud-by-design (but see BROKEN-6's panic).
 - **Cache:** expiry **is enforced** (read-time for memory/SQLite, server-side for Redis). Gaps are the never-logged write failures (BROKEN-12), memory eviction (BROKEN-10), empty-200 masking (BROKEN-7). No data race — memory backend is mutex-guarded; `cache_page` has no stampede protection (documented deferral).
 - **CLI:** no stubs — `serve/makemigrations/migrate(--fake/--fake-initial/--allow-drift)/showmigrations/inspectdb/dumpdata/loaddata/dev` all implemented with real error paths/help. No SQLite-works/Postgres-`todo!` arms; Postgres-only field gating happens at boot via `check.rs` by design.
 
 ## Already tracked (skipped, with references)
-- Task retry backoff + apalis/TaskRunner rework — features.md #43; REAL-GAPS A8.
+- ~~Task retry backoff + apalis/TaskRunner rework — features.md #43; REAL-GAPS A8.~~ **DONE:** Apalis 1.3 engine shipped behind `TaskRow`/`PeriodicTask` (features.md #43).
 - No periodic scheduling ("beat") — tasks module doc deferral + `docs/specs/outlines/tasks.md`.
 - Email API backends (SendGrid/SES), CC/BCC, inline images — features.md #39; email.mdx scope.
 - Multipart/file-upload extractor (`Form<T>` urlencoded-only) — gaps2 #19; features.md #40.

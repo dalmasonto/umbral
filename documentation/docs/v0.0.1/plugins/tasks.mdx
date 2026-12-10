@@ -10,6 +10,13 @@ your application's existing database as the broker - no Redis, no RabbitMQ, no
 separate infrastructure. A fresh umbral project gets background jobs for the cost
 of one `.plugin(TasksPlugin)` line.
 
+Execution runs on [**Apalis**](https://github.com/apalis-dev/apalis) behind our own
+storage models: the worker is an Apalis `WorkerBuilder` over a `CustomBackend`
+backed by the `task_row` table (claim + orphan-reclaim fetcher, insert sink),
+with ack/timeout/catch-panic/concurrency layers; beat ticks are paced by
+`apalis-cron`. Retries stay durable — each attempt's outcome is written back to
+its row (pending + backed-off `run_at`), not held in process memory.
+
 ## Install
 
 ```bash
@@ -182,9 +189,14 @@ cargo run -- tasks-worker
 cargo run -- tasks-worker --once
 ```
 
-The worker claims one pending row at a time inside a transaction, dispatches the
-handler, and writes back `succeeded` or `failed`. Panicking handlers are caught
-via `tokio::task::spawn` so one bad job cannot take the worker down.
+The worker claims pending rows inside a transaction, dispatches handlers, and
+writes back `succeeded` or `failed` through the ack layer. Panicking handlers are
+caught by Apalis' catch-panic layer so one bad job cannot take the worker down.
+
+Multiple tasks can run concurrently **within one process** via
+`WorkerOptions::concurrency` (default `1` — the historical one-at-a-time
+behaviour); claims stay atomic, so N slots claim N different rows. Raise it for
+independent IO-bound work:
 
 On **Postgres**, the claim `SELECT` uses `FOR UPDATE SKIP LOCKED`, so many workers
 running against the same queue each grab a *different* pending row instead of all
@@ -195,6 +207,16 @@ still rests on the conditional `UPDATE ... WHERE status = 'pending'` that only
 counts a claim if it actually transitioned the row. The same
 `QuerySet::for_update_skip_locked()` primitive is available for your own queue-like
 tables.
+
+```rust
+use umbral_tasks::{run_worker, WorkerOptions};
+
+run_worker(WorkerOptions {
+    concurrency: 8, // up to 8 handlers in flight (default 1)
+    ..Default::default()
+})
+.await;
+```
 
 `EnqueueOptions` lets you set `max_attempts` (default 3), `scheduled_for`
 (default `Utc::now()`), and the scheduling/timeout knobs below.

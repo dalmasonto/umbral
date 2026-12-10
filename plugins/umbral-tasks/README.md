@@ -1,6 +1,6 @@
 # umbral-tasks
 
-DB-backed background task queue for umbral. The Celery in Rust shape.
+DB-backed background task queue for umbral. The Celery in Rust shape — execution on [Apalis](https://github.com/apalis-dev/apalis) behind our own `TaskRow`/`PeriodicTask` storage models.
 
 This is a built-in plugin for umbral, a declarative web framework for Rust.
 
