@@ -58,3 +58,6 @@ harness/backend/dhat-heap.json
 # two-process test fixture build artefacts
 plugins/umbral-tasks/tests/support/two_proc_worker/target/
 plugins/umbral-tasks/tests/support/two_proc_worker/Cargo.lock
+# sentinmail example build artefacts
+examples/sentinmail/target/
+examples/sentinmail/Cargo.lock
