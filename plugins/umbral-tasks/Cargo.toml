@@ -57,5 +57,5 @@ admin = ["dep:umbral-admin"]
 auth-mailer = ["dep:umbral-auth"]
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time", "test-util"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time", "test-util", "process"] }
 tempfile = "3"

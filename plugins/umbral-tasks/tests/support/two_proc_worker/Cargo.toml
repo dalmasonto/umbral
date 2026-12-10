@@ -1,0 +1,17 @@
+[package]
+name = "two_proc_worker"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "two_proc_worker"
+path = "src/main.rs"
+
+[dependencies]
+umbral = { path = "../../../../../crates/umbral" }
+umbral-cli = { path = "../../../../../crates/umbral-cli" }
+umbral-tasks = { path = "../../.." }
+sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[workspace]

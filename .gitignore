@@ -55,3 +55,6 @@ rein
 
 # dhat diagnostic output (harness alloc_profile run)
 harness/backend/dhat-heap.json
+# two-process test fixture build artefacts
+plugins/umbral-tasks/tests/support/two_proc_worker/target/
+plugins/umbral-tasks/tests/support/two_proc_worker/Cargo.lock
