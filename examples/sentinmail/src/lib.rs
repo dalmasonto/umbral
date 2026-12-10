@@ -452,6 +452,29 @@ impl SentinMailClient {
         serde_json::from_value(v).map_err(|e| SentinMailError::Decode(e.to_string()))
     }
 
+
+    /// Decode a send-endpoint response; in dry-run mode return a stub
+    /// campaign (the request was logged, never sent).
+    fn decode_campaign(&self, v: Value) -> Result<Campaign, SentinMailError> {
+        if self.dry_run {
+            return Ok(Campaign {
+                id: "dry-run".to_string(),
+                name: "dry-run".to_string(),
+                subject: None,
+                campaign_type: None,
+                status: "dry_run".to_string(),
+                total_emails: 0,
+                sent_count: 0,
+                failed_count: 0,
+                scheduled_for: None,
+                celery_task_id: None,
+                created_at: None,
+                updated_at: None,
+            });
+        }
+        Self::decode(v)
+    }
+
     // ---- Key verification -------------------------------------------------
 
     /// Verify the API key by listing templates (the docs' smoke test).
@@ -474,7 +497,7 @@ impl SentinMailClient {
     ) -> Result<Campaign, SentinMailError> {
         let body = build_to_list_body(self, name, template_id, list_id, scheduled_for, is_transactional);
         let v = self.post_json("/api/emails/send/to-list/", body).await?;
-        Self::decode(v)
+        self.decode_campaign(v)
     }
 
     /// `POST /api/emails/send/to-receivers/` — saved template → receivers.
@@ -488,7 +511,7 @@ impl SentinMailClient {
     ) -> Result<Campaign, SentinMailError> {
         let body = build_to_receivers_body(self, name, template_id, &receivers, scheduled_for, is_transactional);
         let v = self.post_json("/api/emails/send/to-receivers/", body).await?;
-        Self::decode(v)
+        self.decode_campaign(v)
     }
 
     /// `POST /api/emails/send/custom/` — inline subject + HTML body.
@@ -502,7 +525,7 @@ impl SentinMailClient {
     ) -> Result<Campaign, SentinMailError> {
         let body = build_custom_body(self, name, subject, body_html, &receivers, is_transactional);
         let v = self.post_json("/api/emails/send/custom/", body).await?;
-        Self::decode(v)
+        self.decode_campaign(v)
     }
 
     // ---- Campaigns --------------------------------------------------------
