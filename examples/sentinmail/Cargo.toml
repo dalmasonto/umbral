@@ -1,0 +1,16 @@
+[package]
+name = "sentinmail-example"
+version = "0.1.0"
+edition = "2024"
+description = "Worked SentinMail integration for umbral: EmailBackend + AuthMailer adapters over the full REST API (examples only — not framework code)."
+
+[dependencies]
+umbral = { path = "../../crates/umbral" }
+umbral-auth = { path = "../../plugins/umbral-auth" }
+umbral-email = { path = "../../plugins/umbral-email", features = ["auth"] }
+async-trait = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "multipart"] }
+tracing = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
