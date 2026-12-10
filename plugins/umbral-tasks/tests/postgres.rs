@@ -389,6 +389,10 @@ async fn pg_orphaned_running_row_is_reclaimed_and_completes() {
         run_worker(WorkerOptions {
             poll_interval: Duration::from_millis(10),
             visibility_timeout: Duration::from_secs(60),
+            // Reclaim backs off by retry_backoff_base * 2^(attempts-1);
+            // keep it near-instant so the reclaimed row is due at once.
+            retry_backoff_base: Duration::from_millis(1),
+            retry_backoff_max: Duration::from_millis(5),
             shutdown: rx,
             ..Default::default()
         })
