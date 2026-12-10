@@ -155,7 +155,7 @@ impl AuthMailer for SmtpMailer {
     }
 }
 
-AuthPlugin::<AuthUser>::default().mailer(SmtpMailer { client });
+let _plugin = AuthPlugin::<AuthUser>::default().mailer(SmtpMailer { client });
 ```
 
 ## Worked example: SentinMail
