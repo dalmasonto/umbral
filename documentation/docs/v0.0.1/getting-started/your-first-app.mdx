@@ -62,7 +62,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .routes(Routes::new().get("/", || async { "hello, umbral" }))
         .build()?;
 
-    app.serve("127.0.0.1:8000".parse()?).await?;
+    app.serve("127.0.0.1:8000".parse::<std::net::SocketAddr>()?).await?;
     Ok(())
 }
 ```
