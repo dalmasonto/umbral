@@ -303,6 +303,7 @@ async fn registration_upserts_and_updates_without_duplicating() {
         schedule: Schedule::every(Duration::from_secs(3600)),
         task: "reg_work".to_string(),
         payload: "{}".to_string(),
+        priority: None,
     };
 
     // First sync inserts a row with a computed next_run.

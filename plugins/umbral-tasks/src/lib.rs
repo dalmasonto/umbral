@@ -237,6 +237,22 @@ pub struct TaskRow {
     /// legacy/pre-column ones — and those drain at the lowest priority (see
     /// [`claim_one`] for the cross-backend NULL-ordering note).
     pub priority: Option<i32>,
+    /// Per-task handler timeout override in **milliseconds**
+    /// (`EnqueueOptions::timeout`). `NULL` = use the worker-level
+    /// `WorkerOptions::task_timeout`. Nullable for the same
+    /// additive-migration reason as [`Self::priority`]; `enqueue`
+    /// writes `Some(..)` only when the caller set an override, so
+    /// legacy rows read `NULL` and inherit the worker default.
+    pub timeout_ms: Option<i64>,
+    /// Per-task retry-backoff base override in milliseconds
+    /// (`EnqueueOptions::backoff_base`). `NULL` = worker-level
+    /// `RetryPolicy::backoff_base`. Applied by the ack layer when a
+    /// retriable failure resets the row to `pending`.
+    pub backoff_base_ms: Option<i64>,
+    /// Per-task retry-backoff ceiling override in milliseconds
+    /// (`EnqueueOptions::backoff_max`). `NULL` = worker-level
+    /// `RetryPolicy::backoff_max`.
+    pub backoff_max_ms: Option<i64>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -347,6 +363,29 @@ impl TasksPlugin {
         self
     }
 
+    /// Like [`Self::periodic`] with an explicit claim `priority` for
+    /// fired tasks (higher = claimed first; `0` is normal) — e.g. a
+    /// nightly cleanup that should drain behind interactive work.
+    pub fn periodic_with_priority<P: Serialize>(
+        mut self,
+        name: &str,
+        schedule: Schedule,
+        task: &str,
+        payload: P,
+        priority: i32,
+    ) -> Self {
+        let payload = serde_json::to_string(&payload)
+            .unwrap_or_else(|e| panic!("umbral-tasks: periodic payload not serializable: {e}"));
+        self.periodic.push(PeriodicSpec {
+            name: name.to_string(),
+            schedule,
+            task: task.to_string(),
+            payload,
+            priority: Some(priority),
+        });
+        self
+    }
+
     pub fn periodic<P: Serialize>(
         mut self,
         name: &str,
@@ -361,6 +400,7 @@ impl TasksPlugin {
             schedule,
             task: task.to_string(),
             payload,
+            priority: None,
         });
         self
     }
@@ -573,14 +613,25 @@ pub struct EnqueueOptions {
     /// now + delay`). A convenience over [`Self::eta`]; `eta` takes
     /// precedence if both are given.
     pub delay: Option<Duration>,
-    /// Per-task timeout override (v1: API surface only). Reaching the
-    /// worker with a per-row timeout needs a persisted column; to keep
-    /// this revision to the single additive `run_at` column, the worker
-    /// currently applies the worker-level [`WorkerOptions::task_timeout`]
-    /// to every task. Persisting per-task `timeout` / backoff overrides as
-    /// columns is the documented follow-up (planning/features.md #82). The
-    /// field is accepted now so callers don't have to change later.
+    /// Per-task timeout override, persisted on the row
+    /// (`TaskRow::timeout_ms`). When set, it replaces the worker-level
+    /// [`WorkerOptions::task_timeout`] for this task only — a
+    /// long-running job can opt into a generous bound without raising
+    /// it for every other task. `None` (the default) inherits the
+    /// worker-level timeout.
     pub timeout: Option<Duration>,
+    /// Per-task exponential-backoff **base** override, persisted on
+    /// the row (`TaskRow::backoff_base_ms`). First retry waits this
+    /// long, then doubles per attempt (`base * 2^(attempts-1)`),
+    /// capped by [`Self::backoff_max`] or the worker-level
+    /// `WorkerOptions::retry_backoff_max`. `None` inherits the
+    /// worker-level `retry_backoff_base`.
+    pub backoff_base: Option<Duration>,
+    /// Per-task exponential-backoff **ceiling** override, persisted
+    /// on the row (`TaskRow::backoff_max_ms`). See
+    /// [`Self::backoff_base`]. `None` inherits the worker-level
+    /// `retry_backoff_max`.
+    pub backoff_max: Option<Duration>,
     /// Claim priority: **higher number = claimed first** (a classic
     /// job-queue priority).
     /// `Some(9)` jumps ahead of the `0` default; `Some(-1)` drains behind
@@ -614,19 +665,6 @@ pub async fn enqueue<P: Serialize>(
     payload: P,
     opts: EnqueueOptions,
 ) -> Result<i64, TaskError> {
-    // gaps4 #29: `EnqueueOptions::timeout` is accepted but NOT yet persisted or
-    // enforced per-task (features #82) — the worker applies its worker-level
-    // `task_timeout` to every task. Warn so a caller relying on a per-task
-    // timeout for a long-running job isn't silently unprotected.
-    if opts.timeout.is_some() {
-        tracing::warn!(
-            target: "umbral::tasks",
-            task = name,
-            "umbral-tasks: per-task `EnqueueOptions::timeout` is not yet enforced \
-             (features #82); the worker's `WorkerOptions::task_timeout` applies to every \
-             task. Set the worker-level timeout instead until per-task timeouts persist."
-        );
-    }
     let payload_json = serde_json::to_string(&payload)?;
     let now = Utc::now();
     let scheduled_for = opts.scheduled_for.unwrap_or(now);
@@ -656,6 +694,9 @@ pub async fn enqueue<P: Serialize>(
             // NULL — only legacy/pre-column rows read back as NULL, and
             // those sort at the lowest priority. `None` => normal (`0`).
             priority: Some(opts.priority.unwrap_or(0)),
+            timeout_ms: opts.timeout.map(|d| d.as_millis() as i64),
+            backoff_base_ms: opts.backoff_base.map(|d| d.as_millis() as i64),
+            backoff_max_ms: opts.backoff_max.map(|d| d.as_millis() as i64),
             created_at: now,
         })
         .await?;
@@ -1013,7 +1054,9 @@ pub async fn reclaim_orphaned_tasks_with(
             // picks it up. Clear `started_at` so the lease is fresh, and
             // push `run_at` forward by the backoff so a task that keeps
             // crashing its worker doesn't get re-claimed instantly.
-            let run_at = policy.next_run_at(row.attempts, now);
+            let run_at = TaskJob::from_row(&row)
+                .policy_with(policy)
+                .next_run_at(row.attempts, now);
             patch.insert(
                 "status".to_string(),
                 serde_json::Value::String(STATUS_PENDING.to_string()),
@@ -1079,6 +1122,7 @@ pub async fn run_worker_once_with(policy: RetryPolicy) -> Result<bool, TaskError
     // observable behaviour matches the long-running worker's.)
     let mut storage = apalis::prelude::MemoryStorage::<TaskJob>::new();
     let job = TaskJob::from_row(&row);
+    let timeout_ms = job.timeout_ms;
     let snapshot = job.clone();
     storage
         .push_task(
@@ -1095,12 +1139,16 @@ pub async fn run_worker_once_with(policy: RetryPolicy) -> Result<bool, TaskError
         policy,
         done: done.clone(),
     };
+    // Per-task timeout override (row) wins over the worker-level one.
+    let effective_timeout = timeout_ms
+        .map(|ms| Duration::from_millis(ms.max(0) as u64))
+        .or(policy.task_timeout);
     let worker = WorkerBuilder::new("umbral-tasks-once")
         .backend(storage)
         .layer(ParallelizeLayer::new(tokio::spawn))
         .ack_with(ack)
         .concurrency(1)
-        .option_layer(policy.task_timeout.map(apalis::layers::TimeoutLayer::new))
+        .option_layer(effective_timeout.map(apalis::layers::TimeoutLayer::new))
         .layer(
             apalis::layers::catch_panic::CatchPanicLayer::with_panic_handler(
                 |p: &Box<dyn std::any::Any + Send>| {
@@ -1239,6 +1287,12 @@ struct TaskJob {
     payload: String,
     attempts: i64,
     max_attempts: i64,
+    /// Per-task overrides snapshotted from the claimed row: timeout
+    /// (`timeout_ms`), backoff base/ceiling (`backoff_*_ms`). `None`
+    /// inherits the worker-level knobs.
+    timeout_ms: Option<i64>,
+    backoff_base_ms: Option<i64>,
+    backoff_max_ms: Option<i64>,
 }
 
 impl TaskJob {
@@ -1249,6 +1303,28 @@ impl TaskJob {
             payload: row.payload.clone(),
             attempts: row.attempts,
             max_attempts: row.max_attempts,
+            timeout_ms: row.timeout_ms,
+            backoff_base_ms: row.backoff_base_ms,
+            backoff_max_ms: row.backoff_max_ms,
+        }
+    }
+
+    /// The effective [`RetryPolicy`] for this job: per-task overrides
+    /// win over the worker-level policy field-by-field.
+    fn policy_with(&self, base: RetryPolicy) -> RetryPolicy {
+        RetryPolicy {
+            backoff_base: self
+                .backoff_base_ms
+                .map(|ms| Duration::from_millis(ms.max(0) as u64))
+                .unwrap_or(base.backoff_base),
+            backoff_max: self
+                .backoff_max_ms
+                .map(|ms| Duration::from_millis(ms.max(0) as u64))
+                .unwrap_or(base.backoff_max),
+            task_timeout: self
+                .timeout_ms
+                .map(|ms| Duration::from_millis(ms.max(0) as u64))
+                .or(base.task_timeout),
         }
     }
 }
@@ -1341,6 +1417,9 @@ impl apalis::prelude::Acknowledge<Option<String>> for TaskAck {
                         payload: String::new(),
                         attempts: ctx.attempt() as i64,
                         max_attempts: ctx.max_attempts().unwrap_or(0) as i64,
+                        timeout_ms: None,
+                        backoff_base_ms: None,
+                        backoff_max_ms: None,
                     }),
                     _ => None,
                 }
@@ -1390,7 +1469,9 @@ impl apalis::prelude::Acknowledge<Option<String>> for TaskAck {
                         );
                         patch.insert("error".to_string(), serde_json::Value::String(err_msg));
                     } else {
-                        let run_at = policy.next_run_at(job.attempts, now);
+                        // Per-task backoff override wins over the
+                        // worker-level policy (features.md #82).
+                        let run_at = job.policy_with(policy).next_run_at(job.attempts, now);
                         patch.insert(
                             "status".to_string(),
                             serde_json::Value::String(STATUS_PENDING.to_string()),
@@ -1508,6 +1589,9 @@ fn task_backend(
                         error: None,
                         result: None,
                         priority: Some(0),
+                        timeout_ms: job.timeout_ms,
+                        backoff_base_ms: job.backoff_base_ms,
+                        backoff_max_ms: job.backoff_max_ms,
                         created_at: now,
                     })
                     .await;
@@ -1809,6 +1893,10 @@ pub struct PeriodicTask {
     /// Whether the schedule is active. A schedule that yields no further
     /// fire time (`next_after` returns `None`) is disabled here.
     pub enabled: bool,
+    /// Claim priority stamped onto each fired task
+    /// (`PeriodicSpec::priority`; `None`/NULL = normal `0`). Syncs like
+    /// `task`/`payload`/`schedule` on upsert.
+    pub priority: Option<i32>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -1825,6 +1913,8 @@ pub struct PeriodicSpec {
     pub task: String,
     /// JSON-encoded args for the enqueued task.
     pub payload: String,
+    /// Claim priority for fired tasks (`None` = normal `0`).
+    pub priority: Option<i32>,
 }
 
 /// Process-wide registry of the periodic specs collected on the builder.
@@ -1878,6 +1968,7 @@ pub async fn sync_periodic_specs(specs: &[PeriodicSpec]) -> Result<u64, TaskErro
                         next_run,
                         last_run: None,
                         enabled: true,
+                        priority: spec.priority,
                         created_at: now,
                         updated_at: now,
                     })
@@ -1897,6 +1988,10 @@ pub async fn sync_periodic_specs(specs: &[PeriodicSpec]) -> Result<u64, TaskErro
                 patch.insert(
                     "schedule".to_string(),
                     serde_json::Value::String(storage.clone()),
+                );
+                patch.insert(
+                    "priority".to_string(),
+                    serde_json::to_value(spec.priority)?,
                 );
                 patch.insert("updated_at".to_string(), serde_json::to_value(now)?);
                 // Only recompute `next_run` when the schedule actually
@@ -2119,11 +2214,13 @@ async fn enqueue_periodic(row: &PeriodicTask) -> Result<(), TaskError> {
             completed_at: None,
             error: None,
             result: None,
-            // Periodic fires enqueue at normal priority (`0`). Carrying a
-            // per-schedule priority would need a `PeriodicTask.priority`
-            // column; deferred (planning/features.md #82) — the schedule
-            // payload can't currently override claim priority.
-            priority: Some(0),
+            // Per-schedule priority rides the fire (features.md #82);
+            // NULL = normal `0`. Per-task timeout/backoff overrides
+            // don't apply to fires (worker-level knobs govern).
+            priority: Some(row.priority.unwrap_or(0)),
+            timeout_ms: None,
+            backoff_base_ms: None,
+            backoff_max_ms: None,
             created_at: now,
         })
         .await?;
