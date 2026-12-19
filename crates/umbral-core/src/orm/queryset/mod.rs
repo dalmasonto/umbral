@@ -5713,9 +5713,10 @@ impl<T: Model> Manager<T> {
     /// col = excluded.col, ...`. The SQLite and Postgres syntax happens
     /// to match exactly here so a single sea-query `OnConflict` builder
     /// covers both.
-    pub async fn upsert(&self, instance: T) -> Result<T, crate::orm::write::WriteError>
+    pub async fn upsert(&self, mut instance: T) -> Result<T, crate::orm::write::WriteError>
     where
         T: serde::Serialize
+            + HydrateRelated
             + for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>
             + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>,
     {
@@ -5767,7 +5768,7 @@ impl<T: Model> Manager<T> {
         // `update_or_create`, which detect it.
         crate::signals::emit_pre_save::<T>(&instance, false).await;
 
-        let row = match pool {
+        let mut row = match pool {
             DbPool::Sqlite(pool) => {
                 let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
                 sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
@@ -5781,6 +5782,11 @@ impl<T: Model> Manager<T> {
                     .await?
             }
         };
+        // gaps7 #3 / CORE-2: seed M2M/reverse handles and flush staged pending
+        // M2M ids on the returned row, matching `Manager::create()`.
+        row.set_m2m_parent_ids();
+        instance.take_pending_m2m_into(&mut row);
+        row.write_pending_m2m().await?;
         crate::signals::emit_post_save::<T>(&row, false).await;
         Ok(row)
     }
@@ -6197,9 +6203,10 @@ impl<T: Model> Manager<T> {
     /// `bulk_post_save:<table>` / `bulk_post_delete:<table>` once per
     /// statement with the affected PKs in the payload. Use `save` /
     /// `delete_instance` when per-row signal semantics are needed.
-    pub async fn save(&self, instance: T) -> Result<T, crate::orm::write::SaveError>
+    pub async fn save(&self, mut instance: T) -> Result<T, crate::orm::write::SaveError>
     where
         T: serde::Serialize
+            + HydrateRelated
             + for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>
             + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>,
     {
@@ -6225,7 +6232,7 @@ impl<T: Model> Manager<T> {
         if created {
             // INSERT path.
             let stmt = build_insert_one_for::<T>(backend, &map).map_err(SaveError::Write)?;
-            let row = match pool {
+            let mut row = match pool {
                 DbPool::Sqlite(pool) => {
                     let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
                     sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
@@ -6241,6 +6248,11 @@ impl<T: Model> Manager<T> {
                         .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
                 }
             };
+            // gaps7 #3 / CORE-2: seed M2M/reverse handles and flush staged
+            // pending M2M ids on the returned row, matching `Manager::create()`.
+            row.set_m2m_parent_ids();
+            instance.take_pending_m2m_into(&mut row);
+            row.write_pending_m2m().await.map_err(SaveError::Write)?;
             // Fire post_save with the DB-populated row.
             crate::orm::audit::record(
                 &crate::migrate::ModelMeta::for_::<T>(),
@@ -6389,7 +6401,7 @@ impl<T: Model> Manager<T> {
             // RETURNING * so we can return the updated row.
             stmt.returning_all();
 
-            let row = match pool {
+            let mut row = match pool {
                 DbPool::Sqlite(pool) => {
                     let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
                     sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
@@ -6405,6 +6417,11 @@ impl<T: Model> Manager<T> {
                         .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
                 }
             };
+            // gaps7 #3 / CORE-2: seed M2M/reverse handles and flush staged
+            // pending M2M ids on the returned row.
+            row.set_m2m_parent_ids();
+            instance.take_pending_m2m_into(&mut row);
+            row.write_pending_m2m().await.map_err(SaveError::Write)?;
             // Fire post_save with created=false.
             crate::signals::emit_post_save::<T>(&row, false).await;
             // gaps2 #92 — post_update carries the pre-UPDATE snapshot (old)

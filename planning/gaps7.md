@@ -15,14 +15,14 @@ Contents: **1 CRITICAL · 28 HIGH · 61 MEDIUM · 85 LOW** tracked below (entrie
 ## HIGH
 
 2. [x] **[HIGH] umbral-core — Postgres SUM/AVG decoding assumes the declared column type** — archived (`planning/archive/gaps7-done.md`)
-3. [ ] **[HIGH] umbral-core — `save()`/`upsert()` return rows with unseeded M2M handles (silent no-op writes)** — `Manager::create()` seeds `parent_id` + `junction_table` on its readback row (BUG-16, called load-bearing); `save()`'s INSERT branch and `upsert()` don't, so `row.tags.add(...)` on their results is a documented `Ok(())` no-op and staged pending-M2M ids are dropped. **Fix:** call `set_m2m_parent_ids()` + `take_pending_m2m_into` + `write_pending_m2m` in both; round-trip test for each. *(src: umbral-core.md CORE-2; spot-verified)*
+3. [x] **[HIGH] umbral-core — `save()`/`upsert()` return rows with unseeded M2M handles** — archived (`planning/archive/gaps7-done.md`)
 4. [x] **[HIGH] umbral-core — soft-delete cascade silently skips self-referential trees** — archived (`planning/archive/gaps7-done.md`)
 5. [x] **[HIGH] umbral-core — FileField storage-key guard never runs on the dynamic write path** — archived (`planning/archive/gaps7-done.md`)
 6. [x] **[HIGH] umbral-core — `transferdata` resume is dead on a Postgres target** — archived (`planning/archive/gaps7-done.md`)
 7. [x] **[HIGH] umbral-core — flipping `db_constraint` is invisible to the migration diff** — archived (`planning/archive/gaps7-done.md`)
 8. [x] **[HIGH] umbral-admin — inline formset writes apply no mass-assignment skip-set** — archived (`planning/archive/gaps7-done.md`)
-9. [ ] **[HIGH] umbral-admin — changelist search is a blind oracle over hidden columns** — `?search=` LIKEs every Text column (and `?filter_<col>=`/`?sort=<col>` pass arbitrary columns) while `visible_select_cols` redacts the output, so hidden plaintext can be extracted character-by-character; REST's twin was fixed by gaps4 #4, the admin wasn't. **Fix:** build the admin search/filter/sort field list from the serialisable-column policy (expose REST's `queryable_fields`/`may_serialize` on `DynQuerySet`). *(src: umbral-admin.md ADMIN-2; spot-verified)*
-10. [ ] **[HIGH] umbral-admin — change-password endpoint always fails (documented feature dead)** — the handler drives `update_one` on the `noform` `password_hash` column, which `update_one` now refuses (the gaps4 #1 fix) — a regression from a security fix that never migrated its legitimate caller. **Fix:** give the handler an explicitly authorized single-column write terminal (server-owned column, bypassing the generic noform guard by design); regression test. *(src: umbral-admin.md ADMIN-3; spot-verified)*
+9. [x] **[HIGH] umbral-admin — changelist search is a blind oracle over hidden columns** — archived (`planning/archive/gaps7-done.md`)
+10. [x] **[HIGH] umbral-admin — change-password endpoint always fails** — archived (`planning/archive/gaps7-done.md`)
 11. [x] **[HIGH] umbral-admin — create-with-password computes the hash and drops it from the INSERT** — archived (`planning/archive/gaps7-done.md`)
 12. [x] **[HIGH] umbral-auth — change/reset password hash synchronously on async workers** — archived (`planning/archive/gaps7-done.md`)
 13. [x] **[HIGH] umbral-auth — throttle keys bypass username normalization** — archived (`planning/archive/gaps7-done.md`)
@@ -40,8 +40,8 @@ Contents: **1 CRITICAL · 28 HIGH · 61 MEDIUM · 85 LOW** tracked below (entrie
 25. [x] **[HIGH] umbral-storage — `.accept(...)` + `save_deferred()` fails every deferred upload** — archived (`planning/archive/gaps7-done.md`)
 26. [x] **[HIGH] umbral-tasks — `task_timeout` never cancels the handler** — archived (`planning/archive/gaps7-done.md`)
 27. [x] **[HIGH] umbral-tasks — `periodic_admin_model()` lost its feature gate** — archived (`planning/archive/gaps7-done.md`)
-28. [ ] **[HIGH] umbral-testing — `boot()` silently discards later callers' configure closures** — only the first call's closure runs (`OnceCell::get_or_init`), so a test's own app configuration vanishes depending on scheduling, while the docs say each test "can just say what it needs". **Fix:** store the built `App` in the cell and expose `booted()`/`boot_app()` so later calls can assert what is actually configured (also unblocks entry 83). *(src: umbral-testing.md TESTING-1; spot-verified)*
-29. [ ] **[HIGH] repo — no CI job runs the workspace tests (or fmt/clippy/feature matrix)** — the only automated checks on 28 lockstep-published crates are `cargo audit`, one `--ignored` scaffold test, and the website build; nothing gates the publish path against regressions. **Fix:** add a test workflow (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --workspace`) triggered on `crates/**`, `plugins/**`, `Cargo.lock` — do this before the other fixes so they stay fixed. *(src: review_4/repo-hygiene.md HYGIENE-1; spot-verified)*
+28. [x] **[HIGH] umbral-testing — `boot()` silently discards later callers' configure closures** — archived (`planning/archive/gaps7-done.md`)
+29. [x] **[HIGH] repo — no CI job runs the workspace tests (or fmt/clippy/feature matrix)** — archived (`planning/archive/gaps7-done.md`)
 
 ## MEDIUM
 

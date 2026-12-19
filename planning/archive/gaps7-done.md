@@ -53,3 +53,13 @@ Entries archived from `planning/gaps7.md`.
 11. [x] **[HIGH] umbral-admin — create-with-password computes the hash and drops it from the INSERT** — retained `pw_col` on `skip` inside `insert_row_in_tx` only (never `update_row_in_tx`) in `plugins/umbral-admin/src/rows.rs`.
 
 24. [x] **[HIGH] umbral-storage — `.accept(...)` + `store_stream` buffers the whole body before any check** — added bounded `SNIFF_WINDOW` (8 KiB) `sniff_and_chain` helper used by both `TypeLimitedStorage::store_stream` and `put_stream` (`plugins/umbral-storage/src/media.rs`), rejecting disallowed uploads before reading the rest of the body and chaining the prefix straight into `self.inner`.
+
+3. [x] **[HIGH] umbral-core — `save()`/`upsert()` return rows with unseeded M2M handles (silent no-op writes)** — bounded `upsert` and `save` on `HydrateRelated`, seeded `row.set_m2m_parent_ids()`, moved pending M2M via `instance.take_pending_m2m_into(&mut row)`, and called `row.write_pending_m2m().await` across `upsert`, `save` (INSERT), and `save` (UPDATE) (`crates/umbral-core/src/orm/queryset/mod.rs`).
+
+9. [x] **[HIGH] umbral-admin — changelist search is a blind oracle over hidden columns** — added `is_queryable_col` (blocking `secret`, `private`, `masked`, and `is_sensitive_column` names) in `plugins/umbral-admin/src/rows.rs` and applied it across `effective_search_fields_owned`, `apply_active_filters`, and `fetch_rows_paged` sorting.
+
+10. [x] **[HIGH] umbral-admin — change-password endpoint always fails (documented feature dead)** — added `DynQuerySet::update_server_column` in `crates/umbral-core/src/orm/dynamic.rs` (sharing `update_one_unchecked` with `update_one`, documented for server-produced values only) and switched `change_password_handler` (`plugins/umbral-admin/src/handlers/sheet.rs`) to it.
+
+28. [x] **[HIGH] umbral-testing — `boot()` silently discards later callers' configure closures** — stored the built `umbral::App` in `BOOTED_APP`, added `booted()` and `boot_app(...) -> &'static umbral::App`, and warned on stderr when `boot()`/`boot_app()` is called after initialization (`crates/umbral-testing/src/lib.rs`).
+
+29. [x] **[HIGH] repo — no CI job runs the workspace tests (or fmt/clippy/feature matrix)** — added `.github/workflows/ci.yml` running `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `cargo check -p umbral-tasks --no-default-features`.

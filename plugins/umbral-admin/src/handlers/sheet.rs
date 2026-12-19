@@ -516,7 +516,7 @@ pub(crate) async fn change_password_handler(
     };
     if let Err(e) = DynQuerySet::for_meta(&model)
         .filter_eq_string(&pk.name, &id)
-        .update_one(pw_col, &hash)
+        .update_server_column(pw_col, &hash)
         .await
     {
         // gaps2 #12: `update_one` returns `DynError`; route via

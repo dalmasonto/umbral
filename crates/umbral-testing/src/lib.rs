@@ -555,12 +555,26 @@ pub async fn create_tables() -> Result<(), umbral::migrate::MigrateError> {
 /// for exactly that — or assert on rows you created rather than on global counts.
 ///
 /// [`AppBuilder`]: umbral::AppBuilder
-pub async fn boot<F>(configure: F)
+static BOOTED_APP: tokio::sync::OnceCell<umbral::App> = tokio::sync::OnceCell::const_new();
+
+/// True once [`boot`] or [`boot_app`] has initialized the process-wide test app.
+pub fn booted() -> bool {
+    BOOTED_APP.initialized()
+}
+
+/// Boot the process-wide test app once and return a shared reference to it so
+/// later callers can inspect what was actually configured (gaps7 #28 / TESTING-1).
+pub async fn boot_app<F>(configure: F) -> &'static umbral::App
 where
     F: FnOnce(umbral::AppBuilder) -> umbral::AppBuilder,
 {
-    static BOOTED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
-    BOOTED
+    if BOOTED_APP.initialized() {
+        eprintln!(
+            "umbral-testing: warning: boot() called more than once in this test binary; \
+             the later configure closure is ignored — inspect boot_app() if needed"
+        );
+    }
+    BOOTED_APP
         .get_or_init(|| async {
             let pool = umbral::db::connect_sqlite("sqlite::memory:")
                 .await
@@ -573,13 +587,21 @@ where
                 .settings(settings)
                 .database("default", pool);
 
-            configure(builder)
+            let app = configure(builder)
                 .build()
                 .expect("umbral-testing: App::build");
 
             create_tables()
                 .await
                 .expect("umbral-testing: create the test schema");
+            app
         })
-        .await;
+        .await
+}
+
+pub async fn boot<F>(configure: F)
+where
+    F: FnOnce(umbral::AppBuilder) -> umbral::AppBuilder,
+{
+    let _ = boot_app(configure).await;
 }

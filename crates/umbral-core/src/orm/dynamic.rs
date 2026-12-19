@@ -1496,6 +1496,28 @@ impl<'a> DynQuerySet<'a> {
                 message: "column is not editable (noform/noedit)".to_string(),
             }));
         }
+        self.update_one_unchecked(col, col_meta, value).await
+    }
+
+    /// Explicitly authorized single-column update for **server-produced**
+    /// values (e.g. a freshly hashed password in `umbral-admin`'s
+    /// `change_password_handler`, gaps7 #10 / ADMIN-3). Bypasses the generic
+    /// `noform`/`noedit` and privileged guards because the caller — not an
+    /// untrusted form field — produced `value`. Never pass raw user input here.
+    pub async fn update_server_column(self, col: &str, value: &str) -> Result<u64, DynError> {
+        self.ensure_writable()?;
+        let Some(col_meta) = self.meta.fields.iter().find(|c| c.name == col) else {
+            return Ok(0);
+        };
+        self.update_one_unchecked(col, col_meta, value).await
+    }
+
+    async fn update_one_unchecked(
+        self,
+        col: &str,
+        col_meta: &crate::migrate::Column,
+        value: &str,
+    ) -> Result<u64, DynError> {
         let sea_value = match form_str_to_sea_value(col_meta, value) {
             Ok(v) => v,
             // gaps2 #12: per-field validator failure (see `update_form`).

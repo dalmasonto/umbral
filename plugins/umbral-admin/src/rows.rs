@@ -29,12 +29,32 @@ use crate::config::AdminConfig;
 /// scalar column with the same name (impossible by derive contract, but
 /// cheap to be defensive about) would still fall through to the
 /// column path.
+/// True when a column is safe to expose to changelist search, filtering, and
+/// sorting — blocks `secret`, `private`, `masked`, and default sensitive names
+/// (`password_hash`, `password`, `salt`, `secret*`) so they cannot be used as
+/// a blind extraction oracle (gaps7 #9 / ADMIN-2).
+fn is_queryable_col(col: &Column) -> bool {
+    !col.secret
+        && !col.private
+        && col.widget.as_deref() != Some("masked")
+        && !crate::config::is_sensitive_column(&col.name)
+}
+
 fn apply_active_filters<'a>(
     mut qs: DynQuerySet<'a>,
     model: &ModelMeta,
     active_filters: &[(String, String)],
 ) -> DynQuerySet<'a> {
     for (field, value) in active_filters {
+        let is_m2m = model.m2m_relations.iter().any(|r| &r.field_name == field);
+        if !is_m2m {
+            let Some(col) = model.fields.iter().find(|c| &c.name == field) else {
+                continue;
+            };
+            if !is_queryable_col(col) {
+                continue;
+            }
+        }
         let parts: Vec<String> = if value.contains(',') {
             value
                 .split(',')
@@ -44,7 +64,7 @@ fn apply_active_filters<'a>(
         } else {
             vec![value.clone()]
         };
-        if model.m2m_relations.iter().any(|r| &r.field_name == field) {
+        if is_m2m {
             qs = qs.filter_m2m_contains_any(field, &parts);
         } else if parts.len() > 1 {
             qs = qs.filter_in_strings(field, &parts);
@@ -64,11 +84,33 @@ fn apply_active_filters<'a>(
 /// slice, which `DynQuerySet::search` treats as "every searchable column".
 /// So a model that declares its searchable columns powers the admin search
 /// box with zero per-model admin wiring, still overridable per admin config.
-fn effective_search_fields<'a>(cfg: Option<&'a AdminConfig>, model: &'a ModelMeta) -> &'a [String] {
-    match cfg.map(|c| c.search_fields.as_slice()) {
+/// Searchable columns restricted to queryable (non-secret/private/masked)
+/// fields so `?search=` cannot act as a blind extraction oracle (gaps7 #9).
+fn effective_search_fields_owned(cfg: Option<&AdminConfig>, model: &ModelMeta) -> Vec<String> {
+    let raw: &[String] = match cfg.map(|c| c.search_fields.as_slice()) {
         Some(s) if !s.is_empty() => s,
         _ => model.search_fields.as_slice(),
-    }
+    };
+    let candidates: Vec<String> = if !raw.is_empty() {
+        raw.iter()
+            .filter(|name| {
+                model
+                    .fields
+                    .iter()
+                    .find(|c| &c.name == *name)
+                    .is_some_and(is_queryable_col)
+            })
+            .cloned()
+            .collect()
+    } else {
+        model
+            .fields
+            .iter()
+            .filter(|c| is_queryable_col(c) && matches!(c.ty, umbral::orm::SqlType::Text))
+            .map(|c| c.name.clone())
+            .collect()
+    };
+    candidates
 }
 
 /// COUNT(*) for one filtered changelist query. Returns the total so
@@ -91,10 +133,11 @@ pub(crate) async fn count_rows_filtered(
         qs = qs.only_deleted();
     }
     if let Some(term) = search_term {
-        // Pass cfg.search_fields when present; empty slice means
-        // "search every searchable column" (DynQuerySet::search default).
-        let restrict = effective_search_fields(cfg, model);
-        qs = qs.search(restrict, term);
+        let restrict = effective_search_fields_owned(cfg, model);
+        if restrict.is_empty() {
+            return Ok(0);
+        }
+        qs = qs.search(&restrict, term);
     }
     qs = apply_active_filters(qs, model, active_filters);
     let count = qs.count().await?;
@@ -127,12 +170,22 @@ pub(crate) async fn fetch_rows_paged(
         qs = qs.only_deleted();
     }
     if let Some(term) = search_term {
-        let restrict = effective_search_fields(cfg, model);
-        qs = qs.search(restrict, term);
+        let restrict = effective_search_fields_owned(cfg, model);
+        if restrict.is_empty() {
+            return Ok(Vec::new());
+        }
+        qs = qs.search(&restrict, term);
     }
     qs = apply_active_filters(qs, model, active_filters);
     for (col, desc) in parse_order_clause(order_clause) {
-        qs = qs.order_by_col(&col, desc);
+        if model
+            .fields
+            .iter()
+            .find(|c| c.name == col)
+            .is_some_and(is_queryable_col)
+        {
+            qs = qs.order_by_col(&col, desc);
+        }
     }
     qs = qs.limit(limit as u64).offset(offset as u64);
     let mut rows = qs.fetch_as_strings().await?;
