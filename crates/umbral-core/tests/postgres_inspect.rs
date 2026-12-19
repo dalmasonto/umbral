@@ -21,7 +21,7 @@ use umbral::orm::SqlType;
 /// changes, this fails at the build.
 #[test]
 fn pg_pool_typechecks_against_introspect_pool_pg() {
-    #[allow(dead_code)]
+    #[allow(dead_code, clippy::result_large_err)]
     async fn _unreachable(
         pg_pool: &PgPool,
     ) -> Result<IntrospectedSchema, umbral::inspect::InspectError> {

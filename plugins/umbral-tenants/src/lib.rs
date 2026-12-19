@@ -452,6 +452,7 @@ impl TenantsPlugin {
     /// EXISTS` and a per-schema migration ledger). The row insert is NOT
     /// idempotent — `domain` / `schema_name` are unique, so a second call with
     /// the same values surfaces a uniqueness error from the ORM.
+    #[allow(clippy::result_large_err)]
     pub async fn create_tenant(
         &self,
         name: impl Into<String>,
@@ -517,6 +518,7 @@ impl TenantsPlugin {
     /// 2. Always (re-)register `pool` under `alias` in the runtime pool
     ///    registry ([`umbral::db::register_tenant_pool`], first-write-wins).
     /// 3. Migrate tenant apps into that pool (idempotent).
+    #[allow(clippy::result_large_err)]
     pub async fn register_tenant_database(
         &self,
         name: impl Into<String>,
@@ -568,6 +570,7 @@ impl TenantsPlugin {
 
     /// Boot-time helper to restore an already-onboarded tenant's runtime pool
     /// (alias of [`Self::register_tenant_database`], gaps7 #84).
+    #[allow(clippy::result_large_err)]
     pub async fn ensure_tenant_database(
         &self,
         name: impl Into<String>,

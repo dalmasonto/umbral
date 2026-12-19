@@ -1,3 +1,5 @@
+#![allow(clippy::result_large_err)]
+
 //! umbral-permissions — Role-Based Access Control plugin for umbral.
 //!
 //! Provides groups + permissions + content_type tables,

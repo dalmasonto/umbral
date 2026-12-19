@@ -1508,6 +1508,7 @@ pub(crate) struct Handshake {
 /// Returns the live [`Handshake`] on success, or the rejection `Response` the
 /// caller must return verbatim: `403` for a group the policy denies, `503`
 /// when the connection cap is reached.
+#[allow(clippy::result_large_err)]
 pub(crate) async fn authorize_handshake(
     headers: &HeaderMap,
     groups_param: Option<&str>,

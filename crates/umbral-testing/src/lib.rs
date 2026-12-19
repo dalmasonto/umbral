@@ -512,6 +512,7 @@ pub trait Factory {
 ///
 /// Idempotent, and works on both backends. Most tests want [`boot`], which calls
 /// this for you.
+#[allow(clippy::result_large_err)]
 pub async fn create_tables() -> Result<(), umbral::migrate::MigrateError> {
     umbral::migrate::create_tables_for_tests().await.map(|_| ())
 }

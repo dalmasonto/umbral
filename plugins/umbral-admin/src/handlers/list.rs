@@ -43,10 +43,13 @@ async fn resolve_fk_label(
         col.fk_target
             .clone()
             .unwrap_or_else(|| field.trim_end_matches("_id").to_string())
-    } else if let Some(rel) = parent.m2m_relations.iter().find(|r| r.field_name == field) {
-        rel.target_table.clone()
     } else {
-        return None;
+        parent
+            .m2m_relations
+            .iter()
+            .find(|r| r.field_name == field)?
+            .target_table
+            .clone()
     };
     let (_, related) = find_model(&related_table)?;
     let pk = related.fields.iter().find(|c| c.primary_key)?;

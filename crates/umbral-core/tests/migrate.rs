@@ -1194,7 +1194,6 @@ fn diff_emits_alter_column_for_a_nullable_flip() {
             table,
             column,
             new_columns,
-            prev_columns: _,
             ..
         } => {
             assert_eq!(table, "post");
