@@ -75,13 +75,14 @@ impl TempPool {
                 SqliteConnectOptions::new()
                     .filename(&path)
                     .create_if_missing(true)
-                    // A file-backed pool with >1 connection contends under the
-                    // load of a full `cargo test --workspace` run; without a
-                    // busy-timeout SQLite returns SQLITE_BUSY instantly instead
-                    // of waiting, which surfaces as flaky "empty body" failures.
-                    // Mirrors the 5s busy-timeout the framework's real
-                    // `connect_sqlite` applies to production pools.
-                    .busy_timeout(std::time::Duration::from_secs(5)),
+                    // Mirrors the production PRAGMAs `connect_sqlite` applies
+                    // (`WAL`, `NORMAL`, 5s `busy_timeout`, `foreign_keys = ON`)
+                    // so FK-dependent tests match production behaviour instead
+                    // of silently passing with FK enforcement disabled.
+                    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+                    .synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
+                    .busy_timeout(std::time::Duration::from_secs(5))
+                    .foreign_keys(true),
             )
             .await
             .expect("connect to tempfile sqlite");

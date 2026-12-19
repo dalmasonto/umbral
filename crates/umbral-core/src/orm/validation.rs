@@ -196,7 +196,7 @@ pub fn classify_sql_error(e: &sqlx::Error, body: &Map<String, Value>) -> Option<
     let message = db_err.message();
     let pg_column = db_err
         .constraint()
-        .and_then(parse_pg_column_from_constraint);
+        .and_then(|c| parse_pg_column_from_constraint(c, body));
 
     match sql_code {
         // ---- SQLite ----
@@ -859,11 +859,28 @@ fn sqlite_columns_from_message(message: &str, prefix: &str) -> Vec<String> {
 
 /// Pull the column name out of a Postgres constraint identifier
 /// shaped like `<table>_<col>_<kind>` where `<kind>` is one of
-/// `fkey` / `key` (unique) / `check`. Returns `None` when the
-/// shape doesn't match.
-fn parse_pg_column_from_constraint(constraint: &str) -> Option<String> {
+/// `fkey` / `key` (unique) / `check`.
+///
+/// gaps7 #46: multi-word table names (`blog_post_slug_key`) contain `_`, so
+/// splitting at the first underscore yielded `"post_slug"` instead of `"slug"`.
+/// Prefer the longest matching key present in `body` (`_<col>` suffix or exact
+/// match); fall back to splitting at the first underscore when `body` lacks it.
+fn parse_pg_column_from_constraint(constraint: &str, body: &Map<String, Value>) -> Option<String> {
     for suffix in ["_fkey", "_key", "_check"] {
         if let Some(rest) = constraint.strip_suffix(suffix) {
+            let matched = body
+                .keys()
+                .filter(|k| {
+                    let ks = k.as_str();
+                    rest == ks
+                        || rest
+                            .strip_suffix(ks)
+                            .is_some_and(|prefix| prefix.ends_with('_'))
+                })
+                .max_by_key(|k| k.len());
+            if let Some(col) = matched {
+                return Some(col.clone());
+            }
             return rest.split_once('_').map(|(_, col)| col.to_string());
         }
     }
@@ -1134,5 +1151,27 @@ mod tests {
             }
             other => panic!("expected UniqueViolation, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn pg_constraint_parser_handles_multi_word_tables() {
+        let mut body = serde_json::Map::new();
+        body.insert("slug".into(), serde_json::json!("hello"));
+        body.insert("author_id".into(), serde_json::json!(1));
+        body.insert("id".into(), serde_json::json!(9));
+        assert_eq!(
+            parse_pg_column_from_constraint("blog_post_slug_key", &body).as_deref(),
+            Some("slug")
+        );
+        // Longest matching body key wins (`author_id` over `id`).
+        assert_eq!(
+            parse_pg_column_from_constraint("blog_post_author_id_fkey", &body).as_deref(),
+            Some("author_id")
+        );
+        // Fallback when the column is absent from `body`.
+        assert_eq!(
+            parse_pg_column_from_constraint("post_email_key", &serde_json::Map::new()).as_deref(),
+            Some("email")
+        );
     }
 }

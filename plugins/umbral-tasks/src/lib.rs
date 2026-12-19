@@ -2007,6 +2007,33 @@ pub async fn sync_periodic_specs(specs: &[PeriodicSpec]) -> Result<u64, TaskErro
             }
         }
     }
+    // gaps7 #83 / TASKS-6: disable any previously-enabled periodic row whose
+    // name is no longer registered in code so beat stops firing HandlerNotFound
+    // forever for removed schedules.
+    let active_names: std::collections::HashSet<&str> =
+        specs.iter().map(|s| s.name.as_str()).collect();
+    let enabled_rows = PeriodicTask::objects()
+        .filter(periodic_task::ENABLED.eq(true))
+        .fetch()
+        .await?;
+    for row in enabled_rows {
+        if !active_names.contains(row.name.as_str()) {
+            let mut patch = serde_json::Map::new();
+            patch.insert("enabled".to_string(), serde_json::Value::Bool(false));
+            patch.insert("updated_at".to_string(), serde_json::to_value(now)?);
+            let affected = PeriodicTask::objects()
+                .filter(periodic_task::ID.eq(row.id))
+                .update_values(patch)
+                .await?;
+            if affected > 0 {
+                tracing::info!(
+                    periodic_task = %row.name,
+                    "umbral-tasks: disabled periodic schedule absent from code"
+                );
+                changed += affected;
+            }
+        }
+    }
     Ok(changed)
 }
 

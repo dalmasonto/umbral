@@ -1064,16 +1064,39 @@ async fn serve(
             umbral_core::settings::get().environment,
             umbral::Environment::Dev
         );
+        let mut written: Vec<std::path::PathBuf> = Vec::new();
         if dev {
             match umbral::migrate::make().await {
                 Ok(paths) => {
-                    for path in paths {
+                    for path in &paths {
                         eprintln!("auto-migrate: wrote {}", path.display());
                     }
+                    written = paths;
                 }
                 Err(umbral::migrate::MigrateError::NoChanges) => {}
                 Err(err) => return Err(Box::new(err)),
             }
+        }
+        // gaps8 #3: never silently apply destructive migrations (DROP TABLE /
+        // DROP COLUMN / DROP M2M) during auto-migrate on serve — even in Dev,
+        // where a teammate's uncommitted migration on disk can make `make()`
+        // generate a DropTable for the current binary's models. Roll back any
+        // auto-written files from this boot and refuse loudly.
+        if let Err(err) = ensure_no_unsafe_pending("umbral serve (auto-migrate)").await {
+            for path in &written {
+                if let Err(rm_err) = std::fs::remove_file(path) {
+                    eprintln!(
+                        "auto-migrate: warning: could not remove {}: {rm_err}",
+                        path.display()
+                    );
+                } else {
+                    eprintln!(
+                        "auto-migrate: removed unsafe auto-generated {}",
+                        path.display()
+                    );
+                }
+            }
+            return Err(err);
         }
         let n = umbral::migrate::run().await?;
         if n > 0 {
@@ -1095,6 +1118,44 @@ async fn serve(
         .map_err(|e| format!("umbral: invalid bind_addr `{addr_str}`: {e}"))?;
     app.serve(addr).await?;
     Ok(())
+}
+
+async fn ensure_no_unsafe_pending(
+    context: &str,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let unsafe_ops: Vec<_> = umbral::migrate::check_pending_safety()
+        .await?
+        .into_iter()
+        .filter(|c| c.safety.is_unsafe())
+        .collect();
+    if unsafe_ops.is_empty() {
+        return Ok(());
+    }
+    eprintln!(
+        "error: {context}: {} pending destructive operation(s) would DESTROY DATA:",
+        unsafe_ops.len()
+    );
+    for c in &unsafe_ops {
+        eprintln!(
+            "    [UNSAFE] {}/{}: {}",
+            c.plugin,
+            c.migration,
+            c.safety.reason()
+        );
+    }
+    eprintln!();
+    eprintln!(
+        "  These usually come from an unregistered model/plugin (a removed \
+         `.model::<T>()`, a dropped plugin, a feature flag off, or a teammate's \
+         uncommitted migration on disk).\n  \
+         If the drop is intended, re-run: `umbral migrate --allow-destructive`.\n  \
+         If NOT, restore the model registration and re-run `makemigrations`."
+    );
+    Err(format!(
+        "refusing to apply {} destructive migration operation(s) without --allow-destructive",
+        unsafe_ops.len()
+    )
+    .into())
 }
 
 async fn makemigrations(
@@ -1180,37 +1241,7 @@ async fn migrate(
     // would otherwise drop a production table with no confirmation. This gates
     // the APPLY (checkmigrations is only advisory / CI-side).
     if !allow_destructive {
-        let unsafe_ops: Vec<_> = umbral::migrate::check_pending_safety()
-            .await?
-            .into_iter()
-            .filter(|c| c.safety.is_unsafe())
-            .collect();
-        if !unsafe_ops.is_empty() {
-            eprintln!(
-                "error: umbral migrate: {} pending destructive operation(s) would DESTROY DATA:",
-                unsafe_ops.len()
-            );
-            for c in &unsafe_ops {
-                eprintln!(
-                    "    [UNSAFE] {}/{}: {}",
-                    c.plugin,
-                    c.migration,
-                    c.safety.reason()
-                );
-            }
-            eprintln!();
-            eprintln!(
-                "  These usually come from an unregistered model/plugin (a removed \
-                 `.model::<T>()`, a dropped plugin, or a feature flag off).\n  \
-                 If the drop is intended, re-run: `umbral migrate --allow-destructive`.\n  \
-                 If NOT, restore the model registration and re-run `makemigrations`."
-            );
-            return Err(format!(
-                "refusing to apply {} destructive migration operation(s) without --allow-destructive",
-                unsafe_ops.len()
-            )
-            .into());
-        }
+        ensure_no_unsafe_pending("umbral migrate").await?;
     }
 
     // --fake-initial: for every plugin, if the 0001 tables exist, fake-apply.

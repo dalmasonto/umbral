@@ -288,8 +288,18 @@ const CLIENT_SNIPPET: &str = r#"<script data-umbral-livereload>
   var booted = null, lostLogged = false;
   function bustCss() {
     document.querySelectorAll('link[rel="stylesheet"]').forEach(function (l) {
-      var base = (l.href || "").split("?")[0];
-      if (base) l.href = base + "?v=" + Date.now();
+      var raw = l.href || "";
+      if (!raw) return;
+      try {
+        // gaps7 #88: preserve existing query strings (e.g. Google Fonts
+        // `?family=Inter:...&display=swap`) instead of truncating at `?`.
+        var u = new URL(raw, window.location.href);
+        u.searchParams.set("v", String(Date.now()));
+        l.href = u.toString();
+      } catch (_) {
+        var cleaned = raw.replace(/([?&])v=[^&]*&?/, "$1").replace(/[?&]$/, "");
+        l.href = cleaned + (cleaned.indexOf("?") === -1 ? "?" : "&") + "v=" + Date.now();
+      }
     });
   }
   // One handler for events from either the shared worker or a direct stream.
@@ -365,6 +375,15 @@ async fn inject_client(
         .map(|c| c.contains("text/html"))
         .unwrap_or(false);
     if !is_html {
+        return res;
+    }
+
+    // gaps7 #87: never rewrite a compressed response (gzip/br/zstd) — appending
+    // plain script bytes while keeping Content-Encoding corrupts the page.
+    if res
+        .headers()
+        .contains_key(axum::http::header::CONTENT_ENCODING)
+    {
         return res;
     }
 

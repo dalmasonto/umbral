@@ -107,3 +107,17 @@ Entries archived from `planning/gaps7.md`.
 77. [x] **[MEDIUM] umbral-sessions — in-request `Messages::add` drops all but the last message** — read the `CURRENT_SESSION` request-scoped record first in `Messages::read` (`plugins/umbral-sessions/src/lib.rs`) before hitting `read_session`.
 
 79. [x] **[MEDIUM] umbral-storage — `media_invalidate_on` maps decode failure to zero tags with no log** — logged `tracing::warn!` with table name and error when `serde_json::from_value` fails in `plugins/umbral-storage/src/lib.rs`.
+
+## 2026-12-20
+
+46. [x] **[MEDIUM] umbral-core — PG constraint-name parsing splits at the first underscore** — updated `parse_pg_column_from_constraint` in `crates/umbral-core/src/orm/validation.rs` to match the longest suffix key present in `body` (e.g. `blog_post_slug_key` → `slug`, `blog_post_author_id_fkey` → `author_id`), falling back to first-underscore split when absent. Verified by `pg_constraint_parser_handles_multi_word_tables`.
+
+83. [x] **[MEDIUM] umbral-tasks — removing a `.periodic()` spec never disables its row** — `sync_periodic_specs` in `plugins/umbral-tasks/src/lib.rs` now disables (`enabled = false`) and logs any enabled `PeriodicTask` row whose `name` is absent from `specs`.
+
+86. [x] **[MEDIUM] umbral-testing — `TempPool` skips production SQLite PRAGMAs** — enabled `journal_mode(Wal)`, `synchronous(Normal)`, `busy_timeout(5s)`, and `foreign_keys(true)` in `TempPool::with_max_connections` (`crates/umbral-testing/src/lib.rs`). Verified by `umbral-testing` suites (14/14).
+
+87. [x] **[MEDIUM] umbral-livereload — `inject_client` ignores `Content-Encoding`** — bailed out of HTML script injection in `plugins/umbral-livereload/src/lib.rs` when `Content-Encoding` is present.
+
+88. [x] **[MEDIUM] umbral-livereload — `bustCss()` strips existing query strings** — updated `bustCss()` in `plugins/umbral-livereload/src/lib.rs` to preserve query parameters via `URL.searchParams.set("v", ...)` (with fallback preserving `?`/`&`).
+
+89. [x] **[MEDIUM] umbral-analytics — `scrub_path` misses common secret shapes** — added `percent_decode_segment` in `plugins/umbral-analytics/src/lib.rs`, matched pure hex tokens ≥12 and mixed alnum tokens ≥16. Verified by `scrub_path_replaces_identifying_segments`.

@@ -29,11 +29,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
     Ship the served JS client with matching `ticket`/`protocols` options, and document the "bearer-token app" recipe next to the cookie-session default. *(src: SISI soko_fomo BE-25, 2026-12-05)*
 
-3. [ ] **[HIGH] umbral-cli (serve, Dev) — auto-migrate writes AND applies destructive migrations from whatever is on disk** — found running SISI's shared demo server: `serve` in `Environment::Dev` runs `migrate::make()` and then `migrate::run()` (`umbral-cli/src/lib.rs:1058-1081`). The binary was built from committed code, but its working directory held a teammate's uncommitted migration (`assistant/0003`, new tables). `run()` applied it. Then `make()` diffed the binary's models (which don't have those tables) against that history, **wrote `0004` with `DropTable`s and applied it on the same boot**. The DB lost the tables silently; the only output was two `eprintln!` lines. We recovered from a backup. Dev is exactly where several people share one tree, and nothing distinguishes "my model change" from "a file somebody else dropped in".
-    **Fix:**
-    - (1) Auto-make on serve must never emit destructive ops (`DropTable`, `DropColumn`, type narrowing): write them for review, skip applying them, and print a loud warning. Or refuse to boot unless `--allow-destructive`.
-    - (2) Before `run()`, warn or refuse when a migration file on disk was not produced from the running binary's model state (e.g. its models are unknown to the registry). That is the "binary and tree disagree" case.
-    - (3) Make auto-make opt-in separately from auto-apply (`auto_migrate_on_serve().make(false)`).
+3. [x] **[HIGH] umbral-cli (serve, Dev) — auto-migrate writes AND applies destructive migrations from whatever is on disk** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
     - (4) Docs: never point a Dev-mode server at a shared DB or tree; run deployed and demo binaries from a clean checkout with `Environment::Prod` semantics.
 
     *(src: SISI soko_fomo, :8000 incident 2026-12-04, recovered from `.backups`)*

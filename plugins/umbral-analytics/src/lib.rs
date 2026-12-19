@@ -257,17 +257,54 @@ impl AnalyticsClient {
 /// Classify one path segment and return either it unchanged or a typed
 /// placeholder. gaps4 #22 — the per-segment worker behind
 /// [`AnalyticsClient::scrub_path`].
+fn percent_decode_segment(seg: &str) -> std::borrow::Cow<'_, str> {
+    if !seg.contains('%') {
+        return std::borrow::Cow::Borrowed(seg);
+    }
+    let bytes = seg.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    match String::from_utf8(out) {
+        Ok(s) => std::borrow::Cow::Owned(s),
+        Err(_) => std::borrow::Cow::Borrowed(seg),
+    }
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 fn scrub_segment(seg: &str) -> &str {
     if seg.is_empty() {
         return seg;
     }
+    // gaps7 #89: percent-decode before classifying so `%40` emails and
+    // encoded tokens cannot slip past the scrubber.
+    let decoded = percent_decode_segment(seg);
+    let s = decoded.as_ref();
     // Email — anything with an `@` and a dot after it.
-    if seg.contains('@') {
+    if s.contains('@') {
         return ":email";
     }
     // UUID — 8-4-4-4-12 hex.
-    if seg.len() == 36
-        && seg.as_bytes().iter().enumerate().all(|(i, &b)| match i {
+    if s.len() == 36
+        && s.as_bytes().iter().enumerate().all(|(i, &b)| match i {
             8 | 13 | 18 | 23 => b == b'-',
             _ => b.is_ascii_hexdigit(),
         })
@@ -275,18 +312,21 @@ fn scrub_segment(seg: &str) -> &str {
         return ":uuid";
     }
     // Pure integer id.
-    if seg.bytes().all(|b| b.is_ascii_digit()) {
+    if s.bytes().all(|b| b.is_ascii_digit()) {
         return ":id";
     }
-    // Token-like: long and high-entropy-ish (mixed alnum, or contains the
-    // base64url/`.`/`_`/`-` alphabet). Catches reset tokens, API keys, JWT-ish
-    // blobs. A short slug like `my-post-title` stays put.
-    if seg.len() >= 24
-        && seg
-            .bytes()
+    // Pure hex token (e.g. 16-hex API/CSRF/reset ids).
+    if s.len() >= 12 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return ":token";
+    }
+    // Token-like: high-entropy mixed alnum (>=16 chars, e.g. nanoid-21,
+    // reset tokens, API keys, JWT-ish blobs). Slugs like `my-post-title`
+    // have no digits and survive untouched.
+    if s.len() >= 16
+        && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'='))
-        && seg.bytes().any(|b| b.is_ascii_digit())
-        && seg.bytes().any(|b| b.is_ascii_alphabetic())
+        && s.bytes().any(|b| b.is_ascii_digit())
+        && s.bytes().any(|b| b.is_ascii_alphabetic())
     {
         return ":token";
     }
@@ -645,5 +685,18 @@ mod tests {
         // Root and trailing slash structure is preserved.
         assert_eq!(AnalyticsClient::scrub_path("/"), "/");
         assert_eq!(AnalyticsClient::scrub_path("/orders/8412/"), "/orders/:id/");
+        // gaps7 #89: percent-encoded email, nanoid-21, and 16-hex tokens.
+        assert_eq!(
+            AnalyticsClient::scrub_path("/users/ada%40example.com"),
+            "/users/:email"
+        );
+        assert_eq!(
+            AnalyticsClient::scrub_path("/invite/V1StGXR8_Z5jdHi6B-myT"),
+            "/invite/:token"
+        );
+        assert_eq!(
+            AnalyticsClient::scrub_path("/verify/deadbeefcafebabe"),
+            "/verify/:token"
+        );
     }
 }
