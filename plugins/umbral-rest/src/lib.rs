@@ -3496,6 +3496,7 @@ fn request_origin(headers: &umbral::web::HeaderMap) -> Option<String> {
 ///
 /// Returns the PUBLIC `umbral::web::ApiError` — the one a hand-written handler already
 /// returns and the prelude already exports — not this crate's internal viewset error.
+#[allow(clippy::result_large_err)]
 pub async fn exists_or_404<M: umbral::orm::Model>(id: &str) -> Result<(), umbral::web::ApiError> {
     use umbral::web::ApiError as PublicApiError;
 
