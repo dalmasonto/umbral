@@ -47,22 +47,22 @@ Contents: **1 CRITICAL · 28 HIGH · 61 MEDIUM · 85 LOW** tracked below (entrie
 
 30. [x] **[MEDIUM] umbral-admin — built-in bulk "Delete selected" gated only by Change permission** — archived (`planning/archive/gaps7-done.md`)
 31. [x] **[MEDIUM] umbral-admin — form writes accept arbitrary FileField/ImageField keys** — archived (`planning/archive/gaps7-done.md`)
-32. [ ] **[MEDIUM] umbral-auth — bearer tokens carry no expiry and accumulate per login** — every token ever issued stays valid until a password reset or deletion; login mints a fresh row each success. **Fix:** nullable `expires_at` + lookup predicate + a lifetime knob; reuse the caller's newest live token or prune expired rows. *(src: umbral-auth.md AUTH-3)*
+32. [x] **[MEDIUM] umbral-auth — bearer tokens carry no expiry and accumulate per login** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 33. [x] **[MEDIUM] umbral-cache — `get_or_compute_tagged` performs the unguarded store** — archived (`planning/archive/gaps7-done.md`)
 34. [x] **[MEDIUM] umbral-casing — `pascal_case_from_table` can emit non-identifiers; inspectdb emits them as struct names** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 35. [x] **[MEDIUM] umbral-cli — scaffold's `members = ["plugins/*"]` glob poisons the workspace** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 36. [x] **[MEDIUM] umbral-core — typegen module doc misdescribed wire shape** — archived (`planning/archive/gaps7-done.md`)
 37. [x] **[MEDIUM] umbral-core — heterogeneous `bulk_create` silently dropped values/PKs** — archived (`planning/archive/gaps7-done.md`)
 38. [x] **[MEDIUM] umbral-core — audited writes via `save`-UPDATE / `delete_instance` / `upsert` record no audit; zero-row `delete_instance` fires delete signals** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
-39. [ ] **[MEDIUM] umbral-core — view-refusal + create validation cover 5 terminals, skipped by 6 siblings** — `save`, `upsert`, `bulk_update`, `delete_instance`, `create_in_tx`, `bulk_create_in_tx` skip the `T::VIEW` refusal and `validate_on_typed_create`. **Fix:** hoist into a shared pre-write step all writers call. *(src: umbral-core.md CORE-10)*
-40. [ ] **[MEDIUM] umbral-core — the typed UPDATE path exists three times and the copies disagree** — `save` skips normalize/cleaners; `bulk_update` skips those plus auto-stamps. **Fix:** make `build_update_for` the only UPDATE-SET builder via a per-row variant. *(src: umbral-core.md CORE-11)*
+39. [x] **[MEDIUM] umbral-core — view-refusal + create validation cover 5 terminals, skipped by 6 siblings** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+40. [x] **[MEDIUM] umbral-core — the typed UPDATE path exists three times and the copies disagree** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 41. [x] **[MEDIUM] umbral-core — `QuerySetTx` reads silently ignore relation builders** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 42. [x] **[MEDIUM] umbral-core — create/save-INSERT double-serialized row for audit** — archived (`planning/archive/gaps7-done.md`)
 43. [x] **[MEDIUM] umbral-core — `Search::across` reads through the default pool, bypassing `DatabaseRouter`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 44. [x] **[MEDIUM] umbral-core — the two FK-existence validators disagree on soft-delete scope** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 45. [x] **[MEDIUM] umbral-core — SQLite duplicate-PK code `1555` missing from `classify_sql_error`** — archived (`planning/archive/gaps7-done.md`)
 46. [x] **[MEDIUM] umbral-core — PG constraint-name parsing splits at the first underscore** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
-47. [ ] **[MEDIUM] umbral-core — `DatabaseRouter` bypassed by M2M instance methods and multi-hop `Relation` chains** — `add`/`remove`/`clear`/`set` and relation traversal use the ambient pool while `M2M::query()` routes. **Fix:** resolve through junction pools (the parent model name is available to thread through). *(src: umbral-core.md CORE-18)*
+47. [x] **[MEDIUM] umbral-core — `DatabaseRouter` bypassed by M2M instance methods and multi-hop `Relation` chains** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 48. [x] **[MEDIUM] umbral-core — `M2M::fetch` returned soft-deleted children** — archived (`planning/archive/gaps7-done.md`)
 49. [x] **[MEDIUM] umbral-core — materialized recompute swallowed DB errors** — archived (`planning/archive/gaps7-done.md`)
 50. [x] **[MEDIUM] umbral-core — FK→i64 keeps the FK constraint on Postgres** — archived in `planning/archive/gaps7-done.md` (2026-12-20).

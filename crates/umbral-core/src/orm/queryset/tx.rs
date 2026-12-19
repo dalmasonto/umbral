@@ -631,11 +631,15 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>
             + HydrateRelated,
     {
+        // gaps7 #39: enforce read-only view refusal + typed create validation
+        // on transactional inserts too.
+        super::reject_view_write::<T>()?;
         // gaps4 #88: accept a partial insert shape (`<Model>New`) as well as a
         // full `T` — `T: Into<T>` is identity, so existing calls are unchanged.
         let instance: T = instance.into();
         let map = serialize_to_map(&instance)?;
         let stmt = build_insert_one_for::<T>(self.tx.backend_name(), &map)?;
+        super::validate_typed_create_map_in_tx::<T>(&map, self.tx).await?;
         let mut row: T = match self.tx.backend_name() {
             "sqlite" => {
                 let tx = self.tx.as_sqlite_mut().unwrap();

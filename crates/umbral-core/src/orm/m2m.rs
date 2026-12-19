@@ -224,8 +224,8 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
             q.and_where(Expr::col((Alias::new("c"), Alias::new("deleted_at"))).is_null());
         }
 
-        let pool = crate::db::pool_dispatched();
-        match pool {
+        let pool = junction_pool_for_read_by_junction(junction, T::NAME);
+        match &pool {
             crate::db::DbPool::Sqlite(p) => {
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
                 sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
@@ -266,7 +266,8 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
                     .do_nothing()
                     .to_owned(),
             );
-        execute_sql(&q).await?;
+        let pool = junction_pool_for_write_by_junction(junction, T::NAME);
+        execute_sql(&q, &pool).await?;
         let parent_id_json = pk_seaval_to_json(parent_id.into());
         crate::signals::emit_m2m_changed(
             junction,
@@ -297,7 +298,8 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
         q.from_table(crate::db::router::schema_qualified_table(junction))
             .and_where(Expr::col(Alias::new("parent_id")).eq(parent_id.clone()))
             .and_where(Expr::col(Alias::new("child_id")).eq(child_pk));
-        execute_delete(&q).await?;
+        let pool = junction_pool_for_write_by_junction(junction, T::NAME);
+        execute_delete(&q, &pool).await?;
         let parent_id_json = pk_seaval_to_json(parent_id.into());
         crate::signals::emit_m2m_changed(
             junction,
@@ -325,7 +327,8 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
         q.from_table(crate::db::router::schema_qualified_table(junction))
             .and_where(Expr::col(Alias::new("parent_id")).eq(parent_id.clone()))
             .returning_col(Alias::new("child_id"));
-        let removed_ids = execute_delete_returning_ids::<T>(&q).await?;
+        let pool = junction_pool_for_write_by_junction(junction, T::NAME);
+        let removed_ids = execute_delete_returning_ids::<T>(&q, &pool).await?;
         let count = removed_ids.len() as u64;
         if !removed_ids.is_empty() {
             let parent_id_json = pk_seaval_to_json(parent_id.into());
@@ -359,8 +362,7 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
             .iter()
             .map(|c| pk_seaval_to_json(c.primary_key().into()))
             .collect();
-        let pool = crate::db::pool_dispatched();
-        // Build the DELETE statement once — it's identical on both
+        let pool = junction_pool_for_write_by_junction(junction, T::NAME);
         // backends. The RETURNING child_id rider captures the prior
         // set so the signal payload's `removed` list reflects what the
         // DB actually cleared.
@@ -524,8 +526,8 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
             )
             .and_where(Expr::col(Alias::new("child_id")).eq(Expr::value(child_pk)))
             .limit(1);
-        let pool = crate::db::pool_dispatched();
-        let exists = match pool {
+        let pool = junction_pool_for_read_by_junction(junction_table, T::NAME);
+        let exists = match &pool {
             crate::db::DbPool::Sqlite(p) => {
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
                 sqlx::query_with(&sql, values)
@@ -582,8 +584,8 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
                 Expr::col(Alias::new("parent_id"))
                     .is_in(parent_ids.iter().cloned().map(|v| v.into())),
             );
-        let pool = crate::db::pool_dispatched();
-        let rows: Vec<(T::PrimaryKey,)> = match pool {
+        let pool = junction_pool_for_read_by_junction(junction_table, T::NAME);
+        let rows: Vec<(T::PrimaryKey,)> = match &pool {
             crate::db::DbPool::Sqlite(p) => {
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
                 sqlx::query_as_with::<sqlx::Sqlite, (T::PrimaryKey,), _>(&sql, values)
@@ -610,6 +612,39 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
 /// `None`, or when the registry isn't up yet (boot / low-level tests), we
 /// fall back to `pool_dispatched()` — preserving today's single-DB
 /// behaviour.
+/// Resolve the parent model name that owns `junction_table` from the live
+/// model registry (gaps7 #47), falling back to `child_model` when no owning
+/// parent is registered (e.g. a hand-wired junction).
+fn junction_owner_model(junction_table: &str, child_model: &str) -> Option<String> {
+    if let Some(models) = crate::migrate::registered_models_opt() {
+        for m in models {
+            if m.m2m_relations
+                .iter()
+                .any(|r| format!("{}_{}", m.table, r.field_name) == junction_table)
+            {
+                return Some(m.name);
+            }
+        }
+    }
+    Some(child_model.to_string())
+}
+
+fn junction_pool_for_write_by_junction(
+    junction_table: &str,
+    child_model: &str,
+) -> crate::db::DbPool {
+    let owner = junction_owner_model(junction_table, child_model);
+    junction_pool_for_write(owner.as_deref())
+}
+
+fn junction_pool_for_read_by_junction(
+    junction_table: &str,
+    child_model: &str,
+) -> crate::db::DbPool {
+    let owner = junction_owner_model(junction_table, child_model);
+    junction_pool_for_read(owner.as_deref())
+}
+
 fn junction_pool_for_write(parent_model: Option<&str>) -> crate::db::DbPool {
     if let Some(name) = parent_model {
         if let Some(meta) = crate::migrate::model_meta_ref(name) {
@@ -892,9 +927,11 @@ fn child_pk_col<T: Model>() -> &'static str {
         .unwrap_or("id")
 }
 
-/// Build and execute an INSERT against the ambient dispatched pool.
-async fn execute_sql(q: &sea_query::InsertStatement) -> Result<(), sqlx::Error> {
-    let pool = crate::db::pool_dispatched();
+/// Build and execute an INSERT against `pool`.
+async fn execute_sql(
+    q: &sea_query::InsertStatement,
+    pool: &crate::db::DbPool,
+) -> Result<(), sqlx::Error> {
     match pool {
         crate::db::DbPool::Sqlite(p) => {
             let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
@@ -992,9 +1029,9 @@ fn child_id_to_json_pg(
 /// the m2m_changed signal's `removed` list without a separate SELECT.
 async fn execute_delete_returning_ids<T: Model>(
     q: &sea_query::DeleteStatement,
+    pool: &crate::db::DbPool,
 ) -> Result<Vec<serde_json::Value>, sqlx::Error> {
     let ty = child_pk_ty::<T>();
-    let pool = crate::db::pool_dispatched();
     Ok(match pool {
         crate::db::DbPool::Sqlite(p) => {
             let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
@@ -1013,10 +1050,11 @@ async fn execute_delete_returning_ids<T: Model>(
     })
 }
 
-/// Build and execute a DELETE against the ambient dispatched pool,
-/// returning the affected row count.
-async fn execute_delete(q: &sea_query::DeleteStatement) -> Result<u64, sqlx::Error> {
-    let pool = crate::db::pool_dispatched();
+/// Build and execute a DELETE against `pool`, returning the affected row count.
+async fn execute_delete(
+    q: &sea_query::DeleteStatement,
+    pool: &crate::db::DbPool,
+) -> Result<u64, sqlx::Error> {
     let n = match pool {
         crate::db::DbPool::Sqlite(p) => {
             let (sql, values) = q.build_sqlx(SqliteQueryBuilder);

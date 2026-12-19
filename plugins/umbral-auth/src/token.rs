@@ -89,6 +89,28 @@ pub struct AuthToken {
     /// Last time this token authenticated a request. NULL until
     /// the first successful lookup.
     pub last_used_at: Option<DateTime<Utc>>,
+    /// Optional expiration timestamp (gaps7 #32). `None` means the token
+    /// never expires; when `Some(t)` and `t <= Utc::now()`, [`Self::lookup`]
+    /// treats the token as invalid and lazily deletes the expired row.
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// Default bearer-token lifetime when `AuthPlugin::token_ttl` is not
+/// overridden (30 days, gaps7 #32).
+pub const DEFAULT_TOKEN_TTL_DAYS: i64 = 30;
+
+static TOKEN_TTL_OVERRIDE: std::sync::OnceLock<Option<chrono::Duration>> =
+    std::sync::OnceLock::new();
+
+pub(crate) fn set_token_ttl(ttl: Option<chrono::Duration>) {
+    let _ = TOKEN_TTL_OVERRIDE.set(ttl);
+}
+
+/// Configured default lifetime for newly minted [`AuthToken`] rows.
+/// Defaults to [`DEFAULT_TOKEN_TTL_DAYS`] days unless overridden via
+/// [`crate::AuthPlugin::token_ttl`].
+pub fn configured_token_ttl() -> Option<chrono::Duration> {
+    *TOKEN_TTL_OVERRIDE.get_or_init(|| Some(chrono::Duration::days(DEFAULT_TOKEN_TTL_DAYS)))
 }
 
 /// The plaintext key returned at creation time. Wraps the raw
@@ -135,32 +157,61 @@ impl AuthToken {
         user: &AuthUser,
         name: &str,
     ) -> Result<(Self, PlaintextToken), crate::AuthError> {
+        Self::create_for_with_ttl(user, name, configured_token_ttl()).await
+    }
+
+    /// Mint a new bearer token for `user` with an explicit lifetime `ttl`
+    /// (`None` = non-expiring; `Some(d)` = expires at `Utc::now() + d`).
+    pub async fn create_for_with_ttl(
+        user: &AuthUser,
+        name: &str,
+        ttl: Option<chrono::Duration>,
+    ) -> Result<(Self, PlaintextToken), crate::AuthError> {
         let plaintext = generate_plaintext();
         let key_hash = digest_token(&plaintext);
         let label = if name.is_empty() { "default" } else { name };
+        let now = Utc::now();
+        let expires_at = ttl.map(|d| now + d);
         let row = AuthToken::objects()
             .create(AuthToken {
                 id: 0, // ignored; the ORM assigns
                 user_id: ForeignKey::new(user.id),
                 key_hash,
                 name: label.to_string(),
-                created_at: Utc::now(),
+                created_at: now,
                 last_used_at: None,
+                expires_at,
             })
             .await?;
         Ok((row, PlaintextToken(plaintext)))
     }
 
+    /// Delete every expired token row belonging to `user_id` (gaps7 #32).
+    /// Called best-effort on login so expired rows do not accumulate.
+    pub async fn prune_expired_for_user(user_id: i64) -> Result<u64, crate::AuthError> {
+        let now = Utc::now();
+        let deleted = AuthToken::objects()
+            .filter(auth_token::USER_ID.eq(user_id) & auth_token::EXPIRES_AT.le(now))
+            .delete()
+            .await?;
+        Ok(deleted)
+    }
+
     /// Look up the token row a plaintext key resolves to. Returns
-    /// `Ok(None)` for an unrecognised token (the auth backend will
-    /// then treat the request as anonymous); `Err` only on a DB
-    /// failure.
+    /// `Ok(None)` for an unrecognised or expired token (expired rows are
+    /// lazily deleted best-effort); `Err` only on a DB failure.
     pub async fn lookup(plaintext: &str) -> Result<Option<Self>, crate::AuthError> {
         let key_hash = digest_token(plaintext);
         let row = AuthToken::objects()
             .filter(auth_token::KEY_HASH.eq(key_hash))
             .first()
             .await?;
+        if let Some(ref tok) = row {
+            if tok.expires_at.is_some_and(|exp| exp <= Utc::now()) {
+                let _ = tok.revoke().await;
+                return Ok(None);
+            }
+        }
         Ok(row)
     }
 

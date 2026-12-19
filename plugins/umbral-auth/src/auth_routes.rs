@@ -874,6 +874,9 @@ async fn login(headers: HeaderMap, JsonOrForm(body): JsonOrForm<LoginIn>) -> Res
             "verify your email before logging in",
         );
     }
+    // Best-effort prune expired tokens for this user so login doesn't accumulate
+    // dead rows indefinitely (gaps7 #32).
+    let _ = AuthToken::prune_expired_for_user(user.id).await;
     let (_token_row, plaintext) = match AuthToken::create_for(&user, "login").await {
         Ok(t) => t,
         Err(e) => {

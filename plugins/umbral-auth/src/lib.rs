@@ -517,6 +517,10 @@ pub struct AuthPlugin<U: UserModel = AuthUser> {
     /// separate frontend. Sealed into the ambient `RESET_PATH_OVERRIDE`
     /// `OnceLock` at `on_ready`, first boot wins.
     reset_path: Option<String>,
+    /// Optional override for the default bearer-token lifetime (gaps7 #32).
+    /// Outer `None` keeps the 30-day default; `Some(None)` mints non-expiring
+    /// tokens; `Some(Some(d))` sets `expires_at = now + d`.
+    token_ttl: Option<Option<chrono::Duration>>,
     _u: PhantomData<U>,
 }
 
@@ -541,6 +545,7 @@ impl<U: UserModel> Default for AuthPlugin<U> {
             require_verified: false,
             hash_concurrency: None,
             reset_path: None,
+            token_ttl: None,
             _u: PhantomData,
         }
     }
@@ -781,6 +786,14 @@ impl<U: UserModel> AuthPlugin<U> {
     /// other ambient-config field on this plugin.
     pub fn reset_path(mut self, path: impl Into<String>) -> Self {
         self.reset_path = Some(path.into());
+        self
+    }
+
+    /// Override the default bearer-token lifetime for [`AuthToken::create_for`]
+    /// (gaps7 #32). Pass `Some(Duration::days(7))` for a 7-day expiry or `None`
+    /// for non-expiring tokens. Defaults to 30 days.
+    pub fn token_ttl(mut self, ttl: Option<chrono::Duration>) -> Self {
+        self.token_ttl = Some(ttl);
         self
     }
 
@@ -1166,6 +1179,9 @@ where
         // `reset_url_base` free function falls back to `RESET_PATH`.
         if let Some(path) = &self.reset_path {
             let _ = auth_routes::RESET_PATH_OVERRIDE.set(path.clone());
+        }
+        if let Some(ttl) = self.token_ttl {
+            token::set_token_ttl(ttl);
         }
         Ok(())
     }

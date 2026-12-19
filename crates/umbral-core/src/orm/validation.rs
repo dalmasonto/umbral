@@ -131,6 +131,33 @@ pub async fn validate_on_typed_create(
     errors
 }
 
+/// Transaction-aware sibling of [`validate_on_typed_create`] (gaps7 #39):
+/// validates choices + FK/M2M existence against the open transaction so
+/// parents inserted earlier in the same tx are visible.
+pub async fn validate_on_typed_create_in_tx(
+    meta: &ModelMeta,
+    body: &Map<String, Value>,
+    tx: &mut crate::db::Transaction,
+) -> Vec<WriteError> {
+    let mut errors = Vec::new();
+    errors.extend(validate_choices(meta, body));
+    errors.extend(validate_m2m_relations_in_tx(meta, body, tx).await);
+    let mut fk_errors = validate_fk_references_in_tx(meta, body, tx).await;
+    let fk_fields: std::collections::HashSet<String> = fk_errors
+        .iter()
+        .filter_map(|e| match e {
+            WriteError::ForeignKeyNotFound { field, .. } => Some(field.clone()),
+            _ => None,
+        })
+        .collect();
+    errors.retain(|e| match e {
+        WriteError::Validator { field, .. } => !fk_fields.contains(field),
+        _ => true,
+    });
+    errors.append(&mut fk_errors);
+    errors
+}
+
 pub async fn validate_on_update(meta: &ModelMeta, body: &Map<String, Value>) -> Vec<WriteError> {
     let mut errors = validate_required_update(meta, body);
     errors.extend(validate_choices(meta, body));

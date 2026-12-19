@@ -647,17 +647,32 @@ impl<T: Model> Relation<T> {
     }
 
     /// Resolve the pool this terminal runs against: the explicit `.on(...)` /
-    /// `.on_pg(...)` override, else the ambient default set at `App::build()`.
-    fn resolve_pool(&self) -> Result<DbPool, sqlx::Error> {
+    /// `.on_pg(...)` override, else `DatabaseRouter::db_for_read` for `T` when
+    /// the model registry is up (gaps7 #47), else the ambient default set at
+    /// `App::build()`.
+    fn resolve_pool(&self) -> Result<DbPool, sqlx::Error>
+    where
+        T: Model,
+    {
         match &self.explicit_pool {
             Some(p) => Ok(p.clone()),
-            None => crate::db::try_pool_dispatched().cloned().ok_or_else(|| {
-                protocol_error(
-                    "no database pool available to resolve a relation — either \
-                     build an App (which sets the ambient pool) or pin one with \
-                     `.on(&pool)` / `.on_pg(&pool)`",
-                )
-            }),
+            None => {
+                if let Some(meta) = crate::migrate::model_meta_ref(T::NAME) {
+                    let ctx = crate::db::route_context::current();
+                    let alias = crate::db::router::router().db_for_read(meta, &ctx);
+                    return Ok(crate::db::pool_for_dispatched(alias.as_str()).clone());
+                }
+                if let Some(alias) = crate::migrate::model_alias(T::NAME) {
+                    return Ok(crate::db::pool_for_dispatched(&alias).clone());
+                }
+                crate::db::try_pool_dispatched().cloned().ok_or_else(|| {
+                    protocol_error(
+                        "no database pool available to resolve a relation — either \
+                         build an App (which sets the ambient pool) or pin one with \
+                         `.on(&pool)` / `.on_pg(&pool)`",
+                    )
+                })
+            }
         }
     }
 }

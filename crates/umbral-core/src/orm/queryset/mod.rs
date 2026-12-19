@@ -1774,6 +1774,92 @@ fn describe_predicate<T>(predicate: &Predicate<T>) -> String {
 /// FromRow impls. `#[derive(sqlx::FromRow)]` emits a generic-over-`R`
 /// impl, so any user struct with standard field types satisfies both
 /// bounds automatically.
+/// Refuse writes against read-only database views (`T::VIEW.is_some()`).
+/// Shared across every typed write terminal (gaps7 #39).
+pub(super) fn reject_view_write<T: Model>() -> Result<(), crate::orm::write::WriteError> {
+    if T::VIEW.is_some() {
+        return Err(crate::orm::write::WriteError::ReadOnlyView {
+            table: T::TABLE.to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Shared typed-create pre-write validation (choices + FK + M2M existence,
+/// gaps7 #39).
+pub(super) async fn validate_typed_create_map<T: Model>(
+    map: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), crate::orm::write::WriteError> {
+    let meta = crate::migrate::ModelMeta::for_::<T>();
+    let errors = crate::orm::validation::validate_on_typed_create(&meta, map).await;
+    if !errors.is_empty() {
+        return Err(crate::orm::write::WriteError::Multiple { errors });
+    }
+    Ok(())
+}
+
+/// Transaction-aware sibling of [`validate_typed_create_map`] (gaps7 #39).
+pub(super) async fn validate_typed_create_map_in_tx<T: Model>(
+    map: &serde_json::Map<String, serde_json::Value>,
+    tx: &mut crate::db::Transaction,
+) -> Result<(), crate::orm::write::WriteError> {
+    let meta = crate::migrate::ModelMeta::for_::<T>();
+    let errors = crate::orm::validation::validate_on_typed_create_in_tx(&meta, map, tx).await;
+    if !errors.is_empty() {
+        return Err(crate::orm::write::WriteError::Multiple { errors });
+    }
+    Ok(())
+}
+
+/// Single source of truth for preparing one column's UPDATE cell value across
+/// `QuerySet::build_update_for`, `Manager::save` (UPDATE), and
+/// `Manager::bulk_update` (gaps7 #40).
+///
+/// Returns `Ok(None)` for columns that must never be written from caller input
+/// on UPDATE (`primary_key`, `auto_now_add`, `auto_user_add`), `Ok(Some(val))`
+/// with refreshed `auto_now`/`auto_user` stamps, or normalized (and optionally
+/// sealed) caller values converted to `sea_query::Value`.
+fn prepare_update_field_value(
+    field: &crate::orm::FieldSpec,
+    val: &serde_json::Value,
+    seal_masked: bool,
+) -> Result<Option<sea_query::Value>, crate::orm::write::WriteError> {
+    use crate::orm::write::{WriteError, json_to_sea_value, now_for_column, user_for_column};
+    if field.primary_key || field.auto_now_add || field.auto_user_add {
+        return Ok(None);
+    }
+    if field.auto_now {
+        return Ok(Some(now_for_column(field.ty)));
+    }
+    if field.auto_user {
+        return Ok(Some(user_for_column(field.ty)));
+    }
+    let normalized = crate::orm::write::normalize_json(field.trim, field.lowercase, val);
+    let val = normalized.as_ref().unwrap_or(val);
+    let sealed = if seal_masked
+        && field.ty == crate::orm::SqlType::Text
+        && field.widget == Some("masked")
+        && !val.is_null()
+    {
+        let plain = val.as_str().ok_or_else(|| WriteError::Validator {
+            field: field.name.to_string(),
+            message: "expected string for masked field".to_string(),
+        })?;
+        Some(serde_json::Value::String(
+            crate::orm::masked::ambient_seal(plain).map_err(|e| WriteError::Validator {
+                field: field.name.to_string(),
+                message: format!("could not seal masked field: {e}"),
+            })?,
+        ))
+    } else {
+        None
+    };
+    let val = sealed.as_ref().unwrap_or(val);
+    let sea_value =
+        json_to_sea_value(field.ty, val, field.nullable, field.name, fk_pk_hint(field))?;
+    Ok(Some(sea_value))
+}
+
 impl<T: Model> QuerySet<T> {
     /// Render the SQL the QuerySet would execute, without running it.
     ///
@@ -4362,7 +4448,7 @@ impl<T: Model> QuerySet<T> {
         values: &serde_json::Map<String, serde_json::Value>,
         seal_masked: bool,
     ) -> Result<sea_query::UpdateStatement, crate::orm::write::WriteError> {
-        use crate::orm::write::{WriteError, json_to_sea_value, now_for_column, user_for_column};
+        use crate::orm::write::{WriteError, now_for_column, user_for_column};
         let mut stmt = Query::update();
         stmt.table(crate::db::router::schema_qualified_table(T::TABLE));
         for (col_name, val) in values {
@@ -4374,60 +4460,14 @@ impl<T: Model> QuerySet<T> {
                 .ok_or_else(|| WriteError::UnknownColumn {
                     field: col_name.clone(),
                 })?;
-            // Reject attempts to overwrite the PK via update_values.
-            // The QuerySet's WHERE clause is the only way to identify
-            // rows; rewriting the PK while filtering on the old one
-            // is a footgun.
-            if field.primary_key {
+            // `auto_now` / `auto_user` are stamped unconditionally in the pass
+            // below even when omitted from `values`.
+            if field.auto_now || field.auto_user {
                 continue;
             }
-            // gap68: `auto_now_add` is INSERT-only. If a caller-supplied map
-            // carries it (e.g. `update_or_create` serializes the whole
-            // `defaults` struct), drop it here so the original creation time
-            // is preserved rather than overwritten with the struct's value.
-            // `auto_now` is handled by the always-refresh pass below.
-            if field.auto_now_add || field.auto_now {
-                continue;
+            if let Some(sea_value) = prepare_update_field_value(field, val, seal_masked)? {
+                stmt.value(Alias::new(field.name), sea_value);
             }
-            // gaps4 #85: same freeze for the user-stamp twin. `auto_user_add`
-            // is INSERT-only; drop a caller-supplied value here so the
-            // original stamped author is preserved rather than overwritten
-            // (e.g. `update_or_create`'s `defaults` struct serializing the
-            // whole model). `auto_user` is handled by the always-refresh
-            // pass below, mirroring `auto_now`.
-            if field.auto_user_add || field.auto_user {
-                continue;
-            }
-            // features #83: an UPDATE must normalize too — otherwise a field
-            // arrives clean on create and dirty on edit.
-            let normalized = crate::orm::write::normalize_json(field.trim, field.lowercase, val);
-            let val = normalized.as_ref().unwrap_or(val);
-            // gaps8 #8 / A3: seal `Masked<T>` plaintext on `update_values` so
-            // typed bulk/filtered updates never store secrets in clear text.
-            // `update_or_create` passes `seal_masked = false` because
-            // `Masked::serialize` already sealed its serialized struct map.
-            let sealed = if seal_masked
-                && field.ty == crate::orm::SqlType::Text
-                && field.widget == Some("masked")
-                && !val.is_null()
-            {
-                let plain = val.as_str().ok_or_else(|| WriteError::Validator {
-                    field: field.name.to_string(),
-                    message: "expected string for masked field".to_string(),
-                })?;
-                Some(serde_json::Value::String(
-                    crate::orm::masked::ambient_seal(plain).map_err(|e| WriteError::Validator {
-                        field: field.name.to_string(),
-                        message: format!("could not seal masked field: {e}"),
-                    })?,
-                ))
-            } else {
-                None
-            };
-            let val = sealed.as_ref().unwrap_or(val);
-            let sea_value =
-                json_to_sea_value(field.ty, val, field.nullable, field.name, fk_pk_hint(field))?;
-            stmt.value(Alias::new(field.name), sea_value);
         }
         // gap68: `auto_now` refreshes to `now()` on EVERY update, whether or not
         // the caller's map named the column — mirroring the dynamic `update_json`
@@ -5720,10 +5760,12 @@ impl<T: Model> Manager<T> {
             + for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>
             + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>,
     {
+        reject_view_write::<T>()?;
         let map = serialize_to_map(&instance)?;
         let pool = resolve_pool::<T>(None, crate::db::RouteOp::Write);
         let backend = pool.backend_name();
         let mut stmt = build_insert_one_for::<T>(backend, &map)?;
+        validate_typed_create_map::<T>(&map).await?;
 
         // Conflict target = PK column. update_columns = every non-PK
         // column the body included. sea-query renders `DO UPDATE SET
@@ -5914,6 +5956,7 @@ impl<T: Model> Manager<T> {
         T: serde::Serialize,
     {
         use crate::orm::write::{WriteError, is_default_pk, json_to_sea_value};
+        reject_view_write::<T>()?;
         if instances.is_empty() {
             return Ok(0);
         }
@@ -5945,11 +5988,13 @@ impl<T: Model> Manager<T> {
             return Ok(0);
         }
 
-        // Collect the list of non-PK columns to update from the
-        // first row (every row contributes the same column set
-        // because they're typed instances of T).
-        let update_cols: Vec<&crate::orm::FieldSpec> =
-            T::FIELDS.iter().filter(|f| !f.primary_key).collect();
+        // Collect non-PK, non-insert-only columns to update (gaps7 #40:
+        // freeze `auto_now_add` / `auto_user_add`, refresh `auto_now` /
+        // `auto_user`, and normalize every cell via `prepare_update_field_value`).
+        let update_cols: Vec<&crate::orm::FieldSpec> = T::FIELDS
+            .iter()
+            .filter(|f| !f.primary_key && !f.auto_now_add && !f.auto_user_add)
+            .collect();
 
         // Build the UPDATE: one CASE per column, IN clause for the
         // WHERE. Goes through sea-query's update statement for
@@ -5958,6 +6003,21 @@ impl<T: Model> Manager<T> {
         stmt.table(crate::db::router::schema_qualified_table(T::TABLE));
 
         for field in &update_cols {
+            // `auto_now` / `auto_user` stamp every updated row identically.
+            if field.auto_now {
+                stmt.value(
+                    Alias::new(field.name),
+                    crate::orm::write::now_for_column(field.ty),
+                );
+                continue;
+            }
+            if field.auto_user {
+                stmt.value(
+                    Alias::new(field.name),
+                    crate::orm::write::user_for_column(field.ty),
+                );
+                continue;
+            }
             // CASE pk_col
             //   WHEN <pk1> THEN <val1>
             //   WHEN <pk2> THEN <val2>
@@ -5969,13 +6029,9 @@ impl<T: Model> Manager<T> {
                     .get(field.name)
                     .cloned()
                     .unwrap_or(serde_json::Value::Null);
-                let cell = json_to_sea_value(
-                    field.ty,
-                    &val,
-                    field.nullable,
-                    field.name,
-                    fk_pk_hint(field),
-                )?;
+                let Some(cell) = prepare_update_field_value(field, &val, false)? else {
+                    continue;
+                };
                 let pk_sea = json_to_sea_value(pk_ty, pk_val, false, pk_name, None)?;
                 case = case.case(sea_query::Expr::col(Alias::new(pk_name)).eq(pk_sea), cell);
             }
@@ -6160,8 +6216,10 @@ impl<T: Model> Manager<T> {
             + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>
             + HydrateRelated,
     {
+        reject_view_write::<T>()?;
         let map = serialize_to_map(&instance)?;
         let stmt = build_insert_one_for::<T>(tx.backend_name(), &map)?;
+        validate_typed_create_map_in_tx::<T>(&map, tx).await?;
         match tx.backend_name() {
             "sqlite" => {
                 let inner = tx.as_sqlite_mut().unwrap();
@@ -6195,12 +6253,16 @@ impl<T: Model> Manager<T> {
     where
         T: serde::Serialize,
     {
+        reject_view_write::<T>()?;
         if instances.is_empty() {
             return Ok(0);
         }
         let maps: Result<Vec<_>, _> = instances.iter().map(serialize_to_map).collect();
         let maps = maps?;
         let stmt = build_insert_many_for::<T>(tx.backend_name(), &maps)?;
+        for map in &maps {
+            validate_typed_create_map_in_tx::<T>(map, tx).await?;
+        }
         match tx.backend_name() {
             "sqlite" => {
                 let inner = tx.as_sqlite_mut().unwrap();
@@ -6278,6 +6340,7 @@ impl<T: Model> Manager<T> {
             + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>,
     {
         use crate::orm::write::{SaveError, is_default_pk};
+        reject_view_write::<T>().map_err(SaveError::Write)?;
         // Determine INSERT vs UPDATE by inspecting the PK field.
         let pk_field = T::FIELDS
             .iter()
@@ -6299,6 +6362,9 @@ impl<T: Model> Manager<T> {
         if created {
             // INSERT path.
             let stmt = build_insert_one_for::<T>(backend, &map).map_err(SaveError::Write)?;
+            validate_typed_create_map::<T>(&map)
+                .await
+                .map_err(SaveError::Write)?;
             let mut row = match pool {
                 DbPool::Sqlite(pool) => {
                     let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
@@ -6400,60 +6466,18 @@ impl<T: Model> Manager<T> {
             let mut stmt = Query::update();
             stmt.table(crate::db::router::schema_qualified_table(T::TABLE));
             for field in T::FIELDS {
-                if field.primary_key {
-                    continue;
-                }
-                // gap68: framework-managed timestamps on the typed UPDATE path.
-                // `auto_now_add` is INSERT-only — it stays frozen at the original
-                // creation time, so it is NOT included in the SET clause (writing
-                // the struct's carried value would clobber the real insert time,
-                // exactly the epoch-sentinel bug this closes). `auto_now` refreshes
-                // to `now()` on every save, ignoring whatever the struct carried.
-                // Mirrors the dynamic `update_json` / `update_form` contract.
-                if field.auto_now_add {
-                    continue;
-                }
-                if field.auto_now {
-                    stmt.value(
-                        Alias::new(field.name),
-                        crate::orm::write::now_for_column(field.ty),
-                    );
-                    continue;
-                }
-                // gaps4 #85: the user-stamp twins of the timestamps above.
-                // `auto_user_add` is INSERT-only — frozen here for the same
-                // reason `auto_now_add` is: the struct's carried value is
-                // whatever was read (or defaulted) when the instance was
-                // loaded, not something a save() should ever overwrite it
-                // with. `auto_user` refreshes to the CURRENT ambient caller
-                // (via `user_for_column`, the same task-local the typed
-                // INSERT path and the dynamic path already read) on every
-                // save, ignoring whatever the struct carried — a client
-                // can't forge authorship by round-tripping someone else's
-                // id back through an update.
-                if field.auto_user_add {
-                    continue;
-                }
-                if field.auto_user {
-                    stmt.value(
-                        Alias::new(field.name),
-                        crate::orm::write::user_for_column(field.ty),
-                    );
-                    continue;
-                }
                 let val = map
                     .get(field.name)
                     .cloned()
                     .unwrap_or(serde_json::Value::Null);
-                let sea_val = crate::orm::write::json_to_sea_value(
-                    field.ty,
-                    &val,
-                    field.nullable,
-                    field.name,
-                    fk_pk_hint(field),
-                )
-                .map_err(SaveError::Write)?;
-                stmt.value(Alias::new(field.name), sea_val);
+                // gaps7 #40: share one UPDATE cell builder with `build_update_for`
+                // and `bulk_update` so normalization, `auto_now`/`auto_user`
+                // refresh, and `auto_now_add`/`auto_user_add` freezing never drift.
+                if let Some(sea_val) =
+                    prepare_update_field_value(field, &val, false).map_err(SaveError::Write)?
+                {
+                    stmt.value(Alias::new(field.name), sea_val);
+                }
             }
             // WHERE pk = <value>
             let pk_sea = crate::orm::write::json_to_sea_value(
@@ -6557,6 +6581,7 @@ impl<T: Model> Manager<T> {
         T: serde::Serialize,
     {
         use crate::orm::write::SaveError;
+        reject_view_write::<T>().map_err(SaveError::Write)?;
         let pk_field = T::FIELDS
             .iter()
             .find(|f| f.primary_key)
