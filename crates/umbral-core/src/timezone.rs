@@ -35,12 +35,19 @@ use std::sync::{Mutex, OnceLock};
 /// name keeps the log to a single line per distinct bad value (matching the
 /// "one-shot warning" the module doc promises) while still surfacing a second
 /// *different* typo. Pure + testable: first call `true`, repeats `false`.
+/// Cap on distinct unknown timezone names remembered by [`should_warn_unknown_tz`]
+/// (gaps7 #57 / CORE-28) so untrusted per-user inputs cannot grow memory without bound.
+const MAX_WARNED_TZ: usize = 64;
+
 fn should_warn_unknown_tz(name: &str) -> bool {
     static WARNED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     let mut seen = WARNED
         .get_or_init(|| Mutex::new(HashSet::new()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if seen.len() >= MAX_WARNED_TZ && !seen.contains(name) {
+        return false;
+    }
     seen.insert(name.to_string())
 }
 

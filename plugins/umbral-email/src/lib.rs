@@ -559,12 +559,14 @@ fn load_config() -> EmailConfig {
         .map(|v| v.eq_ignore_ascii_case("api"))
         .unwrap_or(false);
 
-    // Re-parse from env / umbral.toml rather than reaching for the
-    // ambient `settings::get()`, which isn't on the facade and would
-    // panic before `App::build()` runs anyway. `Settings::from_env`
-    // is a pure function over env + cwd that the App also calls at
-    // boot, so the two views agree.
-    let settings = umbral::Settings::from_env().ok();
+    // gaps7 #61 / EMAIL-4: prefer ambient settings installed by `App::build()`
+    // (covers programmatic `.settings(...)`); only fall back to `from_env()`
+    // before boot, logging any load error instead of discarding it silently.
+    let settings = umbral::settings::get_opt().cloned().or_else(|| {
+        umbral::Settings::from_env()
+            .inspect_err(|e| tracing::warn!("umbral-email: failed to load settings from env: {e}"))
+            .ok()
+    });
     let extra = settings.as_ref().map(|s| &s.extra);
 
     let smtp_host = extra

@@ -93,3 +93,17 @@ Entries archived from `planning/gaps7.md`.
 73. [x] **[MEDIUM] umbral-rest — custom-action DB errors surface as 400 "malformed request"** — mapped `ActionError::Internal(m)` directly to `ApiError::Internal(m)` in both custom-action dispatchers (`plugins/umbral-rest/src/lib.rs`).
 
 80. [x] **[MEDIUM] umbral-tasks — a closed shutdown channel turns worker/beat sleeps into a hot DB-poll loop** — changed both `run_with_ctx` watch closures in `plugins/umbral-tasks/src/lib.rs` to call `ctx.stop()` when `rx.changed().await.is_err() || *rx.borrow()`.
+
+36. [x] **[MEDIUM] umbral-core — typegen module doc misdescribes the wire (column-keyed, not serde-shaped)** — corrected `crates/umbral-core/src/typegen.rs` module doc to explain it is column-keyed from `ModelMeta` (matching `#[sqlx(rename)]` on `umbral-rest`).
+
+37. [x] **[MEDIUM] umbral-core — heterogeneous `bulk_create` silently drops values/PKs** — added per-row column-set assertion against row 0 in `build_insert_many_for` (`crates/umbral-core/src/orm/queryset/write_helpers.rs`), returning `WriteError::Validator` naming the row index and column.
+
+57. [x] **[MEDIUM] umbral-core — timezone warn-once set is unbounded** — capped `WARNED` at `MAX_WARNED_TZ` (64) in `crates/umbral-core/src/timezone.rs::should_warn_unknown_tz`.
+
+61. [x] **[MEDIUM] umbral-email — backend selection reads only `Settings::from_env()` and discards the error** — preferred `umbral::settings::get_opt().cloned()` with a logged `from_env()` fallback in `plugins/umbral-email/src/lib.rs`.
+
+72. [x] **[MEDIUM] umbral-rest — bulk create/update silently drop declared nested child arrays** — called `reject_undeclared_nested(&model, &body)` per item inside both `bulk_create` and `bulk_update` (`plugins/umbral-rest/src/lib.rs`).
+
+77. [x] **[MEDIUM] umbral-sessions — in-request `Messages::add` drops all but the last message** — read the `CURRENT_SESSION` request-scoped record first in `Messages::read` (`plugins/umbral-sessions/src/lib.rs`) before hitting `read_session`.
+
+79. [x] **[MEDIUM] umbral-storage — `media_invalidate_on` maps decode failure to zero tags with no log** — logged `tracing::warn!` with table name and error when `serde_json::from_value` fails in `plugins/umbral-storage/src/lib.rs`.

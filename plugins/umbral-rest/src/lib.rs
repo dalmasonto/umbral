@@ -4329,6 +4329,9 @@ async fn bulk_create(
                 "bulk create item {idx} must be a JSON object"
             )));
         };
+        // gaps7 #72 / REST-3: reject undeclared nested child arrays per item
+        // instead of silently dropping them on bulk create.
+        reject_undeclared_nested(&model, &body).map_err(|e| bulk_item_error(idx, "create", e))?;
         // SAME hidden-field denylist (incl. password_hash) as single create.
         cfg.strip_hidden_for_write(table, identity, &mut body);
         // gaps3 #16: owner-field injection per item — same rule as single create,
@@ -4439,6 +4442,9 @@ async fn bulk_update(
         let pk_str = json_pk_to_string(&pk_value).ok_or_else(|| {
             ApiError::BadInput(format!("bulk update item {idx} has an invalid `{pk}`"))
         })?;
+        // gaps7 #72 / REST-3: reject undeclared nested child arrays per item
+        // instead of silently dropping them on bulk update.
+        reject_undeclared_nested(&model, &body).map_err(|e| bulk_item_error(idx, "update", e))?;
         // SAME hidden-field denylist as single update.
         cfg.strip_hidden_for_write(&table, identity.as_ref(), &mut body);
 

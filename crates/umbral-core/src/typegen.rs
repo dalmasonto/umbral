@@ -19,8 +19,10 @@
 //!
 //! # What the types describe
 //!
-//! The JSON umbral-rest puts on the wire, which is the model struct serialised
-//! by serde. Concretely:
+//! The JSON `umbral-rest` puts on the wire, which is **column-keyed** from
+//! [`ModelMeta`] (not serde-shaped): for a field with `#[sqlx(rename = "...")]`,
+//! the emitted TypeScript key matches the database/REST column name rather than
+//! the Rust struct field name or a serde rename. Concretely:
 //!
 //! - Field names stay exactly as declared. No camelCase rewrite: the wire is
 //!   snake_case, and a generated type that quietly renames fields is a lie.

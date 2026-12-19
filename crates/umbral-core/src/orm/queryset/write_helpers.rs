@@ -250,7 +250,31 @@ pub(super) fn build_insert_many_for<T: Model>(
     let mut stmt = Query::insert();
     stmt.into_table(crate::db::router::schema_qualified_table(T::TABLE))
         .columns(columns);
-    for map in maps {
+    for (idx, map) in maps.iter().enumerate() {
+        // gaps7 #37 / CORE-8: assert every subsequent row produces the exact
+        // same column set as row 0 instead of silently dropping differing
+        // values or explicit PKs.
+        if idx > 0 {
+            for field in T::FIELDS {
+                let val = map
+                    .get(field.name)
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                let row_includes = !(field.primary_key && is_default_pk(field.ty, &val))
+                    && !(val.is_null() && field.nullable && !map.contains_key(field.name));
+                let first_includes = included_fields.iter().any(|f| f.name == field.name);
+                if row_includes != first_includes {
+                    return Err(crate::orm::write::WriteError::Validator {
+                        field: field.name.to_string(),
+                        message: format!(
+                            "bulk_create row {idx} has a different column set than row 0 \
+                             for `{}` — split heterogeneous rows into separate calls",
+                            field.name
+                        ),
+                    });
+                }
+            }
+        }
         let row_values: Result<Vec<_>, _> = included_fields
             .iter()
             .map(|field| {

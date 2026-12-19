@@ -543,7 +543,17 @@ impl StoragePlugin {
             };
             match serde_json::from_value::<M>(instance.clone()) {
                 Ok(row) => map_fn(&row),
-                Err(_) => Vec::new(),
+                // gaps7 #79 / STORAGE-4: surface decode drift loudly instead
+                // of silently disabling media-access cache invalidation.
+                Err(e) => {
+                    tracing::warn!(
+                        table = M::TABLE,
+                        error = %e,
+                        "umbral-storage: media_invalidate_on failed to decode row; \
+                         no cache tags invalidated"
+                    );
+                    Vec::new()
+                }
             }
         });
         self.media_invalidators.push((M::TABLE, erased));
