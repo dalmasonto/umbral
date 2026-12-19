@@ -111,15 +111,45 @@ impl StreamingResponse {
 
 impl IntoResponse for StreamingResponse {
     fn into_response(self) -> Response {
+        // gaps7 #101 / CORE-41: never panic on a caller-supplied invalid
+        // Content-Type header — log and return a 500 instead.
+        let ct_val = match axum::http::HeaderValue::from_str(&self.content_type) {
+            Ok(v) => v,
+            Err(err) => {
+                tracing::error!(
+                    content_type = %self.content_type,
+                    error = %err,
+                    "StreamingResponse: invalid Content-Type header"
+                );
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "invalid response content-type",
+                )
+                    .into_response();
+            }
+        };
         let mut builder = Response::builder()
             .status(self.status)
-            .header(header::CONTENT_TYPE, self.content_type);
+            .header(header::CONTENT_TYPE, ct_val);
         if let Some(cd) = self.content_disposition {
-            builder = builder.header(header::CONTENT_DISPOSITION, cd);
+            if let Ok(cd_val) = axum::http::HeaderValue::from_str(&cd) {
+                builder = builder.header(header::CONTENT_DISPOSITION, cd_val);
+            } else {
+                tracing::error!(
+                    content_disposition = %cd,
+                    "StreamingResponse: invalid Content-Disposition header"
+                );
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "invalid response content-disposition",
+                )
+                    .into_response();
+            }
         }
-        builder
-            .body(self.body)
-            .expect("content-type / content-disposition are always valid header values")
+        builder.body(self.body).unwrap_or_else(|err| {
+            tracing::error!(error = %err, "StreamingResponse: failed to build response");
+            (StatusCode::INTERNAL_SERVER_ERROR, "internal server error").into_response()
+        })
     }
 }
 

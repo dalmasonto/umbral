@@ -6448,6 +6448,15 @@ fn render_alter_column_postgres(
     // narrowing direction). `postgres_type_sql` is length-aware, so a plain
     // safe-cast into a bounded Text lands on varchar(n) too, not bare text.
     if let Some(prev_col) = prev {
+        // gaps7 #50 / CORE-21: Postgres preserves FK constraints across
+        // `ALTER COLUMN ... TYPE`, whereas SQLite's table rebuild drops them.
+        // Drop the physical FK constraint first when a column stops being an FK.
+        if matches!(prev_col.ty, SqlType::ForeignKey) && !matches!(new.ty, SqlType::ForeignKey) {
+            let cname = format!("{table}_{column}_fkey");
+            stmts.push(format!(
+                "ALTER TABLE {q_table} DROP CONSTRAINT IF EXISTS \"{cname}\""
+            ));
+        }
         let cast_changed = prev_col.ty != new.ty && is_safe_cast(prev_col.ty, new.ty);
         let length_changed = prev_col.ty == new.ty
             && new.ty == SqlType::Text

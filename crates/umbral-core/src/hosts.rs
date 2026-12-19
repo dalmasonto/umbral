@@ -51,6 +51,7 @@ impl HostPolicy {
 
 /// Match a single `allowed_hosts` pattern against a (already-lowercased) host.
 fn match_host(pattern: &str, host: &str) -> bool {
+    let pattern = pattern.strip_suffix('.').unwrap_or(pattern);
     if pattern == "*" {
         return true;
     }
@@ -61,14 +62,16 @@ fn match_host(pattern: &str, host: &str) -> bool {
     host == pattern
 }
 
-/// Strip the optional port (and IPv6 brackets) from a `Host` header value:
-/// `example.com:8080` → `example.com`, `[::1]:8080` → `::1`.
+/// Strip the optional port, IPv6 brackets, and one trailing FQDN dot from a
+/// `Host` header value: `example.com.:8080` → `example.com`, `[::1]:8080` → `::1`
+/// (gaps7 #105 / CORE-45).
 fn hostname_of(raw: &str) -> &str {
     let raw = raw.trim();
     if let Some(rest) = raw.strip_prefix('[') {
         return rest.split(']').next().unwrap_or(rest);
     }
-    raw.split(':').next().unwrap_or(raw)
+    let host = raw.split(':').next().unwrap_or(raw);
+    host.strip_suffix('.').unwrap_or(host)
 }
 
 /// Middleware: 400 a request whose `Host` isn't in the allowlist (Prod only).

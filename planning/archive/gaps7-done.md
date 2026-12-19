@@ -165,3 +165,17 @@ Entries archived from `planning/gaps7.md`.
 99. [x] **[LOW] umbral-core — backup module doc says `SELECT *`; code selects an explicit column list** — reworded `crates/umbral-core/src/backup.rs` module doc to `SELECT <explicit columns> FROM <table>`.
 
 100. [x] **[LOW] umbral-core — >64 KiB error bodies are silently swapped for an empty string** — added `read_error_body_truncated` (`into_data_stream` up to 64 KiB with `tracing::warn!` on read error) in `crates/umbral-core/src/errors.rs` and wired it into both 500 and general error-page middlewares.
+
+50. [x] **[MEDIUM] umbral-core — FK→i64 keeps the FK constraint on Postgres** — emitted `ALTER TABLE <table> DROP CONSTRAINT IF EXISTS "<table>_<col>_fkey"` before `ALTER COLUMN TYPE` when `prev_col.ty` is `ForeignKey` and `new.ty` is not (`crates/umbral-core/src/migrate.rs`).
+
+101. [x] **[LOW] umbral-core — `StreamingResponse` panics on an invalid caller-supplied `content_type`** — validated `HeaderValue::from_str` for both `Content-Type` and `Content-Disposition` in `StreamingResponse::into_response` (`crates/umbral-core/src/web/streaming.rs`), logging and returning 500 instead of panicking.
+
+105. [x] **[LOW] umbral-core — a trailing-dot (FQDN) `Host` header fails the prod host guard** — stripped one trailing `.` in both `hostname_of` and `match_host` (`crates/umbral-core/src/hosts.rs`).
+
+106. [x] **[LOW] umbral-core — `Field::select` with `nullable = false` marks required but installs zero validators** — pushed `Box::new(Required)` when `!nullable` in `Field::select` (`crates/umbral-core/src/forms.rs`).
+
+112. [x] **[LOW] umbral-core — `merge_dotenv` silently drops malformed `.env` lines + runtime secret injection** — logged `tracing::warn!` with 1-based line number on malformed `.env` entries and added `Settings::from_env_with_secrets` (accepts `UMBRAL_`-prefixed or dotted keys from AWS Secrets Manager / Vault / KMS without disk `.env` or `set_var`, verified by `from_env_with_secrets_injects_and_redacts_runtime_values`) in `crates/umbral-core/src/settings.rs`.
+
+113. [x] **[LOW] umbral-core — `Settings`' manual redacting `Debug` omits `trusted_proxy_hops`** — added `.field("trusted_proxy_hops", &self.trusted_proxy_hops)` to `Debug for Settings` (`crates/umbral-core/src/settings.rs`), asserted by `from_env_with_secrets_injects_and_redacts_runtime_values`.
+
+114. [x] **[LOW] umbral-core — `prompt::ask_target` panics (underflow) on input "0"** — replaced `plugins.get(n - 2)` with `n.checked_sub(2).and_then(|idx| plugins.get(idx))` in `crates/umbral-core/src/codegen.rs`.

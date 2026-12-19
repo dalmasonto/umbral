@@ -318,7 +318,20 @@ fn merge_dotenv(mut figment: Figment) -> Figment {
     };
     let mut seen = HashSet::new();
 
-    for (key, value) in iter.flatten() {
+    for (idx, entry) in iter.enumerate() {
+        // gaps7 #112 / CORE-52: surface malformed `.env` lines instead of
+        // silently dropping them and booting with defaults.
+        let (key, value) = match entry {
+            Ok(pair) => pair,
+            Err(err) => {
+                tracing::warn!(
+                    line = idx + 1,
+                    error = %err,
+                    "umbral: skipping malformed line in .env"
+                );
+                continue;
+            }
+        };
         let Some(key) = dotenv_key(&key) else {
             continue;
         };
@@ -332,6 +345,20 @@ fn merge_dotenv(mut figment: Figment) -> Figment {
     }
 
     figment
+}
+
+/// Normalize a secret/env key injected at runtime: accepts `UMBRAL_`-prefixed
+/// env names (e.g. `UMBRAL_DATABASE_URL`, `UMBRAL_EXTRA__API_KEY`) or dotted
+/// settings keys (e.g. `database_url`, `extra.api_key`).
+fn normalize_secret_key(raw: &str) -> Option<String> {
+    if let Some(k) = dotenv_key(raw) {
+        return Some(k);
+    }
+    let key = raw.trim().to_ascii_lowercase();
+    if key.is_empty() || key.split('.').any(str::is_empty) {
+        return None;
+    }
+    Some(key)
 }
 
 #[derive(Clone, Deserialize)]
@@ -611,6 +638,7 @@ impl std::fmt::Debug for Settings {
             .field("app_url", &self.app_url)
             .field("static_url", &self.static_url)
             .field("static_root", &self.static_root)
+            .field("trusted_proxy_hops", &self.trusted_proxy_hops)
             .field("extra", &RedactedExtra(&self.extra))
             .finish()
     }
@@ -671,10 +699,41 @@ impl Settings {
     /// The error type is boxed because `figment::Error` is large (over 200
     /// bytes); see `clippy::result_large_err`.
     pub fn from_env() -> Result<Self, Box<figment::Error>> {
-        let settings: Settings = merge_dotenv(Figment::new().merge(Toml::file("umbral.toml")))
-            .merge(Env::prefixed("UMBRAL_").split("__"))
-            .extract()
-            .map_err(Box::new)?;
+        Self::from_env_with_secrets::<[(&str, &str); 0], &str, &str>([])
+    }
+
+    /// Load settings with additional runtime secrets/config injected from an
+    /// external source (e.g. AWS Secrets Manager, GCP Secret Manager, Vault,
+    /// KMS) merged on top of `.env`, `umbral.toml`, and process env — without
+    /// writing secrets to disk or calling `std::env::set_var` (gaps7 #112).
+    ///
+    /// Keys accept either `UMBRAL_`-prefixed env-style names
+    /// (`"UMBRAL_DATABASE_URL"`, `"UMBRAL_STRIPE_KEY"`) or dotted settings
+    /// keys (`"database_url"`, `"stripe_key"`, `"external.api_key"`). Malformed
+    /// or empty keys are skipped with a warning (never logging values).
+    pub fn from_env_with_secrets<I, K, V>(secrets: I) -> Result<Self, Box<figment::Error>>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        let mut figment = merge_dotenv(Figment::new().merge(Toml::file("umbral.toml")))
+            .merge(Env::prefixed("UMBRAL_").split("__"));
+        for (raw_key, raw_val) in secrets {
+            let Some(key) = normalize_secret_key(raw_key.as_ref()) else {
+                tracing::warn!(
+                    key = raw_key.as_ref(),
+                    "umbral: skipping invalid runtime secret key"
+                );
+                continue;
+            };
+            let value = raw_val
+                .as_ref()
+                .parse::<figment::value::Value>()
+                .expect("figment value parsing is infallible");
+            figment = figment.merge(Serialized::default(&key, value));
+        }
+        let settings: Settings = figment.extract().map_err(Box::new)?;
         warn_on_near_miss_keys(&settings.extra);
         warn_on_legacy_umbra_prefix();
         Ok(settings)
@@ -1303,6 +1362,26 @@ mod tests {
                 .and_then(|v| v.get("provider"))
                 .and_then(|v| v.as_str());
             assert_eq!(provider, Some("stripe"));
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn from_env_with_secrets_injects_and_redacts_runtime_values() {
+        Jail::expect_with(|_jail| {
+            let s = Settings::from_env_with_secrets([
+                ("UMBRAL_SECRET_KEY", "super-secret-injected-value"),
+                ("UMBRAL_AWS_TOKEN", "tok_live_secret"),
+                ("trusted_proxy_hops", "2"),
+            ])
+            .unwrap();
+            assert_eq!(s.secret_key, "super-secret-injected-value");
+            assert_eq!(s.extra_str("aws_token"), Some("tok_live_secret"));
+            assert_eq!(s.trusted_proxy_hops, 2);
+            let dbg = format!("{s:?}");
+            assert!(!dbg.contains("super-secret-injected-value"), "{dbg}");
+            assert!(!dbg.contains("tok_live_secret"), "{dbg}");
+            assert!(dbg.contains("trusted_proxy_hops: 2"), "{dbg}");
             Ok(())
         });
     }

@@ -582,7 +582,11 @@ impl Field {
             name: name.into(),
             kind: InputKind::Select,
             required: !nullable,
-            validators: Vec::new(),
+            validators: if nullable {
+                Vec::new()
+            } else {
+                vec![Box::new(Required)]
+            },
             options: opts,
         }
     }

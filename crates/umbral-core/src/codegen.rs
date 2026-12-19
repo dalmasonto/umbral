@@ -535,7 +535,7 @@ pub mod prompt {
                 if n == 1 {
                     return Ok(Target::Root);
                 }
-                if let Some(p) = plugins.get(n - 2) {
+                if let Some(p) = n.checked_sub(2).and_then(|idx| plugins.get(idx)) {
                     return Ok(Target::Plugin(p.clone()));
                 }
                 println!("  no such choice: {n}");
