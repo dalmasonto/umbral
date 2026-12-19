@@ -20,6 +20,7 @@
 //!
 //! Hand-rolling SQL here would have quietly opted out of all four.
 
+use async_graphql::ErrorExtensions;
 use async_graphql::dynamic::{
     Field, FieldFuture, FieldValue, InputObject, InputValue, Object, TypeRef,
 };
@@ -140,6 +141,59 @@ fn body_from_args(
     Ok(body)
 }
 
+/// Convert an ORM mutation error into a GraphQL error.
+///
+/// Validation errors keep their structured `code`, `field_errors`, and
+/// `non_field_errors` under `extensions` (matching REST's `WriteError` shape),
+/// while raw database and internal failures are logged server-side and replaced
+/// with opaque messages so schema/constraint details never leak to clients.
+fn write_error_to_graphql(w: umbral::orm::WriteError) -> async_graphql::Error {
+    if w.is_validation() {
+        let code = w.code();
+        let field_errors = w.field_errors();
+        let non_field_errors = w.non_field_errors();
+        let msg = if matches!(&w, umbral::orm::WriteError::Multiple { .. }) {
+            "validation failed".to_string()
+        } else {
+            w.to_string()
+        };
+        async_graphql::Error::new(msg).extend_with(|_, ext| {
+            ext.set("code", code);
+            if let Ok(json) = serde_json::to_value(&field_errors) {
+                if let Ok(val) = async_graphql::Value::from_json(json) {
+                    ext.set("field_errors", val);
+                }
+            }
+            if !non_field_errors.is_empty() {
+                if let Ok(json) = serde_json::to_value(&non_field_errors) {
+                    if let Ok(val) = async_graphql::Value::from_json(json) {
+                        ext.set("non_field_errors", val);
+                    }
+                }
+            }
+        })
+    } else if let umbral::orm::WriteError::Sqlx(e) = w {
+        tracing::error!(error = %e, "umbral-graphql: mutation database error");
+        async_graphql::Error::new("database error")
+            .extend_with(|_, ext| ext.set("code", "database_error"))
+    } else {
+        tracing::error!(error = %w, "umbral-graphql: mutation write error");
+        async_graphql::Error::new("internal error")
+            .extend_with(|_, ext| ext.set("code", "internal_error"))
+    }
+}
+
+fn dyn_error_to_graphql(err: umbral::orm::DynError) -> async_graphql::Error {
+    match err {
+        umbral::orm::DynError::Write(w) => write_error_to_graphql(w),
+        umbral::orm::DynError::Sqlx(e) => {
+            tracing::error!(error = %e, "umbral-graphql: mutation database error");
+            async_graphql::Error::new("database error")
+                .extend_with(|_, ext| ext.set("code", "database_error"))
+        }
+    }
+}
+
 /// The `Mutation` root: `createProduct`, `updateProduct`, `deleteProduct` per writable model.
 ///
 /// Returns `None` when nothing is writable — a schema advertising an empty `Mutation` type is
@@ -182,7 +236,7 @@ pub(crate) fn build(exposed: &[Exposed]) -> Option<(Object, Vec<InputObject>)> {
                             .allow_private(&refs)
                             .insert_json(&body)
                             .await
-                            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+                            .map_err(write_error_to_graphql)?;
                         Ok(Some(FieldValue::owned_any(Json::Object(row))))
                     })
                 },
@@ -223,7 +277,7 @@ pub(crate) fn build(exposed: &[Exposed]) -> Option<(Object, Vec<InputObject>)> {
                         let n = qs
                             .update_json(&body)
                             .await
-                            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+                            .map_err(write_error_to_graphql)?;
                         if n == 0 {
                             return Ok(None);
                         }
@@ -273,7 +327,7 @@ pub(crate) fn build(exposed: &[Exposed]) -> Option<(Object, Vec<InputObject>)> {
                         let n = qs
                             .delete()
                             .await
-                            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+                            .map_err(dyn_error_to_graphql)?;
                         Ok(Some(async_graphql::Value::Boolean(n > 0)))
                     })
                 },

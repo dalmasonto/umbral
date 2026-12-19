@@ -285,3 +285,61 @@ async fn a_form_encoded_post_is_rejected_because_that_is_what_csrf_looks_like() 
     let out = gql(r#"{ mu_post(id: "1") { id } }"#).await;
     assert!(out["data"]["mu_post"]["id"].is_string(), "{out}");
 }
+
+/// Mutations must preserve full structured `WriteError` details in GraphQL
+/// `errors[0].extensions` (`code` + `field_errors`) rather than flattening all
+/// errors into a single string.
+#[tokio::test]
+async fn mutation_validation_errors_are_structured_in_extensions() {
+    let _g = lock().lock().await;
+
+    // Blank title AND nonexistent FK author on create -> both reported together.
+    let out =
+        gql(r#"mutation { createMuPost(data: { title: "", author: "999999" }) { id } }"#).await;
+    let err = &out["errors"][0];
+    let ext = &err["extensions"];
+    assert_eq!(ext["code"], "validation_error", "{out}");
+    assert_eq!(err["message"], "validation failed", "{out}");
+    assert!(
+        ext["field_errors"]["title"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
+        "expected title field error: {out}"
+    );
+    assert!(
+        ext["field_errors"]["author"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
+        "expected author field error: {out}"
+    );
+
+    // Snapshot row 1's current title (another test may have renamed it earlier).
+    let before_title = gql(r#"{ mu_post(id: "1") { title } }"#).await["data"]["mu_post"]["title"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Update with a blank title and bad FK also preserves per-field errors.
+    let out = gql(
+        r#"mutation { updateMuPost(id: "1", data: { title: "", author: "999999" }) { id } }"#,
+    )
+    .await;
+    let ext = &out["errors"][0]["extensions"];
+    assert!(ext["code"].is_string(), "{out}");
+    assert!(
+        ext["field_errors"]["title"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
+        "expected title field error on update: {out}"
+    );
+    assert!(
+        ext["field_errors"]["author"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
+        "expected author field error on update: {out}"
+    );
+
+    // Existing row is untouched.
+    let check = gql(r#"{ mu_post(id: "1") { title } }"#).await;
+    assert_eq!(check["data"]["mu_post"]["title"], before_title, "{check}");
+}
