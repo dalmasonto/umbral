@@ -1409,7 +1409,24 @@ pub async fn session_layer(
     // Load via the store at entry. `fresh = record.is_none()`.
     let (token, fresh, record) = match cookie_token {
         Some(t) => match store.load(&t).await {
-            Ok(Some(rec)) => (t, false, Some(rec)),
+            Ok(Some(rec)) => {
+                // gaps7 #22 / SESS-1: enforce the absolute lifetime cap on the
+                // request path (matching `read_session`), not just in helpers.
+                let over_max_age = max_session_age()
+                    .map(|max_age| Utc::now() - rec.created_at > Duration::seconds(max_age))
+                    .unwrap_or(false);
+                if over_max_age {
+                    if let Err(e) = store.destroy(&t).await {
+                        tracing::warn!(
+                            "umbral-sessions: failed to destroy a session past its \
+                             absolute max age: {e}"
+                        );
+                    }
+                    (Uuid::new_v4().to_string(), true, None)
+                } else {
+                    (t, false, Some(rec))
+                }
+            }
             // Cookie present but stale/expired/destroyed (or a load
             // error). Mint a candidate token IN MEMORY only — no DB row
             // yet. A row materialises lazily iff the handler writes the
@@ -1474,7 +1491,12 @@ pub async fn session_layer(
         if let Some(rec) = rs.record() {
             match store.save(rs.token(), rec).await {
                 Ok(value) => cookie_value = Some(value),
-                Err(e) => tracing::warn!("session_layer: store.save failed: {e}"),
+                // gaps7 #23 / SESS-2: fail loudly instead of returning 200
+                // with a cookie pointing at a session that never persisted.
+                Err(e) => {
+                    tracing::error!("session_layer: store.save failed: {e}");
+                    return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                }
             }
         }
     }

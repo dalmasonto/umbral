@@ -2406,6 +2406,7 @@ pub fn admin_model() -> umbral_admin::AdminModel {
 /// boot, so hand-editing it in the admin would be silently reverted on the next
 /// deploy — a worse experience than not offering the field at all. Pausing a
 /// schedule, by contrast, is a genuine operator action and survives.
+#[cfg(feature = "admin")]
 pub fn periodic_admin_model() -> umbral_admin::AdminModel {
     use umbral_admin::{Action, ActionResult, ActionScope, AdminModel, ToastLevel};
 

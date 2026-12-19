@@ -158,6 +158,12 @@ pub struct SecurityConfig {
     /// bearer-auth `POST /api/...` would otherwise 403; exempt `"/api"` to
     /// keep it working. Matched as a path prefix. Default empty.
     pub csrf_exempt_paths: Vec<String>,
+    /// Skip CSRF checks on requests carrying an `Authorization` header and NO
+    /// session cookie (gaps8 #13 / B2). Lets mixed cookie + bearer APIs keep
+    /// CSRF protection on browser cookie sessions without forcing token
+    /// clients to fetch a CSRF token or exempting the whole `/api` prefix.
+    /// Default `false`.
+    pub csrf_exempt_bearer: bool,
 
     // ---- Response headers (None / false = header omitted) ----
     /// `X-Content-Type-Options: nosniff`. Default `true`.
@@ -235,6 +241,7 @@ impl Default for SecurityConfig {
             signed_csrf: true,
             session_bind_cookie: None,
             csrf_exempt_paths: Vec::new(),
+            csrf_exempt_bearer: false,
             content_type_options: true,
             frame_options: Some("DENY".to_string()),
             referrer_policy: Some("strict-origin-when-cross-origin".to_string()),
@@ -372,6 +379,13 @@ impl SecurityPlugin {
         self.config
             .csrf_exempt_paths
             .extend(paths.into_iter().map(Into::into));
+        self
+    }
+
+    /// Skip CSRF checks on requests carrying an `Authorization` header and no
+    /// session cookie (gaps8 #13 / B2).
+    pub fn csrf_exempt_bearer(mut self, exempt: bool) -> Self {
+        self.config.csrf_exempt_bearer = exempt;
         self
     }
 }
@@ -543,6 +557,7 @@ struct CsrfState {
     /// `(bare, bare + "/")` per configured prefix, precomputed so the
     /// per-request exempt check allocates nothing.
     exempt_paths: Vec<(String, String)>,
+    exempt_bearer: bool,
 }
 
 impl CsrfState {
@@ -572,6 +587,7 @@ impl CsrfState {
                     (bare, nested)
                 })
                 .collect(),
+            exempt_bearer: cfg.csrf_exempt_bearer,
         }
     }
 
@@ -600,6 +616,19 @@ impl CsrfState {
             .filter(|s| !s.is_empty())?;
         let _ = self.resolved_secret.set(Some(resolved));
         self.resolved_secret.get().and_then(|s| s.as_deref())
+    }
+
+    /// True when `csrf_exempt_bearer` is on, the request carries an
+    /// `Authorization` header, and it carries no session cookie.
+    fn is_bearer_exempt(&self, headers: &http::HeaderMap) -> bool {
+        if !self.exempt_bearer || !headers.contains_key(http::header::AUTHORIZATION) {
+            return false;
+        }
+        let session_name = self.session_cookie.as_deref().unwrap_or("umbral_session");
+        let cookie_header = headers.get(COOKIE).and_then(|h| h.to_str().ok());
+        cookie_header
+            .and_then(|h| cookie_value(h, session_name))
+            .is_none()
     }
 
     /// True when `path` falls under a configured CSRF-exempt prefix.
@@ -797,7 +826,7 @@ async fn csrf_middleware(
 
     // Exempt paths (e.g. a token-authenticated `/api`) bypass CSRF entirely —
     // they carry no session cookie, so the double-submit check doesn't apply.
-    if state.is_exempt(req.uri().path()) {
+    if state.is_exempt(req.uri().path()) || state.is_bearer_exempt(req.headers()) {
         return Ok(next.run(req).await);
     }
 
@@ -1012,6 +1041,7 @@ pub mod test_support {
             resolved_secret: Default::default(),
             session_cookie: None,
             exempt_paths: Vec::new(),
+            exempt_bearer: false,
         };
         router.layer(middleware::from_fn_with_state(state, csrf_middleware))
     }
@@ -1039,6 +1069,7 @@ mod tests {
             resolved_secret: Default::default(),
             session_cookie: session_cookie.map(str::to_string),
             exempt_paths: Vec::new(),
+            exempt_bearer: false,
         }
     }
 
@@ -1094,6 +1125,7 @@ mod tests {
             resolved_secret: Default::default(),
             session_cookie: None,
             exempt_paths: Vec::new(),
+            exempt_bearer: false,
         };
         assert_eq!(
             unsigned.resolve_secret(),
@@ -1137,6 +1169,7 @@ mod tests {
             resolved_secret: Default::default(),
             session_cookie: None,
             exempt_paths: Vec::new(),
+            exempt_bearer: false,
         };
         let tok = generate_token();
         assert!(csrf_valid(&st, &tok, &tok, None));
@@ -1152,6 +1185,7 @@ mod tests {
             resolved_secret: Default::default(),
             session_cookie: None,
             exempt_paths: exempt(&["/api"]),
+            exempt_bearer: false,
         };
         assert!(st.is_exempt("/api"));
         assert!(st.is_exempt("/api/customer/1"));
@@ -1172,6 +1206,7 @@ mod tests {
             resolved_secret: Default::default(),
             session_cookie: None,
             exempt_paths: exempt(&["/api"]),
+            exempt_bearer: false,
         };
         // Exact match and sub-paths ARE exempt.
         assert!(st.is_exempt("/api"), "/api exact must be exempt");
@@ -1196,6 +1231,32 @@ mod tests {
         assert!(
             !st.is_exempt("/api2"),
             "/api2 must NOT be exempt when /api is configured"
+        );
+    }
+
+    #[test]
+    fn bearer_exempt_skips_only_auth_header_without_session_cookie() {
+        let st_off = CsrfState::from_config(&SecurityConfig::default());
+        let mut h = http::HeaderMap::new();
+        h.insert(http::header::AUTHORIZATION, "Bearer tok".parse().unwrap());
+        assert!(!st_off.is_bearer_exempt(&h), "off by default");
+
+        let st = CsrfState::from_config(&SecurityConfig {
+            csrf_exempt_bearer: true,
+            ..Default::default()
+        });
+        assert!(st.is_bearer_exempt(&h), "bearer without cookie is exempt");
+        assert!(
+            !st.is_bearer_exempt(&http::HeaderMap::new()),
+            "no auth header is NOT exempt"
+        );
+        h.insert(
+            http::header::COOKIE,
+            "umbral_session=abc".parse().unwrap(),
+        );
+        assert!(
+            !st.is_bearer_exempt(&h),
+            "bearer + session cookie is NOT exempt"
         );
     }
 

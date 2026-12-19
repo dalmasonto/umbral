@@ -80,6 +80,10 @@ pub struct OAuthPlugin {
     /// (the default) disables token mode entirely — `?next=` is ignored
     /// and the flow keeps its server-rendered session behavior.
     allowed_returns: Vec<String>,
+    /// Whether an unknown social identity automatically creates a new
+    /// `AuthUser` row (rule 4). Defaults to `true` for backwards compatibility;
+    /// invite-only / closed apps set `.allow_auto_create(false)` (gaps8 #12 / B1).
+    allow_auto_create: bool,
 }
 
 /// The relative paths for one provider's flow endpoints. Single source
@@ -104,7 +108,16 @@ impl OAuthPlugin {
             login_redirect: "/".to_string(),
             providers: Vec::new(),
             allowed_returns: Vec::new(),
+            allow_auto_create: true,
         }
+    }
+
+    /// Control whether unknown social identities may auto-create a new
+    /// `AuthUser` row (rule 4). Defaults to `true`; set to `false` for
+    /// invite-only or closed apps (linking existing accounts still works).
+    pub fn allow_auto_create(mut self, allow: bool) -> Self {
+        self.allow_auto_create = allow;
+        self
     }
 
     /// Register a social provider (Google, GitHub, …).

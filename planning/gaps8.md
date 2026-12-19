@@ -54,18 +54,15 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
 8. [x] **[HIGH] umbral-core (orm) — `update_values` writes `Masked<T>` fields as plain text** — archived (`planning/archive/gaps8-done.md`)
 
-9. [ ] **[MEDIUM] umbral-core (orm) — `Aggregate::sum` on integer columns fails to decode on Postgres** — `decode_agg` (`orm/queryset/backend_pg.rs`) decodes the result as the column's own type, but Postgres widens aggregates: `SUM(bigint)` returns `NUMERIC`, and `SUM(integer)` / `SUM(smallint)` return `BIGINT`. Both `aggregate` and `annotate` therefore return a decode error for any integer sum. `Aggregate::avg` on integers returns `NUMERIC` while read as `f64`, so it is likely affected too (not yet tested).
-    **Suggested fix:** cast in the generated SQL (`SUM(x)::bigint`, `AVG(x)::float8`) or decode the widened type. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` A4, 2026-12-19)*
+9. [x] **[MEDIUM] umbral-core (orm) — `Aggregate::sum`/`avg` on integer columns fail to decode on Postgres** — archived (`planning/archive/gaps8-done.md`)
 
 10. [x] **[LOW] umbral-core (orm) — unique violation in `update_values` not mapped to `UniqueViolation`** — archived (`planning/archive/gaps8-done.md`)
 
 11. [x] **[MEDIUM] umbral-core (orm) — `count()` keeps `ORDER BY`, which Postgres refuses** — archived (`planning/archive/gaps8-done.md`)
 
-12. [ ] **[HIGH] umbral-oauth — OAuth sign-in always creates a new account, with no way to turn it off (High for closed apps)** — when a social identity matches no existing user, `create_user_with_social` (`src/policy.rs`, rule 4 "Auto-create") always creates a new `AuthUser`. Invite-only or closed apps cannot safely use social sign-in because anyone with a Google account can create an account.
-    **Suggested fix:** add a policy option such as `allow_auto_create: bool`. When off, return a clear "no account" error for unknown identities while keeping linking to existing users (rules 1–3) working. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` B1, 2026-12-19)*
+12. [x] **[HIGH] umbral-oauth — OAuth auto-create toggle (`allow_auto_create`)** — archived (`planning/archive/gaps8-done.md`)
 
-13. [ ] **[MEDIUM] umbral-security — CSRF exemption is by path only, not by how the request is authenticated** — `csrf_exempt_paths` docs suggest exempting `"/api"` so bearer-token clients work, but that also exempts cookie-session requests to the same paths — the exact requests that need CSRF protection. Mixed browser-cookie + bearer-token APIs are forced to either expose cookie users to CSRF or require token clients to fetch and send unnecessary CSRF tokens.
-    **Suggested fix:** skip the CSRF check for requests carrying an `Authorization` header and no session cookie (e.g. `csrf_exempt_bearer: true`). The middleware already checks `Authorization` in `request_is_personalised`. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` B2, 2026-12-19)*
+13. [x] **[MEDIUM] umbral-security — bearer-aware CSRF exemption (`csrf_exempt_bearer`)** — archived (`planning/archive/gaps8-done.md`)
 
 14. [x] **[HIGH] umbral-admin — admin login unthrottled + missing `Retry-After`** — archived (`planning/archive/gaps8-done.md`)
 

@@ -430,8 +430,8 @@ pub async fn change_password(
         &crate::PasswordContext::new(Some(&user.username), Some(&user.email)),
     )
     .map_err(crate::AuthError::WeakPassword)?;
-    // 3. Rotate the hash.
-    let hash = crate::hash_password(new)?;
+    // 3. Rotate the hash (async so argon2 runs off the runtime worker).
+    let hash = crate::hash_password_async(new).await?;
     let mut delta = serde_json::Map::new();
     delta.insert("password_hash".to_string(), serde_json::json!(hash));
     crate::AuthUser::objects()
@@ -463,7 +463,7 @@ pub async fn reset_password(token: &str, new_password: &str) -> Result<(), crate
         &crate::PasswordContext::new(Some(&user.username), Some(&user.email)),
     )
     .map_err(crate::AuthError::WeakPassword)?;
-    let hash = crate::hash_password(new_password)?;
+    let hash = crate::hash_password_async(new_password).await?;
 
     // Atomically: update the password hash AND consume the challenge.
     let challenge_id = challenge.id;

@@ -222,9 +222,11 @@ pub(super) fn pk_to_json(
 }
 
 /// Postgres aggregate result decoder. See
-/// [`super::backend_sqlite::decode_agg`] for the algorithm. The only
-/// difference: Postgres preserves integer widths, so SUM/MAX/MIN on a
-/// SmallInt comes back as `i16` (not coerced to `i64` like SQLite).
+/// [`super::backend_sqlite::decode_agg`] for the algorithm. Postgres preserves
+/// integer widths for `MAX`/`MIN`, but **widens** integer aggregates:
+/// `SUM(int2|int4)` → `BIGINT` (`i64`), `SUM(int8)` → `NUMERIC`, and
+/// `AVG(int*)` → `NUMERIC` (gaps7 #2 / gaps8 #9). Decode those widened types
+/// explicitly so `sqlx` strict OID checking never fails.
 pub(super) fn decode_agg(
     row: &sqlx::postgres::PgRow,
     name: &str,
@@ -236,10 +238,37 @@ pub(super) fn decode_agg(
     use serde_json::json;
     Ok(match agg.kind() {
         AggregateKind::Count => json!(row.try_get::<i64, _>(name)?),
-        AggregateKind::Avg => row
-            .try_get::<Option<f64>, _>(name)?
-            .map_or(JsonValue::Null, |f| json!(f)),
-        AggregateKind::Sum | AggregateKind::Max | AggregateKind::Min => match source_ty {
+        AggregateKind::Avg => match source_ty {
+            Some(SmallInt | Integer | BigInt | ForeignKey) => row
+                .try_get::<Option<rust_decimal::Decimal>, _>(name)?
+                .and_then(|d| d.to_string().parse::<f64>().ok())
+                .map_or(JsonValue::Null, |f| json!(f)),
+            _ => row
+                .try_get::<Option<f64>, _>(name)?
+                .map_or(JsonValue::Null, |f| json!(f)),
+        },
+        AggregateKind::Sum => match source_ty {
+            Some(SmallInt | Integer) => row
+                .try_get::<Option<i64>, _>(name)?
+                .map_or(JsonValue::Null, |n| json!(n)),
+            Some(BigInt | ForeignKey) => row
+                .try_get::<Option<rust_decimal::Decimal>, _>(name)?
+                .map_or(JsonValue::Null, |d| {
+                    d.to_string()
+                        .parse::<i64>()
+                        .map_or_else(|_| JsonValue::String(d.to_string()), |n| json!(n))
+                }),
+            Some(Real) => row
+                .try_get::<Option<f32>, _>(name)?
+                .map_or(JsonValue::Null, |f| json!(f as f64)),
+            Some(Double) => row
+                .try_get::<Option<f64>, _>(name)?
+                .map_or(JsonValue::Null, |f| json!(f)),
+            _ => row
+                .try_get::<Option<String>, _>(name)?
+                .map_or(JsonValue::Null, JsonValue::String),
+        },
+        AggregateKind::Max | AggregateKind::Min => match source_ty {
             Some(SmallInt) => row
                 .try_get::<Option<i16>, _>(name)?
                 .map_or(JsonValue::Null, |n| json!(n)),

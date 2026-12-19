@@ -53,6 +53,28 @@ pub async fn resolve_user(
     connect_user: Option<i64>,
     provider_trusts_verified_email: bool,
 ) -> Result<i64, OAuthError> {
+    resolve_user_with_policy(
+        provider_key,
+        identity,
+        tokens,
+        connect_user,
+        provider_trusts_verified_email,
+        true,
+    )
+    .await
+}
+
+/// Like [`resolve_user`], with explicit control over rule 4 auto-creation
+/// (gaps8 #12 / B1). When `allow_auto_create` is `false`, an unknown identity
+/// returns an error instead of minting a new `AuthUser`.
+pub async fn resolve_user_with_policy(
+    provider_key: &str,
+    identity: &Identity,
+    tokens: &TokenSet,
+    connect_user: Option<i64>,
+    provider_trusts_verified_email: bool,
+    allow_auto_create: bool,
+) -> Result<i64, OAuthError> {
     // A verified email is only trustworthy if the provider itself is trusted to
     // assert it. An untrusted provider's `email_verified` is treated as false
     // throughout the policy, so it can neither link to nor seed an account.
@@ -101,12 +123,13 @@ pub async fn resolve_user(
         }
     }
 
-    // 4. Auto-create a new user AND its social account atomically. A partial
-    //    failure — the `AuthUser` insert succeeds but the `SocialAccount`
-    //    insert doesn't — would otherwise leave an orphan user with an unusable
-    //    password occupying the verified email, blocking a later legitimate link
-    //    and unable to log in (OAU-4). Both writes share one transaction, so a
-    //    failure after the user insert rolls the user back too.
+    // 4. Auto-create a new user AND its social account atomically. Disabled
+    //    when `allow_auto_create == false` (invite-only / closed apps).
+    if !allow_auto_create {
+        return Err(OAuthError::Provider(
+            "no account found for this social identity".to_string(),
+        ));
+    }
     create_user_with_social(provider_key, identity, tokens, trusted_verified_email).await
 }
 
@@ -157,8 +180,9 @@ async fn create_social_account(
 }
 
 /// Refresh the tokens on an existing `SocialAccount` (a re-auth rotates
-/// the access token). Encryption happens in `Masked`'s Serialize, so the
-/// values placed in the update map are ciphertext.
+/// the access token). Pass plaintext strings: `update_values` seals `Masked`
+/// columns centrally (gaps8 #8 / A3), so pre-serializing through `Masked`
+/// would double-seal them.
 async fn refresh_tokens(
     account_id: i64,
     identity: &Identity,
@@ -167,7 +191,7 @@ async fn refresh_tokens(
     let mut values = serde_json::Map::new();
     values.insert(
         "access_token".to_string(),
-        serde_json::to_value(Masked::<String>::new(tokens.access_token.clone())).map_err(db_err)?,
+        serde_json::Value::String(tokens.access_token.clone()),
     );
     // Only overwrite the refresh token when the provider issued a new one
     // — Google omits it on subsequent consents, and we don't want to wipe
@@ -175,7 +199,7 @@ async fn refresh_tokens(
     if let Some(rt) = &tokens.refresh_token {
         values.insert(
             "refresh_token".to_string(),
-            serde_json::to_value(Masked::<String>::new(rt.clone())).map_err(db_err)?,
+            serde_json::Value::String(rt.clone()),
         );
     }
     values.insert("scopes".to_string(), serde_json::json!(tokens.scopes));

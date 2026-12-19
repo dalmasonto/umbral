@@ -11,3 +11,15 @@ Entries archived from `planning/gaps7.md`.
 21. [x] **[HIGH] umbral-rls — every INSERT policy renders invalid DDL** — updated `RlsPlugin::render_policy_sql` to branch by `Action`: `Insert` emits `WITH CHECK` only (reusing `using` if `with_check` is unset), `Select`/`Delete` emit `USING` only, `Update`/`All` keep both. Verified by `tests::render_policy_with_check_emits_with_check_clause`, `render_insert_policy_without_with_check_uses_using_as_check`, and `render_select_and_delete_policies_omit_with_check`. (Same root cause as `gaps8 #7`.)
 
 45. [x] **[MEDIUM] umbral-core — SQLite duplicate-PK code `1555` missing from `classify_sql_error`** — added `"1555"` to the `"2067"` arm in `crates/umbral-core/src/orm/validation.rs`. Verified by `validation::tests::sqlite_primary_key_clash_maps_to_unique_violation`. (Same root cause as `gaps8 #4`.)
+
+2. [x] **[HIGH] umbral-core — Postgres SUM/AVG decoding assumes the declared column type; PG widens integer aggregates** — updated `backend_pg::decode_agg` to decode widened types (`SUM(int2|int4)` → `i64`, `SUM(int8)` → `Decimal`→`i64`/string, `AVG(int*)` → `Decimal`→`f64`) and fixed the stale doc comment. (Same root cause as `gaps8 #9`.)
+
+12. [x] **[HIGH] umbral-auth — change/reset password hash synchronously on async workers** — swapped `hash_password(...)` to `hash_password_async(...).await` in both `change_password` and `reset_password` (`plugins/umbral-auth/src/challenge.rs`).
+
+22. [x] **[HIGH] umbral-sessions — `max_session_age` is not enforced on the request path** — enforced `max_session_age()` in `session_layer` right after `store.load` (destroys over-age record and falls through to fresh anonymous session).
+
+23. [x] **[HIGH] umbral-sessions — failed session save returns success plus a cookie** — `session_layer` now logs error and returns `500 INTERNAL_SERVER_ERROR` immediately when `store.save` fails on a dirty session.
+
+26. [x] **[HIGH] umbral-tasks — `task_timeout` never cancels the handler** — already superseded by the migration to `apalis::layers::TimeoutLayer` inside `ParallelizeLayer`, which wraps and drops `task_handler` inside the spawned task on timeout.
+
+27. [x] **[HIGH] umbral-tasks — `periodic_admin_model()` lost its feature gate** — added `#[cfg(feature = "admin")]` on `periodic_admin_model()`. Verified with `cargo check -p umbral-tasks --no-default-features`.

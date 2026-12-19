@@ -23,7 +23,7 @@ use umbral_sessions::{
 
 use crate::OAuthPlugin;
 use crate::models::{SocialAccount, social_account};
-use crate::policy::resolve_user;
+use crate::policy::resolve_user_with_policy;
 use crate::provider::OAuthError;
 
 const FLOW_KEY: &str = "oauth_flow";
@@ -296,12 +296,13 @@ async fn oauth_callback(
     };
 
     // Apply the create-or-link policy.
-    let user_id = match resolve_user(
+    let user_id = match resolve_user_with_policy(
         &provider,
         &identity,
         &tokens,
         flow.connect_user,
         p.trusts_verified_email(),
+        plugin.allow_auto_create,
     )
     .await
     {

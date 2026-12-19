@@ -17,3 +17,9 @@ Entries archived from `planning/gaps8.md`.
 11. [x] **[MEDIUM] umbral-core (orm) — `count()` keeps `ORDER BY`, which Postgres refuses** — added `rebuilt.clear_order_by()` in both `QuerySet::count` and `QuerySetTx::count`.
 
 14. [x] **[HIGH] umbral-admin — admin sign-in has no rate limit (and `/api/auth/login` 429 omits `Retry-After`)** — exposed `umbral_auth::client_ip` and `login_throttle_check_decision`, enforced the throttle + clear-on-success in `umbral-admin` `login_post`, and emitted RFC 9110 `Retry-After` on throttled `429` responses in both `/api/auth/login` and `/admin/login`.
+
+9. [x] **[MEDIUM] umbral-core (orm) — `Aggregate::sum` on integer columns fails to decode on Postgres** — updated `backend_pg::decode_agg` to decode widened Postgres integer `SUM`/`AVG` types (`i64` / `Decimal`). (Dup of `gaps7 #2`.)
+
+12. [x] **[HIGH] umbral-oauth — OAuth sign-in always creates a new account, with no way to turn it off** — added `OAuthPlugin::allow_auto_create(bool)` (default `true`) and `policy::resolve_user_with_policy(..., allow_auto_create)` threaded through `routes.rs`; also fixed `refresh_tokens` to stop double-sealing `Masked` tokens after `gaps8 #8`.
+
+13. [x] **[MEDIUM] umbral-security — CSRF exemption is by path only, not by how the request is authenticated** — added `SecurityConfig::csrf_exempt_bearer` (default `false`) and `SecurityPlugin::csrf_exempt_bearer(bool)` skipping CSRF only when `Authorization` is present and no session cookie is sent. Verified by `tests::bearer_exempt_skips_only_auth_header_without_session_cookie`.
