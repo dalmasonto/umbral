@@ -307,12 +307,21 @@ impl Cache {
         if let Some(hit) = self.get::<T>(key).await {
             return hit;
         }
+        // gaps7 #33 / CACHE-1: capture bust epoch BEFORE computing and re-check
+        // before+after storing so a concurrent bust never gets overwritten by
+        // a stale computed value.
+        let since_epoch = self.bust_log.current();
         let c = compute().await;
         if let Some(spec) = c.store {
-            if let Ok(bytes) = serde_json::to_vec(&c.value) {
-                self.backend
-                    .set_tagged(key, bytes, spec.ttl, &spec.tags)
-                    .await;
+            if !self.bust_log.busted_since(&spec.tags, since_epoch).await {
+                if let Ok(bytes) = serde_json::to_vec(&c.value) {
+                    self.backend
+                        .set_tagged(key, bytes, spec.ttl, &spec.tags)
+                        .await;
+                    if self.bust_log.busted_since(&spec.tags, since_epoch).await {
+                        self.backend.delete(key).await;
+                    }
+                }
             }
         }
         c.value

@@ -63,3 +63,17 @@ Entries archived from `planning/gaps7.md`.
 28. [x] **[HIGH] umbral-testing — `boot()` silently discards later callers' configure closures** — stored the built `umbral::App` in `BOOTED_APP`, added `booted()` and `boot_app(...) -> &'static umbral::App`, and warned on stderr when `boot()`/`boot_app()` is called after initialization (`crates/umbral-testing/src/lib.rs`).
 
 29. [x] **[HIGH] repo — no CI job runs the workspace tests (or fmt/clippy/feature matrix)** — added `.github/workflows/ci.yml` running `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `cargo check -p umbral-tasks --no-default-features`.
+
+30. [x] **[MEDIUM] umbral-admin — built-in bulk "Delete selected" hard-deletes gated only by Change permission** — escalated `delete_selected` alongside `delete_permanently` to require `Action::Delete` in both dispatchers in `plugins/umbral-admin/src/handlers/actions.rs`.
+
+31. [x] **[MEDIUM] umbral-admin — form writes accept arbitrary FileField/ImageField keys** — closed by `gaps7 #5`: `write::validate_file_field_json` now runs on all dynamic/form write seams in `crates/umbral-core/src/orm/dynamic.rs`.
+
+33. [x] **[MEDIUM] umbral-cache — `get_or_compute_tagged` performs the unguarded store its own docs warn about** — captured `self.bust_log.current()` before `compute()` and re-checked `busted_since` before and after `set_tagged` (deleting on race) in `plugins/umbral-cache/src/lib.rs`.
+
+67. [x] **[MEDIUM] umbral-oauth — rule 3 auto-links a trusted provider's verified email to an unverified existing account** — gated rule 3 linking on `user.email_verified_at.is_some()` in `plugins/umbral-oauth/src/policy.rs`; updated `verified_email_links_to_existing_user`.
+
+68. [x] **[MEDIUM] umbral-oauth — the OAuth callback skips the `is_active` check** — rejected `!user.is_active` in both rule 1 (already linked) and rule 3 (verified-email link) inside `plugins/umbral-oauth/src/policy.rs`.
+
+74. [x] **[MEDIUM] umbral-rls — policies are applied DROP-then-CREATE in autocommit** — wrapped `ENABLE`/`FORCE`, `drop_undeclared_policies`, and `DROP`/`CREATE POLICY` in one Postgres transaction in `plugins/umbral-rls/src/lib.rs`.
+
+76. [x] **[MEDIUM] umbral-security — unvalidated CSRF-exempt prefixes can silently disable CSRF app-wide** — `CsrfState::from_config` now skips empty/`/`/`//` prefixes with a warning and prepends missing leading `/` (`plugins/umbral-security/src/lib.rs`).

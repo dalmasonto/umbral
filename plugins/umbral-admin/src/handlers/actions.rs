@@ -83,7 +83,7 @@ pub(crate) async fn run_action(
     // gaps2 #35: the built-in "Delete permanently" is a hard delete, so
     // it needs the stronger `delete_<model>` permission — the broad
     // Change gate above isn't enough for an irreversible removal.
-    if action.key() == "delete_permanently" {
+    if action.key() == "delete_permanently" || action.key() == "delete_selected" {
         if let Err(r) =
             crate::permcheck::require(&who, &plugin_name, &table, crate::permcheck::Action::Delete)
                 .await
@@ -240,7 +240,7 @@ pub(crate) async fn dispatch_action(
     }
     // gaps2 #35: the built-in "Delete permanently" hard-deletes, so it
     // needs `delete_<model>` — stronger than the broad Change gate above.
-    if action.key() == "delete_permanently" {
+    if action.key() == "delete_permanently" || action.key() == "delete_selected" {
         if let Err(r) =
             crate::permcheck::require(&who, &plugin_name, &table, crate::permcheck::Action::Delete)
                 .await

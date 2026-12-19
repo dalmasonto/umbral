@@ -96,6 +96,18 @@ pub async fn resolve_user_with_policy(
             ));
         }
         let user_id = acct.user.id();
+        // gaps7 #68 / OAUTH-2: refuse login for deactivated accounts.
+        if let Some(user) = AuthUser::objects()
+            .filter(auth_user::ID.eq(user_id))
+            .first()
+            .await
+            .map_err(db_err)?
+            && !user.is_active
+        {
+            return Err(OAuthError::Provider(
+                "this account is inactive".to_string(),
+            ));
+        }
         refresh_tokens(acct.id, identity, tokens).await?;
         return Ok(user_id);
     }
@@ -118,8 +130,18 @@ pub async fn resolve_user_with_policy(
             .await
             .map_err(db_err)?;
         if let Some(user) = matched {
-            create_social_account(user.id, provider_key, identity, tokens).await?;
-            return Ok(user.id);
+            // gaps7 #67 / #68 (OAUTH-1 / OAUTH-2): only auto-link when the
+            // existing account's email is itself verified (prevents OAuth
+            // pre-hijacking) and the account is active.
+            if !user.is_active {
+                return Err(OAuthError::Provider(
+                    "this account is inactive".to_string(),
+                ));
+            }
+            if user.email_verified_at.is_some() {
+                create_social_account(user.id, provider_key, identity, tokens).await?;
+                return Ok(user.id);
+            }
         }
     }
 
@@ -495,6 +517,18 @@ mod tests {
     async fn verified_email_links_to_existing_user() {
         boot().await;
         let existing = seed_user("ada", "ada@verified.com").await;
+        // gaps7 #67 / OAUTH-1: rule 3 requires the existing account itself to
+        // have a verified email to prevent OAuth pre-hijacking.
+        let mut verified = serde_json::Map::new();
+        verified.insert(
+            "email_verified_at".to_string(),
+            serde_json::json!(Utc::now().to_rfc3339()),
+        );
+        AuthUser::objects()
+            .filter(auth_user::ID.eq(existing))
+            .update_values(verified)
+            .await
+            .unwrap();
         let id = identity("github-uid-B", Some("ada@verified.com"), true);
         let resolved = resolve_user("github", &id, &tokens(), None, true)
             .await

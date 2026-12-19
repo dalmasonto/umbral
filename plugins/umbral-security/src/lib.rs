@@ -581,10 +581,31 @@ impl CsrfState {
             exempt_paths: cfg
                 .csrf_exempt_paths
                 .iter()
-                .map(|p| {
-                    let bare = p.trim_end_matches('/').to_string();
+                .filter_map(|p| {
+                    // gaps7 #76 / SEC-1: reject empty / root prefixes that
+                    // would silently disable CSRF app-wide, and prepend a
+                    // missing leading `/` so slash-less prefixes are never inert.
+                    let trimmed = p.trim();
+                    let bare = trimmed.trim_end_matches('/').to_string();
+                    if bare.is_empty() {
+                        tracing::warn!(
+                            prefix = %p,
+                            "umbral-security: ignoring empty/root csrf_exempt prefix \
+                             (would disable CSRF app-wide)"
+                        );
+                        return None;
+                    }
+                    let bare = if bare.starts_with('/') {
+                        bare
+                    } else {
+                        tracing::warn!(
+                            prefix = %p,
+                            "umbral-security: prepending missing '/' to csrf_exempt prefix"
+                        );
+                        format!("/{bare}")
+                    };
                     let nested = format!("{bare}/");
-                    (bare, nested)
+                    Some((bare, nested))
                 })
                 .collect(),
             exempt_bearer: cfg.csrf_exempt_bearer,

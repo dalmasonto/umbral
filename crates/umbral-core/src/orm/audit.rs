@@ -82,6 +82,12 @@ pub fn audit_meta() -> ModelMeta {
             // JSON: {"field": {"from": <old>, "to": <new>}, ...}
             col("changes", SqlType::Text, false),
         ],
+        // gaps8 #17 / C2: index history-of-record lookups `(table_name, row_pk)`
+        // and time-range queries on `at` so audit reads don't full-scan.
+        indexes: vec![
+            vec!["table_name".to_string(), "row_pk".to_string()],
+            vec!["at".to_string()],
+        ],
         ordering: vec![("id".to_string(), true)],
         ..ModelMeta::default()
     }
