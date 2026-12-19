@@ -888,6 +888,7 @@ pub mod orm {
     #[doc(hidden)]
     pub use umbral_core::orm::__hydrate_failed;
     pub use umbral_core::orm::{
+        __bench_decode_row_json, __bench_fetch_raw, __bench_fetch_related_as_json,
         __fetch_typed_by_pk, __typed_prefetch_count, Aggregate, AggregateKind, ArrayElement,
         ChoiceField, Cmp, CsvImportReport, DecimalSpec, DynError, DynQuerySet, Email, F, FColExt,
         FExpr, FieldSpec, FileField, FkAction, ForeignKey, GeometryKind, GeometrySpec, GetError,
