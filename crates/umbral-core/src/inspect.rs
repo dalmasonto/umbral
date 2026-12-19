@@ -53,7 +53,7 @@
 use std::path::{Path, PathBuf};
 
 use sqlx::{PgPool, Row, SqlitePool};
-use umbral_casing::{pascal_case_from_table, to_snake_case};
+use umbral_casing::{pascal_case_from_table, sanitize_pascal_ident, to_snake_case};
 
 use crate::migrate::{self, Column, MigrationFile, ModelMeta, Operation, Snapshot};
 use crate::orm::SqlType;
@@ -1206,19 +1206,48 @@ pub(crate) fn resolve_struct_names(
         } else if django && with_table_names {
             // App-prefix stripping is a Django convention; other frameworks
             // have no app prefix, so keep the full pascal-cased table name.
-            django_struct_name(&t.table, &app_labels)
+            sanitize_pascal_ident(&django_struct_name(&t.table, &app_labels))
         } else {
-            t.name.clone()
+            sanitize_pascal_ident(&t.name)
         };
         *counts.entry(name.clone()).or_default() += 1;
         struct_names.insert(t.table.clone(), name);
     }
-    // Collision fallback: revert every table whose stripped name is shared to
-    // its full pascal name (the external AuthUser is exempt — it's canonical).
+    // Collision fallback pass 1: revert every table whose stripped name is
+    // shared to its full pascal name (the external AuthUser is exempt — it's
+    // canonical).
     for t in &schema.tables {
         let name = &struct_names[&t.table];
         if counts[name] > 1 && !(django && t.table == DJANGO_USER_TABLE) {
-            struct_names.insert(t.table.clone(), pascal_case_from_table(&t.table));
+            struct_names.insert(
+                t.table.clone(),
+                sanitize_pascal_ident(&pascal_case_from_table(&t.table)),
+            );
+        }
+    }
+    // Collision fallback pass 2 (gaps7 #51 / CORE-22): if two distinct tables
+    // still share the same struct name after reverting (e.g. `foo_bar` and
+    // `foobar`), disambiguate with a deterministic numeric suffix.
+    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut sorted_tables: Vec<&str> = schema.tables.iter().map(|t| t.table.as_str()).collect();
+    sorted_tables.sort_unstable();
+    for table in sorted_tables {
+        if django && table == DJANGO_USER_TABLE {
+            used.insert(DJANGO_USER_STRUCT.to_string());
+            continue;
+        }
+        let base = struct_names[table].clone();
+        if used.insert(base.clone()) {
+            continue;
+        }
+        let mut n = 2usize;
+        loop {
+            let candidate = format!("{base}{n}");
+            if used.insert(candidate.clone()) {
+                struct_names.insert(table.to_string(), candidate);
+                break;
+            }
+            n += 1;
         }
     }
     struct_names
@@ -1720,9 +1749,11 @@ fn render_one_struct(
         "#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize, serde::Deserialize, Model)]\n",
     );
     // Emit `#[umbral(table)]` whenever the struct name doesn't snake_case back
-    // to the SQL table — always true once the app prefix is stripped.
+    // to the SQL table — always true once the app prefix is stripped. Escape
+    // the literal via Debug so quotes/backslashes cannot break the attribute
+    // (gaps7 #52 / CORE-23).
     if to_snake_case(&this_struct) != table.table {
-        out.push_str(&format!("#[umbral(table = \"{}\")]\n", table.table));
+        out.push_str(&format!("#[umbral(table = {:?})]\n", table.table));
     }
     // Struct-level composite index attributes: multi-column UNIQUE constraints
     // and multi-column indexes recovered from the schema.

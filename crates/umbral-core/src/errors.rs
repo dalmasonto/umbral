@@ -542,12 +542,10 @@ pub async fn render_500_middleware(
     }
 
     // Capture the body to extract the error message for the hook + dev
-    // context. 64KB cap: error messages don't need more, and we don't
-    // want a malicious upstream to OOM us.
+    // context. 64KB truncating cap: keep the leading bytes instead of
+    // discarding the whole body on overflow (gaps7 #100 / CORE-40).
     let (_parts, body) = resp.into_parts();
-    let bytes = axum::body::to_bytes(body, 64 * 1024)
-        .await
-        .unwrap_or_default();
+    let bytes = read_error_body_truncated(body, 64 * 1024, &path).await;
     let error_msg = humanize_error_body(&String::from_utf8_lossy(&bytes));
 
     tracing::error!(
@@ -627,17 +625,39 @@ pub async fn render_error_middleware(
         return resp;
     }
 
-    // Capture the body (the handler's message). 64KB cap, same as the 500 path.
+    // Capture the body (the handler's message). 64KB truncating cap, same as the 500 path.
     let (_parts, body) = resp.into_parts();
-    let bytes = axum::body::to_bytes(body, 64 * 1024)
-        .await
-        .unwrap_or_default();
+    let bytes = read_error_body_truncated(body, 64 * 1024, &path).await;
     let message = humanize_error_body(&String::from_utf8_lossy(&bytes));
 
     let ctx = error_context(status, &message, &path, is_dev_mode());
     let (body_str, content_type) = render_error_page(&template, status, &ctx);
 
     (status, [(header::CONTENT_TYPE, content_type)], body_str).into_response()
+}
+
+/// Read up to `limit` bytes from an error response body without discarding the
+/// prefix when the body exceeds `limit`, logging a warning if reading fails
+/// (gaps7 #100 / CORE-40).
+async fn read_error_body_truncated(body: axum::body::Body, limit: usize, path: &str) -> Vec<u8> {
+    use futures_util::StreamExt;
+    let mut stream = body.into_data_stream();
+    let mut out = Vec::new();
+    while out.len() < limit {
+        match stream.next().await {
+            Some(Ok(chunk)) => {
+                let remaining = limit - out.len();
+                let take = chunk.len().min(remaining);
+                out.extend_from_slice(&chunk[..take]);
+            }
+            Some(Err(err)) => {
+                tracing::warn!(path = %path, error = %err, "failed to read error response body");
+                break;
+            }
+            None => break,
+        }
+    }
+    out
 }
 
 /// Template context for a general error page: `{ status, status_text, message,

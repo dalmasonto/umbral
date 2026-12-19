@@ -6197,12 +6197,12 @@ impl<T: Model> Manager<T> {
     ///
     /// ## Bulk paths fire bulk signals, not per-row signals
     ///
-    /// `Manager::create`, `Manager::bulk_create`, and
-    /// `QuerySet::update_values` / `QuerySet::delete` do NOT fire
-    /// per-row `post_save` / `post_delete`. They fire
-    /// `bulk_post_save:<table>` / `bulk_post_delete:<table>` once per
-    /// statement with the affected PKs in the payload. Use `save` /
-    /// `delete_instance` when per-row signal semantics are needed.
+    /// `Manager::bulk_create`, and `QuerySet::update_values` /
+    /// `QuerySet::delete` do NOT fire per-row `post_save` /
+    /// `post_delete`. They fire `bulk_post_save:<table>` /
+    /// `bulk_post_delete:<table>` once per statement with the affected
+    /// PKs in the payload. Use `create`, `save`, or `delete_instance`
+    /// when per-row signal semantics are needed.
     pub async fn save(&self, mut instance: T) -> Result<T, crate::orm::write::SaveError>
     where
         T: serde::Serialize

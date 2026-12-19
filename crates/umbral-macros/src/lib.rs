@@ -173,6 +173,7 @@ pub fn derive_new(input: TokenStream) -> TokenStream {
 
 fn expand_new(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     let struct_name = &input.ident;
+    reject_reserved_model_name(struct_name)?;
     let new_name = format_ident!("{}New", struct_name);
     let vis = &input.vis;
 
@@ -1530,8 +1531,49 @@ fn parse_umbral_struct_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralStruc
 /// field errors are produced inside the field loop and woven into the
 /// output so the user sees every problem at once rather than fixing one,
 /// recompiling, and discovering the next.
+/// Rust strict, reserved, and path/special keywords (gaps7 #66 / MACROS-3).
+const RUST_KEYWORDS: &[&str] = &[
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
+    "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
+    "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type",
+    "unsafe", "use", "where", "while", "abstract", "become", "box", "do", "final", "macro",
+    "override", "priv", "try", "typeof", "unsized", "virtual", "yield", "gen", "union",
+];
+
+fn is_rust_keyword(name: &str) -> bool {
+    RUST_KEYWORDS.contains(&name)
+}
+
+/// Strip a leading `r#` raw-ident prefix for building derived identifiers
+/// (e.g. `r#type` -> `"type"` so `format_ident!("{}_set", raw_stripped)` never
+/// panics inside `quote`).
+fn strip_raw_ident(s: &str) -> &str {
+    s.strip_prefix("r#").unwrap_or(s)
+}
+
+/// Reject model names whose struct name or derived snake_case module name
+/// collides with a Rust keyword or special path word (`self`, `Self`, `super`,
+/// `crate`, `match`, `type`, `mod`, ...) — avoids invalid `pub mod match` and
+/// raw-ident leakage across URLs, SQL tables, and generated modules (gaps7 #66).
+fn reject_reserved_model_name(struct_name: &syn::Ident) -> syn::Result<()> {
+    let name_str = struct_name.to_string();
+    let raw = strip_raw_ident(&name_str);
+    let snake = to_snake_case(raw);
+    if is_rust_keyword(raw) || is_rust_keyword(&snake) {
+        return Err(syn::Error::new_spanned(
+            struct_name,
+            format!(
+                "model name `{struct_name}` collides with Rust reserved/special keyword `{snake}` — \
+                 rename the struct (e.g. `{struct_name}Record`)"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2> {
     let struct_name = &input.ident;
+    reject_reserved_model_name(struct_name)?;
     // The generated column-token module inherits the model's visibility so its
     // `pub const FIELD` tokens aren't "more public than" a non-`pub` model
     // (`clippy::private_interfaces`). A `pub` model → `pub mod` (unchanged); a
@@ -2463,7 +2505,10 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
             // operations expressible on multichoice is narrower than
             // on a true relational M2M, but the predicate constant
             // form is the same.
-            let const_ident = format_ident!("{}", to_screaming_snake_case(&field_name_str));
+            let const_ident = format_ident!(
+                "{}",
+                to_screaming_snake_case(strip_raw_ident(&field_name_str))
+            );
             let span = field.ty.span();
             column_consts.push(quote_spanned! { span =>
                 pub const #const_ident: ::umbral::orm::column::StrCol<super::#struct_name> =
@@ -2929,9 +2974,10 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
         .zip(m2m_field_children.iter())
         .map(|(ident, child_ty)| {
             let junction_name = format!("{}_{}", table_name, ident);
-            let junction_fn = format_ident!("{}_junction_table", ident);
-            let contains_any_fn = format_ident!("{}_contains_any", ident);
-            let union_for_fn = format_ident!("{}_union_for", ident);
+            let clean_ident = strip_raw_ident(&ident.to_string()).to_string();
+            let junction_fn = format_ident!("{}_junction_table", clean_ident);
+            let contains_any_fn = format_ident!("{}_contains_any", clean_ident);
+            let union_for_fn = format_ident!("{}_union_for", clean_ident);
             quote! {
                 /// The auto-generated M2M junction table name. Exposed
                 /// for low-level integrations (raw queries, custom
@@ -3028,12 +3074,13 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
         .map(|(field_ident, parent_ty, fk_col)| {
             let key = quote!(#parent_ty).to_string();
             let count = parent_type_counts.get(&key).copied().unwrap_or(1);
+            let clean_field = strip_raw_ident(&field_ident.to_string()).to_string();
             let accessor_name = if count > 1 {
-                format_ident!("{}_via_{}_set", child_snake, field_ident)
+                format_ident!("{}_via_{}_set", child_snake, clean_field)
             } else {
                 format_ident!("{}_set", child_snake)
             };
-            let field_pascal = to_pascal_case(&field_ident.to_string());
+            let field_pascal = to_pascal_case(&clean_field);
             let trait_name = format_ident!("{}{}Reverse", struct_name, field_pascal);
             let trait_doc = format!(
                 "Reverse-FK trait emitted by `#[derive(Model)]` for `{}::{}`. \
@@ -3172,12 +3219,13 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
         .map(|(field_ident, parent_ty, fk_col)| {
             let key = quote!(#parent_ty).to_string();
             let count = o2o_parent_type_counts.get(&key).copied().unwrap_or(1);
+            let clean_field = strip_raw_ident(&field_ident.to_string()).to_string();
             let accessor_name = if count > 1 {
-                format_ident!("{}_via_{}", child_snake, field_ident)
+                format_ident!("{}_via_{}", child_snake, clean_field)
             } else {
                 format_ident!("{}", child_snake)
             };
-            let field_pascal = to_pascal_case(&field_ident.to_string());
+            let field_pascal = to_pascal_case(&clean_field);
             let trait_name = format_ident!("{}{}OneToOneReverse", struct_name, field_pascal);
             let trait_doc = format!(
                 "Reverse-OneToOne trait emitted by `#[derive(Model)]` for the \
@@ -3623,7 +3671,8 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
             let fname_str = fname.to_string();
             let kind = classify_field_type(&field.ty);
             if let Some(col_ident) = col_type_ident(&kind) {
-                let const_ident = format_ident!("{}", to_screaming_snake_case(&fname_str));
+                let const_ident =
+                    format_ident!("{}", to_screaming_snake_case(strip_raw_ident(&fname_str)));
                 base_col_consts.push(quote! {
                     pub const #const_ident: ::umbral::orm::column::#col_ident<$model> =
                         ::umbral::orm::column::#col_ident::new(#fname_str);

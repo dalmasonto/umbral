@@ -2,7 +2,7 @@
 //! load them back.
 //!
 //! The two halves are symmetric. [`dump`] walks
-//! `migrate::registered_models()`, runs `SELECT * FROM <table>` for
+//! `migrate::registered_models()`, runs `SELECT <explicit columns> FROM <table>` for
 //! each, and dispatches per column's [`SqlType`] to read every value
 //! out as a `serde_json::Value`. [`load`] reads the JSON back and
 //! inserts each row through `sqlx::query` with the same per-column

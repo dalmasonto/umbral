@@ -151,3 +151,17 @@ Entries archived from `planning/gaps7.md`.
 71. [x] **[MEDIUM] umbral-realtime — Redis backplane publishes on a fixed unprefixed channel and trusts every inbound envelope** — added `RealtimePlugin::redis_channel_prefix(...)` and `RedisBroker::start_with_prefix` (`plugins/umbral-realtime/src/lib.rs`) to namespace the pub/sub channel as `umbral:realtime:events:<prefix>`.
 
 94. [x] **[LOW] umbral-core — `public_fields`/`serializable_fields` ignore the `is_secret_column` deny** — switched both methods in `crates/umbral-core/src/orm/exposure.rs` to filter via `crate::orm::secrets::is_secret_column(c)`.
+
+34. [x] **[MEDIUM] umbral-casing — `pascal_case_from_table` can emit non-identifiers; inspectdb emits them as struct names** — added `is_rust_keyword`, `sanitize_pascal_ident`, and `pascal_case_ident` in `crates/umbral-casing/src/lib.rs` (prefixes `Model` for empty, digit-leading, and Rust keyword/special names) and wired `sanitize_pascal_ident` into `inspect.rs`.
+
+51. [x] **[MEDIUM] umbral-core — inspectdb's struct-name collision fallback is a no-op** — added a deterministic second collision pass in `resolve_struct_names` (`crates/umbral-core/src/inspect.rs`) appending numeric suffixes (`2`, `3`, …) when two distinct tables still share a struct name after reverting.
+
+52. [x] **[MEDIUM] umbral-core — inspectdb emits struct names unvalidated and the table attribute unescaped** — sanitized all resolved struct names via `sanitize_pascal_ident` and escaped `#[umbral(table = {:?})]` using `Debug` formatting in `crates/umbral-core/src/inspect.rs`.
+
+66. [x] **[MEDIUM] umbral-macros — String→Ident construction lacks keyword/raw-ident handling** — added `RUST_KEYWORDS`, `is_rust_keyword`, `strip_raw_ident`, and `reject_reserved_model_name` in `crates/umbral-macros/src/lib.rs`: rejects model names whose struct or snake_case module name collides with any Rust strict/reserved/special keyword (`self`, `Self`, `super`, `crate`, `match`, `type`, `mod`, …) with a compile error (per owner note), and strips `r#` before building derived field/accessor identifiers so `r#type` fields never panic `format_ident!`.
+
+91. [x] **[LOW] umbral-core — `save()`'s doc claims `create` does NOT fire per-row `post_save`** — updated `Manager::save` docstring in `crates/umbral-core/src/orm/queryset/mod.rs` to list only genuine bulk paths.
+
+99. [x] **[LOW] umbral-core — backup module doc says `SELECT *`; code selects an explicit column list** — reworded `crates/umbral-core/src/backup.rs` module doc to `SELECT <explicit columns> FROM <table>`.
+
+100. [x] **[LOW] umbral-core — >64 KiB error bodies are silently swapped for an empty string** — added `read_error_body_truncated` (`into_data_stream` up to 64 KiB with `tracing::warn!` on read error) in `crates/umbral-core/src/errors.rs` and wired it into both 500 and general error-page middlewares.

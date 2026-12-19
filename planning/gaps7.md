@@ -49,7 +49,7 @@ Contents: **1 CRITICAL · 28 HIGH · 61 MEDIUM · 85 LOW** tracked below (entrie
 31. [x] **[MEDIUM] umbral-admin — form writes accept arbitrary FileField/ImageField keys** — archived (`planning/archive/gaps7-done.md`)
 32. [ ] **[MEDIUM] umbral-auth — bearer tokens carry no expiry and accumulate per login** — every token ever issued stays valid until a password reset or deletion; login mints a fresh row each success. **Fix:** nullable `expires_at` + lookup predicate + a lifetime knob; reuse the caller's newest live token or prune expired rows. *(src: umbral-auth.md AUTH-3)*
 33. [x] **[MEDIUM] umbral-cache — `get_or_compute_tagged` performs the unguarded store** — archived (`planning/archive/gaps7-done.md`)
-34. [ ] **[MEDIUM] umbral-casing — `pascal_case_from_table` can emit non-identifiers; inspectdb emits them as struct names** — `"2fa_tokens"` → `2faTokens`, `"___"` → `""`, `"self"` → `Self`; generated models don't compile. **Fix:** give the ident-producing path a total contract (sanitize / `Option` entry point) and validate at the emit sites (`validate_ident` already exists in core codegen). *(src: umbral-casing.md CASING-1)*
+34. [x] **[MEDIUM] umbral-casing — `pascal_case_from_table` can emit non-identifiers; inspectdb emits them as struct names** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 35. [ ] **[MEDIUM] umbral-cli — scaffold's `members = ["plugins/*"]` glob poisons the workspace** — any `plugins/` subdir without a `Cargo.toml` makes cargo exit 101 for the whole project, and the tool's "move it aside" recovery leaves the poison in the glob. **Fix:** emit an explicit members list that `startplugin` appends to (or filter/guard the glob and reword recovery). *(src: umbral-cli.md CLI-1)*
 36. [x] **[MEDIUM] umbral-core — typegen module doc misdescribed wire shape** — archived (`planning/archive/gaps7-done.md`)
 37. [x] **[MEDIUM] umbral-core — heterogeneous `bulk_create` silently dropped values/PKs** — archived (`planning/archive/gaps7-done.md`)
@@ -66,8 +66,8 @@ Contents: **1 CRITICAL · 28 HIGH · 61 MEDIUM · 85 LOW** tracked below (entrie
 48. [x] **[MEDIUM] umbral-core — `M2M::fetch` returned soft-deleted children** — archived (`planning/archive/gaps7-done.md`)
 49. [x] **[MEDIUM] umbral-core — materialized recompute swallowed DB errors** — archived (`planning/archive/gaps7-done.md`)
 50. [ ] **[MEDIUM] umbral-core — FK→i64 keeps the FK constraint on Postgres** — the render emits a type rewrite only; PG preserves dependent constraints through `ALTER TYPE`, SQLite's rebuild drops it — backend divergence invisible to future diffs. **Fix:** when the old column was an FK and the new isn't, emit `DROP CONSTRAINT IF EXISTS` first. *(src: umbral-core.md CORE-21)*
-51. [ ] **[MEDIUM] umbral-core — inspectdb's struct-name collision fallback is a no-op** — it "reverts" to the colliding name itself; two legal tables pascal-casing alike produce duplicate structs. **Fix:** real disambiguation (schema-qualified segment or numeric suffix) or refuse with both names. *(src: umbral-core.md CORE-22)*
-52. [ ] **[MEDIUM] umbral-core — inspectdb emits struct names unvalidated and the table attribute unescaped** — keyword/digit-leading/empty table names yield non-compiling or mangled generated code (the `validate_ident` rule exists but is unwired here). **Fix:** validate at build + escape the attribute. *(src: umbral-core.md CORE-23)*
+51. [x] **[MEDIUM] umbral-core — inspectdb's struct-name collision fallback is a no-op** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+52. [x] **[MEDIUM] umbral-core — inspectdb emits struct names unvalidated and the table attribute unescaped** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 53. [ ] **[MEDIUM] umbral-core — a newly added pk-flagged column is routed to `AddColumn`** — contradicting the render doc's claim; the SQLite render can't add a PK column that way. **Fix:** refuse with `UnsafeAlter` (hand-written migration needed) or route the rebuild; fix the doc. *(src: umbral-core.md CORE-24)*
 54. [x] **[MEDIUM] umbral-core — duplicate model `TABLE` names are accepted silently at boot** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 55. [ ] **[MEDIUM] umbral-core — commit→fire-signals transaction protocol hand-copied in four runners** — the gaps6 #15 rationale survives in only two of four. **Fix:** one generic `run_in_tx` helper owning take-commit-fire / rollback-drop. *(src: umbral-core.md CORE-26)*
@@ -81,7 +81,7 @@ Contents: **1 CRITICAL · 28 HIGH · 61 MEDIUM · 85 LOW** tracked below (entrie
 63. [x] **[MEDIUM] umbral-graphql — create mutations never apply the owner scope** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 64. [x] **[MEDIUM] umbral-graphql — raw ORM/sqlx error text reached clients** — archived (`planning/archive/gaps7-done.md`)
 65. [x] **[MEDIUM] umbral-macros — Form derive's `fields()` skip list is a stale copy lacking `privileged`/`auto_uuid`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
-66. [ ] **[MEDIUM] umbral-macros — String→Ident construction lacks keyword/raw-ident handling** — a model named `Match` emits `pub mod match`; `r#type` panics inside `format_ident!`. **Fix:** one `umbral_ident` helper (strip `r#`, parse-or-raw) at the seven sites. *(src: umbral-macros.md MACROS-3)*
+66. [x] **[MEDIUM] umbral-macros — String→Ident construction lacks keyword/raw-ident handling** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 67. [x] **[MEDIUM] umbral-oauth — rule 3 auto-links verified email to unverified existing account** — archived (`planning/archive/gaps7-done.md`)
 68. [x] **[MEDIUM] umbral-oauth — OAuth callback skips `is_active` check** — archived (`planning/archive/gaps7-done.md`)
 69. [ ] **[MEDIUM] umbral-openapi — generated row interfaces make conditionally-visible private columns required** — contradicts REST's documented `cost?: string` contract and the spec's own optionality. **Fix:** add an emitter optionality rule for this column class (core typegen hook, or post-process). *(src: umbral-openapi.md OPENAPI-1)*
@@ -109,7 +109,7 @@ Contents: **1 CRITICAL · 28 HIGH · 61 MEDIUM · 85 LOW** tracked below (entrie
 
 ## LOW
 
-91. [ ] **[LOW] umbral-core — `save()`'s doc claims `create` does NOT fire per-row `post_save`** — the opposite of what `create()` does (and of the comment explaining the fix). **Fix:** correct the sentence to name only the genuinely bulk paths. *(src: umbral-core.md CORE-31)*
+91. [x] **[LOW] umbral-core — `save()`'s doc claims `create` does NOT fire per-row `post_save`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 92. [ ] **[LOW] umbral-core — `try_for_each`'s caveat under-documents what it drops** — `join_related` silently ignored, `.only()` unguarded, returned rows' M2M handles unattached (so `add()` no-ops). **Fix:** extend the caveat and add the same guards the other terminals use. *(src: umbral-core.md CORE-32)*
 93. [x] **[LOW] umbral-core — `forms_runtime::validate_fk_exists` reports DB failures as "no matching record"** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 94. [x] **[LOW] umbral-core — `public_fields`/`serializable_fields` ignore the `is_secret_column` deny** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
@@ -117,8 +117,8 @@ Contents: **1 CRITICAL · 28 HIGH · 61 MEDIUM · 85 LOW** tracked below (entrie
 96. [ ] **[LOW] umbral-core — `MultiChoice` CSV storage has no escaping** — a choice value containing `,` or differing by surrounding whitespace cannot round-trip. **Fix:** reject such values at registration (keeps the format dumb). *(src: umbral-core.md CORE-36)*
 97. [x] **[LOW] umbral-core — `reset_sequence` swallows its own failure** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 98. [x] **[LOW] umbral-core — backup restore: SQLite binder truncates ints with `as` where PG uses checked conversions** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
-99. [ ] **[LOW] umbral-core — backup module doc says `SELECT *`; code selects an explicit column list** — doc describes a shape the module deliberately avoids. **Fix:** reword. *(src: umbral-core.md CORE-39)*
-100. [ ] **[LOW] umbral-core — >64 KiB error bodies are silently swapped for an empty string** — the message never reaches the log, the `server_error` hook, or the dev page. **Fix:** truncating read + a warn when capture fails. *(src: umbral-core.md CORE-40)*
+99. [x] **[LOW] umbral-core — backup module doc says `SELECT *`; code selects an explicit column list** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+100. [x] **[LOW] umbral-core — >64 KiB error bodies are silently swapped for an empty string** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 101. [ ] **[LOW] umbral-core — `StreamingResponse` panics on an invalid caller-supplied `content_type`** — the setter accepts any `String`; `into_response` uses `.expect(...)`. **Fix:** validate/fallback at the setter; return a 500 instead of panicking. *(src: umbral-core.md CORE-41)*
 102. [ ] **[LOW] umbral-core — five `ignore`d doc examples call `.build().await?` on a synchronous builder** — copy-paste damage in rustdoc. **Fix:** drop `.await`; un-ignore one to pin the signature. *(src: umbral-core.md CORE-42)*
 103. [ ] **[LOW] umbral-core — `cors()` doc claims "outermost wrapper"; the installed layering says otherwise** — describes the opposite of where it sits. **Fix:** reword to the actual order. *(src: umbral-core.md CORE-43)*

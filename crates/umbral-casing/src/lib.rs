@@ -111,6 +111,46 @@ pub fn pascal_case_from_table(input: &str) -> String {
     out
 }
 
+/// Rust strict, reserved, and special path keywords.
+const RUST_KEYWORDS: &[&str] = &[
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
+    "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
+    "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type",
+    "unsafe", "use", "where", "while", "abstract", "become", "box", "do", "final", "macro",
+    "override", "priv", "try", "typeof", "unsized", "virtual", "yield", "gen", "union",
+];
+
+/// True when `name` is a Rust keyword or special path identifier.
+pub fn is_rust_keyword(name: &str) -> bool {
+    RUST_KEYWORDS.contains(&name)
+}
+
+/// Convert a SQL table name into a guaranteed-valid Rust `PascalCase` type
+/// identifier (gaps7 #34 / CASING-1).
+///
+/// Unlike [`pascal_case_from_table`] (pure casing), this rejects empty results
+/// (`"___"` → `"Model"`), prefixes leading digits (`"2fa_tokens"` →
+/// `"Model2faTokens"`), and disambiguates Rust keywords / special names
+/// (`"self"` → `"ModelSelf"`, `"match"` → `"ModelMatch"`).
+pub fn pascal_case_ident(input: &str) -> String {
+    let raw = pascal_case_from_table(input);
+    sanitize_pascal_ident(&raw)
+}
+
+/// Ensure an already-PascalCased string is a valid non-keyword Rust identifier.
+pub fn sanitize_pascal_ident(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    if name.is_empty() {
+        "Model".to_string()
+    } else if name.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        format!("Model{name}")
+    } else if is_rust_keyword(name) || is_rust_keyword(&lower) {
+        format!("Model{name}")
+    } else {
+        name.to_string()
+    }
+}
+
 /// Convert a kebab/snake-case identifier or user-provided name into
 /// `PascalCase` for use as a Rust type name or plugin struct name.
 ///
