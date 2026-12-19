@@ -581,6 +581,50 @@ async fn collect_update_tree_errors<G: NestedWriteGate>(
     collect_child_errors(gate, spec, meta, body, path, depth, nodes, master, true).await
 }
 
+/// Shape of a declared reverse-FK nested field in a JSON payload.
+///
+/// - [`Many`](Self::Many): 1:N list (`"blogs": [{ ... }, { ... }]`)
+/// - [`One`](Self::One): 1:1 / single reverse-FK object (`"account": { ... }`)
+enum NestedShape {
+    Many(Vec<Value>),
+    One(Box<Value>),
+}
+
+impl NestedShape {
+    fn is_single(&self) -> bool {
+        matches!(self, Self::One(_))
+    }
+
+    fn into_vec(self) -> Vec<Value> {
+        match self {
+            Self::Many(items) => items,
+            Self::One(item) => vec![*item],
+        }
+    }
+}
+
+/// Split a declared reverse-FK nested field value out of a body, accepting
+/// either a JSON array (1:N) or a single JSON object (1:1).
+fn split_nested_value(val: Option<Value>, field: &str) -> Result<Option<NestedShape>, NestedError> {
+    match val {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(a)) if a.is_empty() => Ok(None),
+        Some(Value::Array(a)) => Ok(Some(NestedShape::Many(a))),
+        Some(obj @ Value::Object(_)) => Ok(Some(NestedShape::One(Box::new(obj)))),
+        Some(_) => Err(NestedError::BadInput(format!(
+            "nested field `{field}` must be an object or array"
+        ))),
+    }
+}
+
+fn nested_item_path(parent_path: &str, field: &str, is_single: bool, index: usize) -> String {
+    if is_single {
+        field_path(parent_path, field)
+    } else {
+        child_path(parent_path, field, index)
+    }
+}
+
 /// Shared child-array recursion for both collect passes. Walks each declared
 /// nested array; when `is_update` an item carrying its primary key recurses as
 /// an update node, otherwise (and always under `is_update == false`) as a
@@ -599,18 +643,11 @@ async fn collect_child_errors<G: NestedWriteGate>(
 ) -> Result<(), NestedError> {
     let specs = spec.get(&meta.table).cloned().unwrap_or_default();
     for (field, child_table) in &specs {
-        let items = match body.get(field) {
-            Some(Value::Array(a)) => a.clone(),
-            None | Some(Value::Null) => Vec::new(),
-            Some(_) => {
-                return Err(NestedError::BadInput(format!(
-                    "nested field `{field}` must be an array"
-                )));
-            }
-        };
-        if items.is_empty() {
+        let Some(shape) = split_nested_value(body.get(field).cloned(), field)? else {
             continue;
-        }
+        };
+        let is_single = shape.is_single();
+        let items = shape.into_vec();
         let child = resolve_child_meta(gate, child_table)?;
         let fk = child_fk_to(&child, &meta.table)?.to_string();
         let child_pk = pk_column(&child)?.name.clone();
@@ -624,7 +661,7 @@ async fn collect_child_errors<G: NestedWriteGate>(
             if *nodes > gate.max_nodes() {
                 return Err(NestedError::MaxNodes(gate.max_nodes()));
             }
-            let cpath = child_path(path, field, i);
+            let cpath = nested_item_path(path, field, is_single, i);
             let has_pk = child_body.get(&child_pk).is_some_and(|v| !v.is_null());
             if is_update && has_pk {
                 Box::pin(collect_update_tree_errors(
@@ -680,27 +717,19 @@ async fn insert_tree<G: NestedWriteGate>(
         return Err(NestedError::MaxDepth(MAX_NEST_DEPTH).into());
     }
 
-    // Split THIS table's declared nested arrays out of the body BEFORE the
-    // insert, so they're never handed to the row insert as unknown columns.
+    // Split THIS table's declared nested arrays/objects out of the body BEFORE
+    // the insert, so they're never handed to the row insert as unknown columns.
     let specs = spec.get(&meta.table).cloned().unwrap_or_default();
-    let mut pending: Vec<(String, ModelMeta, String, Vec<Value>)> = Vec::new();
+    let mut pending: Vec<(String, ModelMeta, String, bool, Vec<Value>)> = Vec::new();
     for (field, child_table) in &specs {
-        let items = match body.remove(field) {
-            Some(Value::Array(a)) => a,
-            None | Some(Value::Null) => Vec::new(),
-            Some(_) => {
-                return Err(NestedError::BadInput(format!(
-                    "nested field `{field}` must be an array"
-                ))
-                .into());
-            }
-        };
-        if items.is_empty() {
+        let Some(shape) = split_nested_value(body.remove(field), field)? else {
             continue;
-        }
+        };
+        let is_single = shape.is_single();
+        let items = shape.into_vec();
         let child = resolve_child_meta(gate, child_table)?;
         let fk = child_fk_to(&child, &meta.table)?.to_string();
-        pending.push((field.clone(), child, fk, items));
+        pending.push((field.clone(), child, fk, is_single, items));
     }
 
     // Anything array-shaped still in `body` is an undeclared nested relation.
@@ -727,8 +756,8 @@ async fn insert_tree<G: NestedWriteGate>(
     })?;
     gate.apply_overrides(&meta.table, &mut row);
 
-    // Recurse into each declared child array.
-    for (field, child, fk, items) in pending {
+    // Recurse into each declared child array/object.
+    for (field, child, fk, is_single, items) in pending {
         let mut created = Vec::with_capacity(items.len());
         for (i, item) in items.into_iter().enumerate() {
             let Value::Object(mut child_body) = item else {
@@ -758,12 +787,18 @@ async fn insert_tree<G: NestedWriteGate>(
                 tx,
                 depth + 1,
                 nodes,
-                &child_path(path, &field, i),
+                &nested_item_path(path, &field, is_single, i),
             ))
             .await?;
             created.push(Value::Object(crow));
         }
-        row.insert(field, Value::Array(created));
+        if is_single {
+            if let Some(one) = created.into_iter().next() {
+                row.insert(field, one);
+            }
+        } else {
+            row.insert(field, Value::Array(created));
+        }
     }
     Ok(row)
 }
@@ -931,26 +966,18 @@ pub async fn update_nested_tree_gated<G: NestedWriteGate>(
         return Err(NestedError::Write(WriteError::Multiple { errors: master }).into());
     }
 
-    // Split the parent's declared nested arrays out of the body.
+    // Split the parent's declared nested arrays/objects out of the body.
     let specs = spec.get(&meta.table).cloned().unwrap_or_default();
-    let mut pending: Vec<(String, ModelMeta, String, Vec<Value>)> = Vec::new();
+    let mut pending: Vec<(String, ModelMeta, String, bool, Vec<Value>)> = Vec::new();
     for (field, child_table) in &specs {
-        let items = match body.remove(field) {
-            Some(Value::Array(a)) => a,
-            None | Some(Value::Null) => Vec::new(),
-            Some(_) => {
-                return Err(NestedError::BadInput(format!(
-                    "nested field `{field}` must be an array"
-                ))
-                .into());
-            }
-        };
-        if items.is_empty() {
+        let Some(shape) = split_nested_value(body.remove(field), field)? else {
             continue;
-        }
+        };
+        let is_single = shape.is_single();
+        let items = shape.into_vec();
         let child = resolve_child_meta(gate, child_table)?;
         let fk = child_fk_to(&child, &meta.table)?.to_string();
-        pending.push((field.clone(), child, fk, items));
+        pending.push((field.clone(), child, fk, is_single, items));
     }
 
     // Anything array-shaped left in `body` is an undeclared nested relation.
@@ -983,8 +1010,8 @@ pub async fn update_nested_tree_gated<G: NestedWriteGate>(
     // Upsert each child subtree on the same tx, threading ONE tree-wide node
     // budget across every child (H3 spans the whole update, not one subtree).
     let ctx = Upsert { gate, spec };
-    let mut results: Vec<(String, Vec<Value>)> = Vec::new();
-    for (field, child, fk, items) in pending {
+    let mut results: Vec<(String, bool, Vec<Value>)> = Vec::new();
+    for (field, child, fk, is_single, items) in pending {
         let mut upserted = Vec::with_capacity(items.len());
         for (i, item) in items.into_iter().enumerate() {
             let Value::Object(child_body) = item else {
@@ -1005,20 +1032,26 @@ pub async fn update_nested_tree_gated<G: NestedWriteGate>(
                 tx,
                 1,
                 &mut nodes,
-                &child_path("", &field, i),
+                &nested_item_path("", &field, is_single, i),
             )
             .await?;
             upserted.push(Value::Object(crow));
         }
-        results.push((field, upserted));
+        results.push((field, is_single, upserted));
     }
 
     // Read the parent back and attach the upserted children (the same shape
     // `write_nested_tree` returns: only the children in the payload, hydrated).
     let mut parent = fetch_one_in_tx(meta, pk_name, id, tx).await?;
     gate.apply_overrides(&meta.table, &mut parent);
-    for (field, children) in results {
-        parent.insert(field, Value::Array(children));
+    for (field, is_single, children) in results {
+        if is_single {
+            if let Some(one) = children.into_iter().next() {
+                parent.insert(field, one);
+            }
+        } else {
+            parent.insert(field, Value::Array(children));
+        }
     }
     Ok(parent)
 }
@@ -1103,26 +1136,18 @@ async fn upsert_child<G: NestedWriteGate>(
         .into());
     }
 
-    // Split this row's own nested arrays out before the scalar update.
+    // Split this row's own nested arrays/objects out before the scalar update.
     let specs = spec.get(&meta.table).cloned().unwrap_or_default();
-    let mut pending: Vec<(String, ModelMeta, String, Vec<Value>)> = Vec::new();
+    let mut pending: Vec<(String, ModelMeta, String, bool, Vec<Value>)> = Vec::new();
     for (field, gc_table) in &specs {
-        let items = match body.remove(field) {
-            Some(Value::Array(a)) => a,
-            None | Some(Value::Null) => Vec::new(),
-            Some(_) => {
-                return Err(NestedError::BadInput(format!(
-                    "nested field `{field}` must be an array"
-                ))
-                .into());
-            }
-        };
-        if items.is_empty() {
+        let Some(shape) = split_nested_value(body.remove(field), field)? else {
             continue;
-        }
+        };
+        let is_single = shape.is_single();
+        let items = shape.into_vec();
         let gc = resolve_child_meta(gate, gc_table)?;
         let gc_fk = child_fk_to(&gc, &meta.table)?.to_string();
-        pending.push((field.clone(), gc, gc_fk, items));
+        pending.push((field.clone(), gc, gc_fk, is_single, items));
     }
 
     // The pk is the WHERE key; the FK anchors ownership — never let the payload
@@ -1147,7 +1172,7 @@ async fn upsert_child<G: NestedWriteGate>(
     gate.apply_overrides(&meta.table, &mut row);
 
     // Recurse into grandchildren (upsert), scoped to this row.
-    for (field, gc, gc_fk, items) in pending {
+    for (field, gc, gc_fk, is_single, items) in pending {
         let mut out = Vec::with_capacity(items.len());
         for (i, item) in items.into_iter().enumerate() {
             let Value::Object(gc_body) = item else {
@@ -1168,12 +1193,18 @@ async fn upsert_child<G: NestedWriteGate>(
                 tx,
                 depth + 1,
                 nodes,
-                &child_path(path, &field, i),
+                &nested_item_path(path, &field, is_single, i),
             ))
             .await?;
             out.push(Value::Object(grow));
         }
-        row.insert(field, Value::Array(out));
+        if is_single {
+            if let Some(one) = out.into_iter().next() {
+                row.insert(field, one);
+            }
+        } else {
+            row.insert(field, Value::Array(out));
+        }
     }
     Ok(row)
 }
@@ -1363,28 +1394,20 @@ async fn get_or_create_object_in_tx<G: NestedWriteGate>(
     gate.inject_owner(&target.table, obj)?;
     crate::orm::write::apply_slug_from(&target.fields, obj, false);
 
-    // Split declared reverse-FK child arrays out BEFORE checking/inserting the
+    // Split declared reverse-FK child arrays/objects out BEFORE checking/inserting the
     // target row (so a lookup hit never tries to pass them as unknown columns,
     // and a lookup miss writes them atomically beneath the new row).
     let child_specs = spec.get(&target.table).cloned().unwrap_or_default();
-    let mut pending_children: Vec<(String, ModelMeta, String, Vec<Value>)> = Vec::new();
+    let mut pending_children: Vec<(String, ModelMeta, String, bool, Vec<Value>)> = Vec::new();
     for (field, child_table) in &child_specs {
-        let items = match obj.remove(field) {
-            Some(Value::Array(a)) => a,
-            None | Some(Value::Null) => Vec::new(),
-            Some(_) => {
-                return Err(NestedError::BadInput(format!(
-                    "nested field `{field}` must be an array"
-                ))
-                .into());
-            }
-        };
-        if items.is_empty() {
+        let Some(shape) = split_nested_value(obj.remove(field), field)? else {
             continue;
-        }
+        };
+        let is_single = shape.is_single();
+        let items = shape.into_vec();
         let child = resolve_child_meta(gate, child_table)?;
         let fk = child_fk_to(&child, &target.table)?.to_string();
-        pending_children.push((field.clone(), child, fk, items));
+        pending_children.push((field.clone(), child, fk, is_single, items));
     }
 
     reject_undeclared_nested(target, obj)?;
@@ -1460,8 +1483,11 @@ async fn get_or_create_object_in_tx<G: NestedWriteGate>(
         ))
     })?;
 
-    // Write any reverse-FK child arrays that accompanied this newly created row.
-    for (field, child, fk, items) in pending_children {
+    // Write any reverse-FK child arrays/objects that accompanied this newly created row.
+    // When the child table itself opts into `lookup_by`, route through
+    // `get_or_create_object_in_tx` so pre-existing child rows (e.g. self-ref
+    // categories like "Budgeting") are reused instead of colliding on UNIQUE.
+    for (field, child, fk, is_single, items) in pending_children {
         for (i, item) in items.into_iter().enumerate() {
             let Value::Object(mut child_body) = item else {
                 return Err(NestedError::BadInput(format!(
@@ -1469,25 +1495,40 @@ async fn get_or_create_object_in_tx<G: NestedWriteGate>(
                 ))
                 .into());
             };
-            *nodes += 1;
-            if *nodes > gate.max_nodes() {
-                return Err(NestedError::MaxNodes(gate.max_nodes()).into());
-            }
-            gate.strip_hidden(&child.table, &mut child_body);
-            gate.check_create(&child.table)?;
+            let ipath = nested_item_path(path, &field, is_single, i);
             child_body.insert(fk.clone(), new_pk.clone());
-            gate.scope_create(&child.table, &child_body).await?;
-            let _ = Box::pin(insert_tree(
-                gate,
-                spec,
-                &child,
-                &mut child_body,
-                tx,
-                depth + 1,
-                nodes,
-                &child_path(path, &field, i),
-            ))
-            .await?;
+            if !gate.lookup_keys(&child.table).is_empty() {
+                let _ = Box::pin(get_or_create_object_in_tx(
+                    gate,
+                    spec,
+                    &child,
+                    &mut child_body,
+                    tx,
+                    depth + 1,
+                    nodes,
+                    &ipath,
+                ))
+                .await?;
+            } else {
+                *nodes += 1;
+                if *nodes > gate.max_nodes() {
+                    return Err(NestedError::MaxNodes(gate.max_nodes()).into());
+                }
+                gate.strip_hidden(&child.table, &mut child_body);
+                gate.check_create(&child.table)?;
+                gate.scope_create(&child.table, &child_body).await?;
+                let _ = Box::pin(insert_tree(
+                    gate,
+                    spec,
+                    &child,
+                    &mut child_body,
+                    tx,
+                    depth + 1,
+                    nodes,
+                    &ipath,
+                ))
+                .await?;
+            }
         }
     }
 
