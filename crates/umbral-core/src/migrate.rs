@@ -5338,6 +5338,7 @@ fn diff_columns(
                 || prev_col.choice_labels != curr_col.choice_labels
                 || prev_col.on_delete != curr_col.on_delete
                 || prev_col.on_update != curr_col.on_update
+                || prev_col.db_constraint != curr_col.db_constraint
             {
                 alter_columns.push(*name);
             }
@@ -6538,7 +6539,8 @@ fn render_alter_column_postgres(
         // it indirectly via the column type rewrite.
         let fk_changed = prev_col.fk_target != new.fk_target
             || prev_col.on_delete != new.on_delete
-            || prev_col.on_update != new.on_update;
+            || prev_col.on_update != new.on_update
+            || prev_col.db_constraint != new.db_constraint;
         if fk_changed && matches!(new.ty, SqlType::ForeignKey) {
             let cname = format!("{table}_{column}_fkey");
             stmts.push(format!(

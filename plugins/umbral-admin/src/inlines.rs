@@ -369,11 +369,16 @@ pub(crate) async fn save_inlines_in_tx(
         let Some(child_pk_col) = child.fields.iter().find(|c| c.primary_key) else {
             continue;
         };
-        // Skip readonly fields on writes. The FK is NOT skipped — we set
-        // it explicitly to the parent PK below, and the parsed row's
-        // `values` never carry the FK (it's excluded from the inline
-        // form fields), so there's no mass-assignment surface to guard.
-        let skip: Vec<String> = inline.readonly_fields.clone();
+        // gaps7 #8 / ADMIN-1: combine the child model's full mass-assignment
+        // skip-set (`noform`, `sensitive`, `model-readonly`, `auto_now*`, etc.)
+        // with `inline.readonly_fields` so crafted inline POSTs cannot write
+        // protected child columns.
+        let mut skip: Vec<String> = crate::rows::readonly_set(&child, None);
+        for field in &inline.readonly_fields {
+            if !skip.contains(field) {
+                skip.push(field.clone());
+            }
+        }
 
         let parsed = parse_inline_rows(&child.table, pairs);
         for (idx, row) in parsed.iter().enumerate() {

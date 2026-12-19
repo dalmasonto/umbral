@@ -917,9 +917,19 @@ async fn read_state(
 ) -> Result<HashMap<String, (Option<serde_json::Value>, bool)>, TransferError> {
     let sql = format!("SELECT table_name, last_pk, done FROM {STATE_TABLE}");
     let mut out = HashMap::new();
+    // gaps7 #6 / CORE-5: `done` is declared `INTEGER` (`INT4` on Postgres),
+    // and sqlx PG decode requires strict OID equality — decode as `i32` on
+    // Postgres and `i64` on SQLite so `transferdata` resume works on both.
     let rows: Vec<(String, Option<String>, i64)> = match target {
         DbPool::Sqlite(p) => sqlx::query_as(&sql).fetch_all(p).await?,
-        DbPool::Postgres(p) => sqlx::query_as(&sql).fetch_all(p).await?,
+        DbPool::Postgres(p) => {
+            let pg_rows: Vec<(String, Option<String>, i32)> =
+                sqlx::query_as(&sql).fetch_all(p).await?;
+            pg_rows
+                .into_iter()
+                .map(|(t, l, d)| (t, l, i64::from(d)))
+                .collect()
+        }
     };
     for (table, last, done) in rows {
         let pk = last.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());

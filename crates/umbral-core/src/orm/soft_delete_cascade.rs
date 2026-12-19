@@ -144,7 +144,7 @@ pub(crate) async fn cascade_soft_delete(
     parent_sel: SelectStatement,
     at: chrono::DateTime<chrono::Utc>,
 ) -> Result<u64, sqlx::Error> {
-    let mut seen = HashSet::from([parent.table.clone()]);
+    let mut seen = HashSet::new();
     cascade_delete_level(conn, parent, parent_sel, at, &mut seen, 0).await
 }
 
@@ -171,9 +171,15 @@ async fn cascade_delete_level(
         // the deletion. We refuse to hard-delete it — that would make the
         // parent's soft delete irreversible, which is the one thing soft delete
         // promises it is not. `check_cascade_targets` reports this at boot.
-        if !child.soft_delete || !seen.insert(child.table.clone()) {
+        let is_self_ref = child.table == parent.table;
+        if !child.soft_delete || (!is_self_ref && seen.contains(&child.table)) {
             continue;
         }
+        let inserted = if is_self_ref {
+            false
+        } else {
+            seen.insert(child.table.clone())
+        };
 
         // UPDATE child SET deleted_at = at
         //   WHERE deleted_at IS NULL AND fk IN (parent_sel)
@@ -185,26 +191,34 @@ async fn cascade_delete_level(
             )
             .and_where(Expr::col(Alias::new("deleted_at")).is_null())
             .and_where(Expr::col(Alias::new(fk.as_str())).in_subquery(parent_sel.clone()));
-        total += exec(conn, &stmt).await?;
+        let updated = exec(conn, &stmt).await?;
+        total += updated;
 
-        // Grandchildren hang off the rows we just stamped: they are exactly the
-        // child rows carrying THIS cascade's timestamp.
-        if let Some(child_sel) = selector(
-            &child,
-            vec![
-                Expr::col(Alias::new("deleted_at")).eq(at),
-                Expr::col(Alias::new(fk.as_str())).in_subquery(parent_sel.clone()),
-            ],
-        ) {
-            total += Box::pin(cascade_delete_level(
-                conn,
+        // Self-referential trees stop once a level updates zero rows (and
+        // `MAX_CASCADE_DEPTH` guards true cycles).
+        if updated > 0 {
+            // Grandchildren hang off the rows we just stamped: they are exactly
+            // the child rows carrying THIS cascade's timestamp.
+            if let Some(child_sel) = selector(
                 &child,
-                child_sel,
-                at,
-                seen,
-                depth + 1,
-            ))
-            .await?;
+                vec![
+                    Expr::col(Alias::new("deleted_at")).eq(at),
+                    Expr::col(Alias::new(fk.as_str())).in_subquery(parent_sel.clone()),
+                ],
+            ) {
+                total += Box::pin(cascade_delete_level(
+                    conn,
+                    &child,
+                    child_sel,
+                    at,
+                    seen,
+                    depth + 1,
+                ))
+                .await?;
+            }
+        }
+        if inserted {
+            seen.remove(&child.table);
         }
     }
     Ok(total)

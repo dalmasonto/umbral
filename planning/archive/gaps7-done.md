@@ -39,3 +39,17 @@ Entries archived from `planning/gaps7.md`.
 20. [x] **[HIGH] umbral-rest — `.action_by`'s `resolved_row` is the raw fetch (output strips bypassed)** — `action_by_dispatch` now fetches with `unlocked_private`/`revealed_cols` and runs `cfg.apply_overrides` before constructing `ctx.resolved_row`.
 
 25. [x] **[HIGH] umbral-storage — `.accept(...)` + `save_deferred()` fails every deferred upload** — implemented `put` and `put_stream` on `TypeLimitedStorage` (`plugins/umbral-storage/src/media.rs`) so type checks run and forward to `self.inner`.
+
+4. [x] **[HIGH] umbral-core — soft-delete cascade silently skips self-referential trees** — stopped pre-seeding `seen` with `parent.table`, allowed self-ref hops guarded by `updated > 0` + `MAX_CASCADE_DEPTH`, and removed non-self tables from `seen` on unwind (`crates/umbral-core/src/orm/soft_delete_cascade.rs`).
+
+5. [x] **[HIGH] umbral-core — FileField storage-key guard never runs on the dynamic write path** — added `write::validate_file_field_json` and called it alongside all four `seal_masked_json` seams in `crates/umbral-core/src/orm/dynamic.rs`.
+
+6. [x] **[HIGH] umbral-core — `transferdata` resume is dead on a Postgres target** — decoded `done` (`INTEGER`/`INT4`) as `i32` on Postgres (widening to `i64`) in `crates/umbral-core/src/transfer.rs::read_state`.
+
+7. [x] **[HIGH] umbral-core — flipping `db_constraint` is invisible to the migration diff** — added `prev_col.db_constraint != curr_col.db_constraint` (and `!= new.db_constraint`) to both the `AlterColumn` trigger list and `fk_changed` in `crates/umbral-core/src/migrate.rs`.
+
+8. [x] **[HIGH] umbral-admin — inline formset writes apply no mass-assignment skip-set** — made `rows::readonly_set` `pub(crate)` and initialized inline child `skip` from it plus `inline.readonly_fields` in `plugins/umbral-admin/src/inlines.rs`.
+
+11. [x] **[HIGH] umbral-admin — create-with-password computes the hash and drops it from the INSERT** — retained `pw_col` on `skip` inside `insert_row_in_tx` only (never `update_row_in_tx`) in `plugins/umbral-admin/src/rows.rs`.
+
+24. [x] **[HIGH] umbral-storage — `.accept(...)` + `store_stream` buffers the whole body before any check** — added bounded `SNIFF_WINDOW` (8 KiB) `sniff_and_chain` helper used by both `TypeLimitedStorage::store_stream` and `put_stream` (`plugins/umbral-storage/src/media.rs`), rejecting disallowed uploads before reading the rest of the body and chaining the prefix straight into `self.inner`.

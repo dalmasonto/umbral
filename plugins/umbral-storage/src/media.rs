@@ -1222,6 +1222,32 @@ impl TypeLimitedStorage {
     }
 }
 
+/// Max bytes buffered by [`TypeLimitedStorage`] to sniff magic bytes before
+/// forwarding the remaining stream untouched (gaps7 #24 / STORAGE-2).
+const SNIFF_WINDOW: usize = 8192;
+
+/// Read up to `SNIFF_WINDOW` bytes from `body`, run `check` immediately (so
+/// disallowed uploads fail without buffering the full body), and return a
+/// chained stream yielding the buffered prefix followed by the untouched tail.
+async fn sniff_and_chain(
+    limiter: &TypeLimitedStorage,
+    content_type: &str,
+    mut body: umbral::storage::ByteStream,
+) -> Result<umbral::storage::ByteStream, StorageError> {
+    use futures_util::StreamExt;
+    let mut prefix: Vec<u8> = Vec::with_capacity(SNIFF_WINDOW.min(4096));
+    while prefix.len() < SNIFF_WINDOW {
+        match body.next().await {
+            Some(Ok(chunk)) => prefix.extend_from_slice(&chunk),
+            Some(Err(e)) => return Err(StorageError::Io(e)),
+            None => break,
+        }
+    }
+    limiter.check(content_type, &prefix)?;
+    let head = futures_util::stream::once(async move { Ok(bytes::Bytes::from(prefix)) });
+    Ok(Box::pin(head.chain(body)))
+}
+
 #[umbral::storage::async_trait]
 impl Storage for TypeLimitedStorage {
     async fn store(
@@ -1263,14 +1289,8 @@ impl Storage for TypeLimitedStorage {
         content_type: &str,
         body: umbral::storage::ByteStream,
     ) -> Result<StoredFile, StorageError> {
-        use futures_util::StreamExt;
-        let mut body = body;
-        let mut buf: Vec<u8> = Vec::new();
-        while let Some(chunk) = body.next().await {
-            buf.extend_from_slice(&chunk.map_err(StorageError::Io)?);
-        }
-        self.check(content_type, &buf)?;
-        self.inner.put(key, content_type, &buf).await
+        let chained = sniff_and_chain(self, content_type, body).await?;
+        self.inner.put_stream(key, content_type, chained).await
     }
 
     async fn retrieve(&self, key: &str) -> Result<Vec<u8>, StorageError> {
@@ -1283,18 +1303,12 @@ impl Storage for TypeLimitedStorage {
         content_type: &str,
         body: umbral::storage::ByteStream,
     ) -> Result<StoredFile, StorageError> {
-        // Sniffing needs the leading bytes, so a policed stream is buffered.
-        // Correctness beats streaming here: you cannot decide whether bytes are
-        // acceptable without looking at them, and the size cap (applied by the
-        // decorator underneath) still bounds how much gets buffered.
-        use futures_util::StreamExt;
-        let mut body = body;
-        let mut buf: Vec<u8> = Vec::new();
-        while let Some(chunk) = body.next().await {
-            buf.extend_from_slice(&chunk.map_err(StorageError::Io)?);
-        }
-        self.check(content_type, &buf)?;
-        self.inner.store(filename, content_type, &buf).await
+        // Bounded 8 KiB sniff window (gaps7 #24 / STORAGE-2): rejects bad
+        // types immediately and streams the rest straight through to `inner`.
+        let chained = sniff_and_chain(self, content_type, body).await?;
+        self.inner
+            .store_stream(filename, content_type, chained)
+            .await
     }
 
     async fn delete(&self, key: &str) -> Result<(), StorageError> {

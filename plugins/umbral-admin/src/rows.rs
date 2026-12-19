@@ -237,7 +237,12 @@ pub(crate) async fn insert_row_in_tx(
         form
     };
 
-    let skip = readonly_set(model, cfg);
+    let mut skip = readonly_set(model, cfg);
+    // gaps7 #11 / ADMIN-4: the password hash above is server-produced from the
+    // validated plaintext, so retain `pw_col` even though it is marked `noform`.
+    if let Some(pw_col) = cfg.and_then(|c| c.password_field.as_deref()) {
+        skip.retain(|c| c != pw_col);
+    }
     // gaps4 #26: the ORM now returns the new row's PK in its true shape for every
     // PK type, so the old `match pk_col { non-integer => read it back out of the
     // form }` workaround is gone — an integer PK, a String PK, and a Uuid PK all
@@ -296,7 +301,7 @@ fn allow_privileged_if<'a>(
 /// Compute the readonly set (config-supplied + sensitive-column
 /// defaults) for write paths so insert / update reject the same
 /// columns the form-building layer hid.
-fn readonly_set(model: &ModelMeta, cfg: Option<&AdminConfig>) -> Vec<String> {
+pub(crate) fn readonly_set(model: &ModelMeta, cfg: Option<&AdminConfig>) -> Vec<String> {
     let all_col_names: Vec<&str> = model.fields.iter().map(|c| c.name.as_str()).collect();
     let mut set: Vec<String> = if let Some(c) = cfg {
         c.effective_readonly_fields(&all_col_names)

@@ -2721,6 +2721,12 @@ impl<'a> DynQuerySet<'a> {
                 }
             };
             let json = cleaned_json.as_ref().unwrap_or(json);
+            // gaps7 #5 / CORE-4: enforce FileField/ImageField storage-key guard
+            // on the dynamic write path (not just serde Deserialize).
+            if let Err(e) = crate::orm::write::validate_file_field_json(col, json) {
+                value_errors.push(e);
+                continue;
+            }
             // Masked columns: seal the plaintext before binding so the dynamic
             // write path encrypts at rest too (audit_2 core-orm C1).
             let sealed = match crate::orm::write::seal_masked_json(col, json) {
@@ -2983,6 +2989,12 @@ impl<'a> DynQuerySet<'a> {
                 }
             };
             let json = cleaned_json.as_ref().unwrap_or(json);
+            // gaps7 #5 / CORE-4: enforce FileField/ImageField storage-key guard
+            // on the dynamic write path (not just serde Deserialize).
+            if let Err(e) = crate::orm::write::validate_file_field_json(col, json) {
+                value_errors.push(e);
+                continue;
+            }
             // Masked columns: seal the plaintext before binding so the dynamic
             // write path encrypts at rest too (audit_2 core-orm C1).
             let sealed = match crate::orm::write::seal_masked_json(col, json) {
@@ -3929,6 +3941,8 @@ fn form_str_to_sea_value(col: &Column, raw: &str) -> Result<SeaValue, WriteError
         };
     }
     let json = serde_json::Value::String(raw.to_string());
+    // gaps7 #5 / CORE-4: validate FileField/ImageField storage key on form writes.
+    crate::orm::write::validate_file_field_json(col, &json)?;
     // Masked columns: seal the plaintext form value before binding, so the
     // admin form-submit path encrypts at rest too (audit_2 core-orm C1).
     if let Some(sealed) = crate::orm::write::seal_masked_json(col, &json)? {
@@ -4810,6 +4824,11 @@ fn build_insert_plan(
         };
         let json = cleaned_json.as_ref().unwrap_or(json);
         // Masked columns: seal the plaintext before binding (audit_2 core-orm C1).
+        // gaps7 #5 / CORE-4: enforce FileField/ImageField storage-key guard.
+        if let Err(e) = crate::orm::write::validate_file_field_json(col, json) {
+            errors.push(e);
+            continue;
+        }
         // gaps4 #2: unless the values are already sealed (a backup RESTORE), in
         // which case sealing again double-encrypts and loses the plaintext.
         let sealed = if presealed {
