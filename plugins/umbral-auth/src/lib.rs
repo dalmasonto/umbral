@@ -108,6 +108,7 @@ pub use password_validation::{
     PasswordPolicy, PasswordValidator, UserAttributeSimilarityValidator, validate_password,
 };
 
+pub use auth_routes::client_ip;
 pub use bearer_auth::{BearerAuthentication, parse_bearer_header};
 pub use challenge::{
     AuthChallenge, change_password, reset_password, start_email_verification, start_password_reset,
@@ -124,7 +125,6 @@ pub use session_user::{
     OptionalUser, SessionAuthentication, User, current_user, db_session_var_layer, login,
     login_with_request, user_context_layer,
 };
-pub use auth_routes::client_ip;
 pub use throttle::{
     Throttle, ThrottleConfig, email_action_throttle_check, login_throttle_check,
     login_throttle_check_decision, login_throttle_clear, register_throttle_check,
@@ -1000,12 +1000,7 @@ where
     /// delivered (bodies suppressed), so a forgotten `.mailer(...)`
     /// surfaces at boot instead of as silent auth-mail loss in prod.
     fn system_checks(&self) -> Vec<umbral::check::SystemCheck> {
-        let has_mailer = self
-            .mailer
-            .0
-            .lock()
-            .map(|g| g.is_some())
-            .unwrap_or(false);
+        let has_mailer = self.mailer.0.lock().map(|g| g.is_some()).unwrap_or(false);
         vec![umbral::check::SystemCheck {
             id: "auth.mailer_configured",
             run: Box::new(move |ctx: &umbral::check::CheckContext<'_>| {

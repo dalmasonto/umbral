@@ -126,9 +126,7 @@ pub(crate) async fn palette_search(
             .fields
             .iter()
             .find(|c| {
-                !c.primary_key
-                    && matches!(c.ty, SqlType::Text)
-                    && crate::rows::is_queryable_col(c)
+                !c.primary_key && matches!(c.ty, SqlType::Text) && crate::rows::is_queryable_col(c)
             })
             .map(|c| c.name.clone())
             .unwrap_or_else(|| pk.clone());

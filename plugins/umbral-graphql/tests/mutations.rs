@@ -320,10 +320,9 @@ async fn mutation_validation_errors_are_structured_in_extensions() {
         .to_string();
 
     // Update with a blank title and bad FK also preserves per-field errors.
-    let out = gql(
-        r#"mutation { updateMuPost(id: "1", data: { title: "", author: "999999" }) { id } }"#,
-    )
-    .await;
+    let out =
+        gql(r#"mutation { updateMuPost(id: "1", data: { title: "", author: "999999" }) { id } }"#)
+            .await;
     let ext = &out["errors"][0]["extensions"];
     assert!(ext["code"].is_string(), "{out}");
     assert!(

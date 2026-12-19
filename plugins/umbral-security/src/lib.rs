@@ -1271,10 +1271,7 @@ mod tests {
             !st.is_bearer_exempt(&http::HeaderMap::new()),
             "no auth header is NOT exempt"
         );
-        h.insert(
-            http::header::COOKIE,
-            "umbral_session=abc".parse().unwrap(),
-        );
+        h.insert(http::header::COOKIE, "umbral_session=abc".parse().unwrap());
         assert!(
             !st.is_bearer_exempt(&h),
             "bearer + session cookie is NOT exempt"

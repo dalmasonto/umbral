@@ -1283,7 +1283,14 @@ async fn resolve_object_relations<G: NestedWriteGate>(
         let target = resolve_child_meta(gate, &target_table)?;
         let fpath = field_path(path, &col_name);
         let pk_val = Box::pin(get_or_create_object_in_tx(
-            gate, spec, &target, &mut obj, tx, depth + 1, nodes, &fpath,
+            gate,
+            spec,
+            &target,
+            &mut obj,
+            tx,
+            depth + 1,
+            nodes,
+            &fpath,
         ))
         .await?;
         body.insert(col_name, pk_val);
@@ -1314,7 +1321,14 @@ async fn resolve_object_relations<G: NestedWriteGate>(
                 Value::Object(mut obj) => {
                     let ipath = child_path(path, &field_name, i);
                     Box::pin(get_or_create_object_in_tx(
-                        gate, spec, &target, &mut obj, tx, depth + 1, nodes, &ipath,
+                        gate,
+                        spec,
+                        &target,
+                        &mut obj,
+                        tx,
+                        depth + 1,
+                        nodes,
+                        &ipath,
                     ))
                     .await?
                 }

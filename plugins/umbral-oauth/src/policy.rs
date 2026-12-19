@@ -104,9 +104,7 @@ pub async fn resolve_user_with_policy(
             .map_err(db_err)?
             && !user.is_active
         {
-            return Err(OAuthError::Provider(
-                "this account is inactive".to_string(),
-            ));
+            return Err(OAuthError::Provider("this account is inactive".to_string()));
         }
         refresh_tokens(acct.id, identity, tokens).await?;
         return Ok(user_id);
@@ -134,9 +132,7 @@ pub async fn resolve_user_with_policy(
             // existing account's email is itself verified (prevents OAuth
             // pre-hijacking) and the account is active.
             if !user.is_active {
-                return Err(OAuthError::Provider(
-                    "this account is inactive".to_string(),
-                ));
+                return Err(OAuthError::Provider("this account is inactive".to_string()));
             }
             if user.email_verified_at.is_some() {
                 create_social_account(user.id, provider_key, identity, tokens).await?;

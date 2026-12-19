@@ -380,7 +380,10 @@ mod tests {
         assert!(store.login.check_at(&login_key("1.2.3.4", "Alice"), now));
         assert!(store.login.check_at(&login_key("1.2.3.4", "  alice "), now));
         assert!(!store.login.check_at(&login_key("1.2.3.4", "ALICE"), now));
-        let d = store.login.inner.check_at(&login_key("1.2.3.4", "alice"), now);
+        let d = store
+            .login
+            .inner
+            .check_at(&login_key("1.2.3.4", "alice"), now);
         assert!(!d.allowed);
         assert!(d.retry_after.is_some());
     }

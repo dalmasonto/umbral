@@ -816,8 +816,12 @@ impl Plugin for GraphqlPlugin {
                             // upgrades (a browser sends `Origin` on WS handshakes;
                             // mismatching `Host` indicates a cross-site page).
                             if let (Some(origin), Some(host)) = (
-                                headers.get(axum::http::header::ORIGIN).and_then(|v| v.to_str().ok()),
-                                headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()),
+                                headers
+                                    .get(axum::http::header::ORIGIN)
+                                    .and_then(|v| v.to_str().ok()),
+                                headers
+                                    .get(axum::http::header::HOST)
+                                    .and_then(|v| v.to_str().ok()),
                             ) {
                                 let origin_host = origin
                                     .split_once("://")

@@ -86,7 +86,10 @@ fn apply_active_filters<'a>(
 /// box with zero per-model admin wiring, still overridable per admin config.
 /// Searchable columns restricted to queryable (non-secret/private/masked)
 /// fields so `?search=` cannot act as a blind extraction oracle (gaps7 #9).
-pub(crate) fn effective_search_fields_owned(cfg: Option<&AdminConfig>, model: &ModelMeta) -> Vec<String> {
+pub(crate) fn effective_search_fields_owned(
+    cfg: Option<&AdminConfig>,
+    model: &ModelMeta,
+) -> Vec<String> {
     let raw: &[String] = match cfg.map(|c| c.search_fields.as_slice()) {
         Some(s) if !s.is_empty() => s,
         _ => model.search_fields.as_slice(),

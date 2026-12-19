@@ -324,10 +324,7 @@ pub(crate) fn build(exposed: &[Exposed]) -> Option<(Object, Vec<InputObject>)> {
                                 return Ok(Some(async_graphql::Value::Boolean(false)));
                             }
                         }
-                        let n = qs
-                            .delete()
-                            .await
-                            .map_err(dyn_error_to_graphql)?;
+                        let n = qs.delete().await.map_err(dyn_error_to_graphql)?;
                         Ok(Some(async_graphql::Value::Boolean(n > 0)))
                     })
                 },

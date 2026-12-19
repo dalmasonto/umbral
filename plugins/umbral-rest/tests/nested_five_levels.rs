@@ -267,11 +267,10 @@ async fn five_level_user_account_country_blogs_tags_and_self_ref_categories() {
     assert_eq!(count_all("fl_category").await, 4);
 
     // Both blogs share the exact same `finance` category ID and `money` tag ID.
-    let finance_id: i64 =
-        sqlx::query_scalar("SELECT id FROM fl_category WHERE slug = 'finance'")
-            .fetch_one(&umbral::db::pool())
-            .await
-            .unwrap();
+    let finance_id: i64 = sqlx::query_scalar("SELECT id FROM fl_category WHERE slug = 'finance'")
+        .fetch_one(&umbral::db::pool())
+        .await
+        .unwrap();
     let budgeting_id: i64 =
         sqlx::query_scalar("SELECT id FROM fl_category WHERE slug = 'budgeting'")
             .fetch_one(&umbral::db::pool())

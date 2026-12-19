@@ -136,12 +136,8 @@ async fn boot() -> axum::Router {
                 RestPlugin::default()
                     .authenticate(TenantHeaderAuth)
                     .default_permission(AllowAny)
-                    .resource(
-                        ResourceConfig::for_::<NgocGroup>().lookup_by(&["slug"]),
-                    )
-                    .resource(
-                        ResourceConfig::for_::<NgocCategory>().lookup_by(&["slug"]),
-                    )
+                    .resource(ResourceConfig::for_::<NgocGroup>().lookup_by(&["slug"]))
+                    .resource(ResourceConfig::for_::<NgocCategory>().lookup_by(&["slug"]))
                     .resource(ResourceConfig::for_::<NgocNoLookup>())
                     .resource(
                         ResourceConfig::for_::<NgocBlog>()
@@ -298,8 +294,18 @@ async fn bulk_create_reuses_existing_creates_new_once_and_nests_deeply() {
         .await
         .unwrap();
     assert_eq!(arr[1]["primary_category"].as_i64(), Some(travel_id));
-    assert!(arr[0]["categories"].as_array().unwrap().contains(&json!(travel_id)));
-    assert!(arr[1]["categories"].as_array().unwrap().contains(&json!(travel_id)));
+    assert!(
+        arr[0]["categories"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(travel_id))
+    );
+    assert!(
+        arr[1]["categories"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(travel_id))
+    );
 
     // Deeply nested Group "Lifestyle" created ONCE and linked to both Travel and Cooking.
     assert_eq!(count_rows("ngoc_group", "slug", "lifestyle").await, 1);
@@ -347,7 +353,10 @@ async fn bulk_create_rolls_back_all_nested_writes_on_failure() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
-    assert_eq!(count_rows("ngoc_blog", "title", "Should Roll Back").await, 0);
+    assert_eq!(
+        count_rows("ngoc_blog", "title", "Should Roll Back").await,
+        0
+    );
     assert_eq!(count_rows("ngoc_category", "slug", "ephemeralcat").await, 0);
     assert_eq!(count_rows("ngoc_category", "slug", "nevercreated").await, 0);
 }

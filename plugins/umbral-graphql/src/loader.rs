@@ -189,15 +189,12 @@ impl Loaders {
             table: meta.table.clone(),
             id,
         };
-        self.rows
-            .load_one(key)
-            .await
-            .map_err(|e| {
-                // gaps7 #64 / GRAPHQL-5: log full driver error server-side;
-                // never leak schema/constraint details to GraphQL clients.
-                tracing::error!(error = %e.message, "umbral-graphql: RowLoader DB error");
-                async_graphql::Error::new("database error")
-            })
+        self.rows.load_one(key).await.map_err(|e| {
+            // gaps7 #64 / GRAPHQL-5: log full driver error server-side;
+            // never leak schema/constraint details to GraphQL clients.
+            tracing::error!(error = %e.message, "umbral-graphql: RowLoader DB error");
+            async_graphql::Error::new("database error")
+        })
     }
 
     pub async fn load_children(

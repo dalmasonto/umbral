@@ -123,5 +123,10 @@ async fn app_template_override_wins_over_shipped_auth_email_template() {
     );
     // And the code still round-trips through the override.
     let code: String = mail.text.chars().filter(|c| c.is_ascii_digit()).collect();
-    assert_eq!(code.len(), 6, "override still carries the 6-digit code: {}", mail.text);
+    assert_eq!(
+        code.len(),
+        6,
+        "override still carries the 6-digit code: {}",
+        mail.text
+    );
 }

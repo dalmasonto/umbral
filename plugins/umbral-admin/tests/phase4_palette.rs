@@ -220,8 +220,8 @@ async fn palette_search_renders_str_template_and_skips_secret_columns() {
         .unwrap();
     let resp = router.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = String::from_utf8_lossy(&resp.into_body().collect().await.unwrap().to_bytes())
-        .into_owned();
+    let body =
+        String::from_utf8_lossy(&resp.into_body().collect().await.unwrap().to_bytes()).into_owned();
     assert!(
         body.contains("W-42 — Widget"),
         "expected str_template label in palette search, got: {body}"
@@ -239,8 +239,8 @@ async fn palette_search_renders_str_template_and_skips_secret_columns() {
         .unwrap();
     let resp = router.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = String::from_utf8_lossy(&resp.into_body().collect().await.unwrap().to_bytes())
-        .into_owned();
+    let body =
+        String::from_utf8_lossy(&resp.into_body().collect().await.unwrap().to_bytes()).into_owned();
     assert!(
         !body.contains("W-42"),
         "secret column must not be searchable in palette, got: {body}"
