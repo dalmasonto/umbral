@@ -227,6 +227,15 @@ impl App {
         self.router
     }
 
+    /// Return a clone of the merged axum router without consuming the [`App`].
+    ///
+    /// Handy for test harnesses (e.g. `umbral_testing::booted_router`) that keep
+    /// a single `OnceCell<App>` alive for the whole process while dispatching
+    /// requests via `TestClient` / `oneshot`.
+    pub fn router(&self) -> Router {
+        self.router.clone()
+    }
+
     /// Borrow the registered plugins in topological dependency order.
     ///
     /// Used by [`crate::cli::dispatch`] to walk every plugin's

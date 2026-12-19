@@ -1042,9 +1042,14 @@ fn bind_value<'q>(
         got: got.to_string(),
     };
     Ok(match crate::migrate::fk_effective_type(col) {
-        SqlType::SmallInt | SqlType::Integer => {
-            q.bind(val.as_i64().ok_or_else(|| mismatch(json_type_name(&val)))? as i32)
-        }
+        SqlType::SmallInt => q.bind(
+            i16::try_from(val.as_i64().ok_or_else(|| mismatch(json_type_name(&val)))?)
+                .map_err(|_| mismatch("number out of i16 range"))?,
+        ),
+        SqlType::Integer => q.bind(
+            i32::try_from(val.as_i64().ok_or_else(|| mismatch(json_type_name(&val)))?)
+                .map_err(|_| mismatch("number out of i32 range"))?,
+        ),
         SqlType::BigInt => q.bind(val.as_i64().ok_or_else(|| mismatch(json_type_name(&val)))?),
         SqlType::Real => q.bind(val.as_f64().ok_or_else(|| mismatch(json_type_name(&val)))? as f32),
         SqlType::Double => q.bind(val.as_f64().ok_or_else(|| mismatch(json_type_name(&val)))?),

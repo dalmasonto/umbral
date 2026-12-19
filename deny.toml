@@ -14,9 +14,26 @@
 # by default in cargo-deny v2; yanked crates are denied here explicitly.
 version = 2
 yanked = "deny"
-# Add triaged RUSTSEC IDs here (with a comment + link) once reviewed. Empty =
-# every open advisory is release-blocking, which is the intent.
-ignore = []
+# NOTE: `.cargo/audit.toml` is the canonical CI advisory gate (run by
+# `.github/workflows/ci.yml`). The `ignore` list below mirrors it so
+# `cargo deny check` agrees with `cargo audit` (gaps7 #90).
+# Add/remove triaged RUSTSEC IDs in BOTH files together.
+ignore = [
+    # rsa — Marvin timing side-channel. Cargo.lock phantom pulled by unused sqlx
+    # MySQL feature (`cargo tree -i rsa` prints nothing).
+    "RUSTSEC-2023-0071",
+
+    # quick-xml — via syntect -> plist (bundled trusted build-time XML only).
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+
+    # Unmaintained transitive warnings (bincode, yaml-rust via syntect).
+    "RUSTSEC-2025-0141",
+    "RUSTSEC-2024-0320",
+
+    # rkyv 0.7 — unused optional feature on rust_decimal (never compiled).
+    "RUSTSEC-2026-0235",
+]
 
 [bans]
 # SC-4: several major versions are duplicated in the tree today (bitflags 1+2,

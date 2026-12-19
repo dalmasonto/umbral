@@ -990,8 +990,9 @@ async fn reset_sequence(target: &DbPool, table: &str, pk_col: &str) -> Result<()
             t = table.replace('\'', "''"),
             c = pk_col.replace('\'', "''"),
         );
-        // A non-integer PK has no serial sequence; the guard makes this a no-op.
-        let _ = sqlx::query(&sql).execute(p).await;
+        // A non-integer PK has no serial sequence; the WHERE guard makes this a
+        // no-op, so any error here is genuine and must propagate (gaps7 #97).
+        sqlx::query(&sql).execute(p).await?;
     }
     Ok(())
 }

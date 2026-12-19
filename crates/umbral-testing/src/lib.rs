@@ -563,6 +563,13 @@ pub fn booted() -> bool {
     BOOTED_APP.initialized()
 }
 
+/// Return a clone of the booted test app's [`Router`], or `None` if [`boot`] /
+/// [`boot_app`] has not run yet (gaps7 #85 / TESTING-2). Lets tests compose
+/// `boot(...)` with `TestClient::new(booted_router().unwrap())`.
+pub fn booted_router() -> Option<Router> {
+    BOOTED_APP.get().map(umbral::App::router)
+}
+
 /// Boot the process-wide test app once and return a shared reference to it so
 /// later callers can inspect what was actually configured (gaps7 #28 / TESTING-1).
 pub async fn boot_app<F>(configure: F) -> &'static umbral::App

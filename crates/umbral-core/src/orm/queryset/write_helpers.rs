@@ -260,8 +260,8 @@ pub(super) fn build_insert_many_for<T: Model>(
                     .get(field.name)
                     .cloned()
                     .unwrap_or(serde_json::Value::Null);
-                let row_includes = !(field.primary_key && is_default_pk(field.ty, &val))
-                    && !(val.is_null() && field.nullable && !map.contains_key(field.name));
+                let row_includes = !(field.primary_key && is_default_pk(field.ty, &val)
+                    || val.is_null() && field.nullable && !map.contains_key(field.name));
                 let first_includes = included_fields.iter().any(|f| f.name == field.name);
                 if row_includes != first_includes {
                     return Err(crate::orm::write::WriteError::Validator {

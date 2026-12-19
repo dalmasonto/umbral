@@ -121,3 +121,19 @@ Entries archived from `planning/gaps7.md`.
 88. [x] **[MEDIUM] umbral-livereload — `bustCss()` strips existing query strings** — updated `bustCss()` in `plugins/umbral-livereload/src/lib.rs` to preserve query parameters via `URL.searchParams.set("v", ...)` (with fallback preserving `?`/`&`).
 
 89. [x] **[MEDIUM] umbral-analytics — `scrub_path` misses common secret shapes** — added `percent_decode_segment` in `plugins/umbral-analytics/src/lib.rs`, matched pure hex tokens ≥12 and mixed alnum tokens ≥16. Verified by `scrub_path_replaces_identifying_segments`.
+
+44. [x] **[MEDIUM] umbral-core — the two FK-existence validators disagree on soft-delete scope** — added `.with_deleted()` to `check_fk_row_exists` (`crates/umbral-core/src/orm/validation.rs`) so ambient and in-tx FK checks agree (default: row exists, matching DB FK semantics).
+
+84. [x] **[MEDIUM] umbral-tenants — `register_tenant_database` cannot be re-run** — switched `register_tenant_database` to idempotent get-or-create on `tenant::SCHEMA_NAME` before always calling `register_tenant_pool`, and added `ensure_tenant_database` boot helper (`plugins/umbral-tenants/src/lib.rs`).
+
+85. [x] **[MEDIUM] umbral-testing — `boot()` drops the App and offers no accessor** — added `App::router(&self) -> Router` (`crates/umbral-core/src/app.rs`) and `umbral_testing::booted_router() -> Option<Router>` (`crates/umbral-testing/src/lib.rs`) so `boot(...)` composes with `TestClient`.
+
+90. [x] **[MEDIUM] repo — `deny.toml` is run by nothing and disagrees with `.cargo/audit.toml`** — mirrored the 6 triaged `RUSTSEC-*` ignores from `.cargo/audit.toml` into `deny.toml` and documented `.cargo/audit.toml` as the canonical CI gate.
+
+93. [x] **[LOW] umbral-core — `forms_runtime::validate_fk_exists` reports DB failures as "no matching record"** — matched the `.count().await` `Result`, logged `tracing::error!`, and pushed a non-field error (`""`) matching `validate_multi_fk_exists` (`crates/umbral-core/src/orm/forms_runtime.rs`).
+
+97. [x] **[LOW] umbral-core — `reset_sequence` swallows its own failure** — propagated `sqlx::query(&sql).execute(p).await?` in `crates/umbral-core/src/transfer.rs`.
+
+98. [x] **[LOW] umbral-core — backup restore: SQLite binder truncates ints with `as` where PG uses checked conversions** — replaced `as i32` with checked `i16::try_from` / `i32::try_from` arms in `crates/umbral-core/src/backup.rs` matching Postgres.
+
+*(Also fixed the `clippy::nonminimal_bool` lint in `crates/umbral-core/src/orm/queryset/write_helpers.rs`.)*

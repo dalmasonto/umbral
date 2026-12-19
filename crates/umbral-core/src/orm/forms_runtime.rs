@@ -49,8 +49,8 @@ pub fn choice_options(values: &[&'static str], labels: &[&'static str]) -> Vec<(
 /// Verify a row with PK == `id` exists in `target_table`, through the
 /// ORM (never raw SQL). On a miss, push a field-keyed error. Empty id
 /// on a nullable field is a no-op (the caller checks requiredness).
-/// Registry / pool failures are swallowed as a miss — a form can't
-/// validate against a DB that isn't up.
+/// Real DB errors are logged and surfaced as a non-field error so they
+/// are never misreported as "no matching record" (gaps7 #93 / CORE-33).
 pub async fn validate_fk_exists(
     field: &str,
     id: &str,
@@ -74,14 +74,24 @@ pub async fn validate_fk_exists(
     let Some(pk_col) = meta.pk_column().map(|c| c.name.clone()) else {
         return;
     };
-    let exists = crate::orm::dynamic::DynQuerySet::for_meta(&meta)
+    match crate::orm::dynamic::DynQuerySet::for_meta(&meta)
         .filter_eq_string(&pk_col, id)
         .count()
         .await
-        .map(|n| n > 0)
-        .unwrap_or(false);
-    if !exists {
-        errs.add(field, format!("{field}: no matching record"));
+    {
+        Ok(n) if n > 0 => {}
+        Ok(_) => {
+            errs.add(field, format!("{field}: no matching record"));
+        }
+        Err(e) => {
+            tracing::error!(
+                field = field,
+                target_table = target_table,
+                error = %e,
+                "validate_fk_exists: database query failed"
+            );
+            errs.add("", "could not validate references (database error)");
+        }
     }
 }
 

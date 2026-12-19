@@ -767,7 +767,11 @@ async fn check_fk_row_exists(target: &ModelMeta, value: &Value) -> Result<bool, 
         Value::Bool(b) => b.to_string(),
         _ => return Ok(true),
     };
+    // gaps7 #44 / CORE-15: match `check_fk_row_exists_in_tx` (default: exists,
+    // including soft-deleted rows) so ambient and transactional FK validation
+    // agree on the exact same body.
     let count = crate::orm::dynamic::DynQuerySet::for_meta(target)
+        .with_deleted()
         .filter_eq_string(&pk.name, &pk_repr)
         .count()
         .await

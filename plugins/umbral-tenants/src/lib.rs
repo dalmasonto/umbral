@@ -509,6 +509,14 @@ impl TenantsPlugin {
     /// framework owns routing, the registry row, and migration. First-write-wins
     /// on the pool registry: re-onboarding the same alias keeps the original
     /// pool.
+    /// Register a tenant database idempotently (gaps7 #84 / TENANTS-1):
+    ///
+    /// 1. Look up the [`Tenant`] row by `schema_name == alias` in the default
+    ///    DB; insert it only if missing so re-onboarding or restarting never
+    ///    fails on the unique `schema_name` constraint.
+    /// 2. Always (re-)register `pool` under `alias` in the runtime pool
+    ///    registry ([`umbral::db::register_tenant_pool`], first-write-wins).
+    /// 3. Migrate tenant apps into that pool (idempotent).
     pub async fn register_tenant_database(
         &self,
         name: impl Into<String>,
@@ -523,18 +531,27 @@ impl TenantsPlugin {
         // later without renaming).
         Schema::new(alias.clone()).ok_or_else(|| TenantError::InvalidSchemaName(alias.clone()))?;
 
-        // 1. Registry row in the default DB.
-        let row = Tenant {
-            id: 0,
-            schema_name: alias.clone(),
-            name: name.into(),
-            domain: domain.into(),
-            is_active: true,
-            created_at: Utc::now(),
+        // 1. Idempotent get-or-create for the registry row in the default DB.
+        let saved = match Tenant::objects()
+            .filter(tenant::SCHEMA_NAME.eq(alias.as_str()))
+            .first()
+            .await?
+        {
+            Some(existing) => existing,
+            None => {
+                let row = Tenant {
+                    id: 0,
+                    schema_name: alias.clone(),
+                    name: name.into(),
+                    domain: domain.into(),
+                    is_active: true,
+                    created_at: Utc::now(),
+                };
+                Tenant::objects().create(row).await?
+            }
         };
-        let saved = Tenant::objects().create(row).await?;
 
-        // 2. Register the runtime pool under the alias.
+        // 2. Register the runtime pool under the alias (no-op if already set).
         umbral::db::register_tenant_pool(alias.clone(), pool);
 
         // 3. Migrate the tenant apps into the tenant's own database.
@@ -544,9 +561,22 @@ impl TenantsPlugin {
             alias = %alias,
             domain = %saved.domain,
             migrated,
-            "umbral-tenants: onboarded tenant database"
+            "umbral-tenants: ensured tenant database"
         );
         Ok(saved)
+    }
+
+    /// Boot-time helper to restore an already-onboarded tenant's runtime pool
+    /// (alias of [`Self::register_tenant_database`], gaps7 #84).
+    pub async fn ensure_tenant_database(
+        &self,
+        name: impl Into<String>,
+        alias: impl Into<String>,
+        domain: impl Into<String>,
+        pool: DbPool,
+    ) -> Result<Tenant, TenantError> {
+        self.register_tenant_database(name, alias, domain, pool)
+            .await
     }
 }
 
