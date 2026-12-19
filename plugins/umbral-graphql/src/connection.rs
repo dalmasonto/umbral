@@ -55,8 +55,10 @@ struct Cursor {
     c: String,
     /// Descending?
     d: bool,
-    /// The last row's value for that column, as a string.
-    v: String,
+    /// The last row's value for that column, as a string (`None` when SQL NULL,
+    /// gaps7 #62).
+    #[serde(default)]
+    v: Option<String>,
     /// The last row's primary key — the tie-breaker.
     p: String,
 }
@@ -75,13 +77,19 @@ impl Cursor {
     }
 }
 
-/// Render a JSON cell as the string form a cursor round-trips.
-fn cell_to_string(v: Option<&Json>) -> String {
+/// Render a JSON cell as the optional string form a cursor round-trips.
+/// `None` preserves SQL NULL distinctly from the empty string `""`.
+fn cell_to_opt_string(v: Option<&Json>) -> Option<String> {
     match v {
-        Some(Json::String(s)) => s.clone(),
-        Some(Json::Null) | None => String::new(),
-        Some(other) => other.to_string(),
+        Some(Json::String(s)) => Some(s.clone()),
+        Some(Json::Null) | None => None,
+        Some(other) => Some(other.to_string()),
     }
+}
+
+/// Render a JSON cell as the string form a cursor round-trips (used for PKs).
+fn cell_to_string(v: Option<&Json>) -> String {
+    cell_to_opt_string(v).unwrap_or_default()
 }
 
 /// `WHERE (sort, pk) > (v, p)` — the keyset predicate, spelled out.
@@ -102,18 +110,31 @@ fn keyset(
     pk: &str,
     cur: &Cursor,
 ) -> async_graphql::Result<sea_query::Condition> {
+    use sea_query::{Alias, Expr};
     let cmp = if cur.d { Cmp::Lt } else { Cmp::Gt };
 
-    let after_sort = typed_cmp_condition(meta, sort, &cur.v, cmp)
-        .ok_or_else(|| async_graphql::Error::new("cursor does not match this column's type"))?;
-    let same_sort = typed_eq_condition(meta, sort, &cur.v)
-        .ok_or_else(|| async_graphql::Error::new("cursor does not match this column's type"))?;
     let after_pk = typed_cmp_condition(meta, pk, &cur.p, cmp)
         .ok_or_else(|| async_graphql::Error::new("cursor carries an unusable primary key"))?;
 
+    // Queries sort with `NULLS LAST` on both SQLite and Postgres (gaps7 #62):
+    // - Once inside the NULL tail (`v == None`), continue by `(sort IS NULL AND pk cmp p)`.
+    // - While in the non-NULL prefix (`v == Some(val)`), take rows after `val` OR tied
+    //   on `val` with `pk cmp p` OR any row in the trailing NULL block (`sort IS NULL`).
+    let Some(v) = cur.v.as_deref() else {
+        return Ok(sea_query::Condition::all()
+            .add(Expr::col(Alias::new(sort)).is_null())
+            .add(after_pk));
+    };
+
+    let after_sort = typed_cmp_condition(meta, sort, v, cmp)
+        .ok_or_else(|| async_graphql::Error::new("cursor does not match this column's type"))?;
+    let same_sort = typed_eq_condition(meta, sort, v)
+        .ok_or_else(|| async_graphql::Error::new("cursor does not match this column's type"))?;
+
     Ok(sea_query::Condition::any()
         .add(after_sort)
-        .add(sea_query::Condition::all().add(same_sort).add(after_pk)))
+        .add(sea_query::Condition::all().add(same_sort).add(after_pk))
+        .add(Expr::col(Alias::new(sort)).is_null()))
 }
 
 /// `PageInfo`, shared by every connection in the schema.
@@ -291,6 +312,7 @@ pub(crate) fn query_field(e: &Exposed) -> Field {
                 // ORDER BY (sort, pk) — the pk is the tie-breaker that makes the ordering
                 // total. Without it, rows sharing a sort value straddle the page boundary.
                 let rows = qs
+                    .order_nulls_last()
                     .order_by_col(&sort, desc)
                     .order_by_col(&pk, desc)
                     // first + 1: the extra row is how we know whether there IS a next page.
@@ -309,7 +331,7 @@ pub(crate) fn query_field(e: &Exposed) -> Field {
                         let cur = Cursor {
                             c: sort.clone(),
                             d: desc,
-                            v: cell_to_string(row.get(&sort)),
+                            v: cell_to_opt_string(row.get(&sort)),
                             p: cell_to_string(row.get(&pk)),
                         };
                         Edge {
@@ -331,4 +353,30 @@ pub(crate) fn query_field(e: &Exposed) -> Field {
     .argument(InputValue::new("after", TypeRef::named(TypeRef::STRING)))
     .argument(InputValue::new("orderBy", TypeRef::named(TypeRef::STRING)))
     .argument(InputValue::new("desc", TypeRef::named(TypeRef::BOOLEAN)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_preserves_null_distinct_from_empty_string() {
+        let null_cur = Cursor {
+            c: "title".into(),
+            d: false,
+            v: cell_to_opt_string(Some(&Json::Null)),
+            p: "1".into(),
+        };
+        let empty_cur = Cursor {
+            c: "title".into(),
+            d: false,
+            v: cell_to_opt_string(Some(&Json::String(String::new()))),
+            p: "2".into(),
+        };
+        assert_eq!(Cursor::decode(&null_cur.encode()).unwrap().v, None);
+        assert_eq!(
+            Cursor::decode(&empty_cur.encode()).unwrap().v.as_deref(),
+            Some("")
+        );
+    }
 }

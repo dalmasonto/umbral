@@ -2196,19 +2196,36 @@ pub async fn fire_due_periodic() -> Result<u64, TaskError> {
 
         match schedule.next_after(now) {
             Some(next_run) => {
-                let mut patch = serde_json::Map::new();
-                patch.insert("next_run".to_string(), serde_json::to_value(next_run)?);
-                patch.insert("last_run".to_string(), serde_json::to_value(now)?);
-                patch.insert("updated_at".to_string(), serde_json::to_value(now)?);
-                // Optimistic claim: only one beat instance can advance the
-                // row from THIS exact `next_run`. `affected == 1` means we
-                // won and may enqueue; `0` means another instance beat us.
-                let affected = PeriodicTask::objects()
-                    .filter(periodic_task::ID.eq(row.id) & periodic_task::NEXT_RUN.eq(row.next_run))
-                    .update_values(patch)
-                    .await?;
-                if affected == 1 {
-                    enqueue_periodic(&row).await?;
+                // gaps7 #82: run the optimistic claim and task enqueue inside
+                // ONE transaction so a crash between them rolls back instead of
+                // advancing `next_run` with no queued task row.
+                let row_id = row.id;
+                let row_next_run = row.next_run;
+                let task_row = periodic_task_row(&row, now);
+                let claimed = umbral::db::transaction(move |tx| {
+                    Box::pin(async move {
+                        let mut patch = serde_json::Map::new();
+                        patch.insert("next_run".to_string(), serde_json::to_value(next_run)?);
+                        patch.insert("last_run".to_string(), serde_json::to_value(now)?);
+                        patch.insert("updated_at".to_string(), serde_json::to_value(now)?);
+                        let affected = PeriodicTask::objects()
+                            .filter(
+                                periodic_task::ID.eq(row_id)
+                                    & periodic_task::NEXT_RUN.eq(row_next_run),
+                            )
+                            .on_tx(tx)
+                            .update_values(patch)
+                            .await?;
+                        if affected == 1 {
+                            TaskRow::objects().on_tx(tx).create(task_row).await?;
+                            Ok::<bool, TaskError>(true)
+                        } else {
+                            Ok(false)
+                        }
+                    })
+                })
+                .await?;
+                if claimed {
                     fired += 1;
                 }
             }
@@ -2221,36 +2238,32 @@ pub async fn fire_due_periodic() -> Result<u64, TaskError> {
     Ok(fired)
 }
 
-/// Enqueue the task a periodic row fires. The stored `payload` is already a
-/// JSON string, so it's enqueued verbatim (re-serializing a `&str` would
-/// double-encode it).
-async fn enqueue_periodic(row: &PeriodicTask) -> Result<(), TaskError> {
-    let now = Utc::now();
-    TaskRow::objects()
-        .create(TaskRow {
-            id: 0,
-            name: row.task.clone(),
-            payload: row.payload.clone(),
-            status: STATUS_PENDING.to_string(),
-            attempts: 0,
-            max_attempts: DEFAULT_MAX_ATTEMPTS,
-            scheduled_for: now,
-            run_at: Some(now),
-            started_at: None,
-            completed_at: None,
-            error: None,
-            result: None,
-            // Per-schedule priority rides the fire (features.md #82);
-            // NULL = normal `0`. Per-task timeout/backoff overrides
-            // don't apply to fires (worker-level knobs govern).
-            priority: Some(row.priority.unwrap_or(0)),
-            timeout_ms: None,
-            backoff_base_ms: None,
-            backoff_max_ms: None,
-            created_at: now,
-        })
-        .await?;
-    Ok(())
+/// Build the queued [`TaskRow`] for a periodic schedule fire. The stored
+/// `payload` is already a JSON string, so it's copied verbatim
+/// (re-serializing a `&str` would double-encode it).
+fn periodic_task_row(row: &PeriodicTask, now: DateTime<Utc>) -> TaskRow {
+    TaskRow {
+        id: 0,
+        name: row.task.clone(),
+        payload: row.payload.clone(),
+        status: STATUS_PENDING.to_string(),
+        attempts: 0,
+        max_attempts: DEFAULT_MAX_ATTEMPTS,
+        scheduled_for: now,
+        run_at: Some(now),
+        started_at: None,
+        completed_at: None,
+        error: None,
+        result: None,
+        // Per-schedule priority rides the fire (features.md #82);
+        // NULL = normal `0`. Per-task timeout/backoff overrides
+        // don't apply to fires (worker-level knobs govern).
+        priority: Some(row.priority.unwrap_or(0)),
+        timeout_ms: None,
+        backoff_base_ms: None,
+        backoff_max_ms: None,
+        created_at: now,
+    }
 }
 
 /// Disable a periodic row (a schedule that will never fire again).

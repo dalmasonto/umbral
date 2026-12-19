@@ -141,7 +141,7 @@ impl std::fmt::Display for ScaffoldError {
             ),
             Self::AlreadyExists(p) => write!(
                 f,
-                "an app already exists at `{}`; move it aside or pick a different name",
+                "a directory already exists at `{}`; remove it, rename it, or pick a different name",
                 p.display()
             ),
             Self::ReservedName(s) => write!(
@@ -496,11 +496,13 @@ pub fn scaffold_project(
     let cargo_toml = format!(
         r#"# gaps4 #90: this project is a Cargo WORKSPACE. Every dependency version +
 # feature set lives in ONE place — `[workspace.dependencies]` below — and each
-# member (this app plus every `plugins/*` crate you scaffold) pins a shared
+# member (this app plus every plugin listed in `members` below) pins a shared
 # crate by writing `<crate>.workspace = true`. So the `sqlx` (etc.) version can
 # never drift between the app and a plugin: there is exactly one line to change.
+# `umbral startplugin <name>` appends `"plugins/<name>"` explicitly so stray
+# directories under `plugins/` without a Cargo.toml never break Cargo.
 [workspace]
-members = ["plugins/*"]
+members = []
 
 [workspace.dependencies]
 
@@ -602,8 +604,8 @@ serde.workspace = true
 chrono.workspace = true
 sqlx.workspace = true
 
-# Once you `umbral startplugin <plugin>`, the crate is registered here as a path
-# dep (and picked up as a workspace member via `plugins/*` above):
+# Once you `umbral startplugin <plugin>`, the crate is appended to `[workspace].members`
+# above and registered here as a path dep:
 # {crate_name}-posts = {{ path = "plugins/posts" }}
 "#
     );
@@ -1636,9 +1638,12 @@ pub async fn hello(Query(params): Query<HelloParams>) -> Json<HelloResponse> {{
     );
     write_file(&root, "src/handlers.rs", &handlers_rs, &mut files)?;
 
-    // Auto-register the new crate as a path dep in the project's Cargo.toml.
+    // Auto-register the new crate as an explicit workspace member and path
+    // dep in the project's Cargo.toml (gaps7 #35: avoids `plugins/*` glob
+    // poisoning when a stray dir under `plugins/` has no Cargo.toml).
     let project_cargo_toml = project_root.join("Cargo.toml");
     let cargo_toml_registered = if project_cargo_toml.is_file() {
+        let _ = register_workspace_member(&project_cargo_toml, name);
         register_dep_in_cargo_toml(&project_cargo_toml, name).ok()
     } else {
         None
@@ -2271,6 +2276,61 @@ fn write_file(
 /// and formatting of existing deps are preserved. `toml_edit` is not yet
 /// a dep of umbral-cli; if it's added later this function is the right
 /// place to switch to it.
+/// Append `"plugins/<name>"` to `[workspace].members` in `cargo_toml_path`
+/// when a `[workspace]` section with a `members = [...]` array exists.
+/// Returns `Ok(true)` when the entry was added, `Ok(false)` when already
+/// present or when the manifest has no `[workspace].members` array.
+pub fn register_workspace_member(cargo_toml_path: &Path, name: &str) -> io::Result<bool> {
+    let content = fs::read_to_string(cargo_toml_path)?;
+    let entry = format!("plugins/{name}");
+    let quoted = format!("\"{entry}\"");
+    let mut lines: Vec<String> = content.lines().map(ToString::to_string).collect();
+    let mut in_workspace = false;
+    let mut members_line: Option<usize> = None;
+    for (idx, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_workspace = trimmed == "[workspace]";
+            continue;
+        }
+        if in_workspace && trimmed.starts_with("members") {
+            if let Some((_, rhs)) = trimmed.split_once('=') {
+                let rhs = rhs.trim();
+                if rhs.starts_with('[') && rhs.ends_with(']') {
+                    members_line = Some(idx);
+                    break;
+                }
+            }
+        }
+    }
+    let Some(idx) = members_line else {
+        return Ok(false);
+    };
+    let line = &lines[idx];
+    if line.contains(&quoted) {
+        return Ok(false);
+    }
+    let Some(close) = line.rfind(']') else {
+        return Ok(false);
+    };
+    let Some(open) = line[..close].find('[') else {
+        return Ok(false);
+    };
+    let inner = line[open + 1..close].trim();
+    let updated_inner = if inner.is_empty() {
+        quoted
+    } else {
+        format!("{}, {quoted}", inner.trim_end_matches(',').trim())
+    };
+    lines[idx] = format!("{}[{updated_inner}]{}", &line[..open], &line[close + 1..]);
+    let mut out = lines.join("\n");
+    if content.ends_with('\n') {
+        out.push('\n');
+    }
+    fs::write(cargo_toml_path, out)?;
+    Ok(true)
+}
+
 pub fn register_dep_in_cargo_toml(cargo_toml_path: &Path, name: &str) -> io::Result<bool> {
     // Delegates to `umbral::codegen::ensure_dependency`. The copy that used to
     // live here matched `<name> =` on ANY line, so a crate listed under

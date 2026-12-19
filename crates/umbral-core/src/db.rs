@@ -1130,12 +1130,16 @@ pub type TxFuture<'a, T, E> = Pin<Box<dyn std::future::Future<Output = Result<T,
 /// # Panics
 ///
 /// Panics if `App::build()` hasn't run.
-pub async fn transaction<F, T, E>(f: F) -> Result<T, E>
+/// Run `f` inside `tx`, owning the commit→fire-signals protocol (gaps6 #15,
+/// gaps7 #55). On `Ok`, buffered signals are drained before commit and fired
+/// only after `commit()` succeeds. On `Err`, the transaction is rolled back
+/// best-effort and any buffered signals are dropped with `tx` so a rolled-back
+/// write fires nothing.
+async fn run_in_tx<F, T, E>(mut tx: Transaction, f: F) -> Result<T, E>
 where
     for<'a> F: FnOnce(&'a mut Transaction) -> TxFuture<'a, T, E>,
     E: From<sqlx::Error>,
 {
-    let mut tx = begin().await.map_err(E::from)?;
     match f(&mut tx).await {
         Ok(val) => {
             let pending = tx.take_pending_signals();
@@ -1146,13 +1150,19 @@ where
             Ok(val)
         }
         Err(e) => {
-            // Best-effort rollback — if it fails we surface the original error.
-            // The buffered signals are never drained here, so they're simply
-            // dropped with `tx` — a rolled-back write fires nothing (gaps6 #15).
             let _ = tx.rollback().await;
             Err(e)
         }
     }
+}
+
+pub async fn transaction<F, T, E>(f: F) -> Result<T, E>
+where
+    for<'a> F: FnOnce(&'a mut Transaction) -> TxFuture<'a, T, E>,
+    E: From<sqlx::Error>,
+{
+    let tx = begin().await.map_err(E::from)?;
+    run_in_tx(tx, f).await
 }
 
 /// Run an async closure inside a transaction against the pool registered under
@@ -1175,23 +1185,8 @@ where
     for<'a> F: FnOnce(&'a mut Transaction) -> TxFuture<'a, T, E>,
     E: From<sqlx::Error>,
 {
-    let mut tx = begin_for(alias).await.map_err(E::from)?;
-    match f(&mut tx).await {
-        Ok(val) => {
-            let pending = tx.take_pending_signals();
-            tx.commit().await.map_err(E::from)?;
-            for sig in pending {
-                sig().await;
-            }
-            Ok(val)
-        }
-        Err(e) => {
-            // Best-effort rollback — the buffered signals go unflushed and are
-            // dropped with `tx` (gaps6 #15).
-            let _ = tx.rollback().await;
-            Err(e)
-        }
-    }
+    let tx = begin_for(alias).await.map_err(E::from)?;
+    run_in_tx(tx, f).await
 }
 
 /// Run an async closure inside a SQLite transaction against an explicit pool.
@@ -1206,21 +1201,8 @@ where
     for<'a> F: FnOnce(&'a mut Transaction) -> TxFuture<'a, T, E>,
     E: From<sqlx::Error>,
 {
-    let mut tx = begin_sqlite(pool).await.map_err(E::from)?;
-    match f(&mut tx).await {
-        Ok(val) => {
-            let pending = tx.take_pending_signals();
-            tx.commit().await.map_err(E::from)?;
-            for sig in pending {
-                sig().await;
-            }
-            Ok(val)
-        }
-        Err(e) => {
-            let _ = tx.rollback().await;
-            Err(e)
-        }
-    }
+    let tx = begin_sqlite(pool).await.map_err(E::from)?;
+    run_in_tx(tx, f).await
 }
 
 /// Run an async closure inside a Postgres transaction against an explicit pool.
@@ -1234,21 +1216,8 @@ where
     for<'a> F: FnOnce(&'a mut Transaction) -> TxFuture<'a, T, E>,
     E: From<sqlx::Error>,
 {
-    let mut tx = begin_pg(pool).await.map_err(E::from)?;
-    match f(&mut tx).await {
-        Ok(val) => {
-            let pending = tx.take_pending_signals();
-            tx.commit().await.map_err(E::from)?;
-            for sig in pending {
-                sig().await;
-            }
-            Ok(val)
-        }
-        Err(e) => {
-            let _ = tx.rollback().await;
-            Err(e)
-        }
-    }
+    let tx = begin_pg(pool).await.map_err(E::from)?;
+    run_in_tx(tx, f).await
 }
 
 #[cfg(test)]

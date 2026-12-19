@@ -250,6 +250,10 @@ pub fn framework_checks() -> Vec<SystemCheck> {
             run: Box::new(field_choices_default),
         },
         SystemCheck {
+            id: "field.multichoice_values",
+            run: Box::new(field_multichoice_values),
+        },
+        SystemCheck {
             id: "field.case_insensitive.sqlite_ascii",
             run: Box::new(field_case_insensitive_sqlite_ascii),
         },
@@ -908,6 +912,49 @@ fn field_case_insensitive_sqlite_ascii(ctx: &CheckContext<'_>) -> Vec<SystemChec
                             .to_string(),
                     ),
                 });
+            }
+        }
+    }
+    findings
+}
+
+/// Reject `is_multichoice` choice values containing commas or surrounding
+/// whitespace (gaps7 #96): CSV storage has no escaping, so such values cannot
+/// round-trip.
+fn field_multichoice_values(_ctx: &CheckContext<'_>) -> Vec<SystemCheckFinding> {
+    let mut findings = Vec::new();
+    if !crate::migrate::is_initialised() {
+        return findings;
+    }
+    for plugin in crate::migrate::registered_plugins() {
+        for model in crate::migrate::models_for_plugin(&plugin) {
+            for field in &model.fields {
+                if !field.is_multichoice {
+                    continue;
+                }
+                for choice in &field.choices {
+                    if choice.contains(',') || choice.trim() != choice {
+                        findings.push(SystemCheckFinding {
+                            check_id: "field.multichoice_values",
+                            severity: Severity::Error,
+                            location: CheckLocation::Field {
+                                plugin: Box::leak(plugin.clone().into_boxed_str()),
+                                model: Box::leak(model.name.clone().into_boxed_str()),
+                                field: Box::leak(field.name.clone().into_boxed_str()),
+                            },
+                            message: format!(
+                                "MultiChoice field `{}.{}` contains choice value `{choice:?}` \
+                                 with a comma or leading/trailing whitespace — CSV storage has \
+                                 no escaping and cannot round-trip it.",
+                                model.name, field.name,
+                            ),
+                            hint: Some(
+                                "remove commas and surrounding whitespace from the stored choice value."
+                                    .to_string(),
+                            ),
+                        });
+                    }
+                }
             }
         }
     }

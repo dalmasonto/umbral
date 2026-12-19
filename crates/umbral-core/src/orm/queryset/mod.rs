@@ -5768,6 +5768,56 @@ impl<T: Model> Manager<T> {
         // `update_or_create`, which detect it.
         crate::signals::emit_pre_save::<T>(&instance, false).await;
 
+        // gaps7 #38: snapshot the pre-image when `T::AUDITED` so upsert records
+        // CREATE vs UPDATE accurately with before/after diff. Zero overhead when
+        // `!T::AUDITED`.
+        let audit_before: Option<serde_json::Map<String, JsonValue>> = if T::AUDITED {
+            let pk_field = T::FIELDS.iter().find(|f| f.primary_key);
+            if let Some(pkf) = pk_field {
+                let pk_val = map.get(pkf.name).cloned().unwrap_or(JsonValue::Null);
+                let mut sel = sea_query::Query::select();
+                sel.from(crate::db::router::schema_qualified_table(T::TABLE));
+                for f in T::FIELDS {
+                    sel.column(Alias::new(f.name));
+                }
+                if let Ok(pk_sea) =
+                    crate::orm::write::json_to_sea_value(pkf.ty, &pk_val, false, pkf.name, None)
+                {
+                    sel.and_where(sea_query::Expr::col(Alias::new(pkf.name)).eq(pk_sea));
+                    sel.limit(1);
+                    let prev_row: Option<T> = match pool {
+                        DbPool::Sqlite(ref p) => {
+                            let (sql, values) = sel.build_sqlx(SqliteQueryBuilder);
+                            sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
+                                .fetch_optional(p)
+                                .await
+                                .ok()
+                                .flatten()
+                        }
+                        DbPool::Postgres(ref p) => {
+                            let (sql, values) = sel.build_sqlx(PostgresQueryBuilder);
+                            sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
+                                .fetch_optional(p)
+                                .await
+                                .ok()
+                                .flatten()
+                        }
+                    };
+                    prev_row.and_then(|r| {
+                        serde_json::to_value(&r)
+                            .ok()
+                            .and_then(|v| v.as_object().cloned())
+                    })
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         let mut row = match pool {
             DbPool::Sqlite(pool) => {
                 let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
@@ -5787,6 +5837,23 @@ impl<T: Model> Manager<T> {
         row.set_m2m_parent_ids();
         instance.take_pending_m2m_into(&mut row);
         row.write_pending_m2m().await?;
+        if T::AUDITED {
+            let meta = crate::migrate::ModelMeta::for_::<T>();
+            let after = serde_json::to_value(&row)
+                .ok()
+                .and_then(|v| v.as_object().cloned());
+            let pk = after
+                .as_ref()
+                .map(|o| crate::orm::audit::pk_of(&meta, o))
+                .unwrap_or_default();
+            let action = if audit_before.is_some() {
+                crate::orm::audit::UPDATE
+            } else {
+                crate::orm::audit::CREATE
+            };
+            crate::orm::audit::record(&meta, &pk, action, audit_before.as_ref(), after.as_ref())
+                .await;
+        }
         crate::signals::emit_post_save::<T>(&row, false).await;
         Ok(row)
     }
@@ -6287,7 +6354,7 @@ impl<T: Model> Manager<T> {
             let pre_table = T::TABLE;
             let want_pre = crate::signals::has_subscribers(&format!("pre_update:{pre_table}"));
             let want_post = crate::signals::has_subscribers(&format!("post_update:{pre_table}"));
-            let previous: Option<T> = if want_pre || want_post {
+            let previous: Option<T> = if want_pre || want_post || T::AUDITED {
                 let mut sel = Query::select();
                 sel.from(crate::db::router::schema_qualified_table(T::TABLE));
                 for field in T::FIELDS {
@@ -6422,6 +6489,29 @@ impl<T: Model> Manager<T> {
             row.set_m2m_parent_ids();
             instance.take_pending_m2m_into(&mut row);
             row.write_pending_m2m().await.map_err(SaveError::Write)?;
+            if T::AUDITED {
+                let meta = crate::migrate::ModelMeta::for_::<T>();
+                let before = previous.as_ref().and_then(|r| {
+                    serde_json::to_value(r)
+                        .ok()
+                        .and_then(|v| v.as_object().cloned())
+                });
+                let after = serde_json::to_value(&row)
+                    .ok()
+                    .and_then(|v| v.as_object().cloned());
+                let pk = after
+                    .as_ref()
+                    .map(|o| crate::orm::audit::pk_of(&meta, o))
+                    .unwrap_or_default();
+                crate::orm::audit::record(
+                    &meta,
+                    &pk,
+                    crate::orm::audit::UPDATE,
+                    before.as_ref(),
+                    after.as_ref(),
+                )
+                .await;
+            }
             // Fire post_save with created=false.
             crate::signals::emit_post_save::<T>(&row, false).await;
             // gaps2 #92 — post_update carries the pre-UPDATE snapshot (old)
@@ -6548,8 +6638,18 @@ impl<T: Model> Manager<T> {
             }
         };
 
-        // Fire post_delete after the write.
-        crate::signals::emit_post_delete::<T>(instance).await;
+        // gaps7 #38: only audit and fire post_delete when a row was actually
+        // deleted (`affected > 0`).
+        if affected > 0 {
+            if T::AUDITED {
+                let meta = crate::migrate::ModelMeta::for_::<T>();
+                let pk = crate::orm::audit::pk_of(&meta, &map);
+                crate::orm::audit::record(&meta, &pk, crate::orm::audit::DELETE, Some(&map), None)
+                    .await;
+            }
+            // Fire post_delete after the write.
+            crate::signals::emit_post_delete::<T>(instance).await;
+        }
 
         Ok(affected)
     }

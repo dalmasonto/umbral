@@ -131,6 +131,7 @@ pub struct DynQuerySet<'a> {
     /// same predicate set against different SELECT projections.
     where_clauses: Vec<Condition>,
     order: Vec<(String, bool)>,
+    order_nulls_last: bool,
     limit: Option<u64>,
     offset: Option<u64>,
     select_cols: Vec<String>,
@@ -376,6 +377,7 @@ impl<'a> DynQuerySet<'a> {
             meta,
             where_clauses: Vec::new(),
             order: Vec::new(),
+            order_nulls_last: false,
             limit: None,
             offset: None,
             select_cols,
@@ -1031,6 +1033,14 @@ impl<'a> DynQuerySet<'a> {
         if self.meta.fields.iter().any(|c| c.name == col) {
             self.order.push((col.to_string(), descending));
         }
+        self
+    }
+
+    /// Sort NULL values last across both SQLite and Postgres for all
+    /// `order_by_col` clauses on this query (used by cursor pagination so
+    /// NULL sort keys sit at a deterministic end on both backends, gaps7 #62).
+    pub fn order_nulls_last(mut self) -> Self {
+        self.order_nulls_last = true;
         self
     }
 
@@ -1931,10 +1941,12 @@ impl<'a> DynQuerySet<'a> {
             q.cond_where(cond.clone());
         }
         for (col, descending) in &self.order {
-            q.order_by(
-                Alias::new(col),
-                if *descending { Order::Desc } else { Order::Asc },
-            );
+            let dir = if *descending { Order::Desc } else { Order::Asc };
+            if self.order_nulls_last {
+                q.order_by_with_nulls(Alias::new(col), dir, sea_query::NullOrdering::Last);
+            } else {
+                q.order_by(Alias::new(col), dir);
+            }
         }
         if let Some(n) = self.limit {
             q.limit(n);
@@ -2005,10 +2017,12 @@ impl<'a> DynQuerySet<'a> {
             q.cond_where(cond.clone());
         }
         for (col, descending) in &self.order {
-            q.order_by(
-                Alias::new(col),
-                if *descending { Order::Desc } else { Order::Asc },
-            );
+            let dir = if *descending { Order::Desc } else { Order::Asc };
+            if self.order_nulls_last {
+                q.order_by_with_nulls(Alias::new(col), dir, sea_query::NullOrdering::Last);
+            } else {
+                q.order_by(Alias::new(col), dir);
+            }
         }
         if let Some(n) = self.limit {
             q.limit(n);
@@ -2123,10 +2137,12 @@ impl<'a> DynQuerySet<'a> {
             q.cond_where(cond.clone());
         }
         for (col, descending) in &self.order {
-            q.order_by(
-                Alias::new(col),
-                if *descending { Order::Desc } else { Order::Asc },
-            );
+            let dir = if *descending { Order::Desc } else { Order::Asc };
+            if self.order_nulls_last {
+                q.order_by_with_nulls(Alias::new(col), dir, sea_query::NullOrdering::Last);
+            } else {
+                q.order_by(Alias::new(col), dir);
+            }
         }
         if let Some(n) = self.limit {
             q.limit(n);

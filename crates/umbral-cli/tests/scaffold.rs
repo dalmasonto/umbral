@@ -719,7 +719,7 @@ fn scaffold_plugin_sqlx_version_matches_umbral_cores_own_pin() {
 /// gaps4 #90: `startproject` generates a Cargo WORKSPACE — a root-package
 /// manifest with `[workspace]` + `[workspace.dependencies]` (the single source
 /// of every shared version) and app deps that inherit with `.workspace = true`,
-/// plus `members = ["plugins/*"]` so scaffolded plugins join automatically.
+/// plus an explicit `members = []` list that `startplugin` appends to (gaps7 #35).
 #[test]
 fn scaffold_project_is_a_workspace_single_sourcing_deps() {
     let tmp = TempDir::new().unwrap();
@@ -735,8 +735,12 @@ fn scaffold_project_is_a_workspace_single_sourcing_deps() {
         "versions are single-sourced in [workspace.dependencies]:\n{cargo}"
     );
     assert!(
-        cargo.contains(r#"members = ["plugins/*"]"#),
-        "scaffolded plugins join the workspace via the plugins/* glob:\n{cargo}"
+        cargo.contains("members = []"),
+        "workspace starts with explicit empty members list instead of plugins/* glob:\n{cargo}"
+    );
+    assert!(
+        !cargo.contains(r#"members = ["plugins/*"]"#),
+        "must not emit poisoning plugins/* glob:\n{cargo}"
     );
     // The app inherits its shared deps rather than re-pinning them (tolerant of
     // the manifest's column alignment).
@@ -803,5 +807,20 @@ fn scaffold_plugin_next_steps_no_longer_mention_manual_cargo_toml_edit() {
     assert!(
         has_builder_step,
         "next_steps must still tell the user to wire .plugin(...) in main.rs"
+    );
+}
+
+#[test]
+fn scaffold_plugin_registers_explicit_workspace_member() {
+    let tmp = TempDir::new().unwrap();
+    scaffold_project("blog", tmp.path(), None).unwrap();
+    let project_root = tmp.path().join("blog");
+
+    scaffold_plugin("posts", &project_root, None).unwrap();
+    scaffold_plugin("billing", &project_root, None).unwrap();
+    let cargo = fs::read_to_string(project_root.join("Cargo.toml")).unwrap();
+    assert!(
+        cargo.contains(r#"members = ["plugins/posts", "plugins/billing"]"#),
+        "startplugin must append explicit plugin paths to [workspace].members:\n{cargo}"
     );
 }
