@@ -77,3 +77,19 @@ Entries archived from `planning/gaps7.md`.
 74. [x] **[MEDIUM] umbral-rls — policies are applied DROP-then-CREATE in autocommit** — wrapped `ENABLE`/`FORCE`, `drop_undeclared_policies`, and `DROP`/`CREATE POLICY` in one Postgres transaction in `plugins/umbral-rls/src/lib.rs`.
 
 76. [x] **[MEDIUM] umbral-security — unvalidated CSRF-exempt prefixes can silently disable CSRF app-wide** — `CsrfState::from_config` now skips empty/`/`/`//` prefixes with a warning and prepends missing leading `/` (`plugins/umbral-security/src/lib.rs`).
+
+42. [x] **[MEDIUM] umbral-core — every typed create/save-INSERT serializes the row twice for audit arguments** — gated all four `audit::record` sites in `create()` and `save()` on `if T::AUDITED`, serializing `row` and building `ModelMeta::for_::<T>()` once (`crates/umbral-core/src/orm/queryset/mod.rs`).
+
+48. [x] **[MEDIUM] umbral-core — `M2M::fetch` returns soft-deleted children while `query()` hides them** — added `if T::SOFT_DELETE { q.and_where(c.deleted_at IS NULL); }` in `M2M::fetch` (`crates/umbral-core/src/orm/m2m.rs`).
+
+49. [x] **[MEDIUM] umbral-core — materialized recompute collapses DB errors into "row gone" (`.unwrap_or_default()`)** — matched the `Result` in `crates/umbral-core/src/orm/materialized.rs` and logged `tracing::warn!` with table, pk, and error before skipping.
+
+56. [x] **[MEDIUM] umbral-core — `db::close()` never closes runtime tenant pools** — collected and closed all `DYNAMIC_POOLS` entries after `POOLS` in `crates/umbral-core/src/db.rs::close()`.
+
+60. [x] **[MEDIUM] umbral-email — API sends build a fresh default `reqwest::Client` per send with no timeout** — introduced shared `OnceLock<reqwest::Client>` (`api_http_client`) with 10s connect / 30s request timeouts in `plugins/umbral-email/src/lib.rs`. Verified with `cargo check -p umbral-email --features api`.
+
+64. [x] **[MEDIUM] umbral-graphql — raw ORM/sqlx error text reaches GraphQL clients** — logged driver error details server-side via `tracing::error!` and returned generic `"database error"` in `RowLoader` / `ChildLoader` (`plugins/umbral-graphql/src/loader.rs`).
+
+73. [x] **[MEDIUM] umbral-rest — custom-action DB errors surface as 400 "malformed request"** — mapped `ActionError::Internal(m)` directly to `ApiError::Internal(m)` in both custom-action dispatchers (`plugins/umbral-rest/src/lib.rs`).
+
+80. [x] **[MEDIUM] umbral-tasks — a closed shutdown channel turns worker/beat sleeps into a hot DB-poll loop** — changed both `run_with_ctx` watch closures in `plugins/umbral-tasks/src/lib.rs` to call `ctx.stop()` when `rx.changed().await.is_err() || *rx.borrow()`.

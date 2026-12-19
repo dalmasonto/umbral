@@ -980,8 +980,9 @@ pub async fn run_worker(opts: WorkerOptions) {
         .run_with_ctx(move |ctx| {
             let mut rx = shutdown_rx.clone();
             async move {
-                let _ = rx.changed().await;
-                if *rx.borrow() || rx.has_changed().unwrap_or(false) {
+                // gaps7 #80 / TASKS-3: a closed watch channel (`Err`) means the
+                // sender dropped — treat it as shutdown instead of spinning.
+                if rx.changed().await.is_err() || *rx.borrow() {
                     let _ = ctx.stop();
                 }
                 Ok(())
@@ -2114,8 +2115,9 @@ pub async fn run_beat(opts: BeatOptions) {
         .run_with_ctx(move |ctx| {
             let mut rx = shutdown_rx.clone();
             async move {
-                let _ = rx.changed().await;
-                if *rx.borrow() || rx.has_changed().unwrap_or(false) {
+                // gaps7 #80 / TASKS-3: a closed watch channel (`Err`) means the
+                // sender dropped — treat it as shutdown instead of spinning.
+                if rx.changed().await.is_err() || *rx.borrow() {
                     let _ = ctx.stop();
                 }
                 Ok(())

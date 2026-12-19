@@ -829,6 +829,20 @@ pub async fn close() {
             }
         }
     }
+    // gaps7 #56 / CORE-27: also drain runtime tenant pools registered via
+    // `register_tenant_pool`. Collect under the lock so we never hold a
+    // std::sync::RwLock guard across `.await`.
+    let dynamic: Vec<&'static DbPool> = DYNAMIC_POOLS
+        .get()
+        .and_then(|m| m.read().ok())
+        .map(|guard| guard.values().copied().collect())
+        .unwrap_or_default();
+    for db in dynamic {
+        match db {
+            DbPool::Sqlite(p) => p.close().await,
+            DbPool::Postgres(p) => p.close().await,
+        }
+    }
 }
 
 // =============================================================================

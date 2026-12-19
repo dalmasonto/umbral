@@ -1090,9 +1090,29 @@ pub fn build_api_request(
 /// [`EmailError::ApiTransport`].
 ///
 /// Only compiled under the `api` feature (which pulls in `reqwest`).
+/// Shared HTTP client for email API deliveries with connect + request timeouts
+/// (gaps7 #60 / EMAIL-2) so sends reuse TLS pools and cannot hang indefinitely.
+#[cfg(feature = "api")]
+fn api_http_client() -> Result<&'static reqwest::Client, EmailError> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
+        std::sync::OnceLock::new();
+    match CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(|e| e.to_string())
+    }) {
+        Ok(c) => Ok(c),
+        Err(e) => Err(EmailError::ApiTransport(format!(
+            "failed to build HTTP client: {e}"
+        ))),
+    }
+}
+
 #[cfg(feature = "api")]
 async fn deliver_api(request: ApiRequest) -> Result<(), EmailError> {
-    let client = reqwest::Client::new();
+    let client = api_http_client()?;
     let response = client
         .post(&request.url)
         .bearer_auth(&request.bearer)

@@ -219,6 +219,10 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
                 .equals((Alias::new("c"), Alias::new(child_pk))),
         )
         .and_where(Expr::col((Alias::new("j"), Alias::new("parent_id"))).eq(parent_id));
+        // gaps7 #48 / CORE-19: hide soft-deleted children, matching `M2M::query()`.
+        if T::SOFT_DELETE {
+            q.and_where(Expr::col((Alias::new("c"), Alias::new("deleted_at"))).is_null());
+        }
 
         let pool = crate::db::pool_dispatched();
         match pool {

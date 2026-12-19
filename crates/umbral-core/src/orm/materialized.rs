@@ -246,11 +246,24 @@ pub(crate) fn install(spec: &MaterializedSpec) {
                     // target must recompute that target once, not N times.
                     let mut seen = std::collections::HashSet::new();
                     for id in ids {
-                        let rows = crate::orm::dynamic::DynQuerySet::for_meta(&source_meta)
+                        // gaps7 #49 / CORE-20: log DB errors instead of
+                        // collapsing them into "row gone" via unwrap_or_default.
+                        let rows = match crate::orm::dynamic::DynQuerySet::for_meta(&source_meta)
                             .filter_pk_eq(&id)
                             .fetch_as_json()
                             .await
-                            .unwrap_or_default();
+                        {
+                            Ok(r) => r,
+                            Err(e) => {
+                                tracing::warn!(
+                                    table = %source_meta.table,
+                                    pk = %id,
+                                    error = %e,
+                                    "materialized recompute: source lookup failed; skipping row"
+                                );
+                                continue;
+                            }
+                        };
                         let Some(row) = rows.into_iter().next() else {
                             continue; // row gone (e.g. deleted after the signal) — skip
                         };

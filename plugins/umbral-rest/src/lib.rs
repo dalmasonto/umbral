@@ -5204,7 +5204,7 @@ async fn custom_action_dispatch(
         Err(ActionError::NotFound(m)) => Err(ApiError::NotFound(m)),
         Err(ActionError::Unauthenticated) => Err(ApiError::Unauthenticated),
         Err(ActionError::Forbidden) => Err(ApiError::Forbidden),
-        Err(ActionError::Internal(m)) => Err(ApiError::Sqlx(sqlx::Error::Protocol(m))),
+        Err(ActionError::Internal(m)) => Err(ApiError::Internal(m)),
     }
 }
 
@@ -5371,7 +5371,7 @@ async fn action_by_dispatch(
         Err(ActionError::NotFound(m)) => Err(ApiError::NotFound(m)),
         Err(ActionError::Unauthenticated) => Err(ApiError::Unauthenticated),
         Err(ActionError::Forbidden) => Err(ApiError::Forbidden),
-        Err(ActionError::Internal(m)) => Err(ApiError::Sqlx(sqlx::Error::Protocol(m))),
+        Err(ActionError::Internal(m)) => Err(ApiError::Internal(m)),
     }
 }
 

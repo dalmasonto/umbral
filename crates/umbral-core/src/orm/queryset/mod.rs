@@ -5045,24 +5045,24 @@ impl<T: Model> Manager<T> {
             instance.take_pending_m2m_into(&mut row);
             row.write_pending_m2m().await?;
             crate::signals::emit_post_save::<T>(&row, true).await;
-            crate::orm::audit::record(
-                &crate::migrate::ModelMeta::for_::<T>(),
-                &serde_json::to_value(&row)
+            if T::AUDITED {
+                let meta = crate::migrate::ModelMeta::for_::<T>();
+                let after = serde_json::to_value(&row)
                     .ok()
-                    .and_then(|v| {
-                        v.as_object().map(|o| {
-                            crate::orm::audit::pk_of(&crate::migrate::ModelMeta::for_::<T>(), o)
-                        })
-                    })
-                    .unwrap_or_default(),
-                crate::orm::audit::CREATE,
-                None,
-                serde_json::to_value(&row)
-                    .ok()
-                    .and_then(|v| v.as_object().cloned())
-                    .as_ref(),
-            )
-            .await;
+                    .and_then(|v| v.as_object().cloned());
+                let pk = after
+                    .as_ref()
+                    .map(|o| crate::orm::audit::pk_of(&meta, o))
+                    .unwrap_or_default();
+                crate::orm::audit::record(
+                    &meta,
+                    &pk,
+                    crate::orm::audit::CREATE,
+                    None,
+                    after.as_ref(),
+                )
+                .await;
+            }
             return Ok(row);
         }
 
@@ -5116,24 +5116,24 @@ impl<T: Model> Manager<T> {
                 // hand-pushed a realtime event after all 13 of its writes.
                 crate::signals::emit_post_save::<T>(&row, true).await;
                 // gaps3 #54: the created row IS the after-image.
-                crate::orm::audit::record(
-                    &crate::migrate::ModelMeta::for_::<T>(),
-                    &serde_json::to_value(&row)
+                if T::AUDITED {
+                    let meta = crate::migrate::ModelMeta::for_::<T>();
+                    let after = serde_json::to_value(&row)
                         .ok()
-                        .and_then(|v| {
-                            v.as_object().map(|o| {
-                                crate::orm::audit::pk_of(&crate::migrate::ModelMeta::for_::<T>(), o)
-                            })
-                        })
-                        .unwrap_or_default(),
-                    crate::orm::audit::CREATE,
-                    None,
-                    serde_json::to_value(&row)
-                        .ok()
-                        .and_then(|v| v.as_object().cloned())
-                        .as_ref(),
-                )
-                .await;
+                        .and_then(|v| v.as_object().cloned());
+                    let pk = after
+                        .as_ref()
+                        .map(|o| crate::orm::audit::pk_of(&meta, o))
+                        .unwrap_or_default();
+                    crate::orm::audit::record(
+                        &meta,
+                        &pk,
+                        crate::orm::audit::CREATE,
+                        None,
+                        after.as_ref(),
+                    )
+                    .await;
+                }
                 Ok(row)
             }
             DbPool::Postgres(pool) => {
@@ -5172,24 +5172,24 @@ impl<T: Model> Manager<T> {
                 // hand-pushed a realtime event after all 13 of its writes.
                 crate::signals::emit_post_save::<T>(&row, true).await;
                 // gaps3 #54: the created row IS the after-image.
-                crate::orm::audit::record(
-                    &crate::migrate::ModelMeta::for_::<T>(),
-                    &serde_json::to_value(&row)
+                if T::AUDITED {
+                    let meta = crate::migrate::ModelMeta::for_::<T>();
+                    let after = serde_json::to_value(&row)
                         .ok()
-                        .and_then(|v| {
-                            v.as_object().map(|o| {
-                                crate::orm::audit::pk_of(&crate::migrate::ModelMeta::for_::<T>(), o)
-                            })
-                        })
-                        .unwrap_or_default(),
-                    crate::orm::audit::CREATE,
-                    None,
-                    serde_json::to_value(&row)
-                        .ok()
-                        .and_then(|v| v.as_object().cloned())
-                        .as_ref(),
-                )
-                .await;
+                        .and_then(|v| v.as_object().cloned());
+                    let pk = after
+                        .as_ref()
+                        .map(|o| crate::orm::audit::pk_of(&meta, o))
+                        .unwrap_or_default();
+                    crate::orm::audit::record(
+                        &meta,
+                        &pk,
+                        crate::orm::audit::CREATE,
+                        None,
+                        after.as_ref(),
+                    )
+                    .await;
+                }
                 Ok(row)
             }
         }
@@ -6254,24 +6254,24 @@ impl<T: Model> Manager<T> {
             instance.take_pending_m2m_into(&mut row);
             row.write_pending_m2m().await.map_err(SaveError::Write)?;
             // Fire post_save with the DB-populated row.
-            crate::orm::audit::record(
-                &crate::migrate::ModelMeta::for_::<T>(),
-                &serde_json::to_value(&row)
+            if T::AUDITED {
+                let meta = crate::migrate::ModelMeta::for_::<T>();
+                let after = serde_json::to_value(&row)
                     .ok()
-                    .and_then(|v| {
-                        v.as_object().map(|o| {
-                            crate::orm::audit::pk_of(&crate::migrate::ModelMeta::for_::<T>(), o)
-                        })
-                    })
-                    .unwrap_or_default(),
-                crate::orm::audit::CREATE,
-                None,
-                serde_json::to_value(&row)
-                    .ok()
-                    .and_then(|v| v.as_object().cloned())
-                    .as_ref(),
-            )
-            .await;
+                    .and_then(|v| v.as_object().cloned());
+                let pk = after
+                    .as_ref()
+                    .map(|o| crate::orm::audit::pk_of(&meta, o))
+                    .unwrap_or_default();
+                crate::orm::audit::record(
+                    &meta,
+                    &pk,
+                    crate::orm::audit::CREATE,
+                    None,
+                    after.as_ref(),
+                )
+                .await;
+            }
             crate::signals::emit_post_save::<T>(&row, true).await;
             Ok(row)
         } else {
