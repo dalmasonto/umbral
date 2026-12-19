@@ -4643,7 +4643,7 @@ pub fn diff(previous: &Snapshot, current: &Snapshot) -> Result<Vec<Operation>, M
             }
             deps.remove(t);
         }
-        for (_, set) in deps.iter_mut() {
+        for set in deps.values_mut() {
             for t in &ready {
                 set.remove(t);
             }
@@ -4714,10 +4714,8 @@ pub fn diff(previous: &Snapshot, current: &Snapshot) -> Result<Vec<Operation>, M
         }
         // New M2M field on an existing or new model. Resolve the
         // target's PK column from the current snapshot.
-        match build_create_m2m_op(spec, current) {
-            Ok(op) => ops.push(op),
-            Err(e) => return Err(e),
-        }
+        let op = build_create_m2m_op(spec, current)?;
+        ops.push(op);
     }
     for (key, spec) in &prev_m2m {
         if curr_m2m.contains_key(key) || renamed_prev_junctions.contains(key) {

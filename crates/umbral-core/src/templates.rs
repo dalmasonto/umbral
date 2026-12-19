@@ -1095,10 +1095,8 @@ pub fn render<C: Serialize>(name: &str, ctx: &C) -> Result<String, TemplateError
         if let Some(dirs) = WATCHED_DIRS.get() {
             // Rebuild fresh; ignore collisions log here (init already
             // logged them once; we don't spam every render).
-            match build_env(dirs) {
-                Ok((env, _collisions)) => return render_with(&env, name, ctx),
-                Err(e) => return Err(e),
-            }
+            let (env, _collisions) = build_env(dirs)?;
+            return render_with(&env, name, ctx);
         }
     }
 
