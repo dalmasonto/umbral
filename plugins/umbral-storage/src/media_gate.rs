@@ -19,19 +19,32 @@ const KEY_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
+/// Return `true` when a decoded media key is safe to pass to a storage backend:
+/// non-empty, relative (no leading `/`), no `\` or NUL byte, and no `..` path
+/// segment. Prevents absolute-key replacement and traversal on path-joining
+/// backends such as `FsStorage` (review_4 STORAGE-1 / gaps7 #1).
+pub(crate) fn is_safe_key(key: &str) -> bool {
+    !key.is_empty()
+        && !key.starts_with('/')
+        && !key.contains('\\')
+        && !key.contains('\0')
+        && !key.split('/').any(|seg| seg == "..")
+}
+
 /// The requested media key for a path under `mount_prefix`, percent-decoded
 /// to the same string `FileField` stores and the backend resolves
-/// (`/media/a%20b.jpg` → `a b.jpg`). Invalid UTF-8 after decoding keeps the
-/// raw string, which matches no stored key — the gate then fails CLOSED.
-pub(crate) fn key_for_path(path: &str, mount_prefix: &str) -> String {
+/// (`/media/a%20b.jpg` → `Some("a b.jpg")`). Fails CLOSED (`None`) on invalid
+/// UTF-8 or any unsafe key (leading `/`, `..` segment, `\`, NUL, or empty).
+pub(crate) fn key_for_path(path: &str, mount_prefix: &str) -> Option<String> {
     let raw_key = path
         .strip_prefix(mount_prefix)
         .unwrap_or(path)
         .trim_start_matches('/');
-    percent_encoding::percent_decode_str(raw_key)
+    let decoded = percent_encoding::percent_decode_str(raw_key)
         .decode_utf8()
-        .map(|s| s.into_owned())
-        .unwrap_or_else(|_| raw_key.to_string())
+        .ok()?
+        .into_owned();
+    is_safe_key(&decoded).then_some(decoded)
 }
 
 /// `hex(HMAC-SHA256(secret, "<key>:<exp>"))` — the signature bound into a
@@ -145,8 +158,28 @@ mod tests {
 
     #[test]
     fn key_for_path_decodes_and_strips_mount() {
-        assert_eq!(key_for_path("/media/a%20b.jpg", "/media"), "a b.jpg");
-        assert_eq!(key_for_path("/media/2026/r.txt", "/media"), "2026/r.txt");
+        assert_eq!(
+            key_for_path("/media/a%20b.jpg", "/media").as_deref(),
+            Some("a b.jpg")
+        );
+        assert_eq!(
+            key_for_path("/media/2026/r.txt", "/media").as_deref(),
+            Some("2026/r.txt")
+        );
+    }
+
+    #[test]
+    fn key_for_path_rejects_traversal_absolute_backslash_nul_and_bad_utf8() {
+        assert_eq!(key_for_path("/media/%2Fetc%2Fpasswd", "/media"), None);
+        assert_eq!(key_for_path("/media/%2fetc%2fpasswd", "/media"), None);
+        assert_eq!(key_for_path("/media/..%2Fsecret", "/media"), None);
+        assert_eq!(key_for_path("/media/a/../../secret", "/media"), None);
+        assert_eq!(key_for_path("/media/..", "/media"), None);
+        assert_eq!(key_for_path("/media/a%5Cb", "/media"), None);
+        assert_eq!(key_for_path("/media/a%00b", "/media"), None);
+        assert_eq!(key_for_path("/media/%FF", "/media"), None);
+        assert_eq!(key_for_path("/media/", "/media"), None);
+        assert_eq!(key_for_path("/media", "/media"), None);
     }
 
     // Without App::build the ambient secret is "", so sign() and

@@ -124,9 +124,10 @@ pub use session_user::{
     OptionalUser, SessionAuthentication, User, current_user, db_session_var_layer, login,
     login_with_request, user_context_layer,
 };
+pub use auth_routes::client_ip;
 pub use throttle::{
     Throttle, ThrottleConfig, email_action_throttle_check, login_throttle_check,
-    login_throttle_clear, register_throttle_check,
+    login_throttle_check_decision, login_throttle_clear, register_throttle_check,
 };
 pub use token::{AuthToken, PlaintextToken, TOKEN_PREFIX, digest_token};
 

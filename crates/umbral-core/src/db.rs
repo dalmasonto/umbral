@@ -584,6 +584,60 @@ pub fn connect_postgres_lazy(url: &str) -> Result<PgPool, sqlx::Error> {
     Ok(pg_pool_options().connect_lazy_with(pg_connect_options(url)?))
 }
 
+/// Apply the current task's `RouteContext` Postgres session variables (GUCs)
+/// to a connection, resetting only umbral-owned GUCs that a prior request set
+/// and this request does not re-set. Called from both `after_connect` (fresh
+/// connections) and `before_acquire` (reused pooled connections) — sqlx 0.8
+/// skips `before_acquire` on newly opened connections (gaps8 #6 / A1).
+async fn apply_session_vars(conn: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
+    let ctx = route_context::current();
+    let vars = ctx.session_vars();
+    if !vars.is_empty() {
+        SESSION_VARS_IN_USE.store(true, std::sync::atomic::Ordering::Release);
+    }
+    // review_3: this flag gates whether a pooled connection's leaked GUCs get
+    // cleared before reuse — a cross-tenant RLS leak if a request skips the
+    // reset. Acquire/Release (not Relaxed) gives the happens-before edge so
+    // the `true` a prior request stored is always observed by the next
+    // acquisition on a weakly-ordered CPU.
+    if SESSION_VARS_IN_USE.load(std::sync::atomic::Ordering::Acquire) {
+        // gaps4 #16: clear only umbra's OWN stale GUCs — the names a PRIOR
+        // request set on this pooled connection that THIS request isn't
+        // re-setting — instead of `RESET ALL` (which also wiped
+        // app/operator-managed GUCs).
+        let current: std::collections::HashSet<&str> =
+            vars.iter().map(|(n, _)| n.as_str()).collect();
+        let stale: Vec<String> = {
+            let mut guard = UMBRAL_GUC_NAMES.lock().unwrap();
+            let seen = guard.get_or_insert_with(std::collections::HashSet::new);
+            let stale = seen
+                .iter()
+                .filter(|n| !current.contains(n.as_str()))
+                .cloned()
+                .collect::<Vec<_>>();
+            for (name, _) in vars {
+                seen.insert(name.clone());
+            }
+            stale
+        };
+        for name in stale {
+            if is_valid_guc_name(&name) {
+                sqlx::query(&format!("RESET {name}"))
+                    .execute(&mut *conn)
+                    .await?;
+            }
+        }
+        for (name, value) in vars {
+            sqlx::query("SELECT set_config($1, $2, false)")
+                .bind(name)
+                .bind(value)
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 /// Shared `PgPoolOptions` builder for the eager + lazy connect paths, so the
 /// pool knobs and the RLS session-var hook never drift between them.
 fn pg_pool_options() -> sqlx::postgres::PgPoolOptions {
@@ -596,64 +650,13 @@ fn pg_pool_options() -> sqlx::postgres::PgPoolOptions {
         .min_connections(cfg.min_connections)
         .acquire_timeout(Duration::from_secs(cfg.acquire_timeout_secs))
         .test_before_acquire(cfg.test_before_acquire)
-        // audit_2 C2/R2 — apply the request's RouteContext session variables
-        // (GUCs) to the connection it's about to use, so RLS policies that read
-        // `current_setting('app.user_id')` see the right value. before_acquire
-        // runs inside the acquiring request's task, so the task-local
-        // RouteContext is visible. We RESET ALL first to clear any GUC a PRIOR
-        // request left on this pooled connection (the leak the audit calls out),
-        // then set the current request's. A process-wide flag keeps apps that
-        // never use session vars paying zero extra round-trips.
+        // audit_2 C2/R2 + gaps8 #6 / A1 — apply request-scoped Postgres GUCs
+        // on both newly opened (`after_connect`) and reused (`before_acquire`)
+        // connections; sqlx 0.8 skips `before_acquire` on new connections.
+        .after_connect(|conn, _meta| Box::pin(async move { apply_session_vars(conn).await }))
         .before_acquire(|conn, _meta| {
             Box::pin(async move {
-                let ctx = route_context::current();
-                let vars = ctx.session_vars();
-                if !vars.is_empty() {
-                    SESSION_VARS_IN_USE.store(true, std::sync::atomic::Ordering::Release);
-                }
-                // review_3: this flag gates whether a pooled connection's leaked
-                // GUCs get cleared before reuse — a cross-tenant RLS leak if a
-                // request skips the reset. Acquire/Release (not Relaxed) gives the
-                // happens-before edge so the `true` a prior request stored is
-                // always observed by the next acquisition on a weakly-ordered CPU.
-                if SESSION_VARS_IN_USE.load(std::sync::atomic::Ordering::Acquire) {
-                    // gaps4 #16: clear only umbra's OWN stale GUCs — the names a
-                    // PRIOR request set on this pooled connection that THIS
-                    // request isn't re-setting — instead of `RESET ALL` (which
-                    // also wiped app/operator-managed GUCs). In the common case
-                    // (every request sets the same names) this resets nothing:
-                    // the `set_config` below overwrites them.
-                    let current: std::collections::HashSet<&str> =
-                        vars.iter().map(|(n, _)| n.as_str()).collect();
-                    let stale: Vec<String> = {
-                        let mut guard = UMBRAL_GUC_NAMES.lock().unwrap();
-                        let seen = guard.get_or_insert_with(std::collections::HashSet::new);
-                        let stale = seen
-                            .iter()
-                            .filter(|n| !current.contains(n.as_str()))
-                            .cloned()
-                            .collect::<Vec<_>>();
-                        for (name, _) in vars {
-                            seen.insert(name.clone());
-                        }
-                        stale
-                    };
-                    for name in stale {
-                        // Identifier can't be bound; validated framework-owned name.
-                        if is_valid_guc_name(&name) {
-                            sqlx::query(&format!("RESET {name}"))
-                                .execute(&mut *conn)
-                                .await?;
-                        }
-                    }
-                    for (name, value) in vars {
-                        sqlx::query("SELECT set_config($1, $2, false)")
-                            .bind(name)
-                            .bind(value)
-                            .execute(&mut *conn)
-                            .await?;
-                    }
-                }
+                apply_session_vars(conn).await?;
                 Ok(true)
             })
         });

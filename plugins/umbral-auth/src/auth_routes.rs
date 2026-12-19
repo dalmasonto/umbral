@@ -192,7 +192,7 @@ struct ResetIn {
 /// (`trusted_proxy_hops = 0`) it resolves to `None`, so this falls back to a
 /// fixed key: every un-proxied caller shares one bucket, the safe side (it
 /// limits, never opens a hole). Mirrors `umbral_logs`'s `resolve_ip`.
-pub(crate) fn client_ip(headers: &HeaderMap) -> String {
+pub fn client_ip(headers: &HeaderMap) -> String {
     // audit_2 H9: resolve the client IP under the framework's trusted-proxy
     // policy (`settings.trusted_proxy_hops`) instead of blindly trusting the
     // forgeable leftmost `X-Forwarded-For`. When no trusted proxy is configured
@@ -825,12 +825,22 @@ async fn login(headers: HeaderMap, JsonOrForm(body): JsonOrForm<LoginIn>) -> Res
     // check ALSO records this attempt; a successful login below forgives the
     // counter so a legit user's earlier typo doesn't lock them out.
     let ip = client_ip(&headers);
-    if !crate::login_throttle_check(&ip, &body.username) {
-        return err(
+    let decision = crate::login_throttle_check_decision(&ip, &body.username);
+    if !decision.allowed {
+        let mut resp = err(
             StatusCode::TOO_MANY_REQUESTS,
             "rate_limited",
             "too many login attempts; try again later",
         );
+        if let Some(wait) = decision.retry_after {
+            // Round up to whole seconds (minimum 1) per RFC 9110 Retry-After.
+            let secs = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+            if let Ok(val) = secs.max(1).to_string().parse() {
+                resp.headers_mut()
+                    .insert(axum::http::header::RETRY_AFTER, val);
+            }
+        }
+        return resp;
     }
     let user: AuthUser = match crate::authenticate(&body.username, &body.password).await {
         Ok(u) => u,

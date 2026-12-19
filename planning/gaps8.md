@@ -38,8 +38,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
     *(src: SISI soko_fomo, :8000 incident 2026-12-04, recovered from `.backups`)*
 
-4. [ ] **[MEDIUM] umbral-core (orm) — SQLite PRIMARY KEY clashes (extended code `1555`) are not mapped to `WriteError::UniqueViolation`** — `orm/validation.rs` maps SQLite `2067` (`SQLITE_CONSTRAINT_UNIQUE`) only. An insert that collides on a **primary key**, common with client-generated ids (offline-first sync, idempotency keys), fails with extended code `1555` (`SQLITE_CONSTRAINT_PRIMARYKEY`, "UNIQUE constraint failed: tbl.id"). That surfaces as an unclassified DB error → 500, where PG's `23505` gives a clean `UniqueViolation`. SISI hit it on a concurrent duplicate of an idempotent assistant action and had to hand-roll "re-read on any insert error". The `get_or_create` / `UniqueViolation` re-fetch pattern documented in `orm/mod.rs:208` silently doesn't apply on SQLite for PK collisions.
-    **Fix:** add `"1555"` to the same arm as `"2067"` (same message format, so `sqlite_columns_from_message` works unchanged). Add a test inserting a duplicate explicit PK on SQLite that asserts `UniqueViolation { field: Some("id") }`, plus a concurrent `get_or_create` with a client-supplied string PK. *(src: SISI soko_fomo BE-15 review, 2026-12-04)*
+4. [x] **[MEDIUM] umbral-core (orm) — SQLite PK clash `1555` not mapped to `UniqueViolation`** — archived (`planning/archive/gaps8-done.md`)
 
 5. [ ] **[LOW] umbral-core (orm) — unbounded `Model::objects().fetch()` is the path of least resistance and nothing flags it** — SISI's admin endpoints loaded whole tables (`Shop::objects().fetch()`, `ShopListing::objects().fetch()`, all vendors and items) on a view polled every 5 s, then filtered and joined in Rust. Ten such sites survived review because they look idiomatic and work on demo-sized data. The app is now adding its own grep-based `cargo test` guard (BE-20c).
     **Fix (any of):**
@@ -48,3 +47,51 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - (3) A docs page, "Reading at scale": paged lists, aggregates over row loads, batch hydration instead of N+1, and how the REST page hooks (gaps8 #1) do it for you.
 
     *(src: SISI soko_fomo BE-20c, owner review 2026-12-05)*
+
+6. [x] **[HIGH] umbral-core (db) — session variables not set on new PG connections' first query** — archived (`planning/archive/gaps8-done.md`)
+
+7. [x] **[MEDIUM] umbral-rls — insert-only RLS policies emit invalid `USING`** — archived (`planning/archive/gaps8-done.md`)
+
+8. [x] **[HIGH] umbral-core (orm) — `update_values` writes `Masked<T>` fields as plain text** — archived (`planning/archive/gaps8-done.md`)
+
+9. [ ] **[MEDIUM] umbral-core (orm) — `Aggregate::sum` on integer columns fails to decode on Postgres** — `decode_agg` (`orm/queryset/backend_pg.rs`) decodes the result as the column's own type, but Postgres widens aggregates: `SUM(bigint)` returns `NUMERIC`, and `SUM(integer)` / `SUM(smallint)` return `BIGINT`. Both `aggregate` and `annotate` therefore return a decode error for any integer sum. `Aggregate::avg` on integers returns `NUMERIC` while read as `f64`, so it is likely affected too (not yet tested).
+    **Suggested fix:** cast in the generated SQL (`SUM(x)::bigint`, `AVG(x)::float8`) or decode the widened type. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` A4, 2026-12-19)*
+
+10. [x] **[LOW] umbral-core (orm) — unique violation in `update_values` not mapped to `UniqueViolation`** — archived (`planning/archive/gaps8-done.md`)
+
+11. [x] **[MEDIUM] umbral-core (orm) — `count()` keeps `ORDER BY`, which Postgres refuses** — archived (`planning/archive/gaps8-done.md`)
+
+12. [ ] **[HIGH] umbral-oauth — OAuth sign-in always creates a new account, with no way to turn it off (High for closed apps)** — when a social identity matches no existing user, `create_user_with_social` (`src/policy.rs`, rule 4 "Auto-create") always creates a new `AuthUser`. Invite-only or closed apps cannot safely use social sign-in because anyone with a Google account can create an account.
+    **Suggested fix:** add a policy option such as `allow_auto_create: bool`. When off, return a clear "no account" error for unknown identities while keeping linking to existing users (rules 1–3) working. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` B1, 2026-12-19)*
+
+13. [ ] **[MEDIUM] umbral-security — CSRF exemption is by path only, not by how the request is authenticated** — `csrf_exempt_paths` docs suggest exempting `"/api"` so bearer-token clients work, but that also exempts cookie-session requests to the same paths — the exact requests that need CSRF protection. Mixed browser-cookie + bearer-token APIs are forced to either expose cookie users to CSRF or require token clients to fetch and send unnecessary CSRF tokens.
+    **Suggested fix:** skip the CSRF check for requests carrying an `Authorization` header and no session cookie (e.g. `csrf_exempt_bearer: true`). The middleware already checks `Authorization` in `request_is_personalised`. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` B2, 2026-12-19)*
+
+14. [x] **[HIGH] umbral-admin — admin login unthrottled + missing `Retry-After`** — archived (`planning/archive/gaps8-done.md`)
+
+15. [ ] **[MEDIUM] umbral-admin — admin loads scripts from public CDNs with floating versions and no integrity checks** — admin page templates load assets including `lucide@latest` from unpkg.com and Tailwind from its CDN. Compromise executes code in a superuser's session, an outage breaks the admin, and a strict CSP has to allow those hosts.
+    **Suggested fix:** bundle and serve the assets locally from `umbral-admin`; failing that, pin exact versions and add `integrity` (SRI) attributes. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` B4, 2026-12-19)*
+
+16. [ ] **[MEDIUM] umbral-core (orm) — no ordering by a related model's column** — filters support FK traversal (`membership::ACCOUNT.to(account::FULL_NAME.icontains(q))`), but `order_by` accepts only the model's own columns, so `order_by(membership::ACCOUNT.to(account::FULL_NAME.asc()))` does not compile. Lists sorted by a related field cannot be paginated in the DB and must load all rows to sort in application code.
+    **Suggested fix:** support `.order_by(FK.to(col.asc()))`, reusing the join machinery `.to()` already uses in filters. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` C1, 2026-12-19)*
+
+17. [ ] **[MEDIUM] umbral-core (orm) — audit table has no index on `(table_name, row_pk)` (or `at`)** — `audit_meta()` (`orm/audit.rs`) indexes `umbral_audit` only by `id`. The primary lookup ("history of this record") filters on `(table_name, row_pk)`, forcing full-table scans that degrade as the log grows.
+    **Suggested fix:** add an index on `(table_name, row_pk)` and likely one on `at` for time-range queries. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` C2, 2026-12-19)*
+
+18. [ ] **[MEDIUM] umbral-core (orm) — audit table has no tenant or scope column (Medium for multi-tenant)** — `umbral_audit` stores `table_name`, `row_pk`, `action`, `actor`, `at`, and `changes`, with nothing identifying which tenant (organisation, workspace, club…) owns the change. Multi-tenant apps can neither filter the audit log by tenant in SQL nor protect it with RLS like other tenant tables, forcing row-by-row checks against source records.
+    **Suggested fix:** add an optional scope column populated from a configured session variable or a model attribute such as `#[umbral(audited(scope = "club"))]` so RLS policies apply directly to `umbral_audit`. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` C3, 2026-12-19)*
+
+19. [ ] **[MEDIUM] umbral-core (orm) — audit log can't omit, redact, or erase sensitive fields (privacy law)** — `orm/audit.rs` `diff` records every changed field including private ones, with no way to omit a field, record only that it changed, or erase a person's historical values on deletion requests. Apps subject to data-erasure rules must exclude those models from auditing and maintain a separate log.
+    **Suggested fix:** add a per-field attribute such as `#[umbral(audit = "skip" | "redact")]` (where `"redact"` records `"changed"` without values) plus a helper to erase one record's audit values. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` C4, 2026-12-19)*
+
+20. [ ] **[LOW] umbral-core (orm) — audit log can't record where a change came from** — `actor` in `umbral_audit` is a user or `NULL`, with no field distinguishing web, API token, background job, CLI, or bot edits in admin screens.
+    **Suggested fix:** add an optional `source` column set from a session or request value (e.g. `with_audit_source("job")`). *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` C5, 2026-12-19)*
+
+21. [ ] **[LOW] umbral-core (orm) — `Choices` fields can't be optional** — `Option<SomeChoices>` is unsupported, forcing optional choice columns to be stored as plain text and losing enum validation.
+    **Suggested fix:** support nullable `Choices` columns. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` D1, 2026-12-19)*
+
+22. [ ] **[LOW] umbral-auth — claims the table name `auth_token`** — `umbral-auth`'s migration creates `auth_token`, causing a late migration-time collision if an app wants its own `auth_token` table.
+    **Suggested fix:** prefix umbral-owned tables (e.g. `umbral_auth_token`) and/or document the reserved table names. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` D2, 2026-12-19)*
+
+23. [ ] **[LOW] umbral-cli (migrate) — blocked destructive migration stops app startup** — a migration that drops a column halts `migrate` until rerun with `--allow-destructive`. That guard is sensible, but in container deploys that run migrations on start, the service stays down until manual intervention.
+    **Suggested fix:** emit a `makemigrations` warning when a destructive operation is generated, and add a mechanism to approve a specific migration ahead of time. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` D3, 2026-12-19)*

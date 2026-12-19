@@ -2483,6 +2483,7 @@ impl<T: Model> QuerySet<T> {
             // on both backends.
             rebuilt.expr(Func::count(Expr::col(sea_query::Asterisk)));
         }
+        rebuilt.clear_order_by();
         rebuilt.reset_limit();
         rebuilt.reset_offset();
 
@@ -4108,6 +4109,17 @@ impl<T: Model> QuerySet<T> {
         self,
         values: serde_json::Map<String, serde_json::Value>,
     ) -> Result<u64, crate::orm::write::WriteError> {
+        self.update_values_inner(values, true).await
+    }
+
+    /// Internal `update_values` that lets `update_or_create` pass an already
+    /// serde-serialized model map (where `Masked<T>` was already sealed by
+    /// `Masked::serialize`) without double-sealing.
+    async fn update_values_inner(
+        self,
+        values: serde_json::Map<String, serde_json::Value>,
+        seal_masked: bool,
+    ) -> Result<u64, crate::orm::write::WriteError> {
         self.check_annotations()?;
         // features #73: a view is read-only. Refuse before any SQL is built, so the
         // error names the model instead of surfacing as the driver's opaque
@@ -4122,7 +4134,8 @@ impl<T: Model> QuerySet<T> {
         let backend = pool.backend_name();
         // gaps3 #54: the pre-image, read before the write lands. Free unless audited.
         let audit_before = self.audit_pre(backend).await;
-        let mut stmt = self.build_update_for(backend, &values)?;
+        let mut stmt = self.build_update_for(backend, &values, seal_masked)?;
+        let input_values = values;
         // RETURNING <pk> so bulk_post_save can include the matched ids.
         let pk = pk_field::<T>();
         if let Some(field) = pk {
@@ -4148,13 +4161,21 @@ impl<T: Model> QuerySet<T> {
                         }
                         Err(e) => {
                             let _ = tx.rollback().await;
-                            return Err(crate::orm::write::WriteError::Sqlx(e));
+                            return Err(crate::orm::validation::classify_sql_error(
+                                &e,
+                                &input_values,
+                            )
+                            .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e)));
                         }
                     }
                 } else {
                     sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
                         .fetch_all(&pool)
-                        .await?
+                        .await
+                        .map_err(|e| {
+                            crate::orm::validation::classify_sql_error(&e, &input_values)
+                                .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e))
+                        })?
                 };
                 match pk {
                     Some(field) => rows
@@ -4184,13 +4205,21 @@ impl<T: Model> QuerySet<T> {
                         }
                         Err(e) => {
                             let _ = tx.rollback().await;
-                            return Err(crate::orm::write::WriteError::Sqlx(e));
+                            return Err(crate::orm::validation::classify_sql_error(
+                                &e,
+                                &input_values,
+                            )
+                            .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e)));
                         }
                     }
                 } else {
                     sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
                         .fetch_all(&pool)
-                        .await?
+                        .await
+                        .map_err(|e| {
+                            crate::orm::validation::classify_sql_error(&e, &input_values)
+                                .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e))
+                        })?
                 };
                 match pk {
                     Some(field) => rows
@@ -4331,6 +4360,7 @@ impl<T: Model> QuerySet<T> {
         &self,
         backend_name: &str,
         values: &serde_json::Map<String, serde_json::Value>,
+        seal_masked: bool,
     ) -> Result<sea_query::UpdateStatement, crate::orm::write::WriteError> {
         use crate::orm::write::{WriteError, json_to_sea_value, now_for_column, user_for_column};
         let mut stmt = Query::update();
@@ -4372,6 +4402,29 @@ impl<T: Model> QuerySet<T> {
             // arrives clean on create and dirty on edit.
             let normalized = crate::orm::write::normalize_json(field.trim, field.lowercase, val);
             let val = normalized.as_ref().unwrap_or(val);
+            // gaps8 #8 / A3: seal `Masked<T>` plaintext on `update_values` so
+            // typed bulk/filtered updates never store secrets in clear text.
+            // `update_or_create` passes `seal_masked = false` because
+            // `Masked::serialize` already sealed its serialized struct map.
+            let sealed = if seal_masked
+                && field.ty == crate::orm::SqlType::Text
+                && field.widget == Some("masked")
+                && !val.is_null()
+            {
+                let plain = val.as_str().ok_or_else(|| WriteError::Validator {
+                    field: field.name.to_string(),
+                    message: "expected string for masked field".to_string(),
+                })?;
+                Some(serde_json::Value::String(
+                    crate::orm::masked::ambient_seal(plain).map_err(|e| WriteError::Validator {
+                        field: field.name.to_string(),
+                        message: format!("could not seal masked field: {e}"),
+                    })?,
+                ))
+            } else {
+                None
+            };
+            let val = sealed.as_ref().unwrap_or(val);
             let sea_value =
                 json_to_sea_value(field.ty, val, field.nullable, field.name, fk_pk_hint(field))?;
             stmt.value(Alias::new(field.name), sea_value);
@@ -4475,6 +4528,7 @@ impl<T: Model> QuerySet<T> {
         } else {
             rebuilt.expr(Func::count(Expr::col(sea_query::Asterisk)));
         }
+        rebuilt.clear_order_by();
         rebuilt.reset_limit();
         rebuilt.reset_offset();
         let (sql, values) = rebuilt.build_sqlx(PostgresQueryBuilder);
@@ -5552,8 +5606,11 @@ impl<T: Model> Manager<T> {
                 let pk_pred: Predicate<T> =
                     Predicate::new(sea_query::Expr::col(sea_query::Alias::new(pk_name)).eq(pk_sea));
 
-                // Run the UPDATE.
-                self.filter(pk_pred).update_values(update_map).await?;
+                // Run the UPDATE (`defaults` was already serialized through
+                // `Masked::serialize`, so pass `seal_masked = false`).
+                self.filter(pk_pred)
+                    .update_values_inner(update_map, false)
+                    .await?;
 
                 // Re-fetch to return the populated row.
                 let pk_sea2 = crate::orm::write::json_to_sea_value(

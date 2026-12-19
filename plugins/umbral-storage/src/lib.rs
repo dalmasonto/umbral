@@ -1096,8 +1096,11 @@ impl Plugin for StoragePlugin {
                                 let access = access.clone();
                                 let mount_prefix = mount_prefix.clone();
                                 async move {
-                                    let key =
-                                        media_gate::key_for_path(req.uri().path(), &mount_prefix);
+                                    let Some(key) =
+                                        media_gate::key_for_path(req.uri().path(), &mount_prefix)
+                                    else {
+                                        return forbidden_media();
+                                    };
                                     let ok = media_gate::allows(
                                         signed,
                                         &access,
@@ -1134,7 +1137,11 @@ impl Plugin for StoragePlugin {
                         let access = access.clone();
                         let mount_prefix = mount_prefix.clone();
                         async move {
-                            let key = media_gate::key_for_path(req.uri().path(), &mount_prefix);
+                            let Some(key) =
+                                media_gate::key_for_path(req.uri().path(), &mount_prefix)
+                            else {
+                                return forbidden_media();
+                            };
                             let ok = media_gate::allows(
                                 signed,
                                 &access,

@@ -345,16 +345,39 @@ impl RlsPlugin {
             escape_ident(&p.name),
             escape_ident(&p.table)
         );
-        let mut create_sql = format!(
-            "CREATE POLICY \"{}\" ON \"{}\" FOR {} USING ({})",
-            escape_ident(&p.name),
-            escape_ident(&p.table),
-            p.action.sql_keyword(),
-            p.using
-        );
-        if let Some(check) = &p.with_check {
-            create_sql.push_str(&format!(" WITH CHECK ({check})"));
-        }
+        let create_sql = match p.action {
+            // Postgres rejects USING on FOR INSERT policies — only WITH CHECK
+            // is allowed. When `with_check` is unset, reuse `p.using`.
+            Action::Insert => {
+                let check = p.with_check.as_deref().unwrap_or(&p.using);
+                format!(
+                    "CREATE POLICY \"{}\" ON \"{}\" FOR INSERT WITH CHECK ({check})",
+                    escape_ident(&p.name),
+                    escape_ident(&p.table),
+                )
+            }
+            // Postgres rejects WITH CHECK on FOR SELECT / FOR DELETE policies.
+            Action::Select | Action::Delete => format!(
+                "CREATE POLICY \"{}\" ON \"{}\" FOR {} USING ({})",
+                escape_ident(&p.name),
+                escape_ident(&p.table),
+                p.action.sql_keyword(),
+                p.using
+            ),
+            Action::Update | Action::All => {
+                let mut sql = format!(
+                    "CREATE POLICY \"{}\" ON \"{}\" FOR {} USING ({})",
+                    escape_ident(&p.name),
+                    escape_ident(&p.table),
+                    p.action.sql_keyword(),
+                    p.using
+                );
+                if let Some(check) = &p.with_check {
+                    sql.push_str(&format!(" WITH CHECK ({check})"));
+                }
+                sql
+            }
+        };
         (drop_sql, create_sql)
     }
 
@@ -572,9 +595,35 @@ mod tests {
             "user_id = current_setting('app.user_id')::int AND status <> 'banned'",
         );
         let (_, create_sql) = plugin.render_policy_sql(&plugin.policies()[0]);
-        assert!(create_sql.contains("FOR INSERT"));
-        assert!(create_sql.contains("WITH CHECK"));
+        assert!(create_sql.contains("FOR INSERT WITH CHECK ("));
+        assert!(!create_sql.contains("USING ("));
         assert!(create_sql.contains("status <> 'banned'"));
+    }
+
+    #[test]
+    fn render_insert_policy_without_with_check_uses_using_as_check() {
+        let plugin = RlsPlugin::new().policy(
+            "post",
+            "owner_insert",
+            Action::Insert,
+            "user_id = current_setting('app.user_id')::int",
+        );
+        let (_, create_sql) = plugin.render_policy_sql(&plugin.policies()[0]);
+        assert_eq!(
+            create_sql,
+            "CREATE POLICY \"owner_insert\" ON \"post\" FOR INSERT WITH CHECK (user_id = current_setting('app.user_id')::int)"
+        );
+    }
+
+    #[test]
+    fn render_select_and_delete_policies_omit_with_check() {
+        let plugin = RlsPlugin::new()
+            .policy_with_check("post", "sel", Action::Select, "true", "false")
+            .policy_with_check("post", "del", Action::Delete, "true", "false");
+        let (_, sel_sql) = plugin.render_policy_sql(&plugin.policies()[0]);
+        let (_, del_sql) = plugin.render_policy_sql(&plugin.policies()[1]);
+        assert!(!sel_sql.contains("WITH CHECK"));
+        assert!(!del_sql.contains("WITH CHECK"));
     }
 
     #[test]

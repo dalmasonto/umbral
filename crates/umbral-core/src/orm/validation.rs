@@ -206,7 +206,8 @@ pub fn classify_sql_error(e: &sqlx::Error, body: &Map<String, Value>) -> Option<
     match sql_code {
         // ---- SQLite ----
         "787" => Some(WriteError::ForeignKeyViolation { field: None }),
-        "2067" => {
+        // 2067 = SQLITE_CONSTRAINT_UNIQUE, 1555 = SQLITE_CONSTRAINT_PRIMARYKEY.
+        "2067" | "1555" => {
             // "UNIQUE constraint failed: tbl.col[, tbl.col]"
             let cols = sqlite_columns_from_message(message, "UNIQUE constraint failed:");
             // For a single-column UNIQUE we can name a value; for
@@ -1047,6 +1048,32 @@ mod tests {
                 assert!(message.contains("object"));
             }
             other => panic!("expected Validator, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn sqlite_primary_key_clash_maps_to_unique_violation() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE pk_clash (id TEXT PRIMARY KEY)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO pk_clash (id) VALUES ('abc')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let err = sqlx::query("INSERT INTO pk_clash (id) VALUES ('abc')")
+            .execute(&pool)
+            .await
+            .unwrap_err();
+        let mut body = serde_json::Map::new();
+        body.insert("id".into(), serde_json::json!("abc"));
+        match classify_sql_error(&err, &body) {
+            Some(WriteError::UniqueViolation { field, value }) => {
+                assert_eq!(field.as_deref(), Some("id"));
+                assert_eq!(value, Some(serde_json::json!("abc")));
+            }
+            other => panic!("expected UniqueViolation, got {other:?}"),
         }
     }
 }

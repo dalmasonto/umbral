@@ -164,6 +164,29 @@ pub(crate) async fn login_post(headers: HeaderMap, body: String) -> Response {
         );
     }
 
+    // Throttle BEFORE touching the DB — matches POST /api/auth/login and
+    // umbral-auth's form sign-in (gaps8 #14 / B3). Same error surface so
+    // account existence never leaks.
+    let ip = umbral_auth::client_ip(&headers);
+    let throttle = umbral_auth::login_throttle_check_decision(&ip, username);
+    if !throttle.allowed {
+        let mut resp = bad_login_response_with_csrf(
+            "Too many login attempts. Please try again later.",
+            username,
+            &next,
+            &cookie_csrf,
+        );
+        *resp.status_mut() = StatusCode::TOO_MANY_REQUESTS;
+        if let Some(wait) = throttle.retry_after {
+            let secs = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+            if let Ok(val) = secs.max(1).to_string().parse() {
+                resp.headers_mut()
+                    .insert(axum::http::header::RETRY_AFTER, val);
+            }
+        }
+        return resp;
+    }
+
     // Authenticate credentials. Same error message regardless of which
     // field is wrong — timing-safe because umbral_auth hashes the
     // password unconditionally when the username matches.
@@ -178,6 +201,7 @@ pub(crate) async fn login_post(headers: HeaderMap, body: String) -> Response {
             );
         }
     };
+    umbral_auth::login_throttle_clear(&ip, username);
 
     if !user.is_staff {
         return bad_login_response_with_csrf(

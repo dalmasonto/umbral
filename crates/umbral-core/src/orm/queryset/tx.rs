@@ -127,6 +127,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         // would render `COUNT("*")` — a quoted identifier Postgres reads as a
         // column named `*`. Matches the non-transactional count path.
         rebuilt.expr(Func::count(Expr::col(sea_query::Asterisk)));
+        rebuilt.clear_order_by();
         rebuilt.reset_limit();
         rebuilt.reset_offset();
         match backend {
@@ -522,7 +523,8 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         // gaps6 #16: pre-image for the audit trail, read through the tx before
         // the UPDATE lands. Empty (and free) unless the model is audited.
         let audit_before = self.audit_pre_in_tx(backend).await;
-        let mut stmt = self.qs.build_update_for(backend, &values)?;
+        let mut stmt = self.qs.build_update_for(backend, &values, true)?;
+        let input_values = values;
         let pk = pk_field::<T>();
         if let Some(field) = pk {
             stmt.returning_col(sea_query::Alias::new(field.name));
@@ -533,7 +535,11 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
                 let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
                 let rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
                     .fetch_all(&mut **tx)
-                    .await?;
+                    .await
+                    .map_err(|e| {
+                        crate::orm::validation::classify_sql_error(&e, &input_values)
+                            .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e))
+                    })?;
                 match pk {
                     Some(field) => rows
                         .iter()
@@ -547,7 +553,11 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
                 let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
                 let rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
                     .fetch_all(&mut **tx)
-                    .await?;
+                    .await
+                    .map_err(|e| {
+                        crate::orm::validation::classify_sql_error(&e, &input_values)
+                            .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e))
+                    })?;
                 match pk {
                     Some(field) => rows
                         .iter()

@@ -213,22 +213,35 @@ fn active() -> &'static AuthThrottle {
     FALLBACK.get_or_init(|| AuthThrottle::from_config(ThrottleConfig::default()))
 }
 
-/// Build the login key from IP + username. `\0` is the separator because it
-/// can't appear in an IP or a username, so two distinct (ip, username) pairs
-/// never collide into one key.
+/// Build the login key from IP + normalized username. `\0` is the separator
+/// because it can't appear in an IP or a username, so two distinct
+/// (ip, username) pairs never collide into one key. Normalizing matches
+/// `authenticate` (gaps7 #13 / AUTH-2), so rotating case or whitespace cannot
+/// mint a fresh brute-force budget.
 fn login_key(ip: &str, username: &str) -> String {
-    format!("{ip}\0{username}")
+    format!("{ip}\0{}", crate::normalize_username(username))
 }
 
 /// Record + check a login attempt for `(ip, username)`. Returns `true` if
 /// the attempt is allowed, `false` if the IP+username has exhausted its
 /// budget (the handler then returns 429). A disabled config always allows.
 pub fn login_throttle_check(ip: &str, username: &str) -> bool {
+    login_throttle_check_decision(ip, username).allowed
+}
+
+/// Like [`login_throttle_check`], returning the full [`umbral::ratelimit::RateDecision`]
+/// so handlers can emit a `Retry-After` header on `429` responses (gaps8 #14 / B3).
+pub fn login_throttle_check_decision(ip: &str, username: &str) -> umbral::ratelimit::RateDecision {
     let t = active();
     if !t.config.enabled {
-        return true;
+        return umbral::ratelimit::RateDecision {
+            allowed: true,
+            retry_after: None,
+            limit: 0,
+            remaining: 0,
+        };
     }
-    t.login.check(&login_key(ip, username))
+    t.login.inner.check(&login_key(ip, username))
 }
 
 /// Forgive the login counter for `(ip, username)` — called after a
@@ -248,10 +261,11 @@ pub fn register_throttle_check(ip: &str) -> bool {
     t.register.check(ip)
 }
 
-/// Build the email-action key from IP + email. `\0` separator prevents a
-/// longer IP colliding with a shorter IP + email prefix.
+/// Build the email-action key from IP + normalized email. `\0` separator
+/// prevents a longer IP colliding with a shorter IP + email prefix. Normalizing
+/// prevents case/whitespace variants from minting fresh budgets (gaps7 #13 / AUTH-2).
 fn email_action_key(ip: &str, email: &str) -> String {
-    format!("{ip}\0{email}")
+    format!("{ip}\0{}", crate::normalize_email(email))
 }
 
 /// Record + check an email-action attempt for `(ip, email)`. Returns `true`
@@ -340,5 +354,34 @@ mod tests {
         assert!(!store.login.check_at("k", now)); // 2nd denied by the store
         // ...but the free-helper gate skips the store entirely when disabled:
         assert!(!cfg.enabled, "gate is open when enabled == false");
+    }
+
+    #[test]
+    fn login_and_email_keys_normalize_case_and_whitespace() {
+        assert_eq!(
+            login_key("1.2.3.4", "  Alice  "),
+            login_key("1.2.3.4", "alice")
+        );
+        assert_eq!(
+            email_action_key("1.2.3.4", "  Alice@Example.COM "),
+            email_action_key("1.2.3.4", "alice@example.com")
+        );
+    }
+
+    #[test]
+    fn login_throttle_shares_budget_across_case_variants_and_sets_retry_after() {
+        let store = AuthThrottle::from_config(ThrottleConfig {
+            login_max: 2,
+            login_window: Duration::from_secs(60),
+            enabled: true,
+            ..ThrottleConfig::default()
+        });
+        let now = Instant::now();
+        assert!(store.login.check_at(&login_key("1.2.3.4", "Alice"), now));
+        assert!(store.login.check_at(&login_key("1.2.3.4", "  alice "), now));
+        assert!(!store.login.check_at(&login_key("1.2.3.4", "ALICE"), now));
+        let d = store.login.inner.check_at(&login_key("1.2.3.4", "alice"), now);
+        assert!(!d.allowed);
+        assert!(d.retry_after.is_some());
     }
 }
