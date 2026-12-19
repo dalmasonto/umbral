@@ -137,3 +137,17 @@ Entries archived from `planning/gaps7.md`.
 98. [x] **[LOW] umbral-core — backup restore: SQLite binder truncates ints with `as` where PG uses checked conversions** — replaced `as i32` with checked `i16::try_from` / `i32::try_from` arms in `crates/umbral-core/src/backup.rs` matching Postgres.
 
 *(Also fixed the `clippy::nonminimal_bool` lint in `crates/umbral-core/src/orm/queryset/write_helpers.rs`.)*
+
+54. [x] **[MEDIUM] umbral-core — duplicate model `TABLE` names are accepted silently at boot** — added `model.table.unique` (`unique_model_tables`) system check to `framework_checks()` in `crates/umbral-core/src/check.rs`.
+
+58. [x] **[MEDIUM] umbral-core — `ensure_dependency` misses the dotted workspace spelling** — matched `{name}.` and `{name}=` prefixes in addition to `{name} =` in `crates/umbral-core/src/codegen.rs`, with unit test `ensure_dependency_recognises_dotted_workspace_and_compact_forms`.
+
+59. [x] **[MEDIUM] umbral-core — a typo'd flag under a matched plugin command reports "unknown command"** — checked `owned.get(1)` against known command entries in `CommandSet::dispatch` (`crates/umbral-core/src/cli.rs`) so `UnknownArgument` returns clap's diagnostic when the subcommand matched.
+
+63. [x] **[MEDIUM] umbral-graphql — create mutations never apply the owner scope** — applied `owner_scope` in the `create` mutation (`plugins/umbral-graphql/src/mutation.rs`): refuses anonymous callers (`code: "unauthenticated"`) on owner-scoped models and injects the authenticated caller's typed PK into the owner column.
+
+65. [x] **[MEDIUM] umbral-macros — Form derive's `fields()` skip list is a stale copy lacking `privileged`/`auto_uuid`** — extracted shared `should_skip_for_form` in `crates/umbral-macros/src/lib.rs` and used it in both `expand_form` and its generated `fields()` list.
+
+71. [x] **[MEDIUM] umbral-realtime — Redis backplane publishes on a fixed unprefixed channel and trusts every inbound envelope** — added `RealtimePlugin::redis_channel_prefix(...)` and `RedisBroker::start_with_prefix` (`plugins/umbral-realtime/src/lib.rs`) to namespace the pub/sub channel as `umbral:realtime:events:<prefix>`.
+
+94. [x] **[LOW] umbral-core — `public_fields`/`serializable_fields` ignore the `is_secret_column` deny** — switched both methods in `crates/umbral-core/src/orm/exposure.rs` to filter via `crate::orm::secrets::is_secret_column(c)`.

@@ -4816,6 +4816,28 @@ fn m2m_inner(ty: &Type) -> Option<&Type> {
 /// or a reverse `OneToOne<T>` (the `#[sqlx(skip)]` back-pointer
 /// variant). A forward `OneToOne<T>` (no `#[sqlx(skip)]`) is a unique
 /// FK and is NOT skipped — it becomes a ModelChoice (Task 4).
+/// Shared skip decision for `#[derive(Form)]` so `expand_form` and its
+/// generated `fields()` method never drift (gaps7 #65 / MACROS-2).
+fn should_skip_for_form(
+    field: &syn::Field,
+    field_name: &str,
+    model_attr: &UmbralFieldAttr,
+) -> bool {
+    let is_implicit_pk = field_name == "id";
+    model_attr.noform
+        || model_attr.primary_key
+        || model_attr.auto_now
+        || model_attr.auto_now_add
+        || model_attr.auto_uuid
+        || is_implicit_pk
+        // `#[umbral(privileged)]` is the default-deny mass-assignment guard
+        // (is_superuser / is_staff / ownership FKs).
+        || model_attr.privileged
+        // Masked (encrypted secret) fields are server-set, never user-submittable.
+        || form_field_is_masked(&field.ty)
+        || form_is_reverse_relation(field)
+}
+
 fn form_is_reverse_relation(field: &syn::Field) -> bool {
     if reverse_set_inner(&field.ty).is_some() {
         return true;
@@ -5958,24 +5980,7 @@ fn expand_form(input: DeriveInput) -> syn::Result<TokenStream2> {
         // value. This is what the gap meant by "reuse the Model
         // struct": no parallel ContactForm, no copy-paste.
         let model_attr = parse_umbral_field_attr(&field.attrs).unwrap_or_default();
-        let is_implicit_pk = field_name == "id";
-        let skip_for_form = model_attr.noform
-            || model_attr.primary_key
-            || model_attr.auto_now
-            || model_attr.auto_now_add
-            || model_attr.auto_uuid
-            || is_implicit_pk
-            // `#[umbral(privileged)]` is the default-deny mass-assignment
-            // guard (is_superuser / is_staff / ownership FKs). The dynamic
-            // JSON/form write paths already strip it unless authorized; the
-            // Form derive must too, or a Model reused as a Form would accept
-            // it straight from untrusted POST input → privilege escalation.
-            || model_attr.privileged
-            // Masked (encrypted secret) fields are server-set, never
-            // user-submittable — skip them as if they were `noform`.
-            || form_field_is_masked(&field.ty)
-            || form_is_reverse_relation(field);
-        if skip_for_form {
+        if should_skip_for_form(field, &field_name, &model_attr) {
             any_skipped = true;
             // Leave the field out of struct_inits entirely; the
             // `..Default::default()` tail fills it. Don't try to
@@ -6417,15 +6422,8 @@ fn expand_form(input: DeriveInput) -> syn::Result<TokenStream2> {
         .filter_map(|f| {
             let attr = parse_umbral_field_attr(&f.attrs).unwrap_or_default();
             let ident = f.ident.as_ref()?;
-            let is_implicit_pk = ident == "id";
-            if attr.noform
-                || attr.primary_key
-                || attr.auto_now
-                || attr.auto_now_add
-                || is_implicit_pk
-                || form_field_is_masked(&f.ty)
-                || form_is_reverse_relation(f)
-            {
+            let name = ident.to_string();
+            if should_skip_for_form(f, &name, &attr) {
                 None
             } else {
                 Some(format_ident!("_{}_field", ident))

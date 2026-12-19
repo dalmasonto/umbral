@@ -226,7 +226,40 @@ pub(crate) fn build(exposed: &[Exposed]) -> Option<(Object, Vec<InputObject>)> {
                         crate::guard_write(&ctx, &e)?;
                         let data = ctx.args.try_get("data")?;
                         let unlocks = crate::privacy::from_ctx(&ctx);
-                        let body = body_from_args(&data.object()?, &e)?;
+                        let mut body = body_from_args(&data.object()?, &e)?;
+                        // gaps7 #63 / GRAPHQL-4: enforce owner scope on CREATE
+                        // (mirrors update/delete and REST's inject_owner_field).
+                        // Anonymous callers are refused on owner-scoped models;
+                        // authenticated callers get their own pk injected into
+                        // the owner column so ownership can never be forged.
+                        match owner_scope(&ctx, &e) {
+                            OwnerScope::Unscoped => {}
+                            OwnerScope::Owner { column, pk } => {
+                                let pk_val = e
+                                    .meta
+                                    .fields
+                                    .iter()
+                                    .find(|c| c.name == column)
+                                    .and_then(|c| {
+                                        if matches!(
+                                            c.ty,
+                                            umbral::orm::SqlType::SmallInt
+                                                | umbral::orm::SqlType::Integer
+                                                | umbral::orm::SqlType::BigInt
+                                        ) {
+                                            pk.parse::<i64>().ok().map(|n| Json::Number(n.into()))
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .unwrap_or(Json::String(pk));
+                                body.insert(column, pk_val);
+                            }
+                            OwnerScope::DenyAnonymous => {
+                                return Err(async_graphql::Error::new("authentication required")
+                                    .extend_with(|_, ext| ext.set("code", "unauthenticated")));
+                            }
+                        }
                         let unlocked = unlocks.for_table(&e.meta.table);
                         let refs: Vec<&str> = unlocked.iter().map(String::as_str).collect();
                         // insert_json: strips privileged columns, runs cleaners/validators,

@@ -362,7 +362,9 @@ pub fn ensure_dependency(cargo_toml: &Path, name: &str, spec: &str) -> Result<bo
     //   - Form-blind: the table form (`[dependencies.umbral-rest]`) doesn't
     //     match `umbral-rest =`, so we'd append a second `umbral-rest = "..."`
     //     key and cargo would refuse to parse the manifest at all.
-    let key = format!("{name} =");
+    let key_eq_space = format!("{name} =");
+    let key_eq = format!("{name}=");
+    let key_dot = format!("{name}.");
     let table_header = format!("[dependencies.{name}]");
     let mut in_dependencies = false;
     let mut deps_header_idx: Option<usize> = None;
@@ -380,7 +382,13 @@ pub fn ensure_dependency(cargo_toml: &Path, name: &str, spec: &str) -> Result<bo
             }
             continue;
         }
-        if in_dependencies && trimmed.starts_with(&key) {
+        // Recognise `name = ...`, `name=...`, and dotted keys like
+        // `name.workspace = true` (gaps7 #58 / CORE-29).
+        if in_dependencies
+            && (trimmed.starts_with(&key_eq_space)
+                || trimmed.starts_with(&key_eq)
+                || trimmed.starts_with(&key_dot))
+        {
             return Ok(false);
         }
     }
@@ -761,6 +769,23 @@ mod tests {
             original,
             "a duplicate key was written; cargo would refuse this manifest"
         );
+    }
+
+    #[test]
+    fn ensure_dependency_recognises_dotted_workspace_and_compact_forms() {
+        for dep_line in ["umbral-rest.workspace = true", "umbral-rest=\"0.0.9\""] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let manifest = tmp.path().join("Cargo.toml");
+            let original = format!(
+                "[package]\nname = \"blog\"\n\n[dependencies]\numbral = \"1\"\n{dep_line}\n"
+            );
+            fs::write(&manifest, &original).unwrap();
+            assert!(
+                !ensure_dependency(&manifest, "umbral-rest", "\"0.0.10\"").unwrap(),
+                "`{dep_line}` must read as already-present"
+            );
+            assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
+        }
     }
 
     /// A generator edits files it does not own. Handing back LF for a CRLF file

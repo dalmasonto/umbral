@@ -735,20 +735,36 @@ impl RedisBroker {
     /// Spawned rather than awaited so it slots into the synchronous
     /// `Plugin::on_ready`; the pump owns the connections.
     pub fn start(url: String, registry: Arc<Registry>) -> Self {
+        Self::start_with_prefix(url, None, registry)
+    }
+
+    /// Same as [`start`](Self::start) with an optional pub/sub channel prefix
+    /// so multiple apps sharing one Redis DB never cross-deliver events
+    /// (gaps7 #71 / RT-2).
+    pub fn start_with_prefix(url: String, prefix: Option<String>, registry: Arc<Registry>) -> Self {
+        let channel = Self::channel_name(prefix.as_deref());
         let (tx, rx) = tokio::sync::mpsc::channel(Self::QUEUE_CAP);
-        tokio::spawn(Self::pump(url, registry, rx));
+        tokio::spawn(Self::pump(url, channel, registry, rx));
         Self { tx }
+    }
+
+    fn channel_name(prefix: Option<&str>) -> String {
+        match prefix.map(str::trim).filter(|p| !p.is_empty()) {
+            Some(p) => format!("{}:{p}", Self::CHANNEL),
+            None => Self::CHANNEL.to_string(),
+        }
     }
 
     /// Reconnect loop around [`run_once`](Self::run_once). Returns only when
     /// the outbound channel closes (the plugin/process is shutting down).
     async fn pump(
         url: String,
+        channel: String,
         registry: Arc<Registry>,
         mut rx: tokio::sync::mpsc::Receiver<Envelope>,
     ) {
         loop {
-            match Self::run_once(&url, &registry, &mut rx).await {
+            match Self::run_once(&url, &channel, &registry, &mut rx).await {
                 Ok(()) => return,
                 Err(err) => {
                     tracing::warn!("realtime redis broker: {err}; reconnecting in 1s");
@@ -763,6 +779,7 @@ impl RedisBroker {
     /// triggering a reconnect).
     async fn run_once(
         url: &str,
+        channel: &str,
         registry: &Arc<Registry>,
         rx: &mut tokio::sync::mpsc::Receiver<Envelope>,
     ) -> Result<(), redis::RedisError> {
@@ -771,7 +788,7 @@ impl RedisBroker {
         let client = redis::Client::open(url)?;
         let mut publisher = redis::aio::ConnectionManager::new(client.clone()).await?;
         let mut pubsub = client.get_async_pubsub().await?;
-        pubsub.subscribe(Self::CHANNEL).await?;
+        pubsub.subscribe(channel).await?;
         let mut messages = pubsub.on_message();
 
         loop {
@@ -785,7 +802,7 @@ impl RedisBroker {
                         // next command erroring; ConnectionManager also
                         // reconnects under us. Swallow the per-publish result.
                         let _ = redis::cmd("PUBLISH")
-                            .arg(Self::CHANNEL)
+                            .arg(channel)
                             .arg(json)
                             .query_async::<i64>(&mut publisher)
                             .await;
@@ -1740,6 +1757,10 @@ pub struct RealtimePlugin {
     /// instead of the single-instance [`InProcessBroker`]. Configured via
     /// [`redis`](Self::redis).
     redis_url: Option<String>,
+    /// Optional Redis pub/sub channel suffix/prefix so apps sharing a Redis DB
+    /// do not cross-deliver realtime events (gaps7 #71 / RT-2).
+    #[cfg(feature = "redis")]
+    redis_channel_prefix: Option<String>,
     /// Replay-buffer capacity (recent events retained for `Last-Event-ID`
     /// reconnect resume). Defaults to [`DEFAULT_REPLAY_BUFFER`]; set via
     /// [`replay_buffer`](Self::replay_buffer).
@@ -1813,6 +1834,8 @@ impl Default for RealtimePlugin {
             resolver: anonymous_resolver(),
             subscriptions: Vec::new(),
             redis_url: None,
+            #[cfg(feature = "redis")]
+            redis_channel_prefix: None,
             replay_cap: DEFAULT_REPLAY_BUFFER,
             max_connections: Some(DEFAULT_MAX_CONNECTIONS),
             presence: Arc::new(PresenceSpec::default()),
@@ -2086,6 +2109,15 @@ impl RealtimePlugin {
         self
     }
 
+    /// Namespace the Redis pub/sub channel (`umbral:realtime:events:<prefix>`)
+    /// so multiple apps sharing one Redis DB cannot cross-deliver or inject
+    /// events into each other (gaps7 #71 / RT-2).
+    #[cfg(feature = "redis")]
+    pub fn redis_channel_prefix(mut self, prefix: impl Into<String>) -> Self {
+        self.redis_channel_prefix = Some(prefix.into());
+        self
+    }
+
     /// Fan out a table's create/update/delete to real-time clients with
     /// zero polling. Subscribes to the ORM's `post_save:<table>` /
     /// `post_delete:<table>` signals (gap #38); each fire decodes a
@@ -2192,7 +2224,11 @@ impl RealtimePlugin {
             // a password (`redis://:password@host`), which must never reach
             // a log sink.
             tracing::info!("realtime: redis broker backplane → {}", redact_url(&url));
-            return Arc::new(RedisBroker::start(url, registry));
+            return Arc::new(RedisBroker::start_with_prefix(
+                url,
+                self.redis_channel_prefix.clone(),
+                registry,
+            ));
         }
         #[cfg(not(feature = "redis"))]
         if self.redis_url.is_some() {

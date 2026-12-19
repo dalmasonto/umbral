@@ -29,18 +29,22 @@ impl ModelMeta {
         self.fields.iter().find(|c| c.is_string_repr)
     }
 
-    /// Fields safe to serialize with no unlocks: not `secret` and not `private`.
+    /// Fields safe to serialize with no unlocks: not secret (explicit or
+    /// name-matched via `is_secret_column`) and not `private` (gaps7 #94).
     pub fn public_fields(&self) -> impl Iterator<Item = &Column> {
-        self.fields.iter().filter(|c| !c.secret && !c.private)
+        self.fields
+            .iter()
+            .filter(|c| !crate::orm::secrets::is_secret_column(c) && !c.private)
     }
 
     /// Serializable set, optionally adding back `private` fields for a caller
-    /// that has authorized it: `!secret && (!private || allow_private)`.
-    /// `secret` is never included either way.
+    /// that has authorized it: `!is_secret_column && (!private || allow_private)`.
+    /// Secret columns (including unannotated `password_hash`, etc.) are never
+    /// included either way (gaps7 #94 / CORE-34).
     pub fn serializable_fields(&self, allow_private: bool) -> impl Iterator<Item = &Column> {
-        self.fields
-            .iter()
-            .filter(move |c| !c.secret && (!c.private || allow_private))
+        self.fields.iter().filter(move |c| {
+            !crate::orm::secrets::is_secret_column(c) && (!c.private || allow_private)
+        })
     }
 
     /// True when the server populates this field, never the client: the primary

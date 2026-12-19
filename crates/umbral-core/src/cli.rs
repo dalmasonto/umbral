@@ -294,6 +294,10 @@ impl<'a> CommandSet<'a> {
         }
 
         let owned: Vec<OsString> = args.into_iter().map(|t| t.into()).collect();
+        let matched_known = owned
+            .get(1)
+            .and_then(|s| s.to_str())
+            .is_some_and(|tok| self.entries.iter().any(|e| e.name == tok));
         let matches = match root.clone().try_get_matches_from(owned) {
             Ok(m) => m,
             Err(e) => {
@@ -302,8 +306,13 @@ impl<'a> CommandSet<'a> {
                     | clap::error::ErrorKind::DisplayVersion => {
                         Ok(DispatchOutcome::Help(e.render().to_string()))
                     }
-                    clap::error::ErrorKind::InvalidSubcommand
-                    | clap::error::ErrorKind::UnknownArgument => Ok(DispatchOutcome::Unmatched),
+                    clap::error::ErrorKind::InvalidSubcommand => Ok(DispatchOutcome::Unmatched),
+                    // gaps7 #59 / CORE-30: if the subcommand matched a known
+                    // plugin/app command, preserve clap's precise UnknownArgument
+                    // diagnostic instead of collapsing it into "unknown command".
+                    clap::error::ErrorKind::UnknownArgument if !matched_known => {
+                        Ok(DispatchOutcome::Unmatched)
+                    }
                     _ => Err(Box::new(e)),
                 };
             }

@@ -194,6 +194,10 @@ pub enum CheckLocation {
 pub fn framework_checks() -> Vec<SystemCheck> {
     vec![
         SystemCheck {
+            id: "model.table.unique",
+            run: Box::new(unique_model_tables),
+        },
+        SystemCheck {
             id: "model.soft_delete_cascade",
             run: Box::new(soft_delete_cascade_targets),
         },
@@ -412,6 +416,35 @@ fn settings_allowed_hosts(ctx: &CheckContext<'_>) -> Vec<SystemCheckFinding> {
 /// an anonymous request all genuinely have no caller, and the framework stamps
 /// NULL rather than inventing an author. If the column is NOT NULL, that write
 /// dies on a constraint violation at runtime — so say it at boot instead.
+/// Every registered model must claim a unique SQL table name (gaps7 #54 / CORE-25).
+fn unique_model_tables(_ctx: &CheckContext<'_>) -> Vec<SystemCheckFinding> {
+    let Some(models) = crate::migrate::registered_models_opt() else {
+        return Vec::new();
+    };
+    let mut seen: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for m in &models {
+        if let Some(prev) = seen.insert(m.table.as_str(), m.name.as_str()) {
+            if prev != m.name.as_str() {
+                out.push(SystemCheckFinding {
+                    check_id: "model.table.unique",
+                    severity: Severity::Error,
+                    location: CheckLocation::Settings,
+                    message: format!(
+                        "models `{prev}` and `{}` both claim table `{}` — registry lookups would collide",
+                        m.name, m.table
+                    ),
+                    hint: Some(format!(
+                        "give `{}` a distinct `#[umbral(table = \"...\")]` name",
+                        m.name
+                    )),
+                });
+            }
+        }
+    }
+    out
+}
+
 fn auto_user_columns_nullable(_ctx: &CheckContext<'_>) -> Vec<SystemCheckFinding> {
     let Some(models) = crate::migrate::registered_models_opt() else {
         return Vec::new();
