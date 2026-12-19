@@ -110,48 +110,92 @@ pub(crate) async fn palette_search(
             continue;
         }
         let cfg = state.config_for(&model.table);
-        // Explicit `search_fields` config wins; otherwise empty here
-        // means "every searchable column" — `DynQuerySet::search`
-        // expands the default per the column type table.
-        let search_fields: Vec<String> = cfg.map(|c| c.search_fields.clone()).unwrap_or_default();
+        // Restrict global palette search to queryable (non-secret/private/
+        // masked/sensitive) columns — mirrors the changelist fix (`gaps7 #9`).
+        let search_fields = crate::rows::effective_search_fields_owned(cfg, &model);
+        if search_fields.is_empty() {
+            continue;
+        }
 
         let pk = match pk_column(&model) {
             Some(p) => p.name.clone(),
             None => continue,
         };
-        // Human-readable label column: first non-pk text column. Fall
-        // back to the PK so the dropdown still renders an id.
+        // Fallback label column: first *queryable* non-pk text column, else PK.
         let label_col = model
             .fields
             .iter()
-            .find(|c| !c.primary_key && matches!(c.ty, SqlType::Text))
+            .find(|c| {
+                !c.primary_key
+                    && matches!(c.ty, SqlType::Text)
+                    && crate::rows::is_queryable_col(c)
+            })
             .map(|c| c.name.clone())
             .unwrap_or_else(|| pk.clone());
 
         let remaining = (MAX_RESULTS - total_found) as u64;
-        let select_cols = if pk == label_col {
-            vec![pk.clone()]
-        } else {
-            vec![pk.clone(), label_col.clone()]
-        };
-        let rows = match DynQuerySet::for_meta(&model)
-            .select_cols(&select_cols)
-            .search(&search_fields, query_term)
-            .limit(remaining)
-            .fetch_as_strings()
-            .await
+        // Prefer the model's `#[umbral(str = "...")]` (`str_template`) when
+        // declared; otherwise project only `[pk, label_col]` for speed.
+        // Only queryable columns are ever fetched so hidden/secret/private/
+        // masked fields can never leak into the palette label.
+        let rows: Vec<serde_json::Map<String, serde_json::Value>> = if model.str_template.is_some()
         {
-            Ok(r) => r,
-            Err(_) => continue,
+            let select_cols: Vec<String> = model
+                .fields
+                .iter()
+                .filter(|c| c.primary_key || crate::rows::is_queryable_col(c))
+                .map(|c| c.name.clone())
+                .collect();
+            match DynQuerySet::for_meta(&model)
+                .select_cols(&select_cols)
+                .search(&search_fields, query_term)
+                .limit(remaining)
+                .fetch_as_json()
+                .await
+            {
+                Ok(r) => r,
+                Err(_) => continue,
+            }
+        } else {
+            let select_cols = if pk == label_col {
+                vec![pk.clone()]
+            } else {
+                vec![pk.clone(), label_col.clone()]
+            };
+            match DynQuerySet::for_meta(&model)
+                .select_cols(&select_cols)
+                .search(&search_fields, query_term)
+                .limit(remaining)
+                .fetch_as_json()
+                .await
+            {
+                Ok(r) => r,
+                Err(_) => continue,
+            }
         };
         for row in rows {
             if total_found >= MAX_RESULTS {
                 break;
             }
-            let id = row.get(&pk).cloned().unwrap_or_default();
-            let label = row
-                .get(&label_col)
-                .cloned()
+            let id = row
+                .get(&pk)
+                .map(|v| match v {
+                    serde_json::Value::String(s) => s.clone(),
+                    serde_json::Value::Null => String::new(),
+                    other => other.to_string(),
+                })
+                .unwrap_or_default();
+            let label = model
+                .render_str(&row)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    row.get(&label_col).and_then(|v| match v {
+                        serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
+                        serde_json::Value::Null | serde_json::Value::String(_) => None,
+                        other => Some(other.to_string()),
+                    })
+                })
                 .unwrap_or_else(|| format!("#{id}"));
             let item_label = format!("{}: {}", model.name, label);
             let href = format!(

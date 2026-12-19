@@ -33,7 +33,7 @@ use crate::config::AdminConfig;
 /// sorting — blocks `secret`, `private`, `masked`, and default sensitive names
 /// (`password_hash`, `password`, `salt`, `secret*`) so they cannot be used as
 /// a blind extraction oracle (gaps7 #9 / ADMIN-2).
-fn is_queryable_col(col: &Column) -> bool {
+pub(crate) fn is_queryable_col(col: &Column) -> bool {
     !col.secret
         && !col.private
         && col.widget.as_deref() != Some("masked")
@@ -86,7 +86,7 @@ fn apply_active_filters<'a>(
 /// box with zero per-model admin wiring, still overridable per admin config.
 /// Searchable columns restricted to queryable (non-secret/private/masked)
 /// fields so `?search=` cannot act as a blind extraction oracle (gaps7 #9).
-fn effective_search_fields_owned(cfg: Option<&AdminConfig>, model: &ModelMeta) -> Vec<String> {
+pub(crate) fn effective_search_fields_owned(cfg: Option<&AdminConfig>, model: &ModelMeta) -> Vec<String> {
     let raw: &[String] = match cfg.map(|c| c.search_fields.as_slice()) {
         Some(s) if !s.is_empty() => s,
         _ => model.search_fields.as_slice(),

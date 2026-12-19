@@ -25,6 +25,16 @@ struct Article {
     title: String,
 }
 
+#[derive(Debug, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(str = "{code} — {name}")]
+struct LabeledItem {
+    id: i64,
+    #[umbral(secret)]
+    api_secret: String,
+    code: String,
+    name: String,
+}
+
 static BOOT: OnceCell<axum::Router> = OnceCell::const_new();
 static LOCK: Mutex<()> = Mutex::const_new(());
 
@@ -51,13 +61,20 @@ async fn boot() -> &'static axum::Router {
             .plugin(AuthPlugin::<AuthUser>::default())
             .plugin(SessionsPlugin::default().without_auto_layer())
             .plugin(
-                AdminPlugin::default().register(
-                    AdminModel::new("article")
-                        .label("Article")
-                        .icon("file-text"),
-                ),
+                AdminPlugin::default()
+                    .register(
+                        AdminModel::new("article")
+                            .label("Article")
+                            .icon("file-text"),
+                    )
+                    .register(
+                        AdminModel::new("labeled_item")
+                            .label("Labeled Item")
+                            .icon("tag"),
+                    ),
             )
             .model::<Article>()
+            .model::<LabeledItem>()
             .build()
             .expect("App::build");
 
@@ -176,5 +193,56 @@ async fn palette_unauthenticated_redirects() {
     assert!(
         s == StatusCode::SEE_OTHER || s == StatusCode::FOUND || s == StatusCode::TEMPORARY_REDIRECT,
         "expected redirect, got {s}"
+    );
+}
+
+#[tokio::test]
+async fn palette_search_renders_str_template_and_skips_secret_columns() {
+    let _guard = LOCK.lock().await;
+    let router = boot().await;
+    let cookie = staff_cookie().await;
+
+    LabeledItem::objects()
+        .create(LabeledItem {
+            id: 0,
+            api_secret: "TOP_SECRET_PALETTE_999".to_string(),
+            code: "W-42".to_string(),
+            name: "Widget".to_string(),
+        })
+        .await
+        .expect("insert LabeledItem");
+
+    // Matching the visible name displays the rendered `#[umbral(str = ...)]` template.
+    let req = Request::builder()
+        .uri("/admin/api/palette/search?q=Widget")
+        .header(header::COOKIE, cookie.clone())
+        .body(Body::empty())
+        .unwrap();
+    let resp = router.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = String::from_utf8_lossy(&resp.into_body().collect().await.unwrap().to_bytes())
+        .into_owned();
+    assert!(
+        body.contains("W-42 — Widget"),
+        "expected str_template label in palette search, got: {body}"
+    );
+    assert!(
+        !body.contains("TOP_SECRET_PALETTE_999"),
+        "secret column must never leak into palette output"
+    );
+
+    // Searching a secret column value must NOT match (no blind oracle).
+    let req = Request::builder()
+        .uri("/admin/api/palette/search?q=TOP_SECRET_PALETTE_999")
+        .header(header::COOKIE, cookie)
+        .body(Body::empty())
+        .unwrap();
+    let resp = router.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = String::from_utf8_lossy(&resp.into_body().collect().await.unwrap().to_bytes())
+        .into_owned();
+    assert!(
+        !body.contains("W-42"),
+        "secret column must not be searchable in palette, got: {body}"
     );
 }
