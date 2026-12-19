@@ -23,3 +23,19 @@ Entries archived from `planning/gaps7.md`.
 26. [x] **[HIGH] umbral-tasks — `task_timeout` never cancels the handler** — already superseded by the migration to `apalis::layers::TimeoutLayer` inside `ParallelizeLayer`, which wraps and drops `task_handler` inside the spawned task on timeout.
 
 27. [x] **[HIGH] umbral-tasks — `periodic_admin_model()` lost its feature gate** — added `#[cfg(feature = "admin")]` on `periodic_admin_model()`. Verified with `cargo check -p umbral-tasks --no-default-features`.
+
+14. [x] **[HIGH] umbral-graphql — CSRF guard misses the WS/SSE transports** — moved `route_layer(csrf_content_type_guard)` after WS/SSE route registration (covering SSE POSTs) and added an `Origin`-vs-`Host` check rejecting cross-origin WS upgrades with `403`.
+
+15. [x] **[HIGH] umbral-graphql — `RowLoader` keeps the flat batch limit (`fetch_where_in`)** — dropped `.limit(crate::MAX_LIMIT)` from `fetch_where_in` (`plugins/umbral-graphql/src/loader.rs`) so batches above `MAX_LIMIT` distinct PKs never silently truncate.
+
+16. [x] **[HIGH] umbral-macros — `#[derive(Dto)]` silently ignores `#[serde(flatten)]`** — updated `dto_field_serde` to return `Result<..., syn::Error>` and emit a hard compile error on `#[serde(flatten)]`.
+
+17. [x] **[HIGH] umbral-realtime — aborted WS upgrades leak registrations until the cap is exhausted** — attached `ws.on_failed_upgrade(...)` in `plugins/umbral-realtime/src/ws.rs` reusing `deregister_with_presence` + `crate::dispatch_presence`.
+
+18. [x] **[HIGH] umbral-rest — `.action_by` GET bypasses object-scope** — `action_by_dispatch` now authenticates and applies `object_scope(..., &Action::Retrieve)` before `fetch_rows`.
+
+19. [x] **[HIGH] umbral-rest — nested child UPDATE never enforces the child's Update permission** — implemented `NestedWriteGate::check_update` on `RestNestedGate` mirroring `check_create` with `&Action::Update`.
+
+20. [x] **[HIGH] umbral-rest — `.action_by`'s `resolved_row` is the raw fetch (output strips bypassed)** — `action_by_dispatch` now fetches with `unlocked_private`/`revealed_cols` and runs `cfg.apply_overrides` before constructing `ctx.resolved_row`.
+
+25. [x] **[HIGH] umbral-storage — `.accept(...)` + `save_deferred()` fails every deferred upload** — implemented `put` and `put_stream` on `TypeLimitedStorage` (`plugins/umbral-storage/src/media.rs`) so type checks run and forward to `self.inner`.

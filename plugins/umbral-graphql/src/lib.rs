@@ -776,14 +776,9 @@ impl Plugin for GraphqlPlugin {
             ),
         );
 
-        // As a LAYER, not a check inside the handler: the handler's `GraphQLRequest` extractor
-        // runs first and would reject a multipart body with its own 400 before we ever looked
-        // at the content type — which means the CSRF defence would have been decided by an
-        // extractor that knows nothing about CSRF. A route layer runs before extraction, so
-        // the rule is enforced by the code that states it.
-        router = router.route_layer(axum::middleware::from_fn(csrf_content_type_guard));
-
         // ---- subscriptions -------------------------------------------------
+        // (csrf_content_type_guard is applied AFTER the WS/SSE routes below so
+        // it covers SSE POSTs too — gaps7 #14 / GRAPHQL-1.)
         //
         // Two transports, because they are good at different things.
         //
@@ -817,6 +812,28 @@ impl Plugin for GraphqlPlugin {
                         let auth = ws_auth.clone();
                         let exposed = ws_exposed.clone();
                         async move {
+                            // gaps7 #14 / GRAPHQL-1: reject cross-origin WS
+                            // upgrades (a browser sends `Origin` on WS handshakes;
+                            // mismatching `Host` indicates a cross-site page).
+                            if let (Some(origin), Some(host)) = (
+                                headers.get(axum::http::header::ORIGIN).and_then(|v| v.to_str().ok()),
+                                headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()),
+                            ) {
+                                let origin_host = origin
+                                    .split_once("://")
+                                    .map(|(_, rest)| rest)
+                                    .unwrap_or(origin)
+                                    .split('/')
+                                    .next()
+                                    .unwrap_or(origin);
+                                if !origin_host.eq_ignore_ascii_case(host) {
+                                    return (
+                                        axum::http::StatusCode::FORBIDDEN,
+                                        "cross-origin WebSocket rejected",
+                                    )
+                                        .into_response();
+                                }
+                            }
                             // Resolve identity from the UPGRADE request's headers
                             // (a WS upgrade is a GET — a session cookie / bearer
                             // rides along), then hand the context to the socket.
@@ -833,6 +850,7 @@ impl Plugin for GraphqlPlugin {
                                         .with_data(data)
                                         .serve()
                                 })
+                                .into_response()
                         }
                     },
                 ),
@@ -868,6 +886,11 @@ impl Plugin for GraphqlPlugin {
                 ),
             );
         }
+
+        // As a LAYER applied AFTER all GraphQL routes (POST query, WS, and SSE)
+        // so extraction never runs before the content-type CSRF guard and SSE
+        // POSTs are protected too (gaps7 #14 / GRAPHQL-1).
+        router = router.route_layer(axum::middleware::from_fn(csrf_content_type_guard));
 
         if show_ide {
             router = router.route(

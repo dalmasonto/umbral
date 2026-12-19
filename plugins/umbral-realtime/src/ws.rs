@@ -159,7 +159,17 @@ pub(crate) async fn ws_handler(
     };
     let handler = Realtime::message_handler();
 
-    ws.on_upgrade(move |socket| handle_socket(socket, conn_id, rx, user_id, registry, handler))
+    // gaps7 #17 / RT-1: tear down the pre-upgrade registration (and presence)
+    // if the HTTP→WS upgrade fails or is aborted by the client before
+    // `handle_socket` ever starts.
+    let fail_registry = registry.clone();
+    ws.on_failed_upgrade(move |_err| {
+        tokio::spawn(async move {
+            let presence = fail_registry.deregister_with_presence(conn_id).await;
+            crate::dispatch_presence(presence).await;
+        });
+    })
+    .on_upgrade(move |socket| handle_socket(socket, conn_id, rx, user_id, registry, handler))
 }
 
 /// Drive one live socket for an already-registered connection: run the

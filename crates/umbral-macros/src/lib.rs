@@ -7357,15 +7357,23 @@ fn dto_rename_all(attrs: &[syn::Attribute]) -> syn::Result<Option<String>> {
 }
 
 /// Field-level `#[serde(rename = "...")]`, and `#[serde(skip)]`.
-fn dto_field_serde(attrs: &[syn::Attribute]) -> (Option<String>, bool) {
+/// Errors loudly on `#[serde(flatten)]` because `#[derive(Dto)]` cannot
+/// yet inline flattened fields into TypeScript (gaps7 #16 / MACROS-1).
+fn dto_field_serde(attrs: &[syn::Attribute]) -> Result<(Option<String>, bool), syn::Error> {
     let mut rename = None;
     let mut skip = false;
+    let mut flatten_err: Option<syn::Error> = None;
     for attr in attrs {
         if !attr.path().is_ident("serde") {
             continue;
         }
         let _ = attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("rename") {
+            if meta.path.is_ident("flatten") {
+                flatten_err = Some(syn::Error::new_spanned(
+                    &meta.path,
+                    "#[derive(Dto)] cannot yet inline a #[serde(flatten)] field into TypeScript",
+                ));
+            } else if meta.path.is_ident("rename") {
                 if let Ok(v) = meta.value() {
                     if let Ok(lit) = v.parse::<syn::LitStr>() {
                         rename = Some(lit.value());
@@ -7378,8 +7386,11 @@ fn dto_field_serde(attrs: &[syn::Attribute]) -> (Option<String>, bool) {
             }
             Ok(())
         });
+        if let Some(err) = flatten_err {
+            return Err(err);
+        }
     }
-    (rename, skip)
+    Ok((rename, skip))
 }
 
 /// Apply serde's `#[serde(rename_all = "...")]` transform to a (snake_case)
@@ -7443,7 +7454,7 @@ fn expand_dto(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
 
     let mut field_tokens = Vec::new();
     for field in &fields.named {
-        let (rename, skip) = dto_field_serde(&field.attrs);
+        let (rename, skip) = dto_field_serde(&field.attrs)?;
         if skip {
             // Not serialised → not in the JSON → not in the TypeScript.
             continue;

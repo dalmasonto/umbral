@@ -4663,6 +4663,21 @@ impl umbral::orm::nested::NestedWriteGate for RestNestedGate<'_> {
         }
     }
 
+    /// gaps7 #19 / REST-2: enforce the child resource's OWN update permission
+    /// when a nested child supplies a primary key (otherwise the trait's
+    /// default-allow `Ok(())` lets a PATCH bypass child permissions).
+    fn check_update(&self, table: &str) -> Result<(), ApiError> {
+        match self
+            .cfg
+            .permission_for(table)
+            .check(&Action::Update, self.identity)
+        {
+            Ok(()) => Ok(()),
+            Err(PermissionError::Unauthenticated) => Err(ApiError::Unauthenticated),
+            Err(PermissionError::Forbidden) => Err(ApiError::Forbidden),
+        }
+    }
+
     /// gaps4 #37: the child table's own create scope, checked AFTER the FK is
     /// injected so the parent link participates.
     async fn scope_create(&self, table: &str, body: &Map<String, Value>) -> Result<(), ApiError> {
@@ -5284,19 +5299,37 @@ async fn action_by_dispatch(
     let lookup_field = def.lookup_field.clone().expect("checked in the find above");
 
     let version = cfg.resolve_version(uri.path(), &headers)?;
+    // gaps7 #18 / #20 (REST-1 / REST-4): authenticate, apply object scope, and
+    // pass private/reveal entitlements BEFORE fetching — mirroring `retrieve_impl`
+    // so scoped resources never leak out-of-scope rows and `resolved_row` never
+    // carries stripped/hidden/hard-denied columns.
+    let identity = cfg.authentication.authenticate(&headers).await;
+    let mut filter = FilterClause::default();
+    match cfg
+        .object_scope(&table, identity.as_ref(), None, &Action::Retrieve)
+        .await
+    {
+        ObjectScopeOutcome::Unconstrained => {}
+        ObjectScopeOutcome::Filter(cond) => filter = filter.and(cond),
+        ObjectScopeOutcome::DenyAll => {
+            filter = filter.and(sea_query::Condition::all().add(sea_query::Expr::val(1).eq(0)));
+        }
+    }
+    let unlocked = cfg.unlocked_private(&model.table, identity.as_ref());
+    let revealed = cfg.revealed_cols(&model.table, identity.as_ref());
     let mut rows = fetch_rows(
         &model,
         Some((&lookup_field, &value)),
         None,
-        &FilterClause::default(),
+        &filter,
         &[],
         &[],
-        &[],
-        &[],
+        &unlocked,
+        &revealed,
     )
     .await?;
 
-    let Some(row) = rows.pop() else {
+    let Some(mut row) = rows.pop() else {
         // `value` doesn't match any row on the lookup column — treat it as
         // the primary key instead, so the standard detail route keeps
         // working at this URL (see the collision note on `action_by`).
@@ -5305,7 +5338,6 @@ async fn action_by_dispatch(
             .map(|Json(m)| Json(Value::Object(m)));
     };
 
-    let identity = cfg.authentication.authenticate(&headers).await;
     let custom = Action::Custom(lookup_field.clone());
     cfg.gate(&table, &custom, EndpointKind::Detail, identity.as_ref())?;
     cfg.gate_throttle(
@@ -5314,6 +5346,9 @@ async fn action_by_dispatch(
         identity.as_ref(),
         throttle_client_ip(&headers).as_deref(),
     )?;
+    // Strip `.hide()`, `HARD_DENIED_FIELDS`, and run `transform`/`computed`
+    // before exposing the row on `ctx.resolved_row`.
+    cfg.apply_overrides(&table, &mut row);
 
     let pk = pk_column(&model)?;
     let pk_value = row.get(&pk.name).and_then(json_pk_to_string);

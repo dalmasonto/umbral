@@ -258,7 +258,9 @@ async fn fetch_where_in(
     let rows = DynQuerySet::for_meta(meta)
         .allow_private(&refs)
         .filter_condition(any.expect("set above"))
-        .limit(crate::MAX_LIMIT)
+        // gaps7 #15 / GRAPHQL-2: no flat `LIMIT MAX_LIMIT` here — a batch with
+        // > MAX_LIMIT distinct PKs would silently truncate and return `null`.
+        // Batch size is bounded by the DataLoader's `max_batch_size`.
         .fetch_as_json()
         .await
         .map_err(|e| e.to_string())?;

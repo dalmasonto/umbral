@@ -1244,6 +1244,35 @@ impl Storage for TypeLimitedStorage {
         self.inner.store_at(key, content_type, bytes).await
     }
 
+    // gaps7 #25 / STORAGE-3: implement `put` and `put_stream` so `.accept(...)`
+    // composed with `save_deferred()` validates and writes instead of hitting
+    // the trait's `Unsupported` default.
+    async fn put(
+        &self,
+        key: &str,
+        content_type: &str,
+        bytes: &[u8],
+    ) -> Result<StoredFile, StorageError> {
+        self.check(content_type, bytes)?;
+        self.inner.put(key, content_type, bytes).await
+    }
+
+    async fn put_stream(
+        &self,
+        key: &str,
+        content_type: &str,
+        body: umbral::storage::ByteStream,
+    ) -> Result<StoredFile, StorageError> {
+        use futures_util::StreamExt;
+        let mut body = body;
+        let mut buf: Vec<u8> = Vec::new();
+        while let Some(chunk) = body.next().await {
+            buf.extend_from_slice(&chunk.map_err(StorageError::Io)?);
+        }
+        self.check(content_type, &buf)?;
+        self.inner.put(key, content_type, &buf).await
+    }
+
     async fn retrieve(&self, key: &str) -> Result<Vec<u8>, StorageError> {
         self.inner.retrieve(key).await
     }
