@@ -91,3 +91,5 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
 23. [ ] **[LOW] umbral-cli (migrate) — blocked destructive migration stops app startup** — a migration that drops a column halts `migrate` until rerun with `--allow-destructive`. That guard is sensible, but in container deploys that run migrations on start, the service stays down until manual intervention.
     **Suggested fix:** emit a `makemigrations` warning when a destructive operation is generated, and add a mechanism to approve a specific migration ahead of time. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` D3, 2026-12-19)*
+
+24. [x] **[FEATURE] umbral-core (orm/nested) / umbral-rest — idempotent nested & M2M object writes ("get-or-create by natural key") including inside `bulk_create`** — archived in `planning/archive/gaps8-done.md` (2026-12-20).

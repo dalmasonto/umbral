@@ -357,6 +357,11 @@ pub struct ResourceConfig {
     /// then each child (with its FK to the parent set), returning the full
     /// nested object. Declared via [`ResourceConfig::nested`].
     pub(crate) nested: Vec<(String, String)>,
+    /// Natural-key columns declared for idempotent get-or-create when this
+    /// resource is referenced as a nested object (forward FK or M2M object item).
+    /// Multiple columns form a single composite key (ANDed together).
+    /// Declared via [`ResourceConfig::lookup_by`].
+    pub(crate) lookup_keys: Vec<String>,
     /// Read-side reverse-FK relations embeddable via `?expand=<field>`
     /// (gaps4 #72): `(field, child_table)`. A `GET` naming `field` in
     /// `?expand=` gets an ARRAY of full child objects — every row in
@@ -449,6 +454,7 @@ impl ResourceConfig {
             search_disabled: false,
             search_fields: None,
             nested: Vec::new(),
+            lookup_keys: Vec::new(),
             expand_reverse: Vec::new(),
             expand_m2m: Vec::new(),
             bulk: false,
@@ -802,6 +808,24 @@ impl ResourceConfig {
     /// ```
     pub fn nested(mut self, json_field: impl Into<String>, child_table: impl Into<String>) -> Self {
         self.nested.push((json_field.into(), child_table.into()));
+        self
+    }
+
+    /// Opt in to idempotent natural-key get-or-create when this resource is
+    /// referenced as a nested object (forward FK or M2M object item), on both
+    /// single and bulk writes.
+    ///
+    /// Multiple columns form a single composite key (ANDed together).
+    /// `#[umbral(slug_from = "...")]` columns are derived before lookup so
+    /// `{ "name": "Meals" }` matches an existing `slug = "meals"` row without
+    /// duplicating it or failing with `UniqueViolation`.
+    ///
+    /// ```ignore
+    /// ResourceConfig::for_::<Category>().lookup_by(&["slug"])
+    /// // POST /api/blog/ { "title": "Hello", "categories": [{ "name": "Meals" }, { "name": "New" }] }
+    /// ```
+    pub fn lookup_by(mut self, cols: &[&str]) -> Self {
+        self.lookup_keys = cols.iter().map(|s| (*s).to_string()).collect();
         self
     }
 

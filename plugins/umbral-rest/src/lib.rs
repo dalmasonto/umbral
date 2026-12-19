@@ -387,6 +387,7 @@ pub struct RestPlugin {
     /// child_table)]`. Merged from `ResourceConfig::nested(...)`; read by
     /// the create handler to insert children alongside the parent.
     nested: HashMap<String, Vec<(String, String)>>,
+    lookup_keys: HashMap<String, Vec<String>>,
     /// Read-side reverse-FK relations embeddable via `?expand=<field>`
     /// (gaps4 #72), keyed by table: `table -> [(field, child_table)]`.
     /// Merged from `ResourceConfig::embed(...)`. Distinct from `nested`
@@ -1080,6 +1081,7 @@ impl RestPlugin {
             search_disabled: std::collections::HashSet::new(),
             search_fields: HashMap::new(),
             nested: HashMap::new(),
+            lookup_keys: HashMap::new(),
             expand_reverse: HashMap::new(),
             expand_m2m: HashMap::new(),
             bulk: std::collections::HashSet::new(),
@@ -1451,6 +1453,7 @@ impl RestPlugin {
             search_disabled,
             search_fields,
             nested,
+            lookup_keys,
             expand_reverse,
             expand_m2m,
             bulk,
@@ -1524,6 +1527,9 @@ impl RestPlugin {
         }
         if !nested.is_empty() {
             self.nested.entry(table.clone()).or_default().extend(nested);
+        }
+        if !lookup_keys.is_empty() {
+            self.lookup_keys.insert(table.clone(), lookup_keys);
         }
         if !expand_reverse.is_empty() {
             self.expand_reverse
@@ -4268,7 +4274,7 @@ async fn create_impl(
     // `insert_json` returns a structured `WriteError` that
     // `From<WriteError> for ApiError` translates into a 400 with
     // field-level errors.
-    if nested_specs.is_empty() {
+    if nested_specs.is_empty() && !umbral::orm::nested::has_object_relations(&model, &body) {
         // No nesting declared for this table — an array-of-objects in the body
         // is an undeclared nested relation, not an ignorable extra (gaps3 #10).
         reject_undeclared_nested(&model, &body)?;
@@ -4321,7 +4327,10 @@ async fn bulk_create(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     check_bulk_size(items.len())?;
 
+    let has_declared_nested = cfg.nested.get(table).is_some_and(|v| !v.is_empty());
+    let gate = RestNestedGate { cfg, identity };
     let mut tx = umbral::db::begin().await?;
+    let mut total_nodes: usize = 0;
     let mut created: Vec<Value> = Vec::with_capacity(items.len());
     for (idx, item) in items.into_iter().enumerate() {
         let Value::Object(mut body) = item else {
@@ -4329,9 +4338,14 @@ async fn bulk_create(
                 "bulk create item {idx} must be a JSON object"
             )));
         };
-        // gaps7 #72 / REST-3: reject undeclared nested child arrays per item
-        // instead of silently dropping them on bulk create.
-        reject_undeclared_nested(&model, &body).map_err(|e| bulk_item_error(idx, "create", e))?;
+        let use_nested =
+            has_declared_nested || umbral::orm::nested::has_object_relations(&model, &body);
+        if !use_nested {
+            // gaps7 #72 / REST-3: reject undeclared nested child arrays per item
+            // instead of silently dropping them on bulk create.
+            reject_undeclared_nested(&model, &body)
+                .map_err(|e| bulk_item_error(idx, "create", e))?;
+        }
         // SAME hidden-field denylist (incl. password_hash) as single create.
         cfg.strip_hidden_for_write(table, identity, &mut body);
         // gaps3 #16: owner-field injection per item — same rule as single create,
@@ -4345,13 +4359,33 @@ async fn bulk_create(
         cfg.object_scope_allows_create(table, identity, &body)
             .await
             .map_err(|e| bulk_item_error(idx, "create", e))?;
-        let mut row = as_user(
-            identity,
-            umbral::orm::DynQuerySet::for_meta(&model).insert_json_in_tx(&body, &mut tx),
-        )
-        .await
-        .map_err(|e| bulk_item_error(idx, "create", e.into()))?;
-        cfg.apply_overrides(table, &mut row);
+        let mut row = if use_nested {
+            as_user(
+                identity,
+                umbral::orm::nested::write_nested_tree_gated_with_budget(
+                    &gate,
+                    &cfg.nested,
+                    &model,
+                    &mut body,
+                    &mut tx,
+                    &mut total_nodes,
+                ),
+            )
+            .await
+            .map_err(|e| bulk_item_error(idx, "create", e))?
+        } else {
+            let mut r = as_user(
+                identity,
+                umbral::orm::DynQuerySet::for_meta(&model).insert_json_in_tx(&body, &mut tx),
+            )
+            .await
+            .map_err(|e| bulk_item_error(idx, "create", e.into()))?;
+            cfg.apply_overrides(table, &mut r);
+            r
+        };
+        if use_nested {
+            cfg.apply_overrides(table, &mut row);
+        }
         created.push(Value::Object(row));
     }
     // Commit only after every item succeeded — all-or-nothing.
@@ -4695,6 +4729,33 @@ impl umbral::orm::nested::NestedWriteGate for RestNestedGate<'_> {
     fn apply_overrides(&self, table: &str, row: &mut Map<String, Value>) {
         self.cfg.apply_overrides(table, row);
     }
+
+    fn lookup_keys(&self, table: &str) -> &[String] {
+        self.cfg
+            .lookup_keys
+            .get(table)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    fn inject_owner(&self, table: &str, body: &mut Map<String, Value>) -> Result<(), ApiError> {
+        let Some(meta) = model_meta(table) else {
+            return Ok(());
+        };
+        inject_owner_field(self.cfg, &meta, self.identity, body)
+    }
+
+    async fn lookup_scope(&self, table: &str) -> umbral::orm::nested::LookupScope {
+        match self
+            .cfg
+            .object_scope_hook(table, self.identity, &Action::Retrieve)
+            .await
+        {
+            ObjectScopeOutcome::Unconstrained => umbral::orm::nested::LookupScope::Unconstrained,
+            ObjectScopeOutcome::DenyAll => umbral::orm::nested::LookupScope::DenyAll,
+            ObjectScopeOutcome::Filter(cond) => umbral::orm::nested::LookupScope::Filter(cond),
+        }
+    }
 }
 
 /// Writable nested create (feature #58, recursive since gaps3 #10): insert the
@@ -4966,7 +5027,7 @@ async fn update_impl(
     // `create_nested`. Children absent from the payload are left untouched
     // (no implicit deletes; see the reconciliation policy in `update_nested`).
     let nested_specs = cfg.nested.get(&table).cloned().unwrap_or_default();
-    if !nested_specs.is_empty() {
+    if !nested_specs.is_empty() || umbral::orm::nested::has_object_relations(&model, &body) {
         let row = as_user(
             identity.as_ref(),
             update_nested(

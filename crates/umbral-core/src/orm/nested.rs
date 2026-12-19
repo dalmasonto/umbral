@@ -48,6 +48,41 @@ pub const MAX_NEST_DEPTH: usize = 16;
 /// [`MAX_NEST_DEPTH`].
 pub const DEFAULT_MAX_NEST_NODES: usize = 1000;
 
+/// A declared natural-key lookup map: for each target table, the columns that
+/// uniquely identify an existing row for idempotent get-or-create when that
+/// table is referenced as a nested object (forward FK object or M2M object item).
+/// Multiple columns on one table form a single composite key (ANDed together).
+pub type LookupSpec = HashMap<String, Vec<String>>;
+
+/// Read-side scope predicate applied when looking up an existing row by natural
+/// key, so a caller cannot probe or attach rows outside their object scope.
+pub enum LookupScope {
+    /// No extra predicate beyond the declared natural key.
+    Unconstrained,
+    /// Refuse every lookup (behaves as no match; never leaks or attaches rows).
+    DenyAll,
+    /// AND this predicate into the lookup `SELECT`.
+    Filter(sea_query::Condition),
+}
+
+/// True when `body` carries at least one forward-FK nested object or an M2M
+/// array containing an object item (i.e. requires natural-key resolution).
+pub fn has_object_relations(meta: &ModelMeta, body: &Map<String, Value>) -> bool {
+    let has_fk_obj = meta
+        .fields
+        .iter()
+        .any(|c| c.fk_target.is_some() && matches!(body.get(&c.name), Some(Value::Object(_))));
+    if has_fk_obj {
+        return true;
+    }
+    meta.m2m_relations.iter().any(|r| {
+        matches!(
+            body.get(&r.field_name),
+            Some(Value::Array(items)) if items.iter().any(Value::is_object)
+        )
+    })
+}
+
 /// A declared nested spec: for each parent table, the ordered list of
 /// `(json_field, child_table)` pairs whose arrays in the body are written as
 /// reverse-FK children. Grandchildren are discovered by looking up the child's
@@ -184,6 +219,29 @@ pub trait NestedWriteGate: Send + Sync {
     fn apply_overrides(&self, table: &str, row: &mut Map<String, Value>) {
         let _ = (table, row);
     }
+
+    /// Natural-key columns declared for idempotent get-or-create on `table`
+    /// when referenced as a nested object (forward FK or M2M object item).
+    /// An empty slice disables get-or-create for `table`.
+    fn lookup_keys(&self, table: &str) -> &[String] {
+        let _ = table;
+        &[]
+    }
+
+    /// Inject any server-owned column (e.g. `owner_field`) onto a nested object
+    /// before natural-key lookup or insert. Default: no-op.
+    fn inject_owner(&self, table: &str, body: &mut Map<String, Value>) -> Result<(), Self::Error> {
+        let _ = (table, body);
+        Ok(())
+    }
+
+    /// Read-side scope predicate applied to natural-key lookup `SELECT`s so
+    /// a caller cannot probe or attach another tenant's/owner's row. Default:
+    /// unconstrained (for trusted direct ORM callers).
+    async fn lookup_scope(&self, table: &str) -> LookupScope {
+        let _ = table;
+        LookupScope::Unconstrained
+    }
 }
 
 /// The no-op gate for non-REST callers (CLI seeders, AI-agent object-graph
@@ -194,6 +252,27 @@ pub struct NoGate;
 #[async_trait::async_trait]
 impl NestedWriteGate for NoGate {
     type Error = NestedError;
+}
+
+/// Gate for direct (non-REST) ORM callers that want natural-key get-or-create
+/// without HTTP permission/scope checks.
+pub struct LookupGate {
+    lookups: LookupSpec,
+}
+
+impl LookupGate {
+    pub fn new(lookups: LookupSpec) -> Self {
+        Self { lookups }
+    }
+}
+
+#[async_trait::async_trait]
+impl NestedWriteGate for LookupGate {
+    type Error = NestedError;
+
+    fn lookup_keys(&self, table: &str) -> &[String] {
+        self.lookups.get(table).map(Vec::as_slice).unwrap_or(&[])
+    }
 }
 
 /// Write a parent row plus every declared reverse-FK child subtree on the open
@@ -230,6 +309,18 @@ pub async fn write_nested_tree(
     write_nested_tree_gated(&NoGate, spec, meta, body, tx).await
 }
 
+/// Direct-caller variant of [`write_nested_tree`] with explicit natural-key
+/// lookup specs for idempotent forward-FK and M2M object resolution.
+pub async fn write_nested_tree_with_lookups(
+    spec: &NestedSpec,
+    lookups: LookupSpec,
+    meta: &ModelMeta,
+    body: &mut Map<String, Value>,
+    tx: &mut Transaction,
+) -> Result<Map<String, Value>, NestedError> {
+    write_nested_tree_gated(&LookupGate::new(lookups), spec, meta, body, tx).await
+}
+
 /// Gated variant of [`write_nested_tree`]: the same atomic tree walk, but every
 /// child row passes through `gate` (hidden-strip, own create-permission,
 /// object-scope, overrides) and the returned error type is the gate's. This is
@@ -242,6 +333,21 @@ pub async fn write_nested_tree_gated<G: NestedWriteGate>(
     body: &mut Map<String, Value>,
     tx: &mut Transaction,
 ) -> Result<Map<String, Value>, G::Error> {
+    let mut nodes: usize = 0;
+    write_nested_tree_gated_with_budget(gate, spec, meta, body, tx, &mut nodes).await
+}
+
+/// Same as [`write_nested_tree_gated`] but threads a caller-owned `nodes`
+/// counter across multiple trees (e.g. REST `bulk_create` enforcing one
+/// batch-wide node budget on a shared transaction).
+pub async fn write_nested_tree_gated_with_budget<G: NestedWriteGate>(
+    gate: &G,
+    spec: &NestedSpec,
+    meta: &ModelMeta,
+    body: &mut Map<String, Value>,
+    tx: &mut Transaction,
+    nodes: &mut usize,
+) -> Result<Map<String, Value>, G::Error> {
     // Pass 1 (TaskFlow #436): validate the WHOLE tree first — every node's
     // pre-DB field errors, path-keyed, collected together — and refuse before
     // writing a single row if any field is invalid. This is what lets a bad
@@ -249,7 +355,7 @@ pub async fn write_nested_tree_gated<G: NestedWriteGate>(
     // `contact` and `posts[0].slug`, instead of the parent insert masking the
     // children.
     let mut master: Vec<WriteError> = Vec::new();
-    let mut vnodes: usize = 0;
+    let mut vnodes: usize = *nodes;
     collect_create_tree_errors(
         gate,
         spec,
@@ -268,8 +374,7 @@ pub async fn write_nested_tree_gated<G: NestedWriteGate>(
     // Pass 2: execute on the tx. Genuine DB-INSERT-level failures (a UNIQUE
     // clash, a coercion) stay fail-fast here and roll the tx back — still
     // path-keyed, because `insert_tree` wraps each node's error with the path.
-    let mut nodes: usize = 0;
-    write_nested_subtree(gate, spec, meta, body, tx, 0, &mut nodes).await
+    write_nested_subtree(gate, spec, meta, body, tx, 0, nodes).await
 }
 
 /// Low-level entry that exposes the recursion's `depth` and a shared `nodes`
@@ -320,14 +425,57 @@ pub async fn write_nested_subtree<G: NestedWriteGate>(
 /// child→parent FK the framework injects at write time; the caller never
 /// supplies it, so its "required" / bad-value errors here are false positives
 /// and are dropped.
+/// Strip object-valued forward FKs and object items in M2M arrays from a
+/// validation-only clone so Pass 1 does not falsely reject get-or-create
+/// objects before Pass 2 resolves them to scalar PKs.
+fn body_without_object_relations(
+    meta: &ModelMeta,
+    body: &Map<String, Value>,
+) -> Option<Map<String, Value>> {
+    if !has_object_relations(meta, body) {
+        return None;
+    }
+    let mut cloned = body.clone();
+    for col in &meta.fields {
+        if col.fk_target.is_some() && matches!(cloned.get(&col.name), Some(Value::Object(_))) {
+            cloned.remove(&col.name);
+        }
+    }
+    for rel in &meta.m2m_relations {
+        if let Some(Value::Array(items)) = cloned.get_mut(&rel.field_name) {
+            items.retain(|v| !v.is_object());
+        }
+    }
+    Some(cloned)
+}
+
 async fn node_create_errors(
     meta: &ModelMeta,
     body: &Map<String, Value>,
     fk_to_skip: Option<&str>,
 ) -> Vec<WriteError> {
-    let mut errs = crate::orm::validation::validate_on_create(meta, body).await;
-    errs.extend(crate::orm::validation::validate_numeric_bounds(meta, body));
-    errs.extend(crate::orm::validation::validate_text_format(meta, body));
+    let owned = body_without_object_relations(meta, body);
+    let check_body = owned.as_ref().unwrap_or(body);
+    let mut errs = crate::orm::validation::validate_on_create(meta, check_body).await;
+    errs.extend(crate::orm::validation::validate_numeric_bounds(
+        meta, check_body,
+    ));
+    errs.extend(crate::orm::validation::validate_text_format(
+        meta, check_body,
+    ));
+    // Drop required/blank false positives on object-valued forward FKs that
+    // Pass 2 will resolve via get-or-create.
+    if owned.is_some() {
+        let obj_fks: std::collections::HashSet<&str> = meta
+            .fields
+            .iter()
+            .filter(|c| {
+                c.fk_target.is_some() && matches!(body.get(&c.name), Some(Value::Object(_)))
+            })
+            .map(|c| c.name.as_str())
+            .collect();
+        errs.retain(|e| !obj_fks.iter().any(|fk| error_solely_targets(e, fk)));
+    }
     if let Some(fk) = fk_to_skip {
         errs.retain(|e| !error_solely_targets(e, fk));
     }
@@ -340,9 +488,15 @@ async fn node_create_errors(
 /// the body carries. Ownership / cross-parent (a `NotFound`) stays fail-fast
 /// in the execute pass.
 async fn node_update_errors(meta: &ModelMeta, body: &Map<String, Value>) -> Vec<WriteError> {
-    let mut errs = crate::orm::validation::validate_on_update(meta, body).await;
-    errs.extend(crate::orm::validation::validate_numeric_bounds(meta, body));
-    errs.extend(crate::orm::validation::validate_text_format(meta, body));
+    let owned = body_without_object_relations(meta, body);
+    let check_body = owned.as_ref().unwrap_or(body);
+    let mut errs = crate::orm::validation::validate_on_update(meta, check_body).await;
+    errs.extend(crate::orm::validation::validate_numeric_bounds(
+        meta, check_body,
+    ));
+    errs.extend(crate::orm::validation::validate_text_format(
+        meta, check_body,
+    ));
     errs
 }
 
@@ -555,6 +709,11 @@ async fn insert_tree<G: NestedWriteGate>(
     // or an M2M write-through list stays allowed — it maps to a real relation.
     reject_undeclared_nested(meta, body)?;
 
+    // Resolve any forward-FK objects and M2M object items via natural-key
+    // get-or-create on the same transaction, attaching the resolved PKs back
+    // onto `body` before the row insert runs.
+    resolve_object_relations(gate, spec, meta, body, tx, depth, nodes, path).await?;
+
     // Insert this row on the tx. `insert_json_in_tx` also mirrors any declared
     // M2M relation fields still in `body` into their junction tables on the
     // same tx, so M2M links ride along atomically.
@@ -734,6 +893,20 @@ pub async fn update_nested_tree(
     update_nested_tree_gated(&NoGate, spec, meta, pk_name, id, body, tx).await
 }
 
+/// Direct-caller variant of [`update_nested_tree`] with explicit natural-key
+/// lookup specs for idempotent forward-FK and M2M object resolution.
+pub async fn update_nested_tree_with_lookups(
+    spec: &NestedSpec,
+    lookups: LookupSpec,
+    meta: &ModelMeta,
+    pk_name: &str,
+    id: &str,
+    body: &mut Map<String, Value>,
+    tx: &mut Transaction,
+) -> Result<Map<String, Value>, NestedError> {
+    update_nested_tree_gated(&LookupGate::new(lookups), spec, meta, pk_name, id, body, tx).await
+}
+
 /// Gated variant of [`update_nested_tree`]: the same atomic upsert walk, but
 /// every child passes through `gate` (create/update permission, hidden-strip,
 /// object-scope on newly-created subtrees, overrides) and the returned error
@@ -783,6 +956,11 @@ pub async fn update_nested_tree_gated<G: NestedWriteGate>(
     // Anything array-shaped left in `body` is an undeclared nested relation.
     reject_undeclared_nested(meta, body)?;
 
+    let mut nodes: usize = 0;
+    // Resolve any forward-FK objects and M2M object items on the parent before
+    // running the update.
+    resolve_object_relations(gate, spec, meta, body, tx, 0, &mut nodes, "").await?;
+
     // Update the parent's own columns on the tx. A body with only nested arrays
     // (no scalar columns) is a safe no-op — `update_json_in_tx` returns 0
     // rather than emitting an UPDATE with no SET clause.
@@ -804,7 +982,6 @@ pub async fn update_nested_tree_gated<G: NestedWriteGate>(
 
     // Upsert each child subtree on the same tx, threading ONE tree-wide node
     // budget across every child (H3 spans the whole update, not one subtree).
-    let mut nodes: usize = 0;
     let ctx = Upsert { gate, spec };
     let mut results: Vec<(String, Vec<Value>)> = Vec::new();
     for (field, child, fk, items) in pending {
@@ -956,6 +1133,7 @@ async fn upsert_child<G: NestedWriteGate>(
     gate.strip_hidden(&meta.table, &mut body);
     // Anything array-shaped still here is an undeclared nested relation.
     reject_undeclared_nested(meta, &body)?;
+    resolve_object_relations(gate, spec, meta, &mut body, tx, depth, nodes, path).await?;
     DynQuerySet::for_meta(meta)
         .filter_eq_string(&pk_col, &pk_str)
         .update_json_in_tx(&body, tx)
@@ -1024,5 +1202,402 @@ fn json_pk_to_string(v: &Value) -> Option<String> {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
         _ => None,
+    }
+}
+
+// ── Natural-key object resolution (gaps8 #24) ──────────────────────────────
+
+/// Join a field name onto a drill-down path (`""` + `"category"` -> `"category"`,
+/// `"posts[0]"` + `"category"` -> `"posts[0].category"`).
+fn field_path(parent: &str, field: &str) -> String {
+    if parent.is_empty() {
+        field.to_string()
+    } else {
+        format!("{parent}.{field}")
+    }
+}
+
+/// Resolve any forward-FK object values (`category: { "name": "Meals" }`) and
+/// M2M object items (`categories: [1, { "name": "Meals" }]`) in `body` via
+/// idempotent natural-key get-or-create on `tx`, replacing them with their
+/// resolved scalar primary keys (deduplicating M2M IDs).
+#[allow(clippy::too_many_arguments)]
+async fn resolve_object_relations<G: NestedWriteGate>(
+    gate: &G,
+    spec: &NestedSpec,
+    meta: &ModelMeta,
+    body: &mut Map<String, Value>,
+    tx: &mut Transaction,
+    depth: usize,
+    nodes: &mut usize,
+    path: &str,
+) -> Result<(), G::Error> {
+    // 1. Forward FK columns carrying nested objects.
+    let fk_fields: Vec<(String, String)> = meta
+        .fields
+        .iter()
+        .filter_map(|c| {
+            let target = c.fk_target.as_ref()?;
+            if matches!(body.get(&c.name), Some(Value::Object(_))) {
+                Some((c.name.clone(), target.clone()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    for (col_name, target_table) in fk_fields {
+        let Some(Value::Object(mut obj)) = body.remove(&col_name) else {
+            continue;
+        };
+        let target = resolve_child_meta(gate, &target_table)?;
+        let fpath = field_path(path, &col_name);
+        let pk_val = Box::pin(get_or_create_object_in_tx(
+            gate, spec, &target, &mut obj, tx, depth + 1, nodes, &fpath,
+        ))
+        .await?;
+        body.insert(col_name, pk_val);
+    }
+
+    // 2. M2M relations whose array carries at least one object item.
+    let m2m_fields: Vec<(String, String)> = meta
+        .m2m_relations
+        .iter()
+        .filter_map(|r| {
+            let has_obj = matches!(
+                body.get(&r.field_name),
+                Some(Value::Array(items)) if items.iter().any(Value::is_object)
+            );
+            has_obj.then(|| (r.field_name.clone(), r.target_table.clone()))
+        })
+        .collect();
+    for (field_name, target_table) in m2m_fields {
+        let Some(Value::Array(items)) = body.remove(&field_name) else {
+            continue;
+        };
+        let target = resolve_child_meta(gate, &target_table)?;
+        let mut resolved: Vec<Value> = Vec::with_capacity(items.len());
+        let mut seen = std::collections::HashSet::<String>::new();
+        for (i, item) in items.into_iter().enumerate() {
+            let pk_val = match item {
+                Value::Null => continue,
+                Value::Object(mut obj) => {
+                    let ipath = child_path(path, &field_name, i);
+                    Box::pin(get_or_create_object_in_tx(
+                        gate, spec, &target, &mut obj, tx, depth + 1, nodes, &ipath,
+                    ))
+                    .await?
+                }
+                scalar => scalar,
+            };
+            let dedup_key = json_pk_to_string(&pk_val)
+                .unwrap_or_else(|| serde_json::to_string(&pk_val).unwrap_or_default());
+            if seen.insert(dedup_key) {
+                resolved.push(pk_val);
+            }
+        }
+        body.insert(field_name, Value::Array(resolved));
+    }
+
+    Ok(())
+}
+
+/// Look up `target` by its gate-declared natural key (inside `tx`, respecting
+/// `lookup_scope`), reusing its PK on hit or inserting it atomically on miss
+/// (with a savepoint retry on concurrent `UniqueViolation`).
+#[allow(clippy::too_many_arguments)]
+async fn get_or_create_object_in_tx<G: NestedWriteGate>(
+    gate: &G,
+    spec: &NestedSpec,
+    target: &ModelMeta,
+    obj: &mut Map<String, Value>,
+    tx: &mut Transaction,
+    depth: usize,
+    nodes: &mut usize,
+    path: &str,
+) -> Result<Value, G::Error> {
+    if depth > MAX_NEST_DEPTH {
+        return Err(NestedError::MaxDepth(MAX_NEST_DEPTH).into());
+    }
+    *nodes += 1;
+    if *nodes > gate.max_nodes() {
+        return Err(NestedError::MaxNodes(gate.max_nodes()).into());
+    }
+
+    let lookup_cols = gate.lookup_keys(&target.table).to_vec();
+    if lookup_cols.is_empty() {
+        return Err(NestedError::BadInput(format!(
+            "nested `{}`: object get-or-create requires declared lookup_by keys — \
+             pass a primary key id or opt in with `ResourceConfig::for_::<...>().lookup_by(...)`",
+            target.table
+        ))
+        .into());
+    }
+    for col_name in &lookup_cols {
+        if crate::orm::secrets::is_hard_denied_field(col_name) {
+            return Err(NestedError::BadInput(format!(
+                "nested `{}`: lookup column `{col_name}` is not allowed",
+                target.table
+            ))
+            .into());
+        }
+        let Some(col) = target.fields.iter().find(|c| c.name == *col_name) else {
+            return Err(NestedError::BadInput(format!(
+                "nested `{}`: unknown lookup column `{col_name}`",
+                target.table
+            ))
+            .into());
+        };
+        if crate::orm::secrets::is_secret_column(col) {
+            return Err(NestedError::BadInput(format!(
+                "nested `{}`: secret column `{col_name}` cannot be a lookup key",
+                target.table
+            ))
+            .into());
+        }
+    }
+
+    // Security hygiene before lookup or insert: strip hidden/denied fields,
+    // inject server-owned columns, and derive `slug_from` so `{ "name": "Meals" }`
+    // matches an existing `slug = "meals"` row.
+    gate.strip_hidden(&target.table, obj);
+    gate.inject_owner(&target.table, obj)?;
+    crate::orm::write::apply_slug_from(&target.fields, obj, false);
+
+    // Split declared reverse-FK child arrays out BEFORE checking/inserting the
+    // target row (so a lookup hit never tries to pass them as unknown columns,
+    // and a lookup miss writes them atomically beneath the new row).
+    let child_specs = spec.get(&target.table).cloned().unwrap_or_default();
+    let mut pending_children: Vec<(String, ModelMeta, String, Vec<Value>)> = Vec::new();
+    for (field, child_table) in &child_specs {
+        let items = match obj.remove(field) {
+            Some(Value::Array(a)) => a,
+            None | Some(Value::Null) => Vec::new(),
+            Some(_) => {
+                return Err(NestedError::BadInput(format!(
+                    "nested field `{field}` must be an array"
+                ))
+                .into());
+            }
+        };
+        if items.is_empty() {
+            continue;
+        }
+        let child = resolve_child_meta(gate, child_table)?;
+        let fk = child_fk_to(&child, &target.table)?.to_string();
+        pending_children.push((field.clone(), child, fk, items));
+    }
+
+    reject_undeclared_nested(target, obj)?;
+
+    // Resolve any forward-FK / M2M objects nested INSIDE this target object
+    // before building the lookup predicate (supports composite keys containing FKs
+    // as well as deeply nested object graphs).
+    resolve_object_relations(gate, spec, target, obj, tx, depth, nodes, path).await?;
+
+    // Extract typed lookup values after slug_from + owner injection + nested FK resolution.
+    let mut criteria: Vec<(&Column, Value)> = Vec::with_capacity(lookup_cols.len());
+    for col_name in &lookup_cols {
+        let col = target
+            .fields
+            .iter()
+            .find(|c| c.name == *col_name)
+            .expect("validated above");
+        let Some(val) = obj.get(col_name).filter(|v| !v.is_null()) else {
+            return Err(NestedError::BadInput(format!(
+                "nested `{}`: missing required lookup key `{col_name}`",
+                target.table
+            ))
+            .into());
+        };
+        criteria.push((col, val.clone()));
+    }
+
+    // 1. Scoped lookup inside the open transaction.
+    let scope = gate.lookup_scope(&target.table).await;
+    if let Some(existing_pk) = query_lookup_pk_in_tx(target, &criteria, &scope, tx).await? {
+        return Ok(existing_pk);
+    }
+
+    // 2. Miss: enforce target table's create permission and create object-scope,
+    //    then insert guarded by a savepoint so a concurrent UniqueViolation can
+    //    roll back just the INSERT and re-read inside the same scope.
+    gate.check_create(&target.table)?;
+    gate.scope_create(&target.table, obj).await?;
+
+    const SAVEPOINT: &str = "umbral_nested_goc";
+    exec_tx_sql(tx, &format!("SAVEPOINT {SAVEPOINT}")).await?;
+    let insert_res = DynQuerySet::for_meta(target)
+        .insert_json_in_tx(obj, tx)
+        .await;
+    let created_row = match insert_res {
+        Ok(row) => {
+            exec_tx_sql(tx, &format!("RELEASE SAVEPOINT {SAVEPOINT}")).await?;
+            row
+        }
+        Err(w) => {
+            let is_unique = matches!(&w, WriteError::UniqueViolation { .. });
+            exec_tx_sql(tx, &format!("ROLLBACK TO SAVEPOINT {SAVEPOINT}")).await?;
+            exec_tx_sql(tx, &format!("RELEASE SAVEPOINT {SAVEPOINT}")).await?;
+            if is_unique {
+                // Concurrent race winner — re-read under the SAME scope. If the
+                // conflicting row belongs to another tenant, lookup returns None
+                // and we surface the UniqueViolation rather than attaching it.
+                if let Some(winner_pk) =
+                    query_lookup_pk_in_tx(target, &criteria, &scope, tx).await?
+                {
+                    return Ok(winner_pk);
+                }
+            }
+            return Err(NestedError::from(w.into_prefixed(path)).into());
+        }
+    };
+
+    let pk_col_name = pk_column(target)?.name.clone();
+    let new_pk = created_row.get(&pk_col_name).cloned().ok_or_else(|| {
+        NestedError::BadInput(format!(
+            "nested `{}`: row has no primary key after insert",
+            target.table
+        ))
+    })?;
+
+    // Write any reverse-FK child arrays that accompanied this newly created row.
+    for (field, child, fk, items) in pending_children {
+        for (i, item) in items.into_iter().enumerate() {
+            let Value::Object(mut child_body) = item else {
+                return Err(NestedError::BadInput(format!(
+                    "items in nested `{field}` must be objects"
+                ))
+                .into());
+            };
+            *nodes += 1;
+            if *nodes > gate.max_nodes() {
+                return Err(NestedError::MaxNodes(gate.max_nodes()).into());
+            }
+            gate.strip_hidden(&child.table, &mut child_body);
+            gate.check_create(&child.table)?;
+            child_body.insert(fk.clone(), new_pk.clone());
+            gate.scope_create(&child.table, &child_body).await?;
+            let _ = Box::pin(insert_tree(
+                gate,
+                spec,
+                &child,
+                &mut child_body,
+                tx,
+                depth + 1,
+                nodes,
+                &child_path(path, &field, i),
+            ))
+            .await?;
+        }
+    }
+
+    Ok(new_pk)
+}
+
+/// Run a plain control statement (SAVEPOINT / RELEASE / ROLLBACK TO) on `tx`.
+async fn exec_tx_sql(tx: &mut Transaction, sql: &str) -> Result<(), NestedError> {
+    match tx.backend_name() {
+        "sqlite" => {
+            let inner = tx.as_sqlite_mut().expect("sqlite backend_name");
+            sqlx::query(sql)
+                .execute(&mut **inner)
+                .await
+                .map_err(|e| NestedError::Write(WriteError::Sqlx(e)))?;
+        }
+        _ => {
+            let inner = tx.as_pg_mut().expect("postgres backend_name");
+            sqlx::query(sql)
+                .execute(&mut **inner)
+                .await
+                .map_err(|e| NestedError::Write(WriteError::Sqlx(e)))?;
+        }
+    }
+    Ok(())
+}
+
+/// Query `target`'s primary key matching `criteria` AND `scope` on `tx`.
+async fn query_lookup_pk_in_tx(
+    target: &ModelMeta,
+    criteria: &[(&Column, Value)],
+    scope: &LookupScope,
+    tx: &mut Transaction,
+) -> Result<Option<Value>, NestedError> {
+    use sea_query::{Alias, Expr, PostgresQueryBuilder, Query, SqliteQueryBuilder};
+    use sea_query_binder::SqlxBinder;
+
+    if matches!(scope, LookupScope::DenyAll) {
+        return Ok(None);
+    }
+    let pk = pk_column(target)?;
+    let mut q = Query::select();
+    q.from(crate::db::router::schema_qualified_table(&target.table))
+        .column(Alias::new(&pk.name))
+        .limit(1);
+    for (col, val) in criteria {
+        let sea_val = crate::orm::write::json_to_sea_value(col.ty, val, false, &col.name, None)
+            .map_err(NestedError::Write)?;
+        q.and_where(Expr::col(Alias::new(&col.name)).eq(sea_val));
+    }
+    if let LookupScope::Filter(cond) = scope {
+        q.cond_where(cond.clone());
+    }
+
+    match tx.backend_name() {
+        "sqlite" => {
+            let inner = tx.as_sqlite_mut().expect("sqlite backend_name");
+            let (sql, vals) = q.build_sqlx(SqliteQueryBuilder);
+            let row = sqlx::query_with(&sql, vals)
+                .fetch_optional(&mut **inner)
+                .await
+                .map_err(|e| NestedError::Write(WriteError::Sqlx(e)))?;
+            Ok(row.map(|r| decode_pk_value_sqlite(&r, pk)))
+        }
+        _ => {
+            let inner = tx.as_pg_mut().expect("postgres backend_name");
+            let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
+            let row = sqlx::query_with(&sql, vals)
+                .fetch_optional(&mut **inner)
+                .await
+                .map_err(|e| NestedError::Write(WriteError::Sqlx(e)))?;
+            Ok(row.map(|r| decode_pk_value_pg(&r, pk)))
+        }
+    }
+}
+
+fn decode_pk_value_sqlite(row: &sqlx::sqlite::SqliteRow, pk: &Column) -> Value {
+    use crate::orm::model::SqlType;
+    use sqlx::Row;
+    match pk.ty {
+        SqlType::Integer | SqlType::BigInt | SqlType::SmallInt => row
+            .try_get::<i64, _>(0)
+            .map(|n| Value::Number(n.into()))
+            .unwrap_or(Value::Null),
+        _ => row
+            .try_get::<String, _>(0)
+            .map(Value::String)
+            .unwrap_or(Value::Null),
+    }
+}
+
+fn decode_pk_value_pg(row: &sqlx::postgres::PgRow, pk: &Column) -> Value {
+    use crate::orm::model::SqlType;
+    use sqlx::Row;
+    match pk.ty {
+        SqlType::BigInt => row
+            .try_get::<i64, _>(0)
+            .map(|n| Value::Number(n.into()))
+            .unwrap_or(Value::Null),
+        SqlType::Integer => row
+            .try_get::<i32, _>(0)
+            .map(|n| Value::Number(n.into()))
+            .unwrap_or(Value::Null),
+        SqlType::SmallInt => row
+            .try_get::<i16, _>(0)
+            .map(|n| Value::Number(n.into()))
+            .unwrap_or(Value::Null),
+        _ => row
+            .try_get::<String, _>(0)
+            .map(Value::String)
+            .unwrap_or(Value::Null),
     }
 }

@@ -2201,7 +2201,7 @@ impl<'a> DynQuerySet<'a> {
         }
         q.limit(1);
 
-        let out = match tx.backend_name() {
+        let mut out = match tx.backend_name() {
             "sqlite" => {
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
                 let inner = tx.as_sqlite_mut().expect("sqlite backend_name");
@@ -2240,6 +2240,16 @@ impl<'a> DynQuerySet<'a> {
                 }
             }
         };
+        if let Some(ref mut row) = out {
+            if !self.meta.m2m_relations.is_empty() {
+                let pk_val = self
+                    .meta
+                    .pk_column()
+                    .and_then(|pk| row.get(&pk.name))
+                    .cloned();
+                hydrate_m2m_into_tx(self.meta, pk_val.as_ref(), row, tx).await?;
+            }
+        }
         Ok(out)
     }
 

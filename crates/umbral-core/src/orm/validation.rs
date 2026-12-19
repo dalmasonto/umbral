@@ -70,16 +70,11 @@ pub async fn validate_on_create(meta: &ModelMeta, body: &Map<String, Value>) -> 
 }
 
 /// Transaction-aware sibling of [`validate_on_create`]. Identical
-/// except the FK-existence check runs on the passed transaction
-/// instead of the ambient pool, so a nested create can validate a
-/// child whose FK points at a parent that was inserted earlier on
-/// the SAME (still-uncommitted) transaction. Reading on the pool
-/// would not see the uncommitted parent and would reject the child
-/// as a dangling reference.
-///
-/// The M2M shape/existence check stays on the ambient pool: M2M
-/// targets are unrelated to the in-flight parent, so committed-read
-/// visibility is the right semantics there.
+/// except FK-existence and M2M-existence checks run on the passed
+/// transaction so a nested/object-resolved write can validate links
+/// pointing at rows inserted earlier on the SAME (still-uncommitted)
+/// transaction. Reading on the pool would miss uncommitted targets and
+/// reject them as dangling references.
 pub async fn validate_on_create_in_tx(
     meta: &ModelMeta,
     body: &Map<String, Value>,
@@ -87,7 +82,7 @@ pub async fn validate_on_create_in_tx(
 ) -> Vec<WriteError> {
     let mut errors = validate_required_create(meta, body);
     errors.extend(validate_choices(meta, body));
-    errors.extend(validate_m2m_relations(meta, body).await);
+    errors.extend(validate_m2m_relations_in_tx(meta, body, tx).await);
     let mut fk_errors = validate_fk_references_in_tx(meta, body, tx).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
         .iter()
@@ -169,7 +164,7 @@ pub async fn validate_on_update_in_tx(
 ) -> Vec<WriteError> {
     let mut errors = validate_required_update(meta, body);
     errors.extend(validate_choices(meta, body));
-    errors.extend(validate_m2m_relations(meta, body).await);
+    errors.extend(validate_m2m_relations_in_tx(meta, body, tx).await);
     let mut fk_errors = validate_fk_references_in_tx(meta, body, tx).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
         .iter()
@@ -523,6 +518,70 @@ async fn validate_m2m_relations(meta: &ModelMeta, body: &Map<String, Value>) -> 
         let mut missing: Vec<Value> = Vec::new();
         for item in to_check {
             match check_fk_row_exists(&target_meta, item).await {
+                Ok(true) => {}
+                Ok(false) => missing.push(item.clone()),
+                Err(e) => {
+                    out.push(e);
+                    missing.clear();
+                    break;
+                }
+            }
+        }
+        if !missing.is_empty() {
+            let listed = missing
+                .iter()
+                .map(repr_json_value_local)
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push(WriteError::Validator {
+                field: rel.field_name.clone(),
+                message: format!(
+                    "Some referenced `{}` rows do not exist: {listed}.",
+                    rel.target_name,
+                ),
+            });
+        }
+    }
+    out
+}
+
+/// Transaction-aware sibling of [`validate_m2m_relations`]: verifies each M2M
+/// target ID against `tx` so rows created earlier in the same uncommitted
+/// transaction (e.g. via nested natural-key get-or-create) are visible.
+async fn validate_m2m_relations_in_tx(
+    meta: &ModelMeta,
+    body: &Map<String, Value>,
+    tx: &mut crate::db::Transaction,
+) -> Vec<WriteError> {
+    let mut out = Vec::new();
+    for rel in &meta.m2m_relations {
+        let Some(value) = body.get(&rel.field_name) else {
+            continue;
+        };
+        if value.is_null() {
+            continue;
+        }
+        let Some(items) = value.as_array() else {
+            out.push(WriteError::Validator {
+                field: rel.field_name.clone(),
+                message: format!(
+                    "Expected an array of `{}` ids, got {}.",
+                    rel.target_name,
+                    json_kind(value),
+                ),
+            });
+            continue;
+        };
+        let to_check: Vec<&Value> = items.iter().filter(|v| !v.is_null()).collect();
+        if to_check.is_empty() {
+            continue;
+        }
+        let Some(target_meta) = model_meta_by_table(&rel.target_table) else {
+            continue;
+        };
+        let mut missing: Vec<Value> = Vec::new();
+        for item in to_check {
+            match check_fk_row_exists_in_tx(&target_meta, item, tx).await {
                 Ok(true) => {}
                 Ok(false) => missing.push(item.clone()),
                 Err(e) => {
