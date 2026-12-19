@@ -577,20 +577,28 @@ pub async fn create_session(
     user_id: Option<String>,
     ttl: Option<Duration>,
 ) -> Result<String, SessionError> {
+    create_session_with_data(user_id, "{}".to_string(), ttl).await
+}
+
+/// Create a new session through the installed [`SessionStore`] with initial
+/// JSON `data` (gaps7 #78: ensures `create_session` and the out-of-request
+/// `login_user_id` fallback work under `DbStore`, `CookieStore`, and
+/// `RedisStore` alike). Returns the cookie value produced by `store.save(...)`.
+async fn create_session_with_data(
+    user_id: Option<String>,
+    data: String,
+    ttl: Option<Duration>,
+) -> Result<String, SessionError> {
     let raw_token = Uuid::new_v4().to_string();
-    let stored_id = hash_token(&raw_token);
     let now = Utc::now();
     let expires_at = now + ttl.unwrap_or_else(|| Duration::seconds(DEFAULT_TTL_SECONDS));
-    Session::objects()
-        .create(Session {
-            id: stored_id,
-            user_id,
-            data: "{}".to_string(),
-            created_at: now,
-            expires_at,
-        })
-        .await?;
-    Ok(raw_token)
+    let record = SessionRecord {
+        user_id,
+        data,
+        created_at: now,
+        expires_at,
+    };
+    active_store().save(&raw_token, &record).await
 }
 
 /// Look up a session by its raw token (typically from the cookie).
@@ -1031,20 +1039,8 @@ pub async fn login_user_id(
             None
         };
 
-    let token = create_session(user_id_str, None).await?;
-
-    // Restore carry-over data onto the new session, if any.
-    if let Some(data) = carry_over_data
-        && data != "{}"
-    {
-        let stored_id = hash_token(&token);
-        let mut patch = serde_json::Map::new();
-        patch.insert("data".to_string(), serde_json::Value::String(data));
-        let _ = Session::objects()
-            .filter(session::ID.eq(&stored_id))
-            .update_values(patch)
-            .await;
-    }
+    let initial_data = carry_over_data.unwrap_or_else(|| "{}".to_string());
+    let token = create_session_with_data(user_id_str, initial_data, None).await?;
 
     let cookie = set_cookie_header(&token, None);
     response_headers.insert(

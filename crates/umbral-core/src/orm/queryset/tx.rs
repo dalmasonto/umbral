@@ -53,6 +53,31 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
     // Read terminals
     // -----------------------------------------------------------------------
 
+    /// Refuse relation hydration / `.only()` builders that `QuerySetTx` does
+    /// not yet execute, rather than silently dropping them and handing back
+    /// un-hydrated rows (gaps7 #41).
+    fn guard_unsupported_builders(&self, terminal: &'static str) -> Result<(), sqlx::Error> {
+        self.qs.check_annotations()?;
+        if self.qs.only_cols.is_some() {
+            return Err(super::only_with_typed_terminal_error(terminal));
+        }
+        let feature = if !self.qs.select_related.is_empty() {
+            "select_related"
+        } else if !self.qs.prefetch_related.is_empty() {
+            "prefetch_related"
+        } else if !self.qs.join_related.is_empty() {
+            "join_related"
+        } else {
+            return Ok(());
+        };
+        Err(sqlx::Error::Protocol(format!(
+            "umbral::orm::QuerySetTx::{terminal}: `.{feature}(...)` is not applied on \
+             transactional read terminals — they execute the base query only with no \
+             relation hydration. Drop `.{feature}(...)` inside `on_tx(...)` or hydrate \
+             via separate `on_tx(tx)` queries."
+        )))
+    }
+
     /// SELECT all matching rows inside the transaction.
     pub async fn fetch(self) -> Result<Vec<T>, sqlx::Error>
     where
@@ -60,6 +85,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>
             + HydrateRelated,
     {
+        self.guard_unsupported_builders("fetch")?;
         let q = self.qs.build_query_for(self.tx.backend_name());
         let mut rows = match self.tx.backend_name() {
             "sqlite" => {
@@ -93,6 +119,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>
             + HydrateRelated,
     {
+        self.guard_unsupported_builders("first")?;
         self.qs.query.limit(1);
         self.qs.user_limit = Some(1);
         let q = self.qs.build_query_for(self.tx.backend_name());
@@ -185,6 +212,8 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         T: for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>
             + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>,
     {
+        self.guard_unsupported_builders("get")
+            .map_err(GetError::Sqlx)?;
         self.qs.query.limit(2);
         self.qs.user_limit = Some(2);
         let q = self.qs.build_query_for(self.tx.backend_name());

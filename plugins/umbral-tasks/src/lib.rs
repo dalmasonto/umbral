@@ -1294,6 +1294,11 @@ struct TaskJob {
     timeout_ms: Option<i64>,
     backoff_base_ms: Option<i64>,
     backoff_max_ms: Option<i64>,
+    /// Periodic lease-renewal interval while this job is running (`None` for
+    /// single-shot in-memory runs). Keeps `started_at` fresh so a live,
+    /// long-running handler is not reclaimed by `reclaim_orphaned_tasks`
+    /// (gaps7 #81).
+    lease_renew_every: Option<Duration>,
 }
 
 impl TaskJob {
@@ -1307,7 +1312,16 @@ impl TaskJob {
             timeout_ms: row.timeout_ms,
             backoff_base_ms: row.backoff_base_ms,
             backoff_max_ms: row.backoff_max_ms,
+            lease_renew_every: None,
         }
+    }
+
+    fn with_lease_renewal(mut self, visibility_timeout: Duration) -> Self {
+        // Renew roughly 3x per visibility window (clamped >= 50ms) so live
+        // handlers always outpace orphan reclaim.
+        let interval = (visibility_timeout / 3).max(Duration::from_millis(50));
+        self.lease_renew_every = Some(interval);
+        self
     }
 
     /// The effective [`RetryPolicy`] for this job: per-task overrides
@@ -1337,6 +1351,16 @@ impl TaskJob {
 /// verbatim so the ack stores them in `error` unchanged. Panics and
 /// timeouts never reach here — the catch-panic / timeout layers turn
 /// them into errors first.
+/// Drop guard that aborts a spawned background lease-heartbeat task as soon
+/// as the handler future finishes, errors, panics, or is cancelled by timeout.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 async fn task_handler(job: TaskJob) -> Result<Option<String>, apalis::prelude::BoxDynError> {
     use apalis::prelude::BoxDynError;
     let handler = {
@@ -1345,6 +1369,37 @@ async fn task_handler(job: TaskJob) -> Result<Option<String>, apalis::prelude::B
             .expect("umbral-tasks: handler registry poisoned");
         guard.get(job.name.as_str()).map(|h| h(&job.payload))
     };
+    let _heartbeat = job.lease_renew_every.map(|interval| {
+        let task_id = job.id;
+        AbortOnDrop(tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(interval);
+            // First tick completes immediately; consume it so the first DB
+            // renewal fires after `interval`.
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                let mut patch = serde_json::Map::new();
+                patch.insert("started_at".to_string(), serde_json::json!(Utc::now()));
+                match TaskRow::objects()
+                    .filter(
+                        task_row::ID.eq(task_id) & task_row::STATUS.eq(STATUS_RUNNING.to_string()),
+                    )
+                    .update_values(patch)
+                    .await
+                {
+                    Ok(0) => break, // row left RUNNING state; stop renewing
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::warn!(
+                            task_id,
+                            error = %e,
+                            "umbral-tasks: failed to renew task lease"
+                        );
+                    }
+                }
+            }
+        }))
+    });
     match handler {
         Some(fut) => fut.await.map_err(|msg| -> BoxDynError { msg.into() }),
         None => Err(
@@ -1421,6 +1476,7 @@ impl apalis::prelude::Acknowledge<Option<String>> for TaskAck {
                         timeout_ms: None,
                         backoff_base_ms: None,
                         backoff_max_ms: None,
+                        lease_renew_every: None,
                     }),
                     _ => None,
                 }
@@ -1545,7 +1601,8 @@ fn task_backend(
                 }
                 match claim_one().await {
                     Ok(Some(row)) => {
-                        let job = TaskJob::from_row(&row);
+                        let job =
+                            TaskJob::from_row(&row).with_lease_renewal(cfg.visibility_timeout);
                         let snapshot = job.clone();
                         let task = TaskBuilder::new(job)
                             .task_id(TaskId::Int(row.id.max(0) as u64))

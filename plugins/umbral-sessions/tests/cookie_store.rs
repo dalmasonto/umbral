@@ -309,6 +309,48 @@ async fn end_to_end_through_session_layer_zero_db_rows() {
         0,
         "reading a cookie session must also create no rows",
     );
+
+    // gaps7 #78: direct `create_session` and out-of-request `login_user_id`
+    // fallback must also route through `active_store()` (CookieStore) so they
+    // return an encrypted cookie that `read_session` resolves and create ZERO
+    // DB rows.
+    let direct_cookie = umbral_sessions::create_session(Some("user-99".to_string()), None)
+        .await
+        .expect("create_session via CookieStore");
+    let loaded_direct = umbral_sessions::read_session(&direct_cookie)
+        .await
+        .expect("read_session ok")
+        .expect("CookieStore session created by create_session must resolve");
+    assert_eq!(loaded_direct.user_id.as_deref(), Some("user-99"));
+
+    let mut req_headers = header::HeaderMap::new();
+    req_headers.insert(
+        header::COOKIE,
+        format!("{COOKIE_NAME}={cookie_value}").parse().unwrap(),
+    );
+    let mut resp_headers = header::HeaderMap::new();
+    let login_cookie = umbral_sessions::login_user_id(
+        &req_headers,
+        &mut resp_headers,
+        Some("user-42".to_string()),
+    )
+    .await
+    .expect("login_user_id fallback via CookieStore");
+    let loaded_login = umbral_sessions::read_session(&login_cookie)
+        .await
+        .expect("read_session ok")
+        .expect("CookieStore session created by login_user_id fallback must resolve");
+    assert_eq!(loaded_login.user_id.as_deref(), Some("user-42"));
+    assert!(
+        loaded_login.data.contains("vanilla"),
+        "carry-over data must survive login_user_id fallback under CookieStore; got: {}",
+        loaded_login.data,
+    );
+    assert_eq!(
+        Session::objects().count().await.unwrap(),
+        0,
+        "create_session and login_user_id fallback under CookieStore must create zero DB rows",
+    );
 }
 
 /// audit_2 H7: a stateless CookieStore cannot revoke by user id — there's no

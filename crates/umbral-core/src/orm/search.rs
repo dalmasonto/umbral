@@ -212,11 +212,40 @@ pub fn branch_sql<T: Searchable>(backend: Backend) -> String {
     }
 }
 
+/// Resolve the read pool for `T` through the active [`DatabaseRouter`]
+/// (falling back to the model's static alias or default pool when the model
+/// registry isn't initialised, mirroring `QuerySet::resolve_pool`).
+fn resolve_read_pool<T: Model>() -> &'static DbPool {
+    if let Some(meta) = crate::migrate::model_meta_ref(T::NAME) {
+        let ctx = crate::db::route_context::current();
+        let alias = crate::db::router::router().db_for_read(meta, &ctx);
+        return crate::db::pool_for_dispatched(alias.as_str());
+    }
+    if let Some(alias) = crate::migrate::model_alias(T::NAME) {
+        return crate::db::pool_for_dispatched(&alias);
+    }
+    crate::db::pool_dispatched()
+}
+
 /// A tuple of `Searchable` models. Produces one normalized branch per member
 /// for a given backend. Implemented for tuples of arity 1..=6 via the macro
 /// below.
 pub trait SearchSources {
     fn branches(backend: Backend) -> Vec<String>;
+
+    /// Resolve each model's read pool through `DatabaseRouter` and build the
+    /// backend-appropriate branch SQL for that pool (gaps7 #43).
+    fn routed_branches() -> Vec<(&'static DbPool, String)> {
+        let pool = crate::db::pool_dispatched();
+        let backend = match pool {
+            DbPool::Postgres(_) => Backend::Postgres,
+            DbPool::Sqlite(_) => Backend::Sqlite,
+        };
+        Self::branches(backend)
+            .into_iter()
+            .map(|sql| (pool, sql))
+            .collect()
+    }
 }
 
 macro_rules! impl_search_sources {
@@ -224,6 +253,19 @@ macro_rules! impl_search_sources {
         impl<$($T: Searchable),+> SearchSources for ($($T,)+) {
             fn branches(backend: Backend) -> Vec<String> {
                 vec![$( branch_sql::<$T>(backend) ),+]
+            }
+
+            fn routed_branches() -> Vec<(&'static DbPool, String)> {
+                vec![$(
+                    {
+                        let pool = resolve_read_pool::<$T>();
+                        let backend = match pool {
+                            DbPool::Postgres(_) => Backend::Postgres,
+                            DbPool::Sqlite(_) => Backend::Sqlite,
+                        };
+                        (pool, branch_sql::<$T>(backend))
+                    }
+                ),+]
             }
         }
     };
@@ -249,40 +291,65 @@ impl Search {
     /// Search every model in `S` for `query`, returning up to `limit` hits
     /// ordered by descending relevance. A blank query yields an empty Vec
     /// without touching the database.
+    ///
+    /// Resolves each searched model's read pool through `DatabaseRouter`
+    /// (gaps7 #43): models sharing a pool still execute in a single
+    /// `UNION ALL` query; models routed to distinct databases execute per-pool
+    /// and merge by descending `rank` up to `limit`.
     pub async fn across<S: SearchSources>(
         query: &str,
         limit: u64,
     ) -> Result<Vec<SearchHit>, sqlx::Error> {
         let q = query.trim();
-        if q.is_empty() {
+        if q.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
-        match crate::db::pool_dispatched() {
-            DbPool::Postgres(pool) => {
-                let sql = format!(
-                    "{} ORDER BY rank DESC LIMIT $2",
-                    S::branches(Backend::Postgres).join("\nUNION ALL\n")
-                );
-                sqlx::query_as::<_, SearchHit>(&sql)
-                    .bind(q)
-                    .bind(limit as i64)
-                    .fetch_all(pool)
-                    .await
-            }
-            DbPool::Sqlite(pool) => {
-                let sql = format!(
-                    "{} ORDER BY rank DESC LIMIT ?3",
-                    S::branches(Backend::Sqlite).join("\nUNION ALL\n")
-                );
-                let like = format!("%{}%", escape_like(q));
-                let prefix = format!("{}%", escape_like(q));
-                sqlx::query_as::<_, SearchHit>(&sql)
-                    .bind(like) // ?1
-                    .bind(prefix) // ?2
-                    .bind(limit as i64) // ?3
-                    .fetch_all(pool)
-                    .await
+        // Group branches by `&'static DbPool` pointer identity while
+        // preserving declaration order.
+        let mut groups: Vec<(&'static DbPool, Vec<String>)> = Vec::new();
+        for (pool, branch) in S::routed_branches() {
+            if let Some((_, list)) = groups.iter_mut().find(|(p, _)| std::ptr::eq(*p, pool)) {
+                list.push(branch);
+            } else {
+                groups.push((pool, vec![branch]));
             }
         }
+        let multi_pool = groups.len() > 1;
+        let mut all_hits: Vec<SearchHit> = Vec::new();
+        for (pool, branches) in groups {
+            let mut hits = match pool {
+                DbPool::Postgres(pg) => {
+                    let sql = format!(
+                        "{} ORDER BY rank DESC LIMIT $2",
+                        branches.join("\nUNION ALL\n")
+                    );
+                    sqlx::query_as::<_, SearchHit>(&sql)
+                        .bind(q)
+                        .bind(limit as i64)
+                        .fetch_all(pg)
+                        .await?
+                }
+                DbPool::Sqlite(sq) => {
+                    let sql = format!(
+                        "{} ORDER BY rank DESC LIMIT ?3",
+                        branches.join("\nUNION ALL\n")
+                    );
+                    let like = format!("%{}%", escape_like(q));
+                    let prefix = format!("{}%", escape_like(q));
+                    sqlx::query_as::<_, SearchHit>(&sql)
+                        .bind(like) // ?1
+                        .bind(prefix) // ?2
+                        .bind(limit as i64) // ?3
+                        .fetch_all(sq)
+                        .await?
+                }
+            };
+            all_hits.append(&mut hits);
+        }
+        if multi_pool {
+            all_hits.sort_by(|a, b| b.rank.total_cmp(&a.rank));
+            all_hits.truncate(limit as usize);
+        }
+        Ok(all_hits)
     }
 }

@@ -1616,7 +1616,7 @@ fn fk_path_is_resolvable<T: Model>(path: &str) -> bool {
 /// rows back) or terminate via `.values(&[...])` (JSON rows with
 /// just the requested columns). The message names the offending
 /// terminal so the fix is one rename away.
-fn only_with_typed_terminal_error(terminal: &'static str) -> sqlx::Error {
+pub(super) fn only_with_typed_terminal_error(terminal: &'static str) -> sqlx::Error {
     sqlx::Error::Protocol(format!(
         "umbral::orm::{terminal}: cannot run a typed terminal on a QuerySet \
          with `.only(...)` set — a partial-column row can't hydrate `T` via \
@@ -3587,7 +3587,7 @@ impl<T: Model> QuerySet<T> {
     /// Called by every fallible consumer — read AND write terminals alike
     /// — before any SQL runs, so a poisoned `QuerySet` never silently
     /// executes as an unscoped read or, worse, an unscoped write.
-    fn check_annotations(&self) -> Result<(), sqlx::Error> {
+    pub(super) fn check_annotations(&self) -> Result<(), sqlx::Error> {
         if let Some(msg) = &self.poison {
             return Err(sqlx::Error::Protocol(msg.clone()));
         }
