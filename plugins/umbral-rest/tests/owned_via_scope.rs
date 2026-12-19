@@ -217,7 +217,16 @@ async fn superuser_sees_every_row() {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    assert_eq!(results.len(), 2, "a superuser sees every gig: {body}");
+    let titles: Vec<&str> = results
+        .iter()
+        .filter_map(|r| r.get("title").and_then(Value::as_str))
+        .collect();
+    // Assert both seeded owners' rows are visible — another test on the shared
+    // OnceCell DB may have inserted `"alice-new-gig"` concurrently.
+    assert!(
+        titles.contains(&"alice-gig") && titles.contains(&"bob-gig"),
+        "a superuser sees every seeded gig: {body}"
+    );
     let (detail, _) = req(Method::GET, "/api/gig/2", Some("root"), true, None).await;
     assert_eq!(detail, StatusCode::OK, "a superuser reaches any row by id");
 }
