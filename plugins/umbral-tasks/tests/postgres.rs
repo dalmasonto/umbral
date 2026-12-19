@@ -48,12 +48,9 @@ fn pg_url() -> Option<String> {
 /// timeout so the drain waits for it to commit rather than wedging.
 async fn drain(pool: &sqlx::PgPool) {
     for attempt in 0..10 {
-        match sqlx::query("SET LOCAL lock_timeout = '2s'")
+        let _ = sqlx::query("SET LOCAL lock_timeout = '2s'")
             .execute(pool)
-            .await
-        {
-            _ => {}
-        }
+            .await;
         let r1 = sqlx::query("DELETE FROM task_row").execute(pool).await;
         let r2 = sqlx::query("DELETE FROM periodic_task").execute(pool).await;
         if r1.is_ok() && r2.is_ok() {

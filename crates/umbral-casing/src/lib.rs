@@ -142,9 +142,10 @@ pub fn sanitize_pascal_ident(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
     if name.is_empty() {
         "Model".to_string()
-    } else if name.chars().next().is_some_and(|c| c.is_ascii_digit()) {
-        format!("Model{name}")
-    } else if is_rust_keyword(name) || is_rust_keyword(&lower) {
+    } else if name.chars().next().is_some_and(|c| c.is_ascii_digit())
+        || is_rust_keyword(name)
+        || is_rust_keyword(&lower)
+    {
         format!("Model{name}")
     } else {
         name.to_string()

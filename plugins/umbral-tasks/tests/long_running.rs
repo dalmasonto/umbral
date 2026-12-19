@@ -17,9 +17,9 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use tokio::sync::{Mutex, Notify, OnceCell};
 
 use umbral_tasks::{
-    _clear_handlers_for_tests, BeatOptions, EnqueueOptions, PeriodicSpec, STATUS_SUCCEEDED,
-    Schedule, TaskRow, TaskState, TasksPlugin, WorkerOptions, enqueue, register_handler, run_beat,
-    run_worker, sync_periodic_specs, task_status,
+    _clear_handlers_for_tests, BeatOptions, EnqueueOptions, STATUS_SUCCEEDED, Schedule, TaskRow,
+    TaskState, TasksPlugin, WorkerOptions, enqueue, register_handler, run_beat, run_worker,
+    task_status,
 };
 
 static BOOT: OnceCell<()> = OnceCell::const_new();

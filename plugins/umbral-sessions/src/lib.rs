@@ -1290,17 +1290,15 @@ pub mod messages {
             // gaps7 #77 / SESS-3: prefer the request-scoped session record so
             // multiple `Messages::add` calls inside one request see earlier
             // entries instead of overwriting them with stale store data.
-            if let Some(in_req) =
+            if let Some(Some(data_str)) =
                 super::request_session::current(|rs| rs.record().map(|rec| rec.data.clone()))
             {
-                if let Some(data_str) = in_req {
-                    let map: serde_json::Map<String, serde_json::Value> =
-                        serde_json::from_str(&data_str)?;
-                    return match map.get(SESSION_KEY) {
-                        Some(raw) => Ok(serde_json::from_value(raw.clone())?),
-                        None => Ok(Vec::new()),
-                    };
-                }
+                let map: serde_json::Map<String, serde_json::Value> =
+                    serde_json::from_str(&data_str)?;
+                return match map.get(SESSION_KEY) {
+                    Some(raw) => Ok(serde_json::from_value(raw.clone())?),
+                    None => Ok(Vec::new()),
+                };
             }
             let session = match super::read_session(token).await? {
                 Some(s) => s,
