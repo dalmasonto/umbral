@@ -27,13 +27,19 @@
 //!
 //! ## Backend gating
 //!
-//! Postgres-only. When the active backend is SQLite the plugin
-//! logs a warning via `tracing` and returns `Ok(())` from `on_ready`
-//! without running any DDL. The plugin doesn't refuse to boot
-//! against SQLite — RLS policies are simply silently skipped, which
-//! matches the behavior when a Postgres-only feature isn't
-//! reachable. Users who want a hard failure on misconfiguration
-//! check `crate::db::pool_dispatched()` in their own boot path.
+//! Postgres-only. Against SQLite, `on_ready` fails closed (returns an
+//! error) under `Environment::Prod`, and logs a loud `tracing::warn!`
+//! while skipping policy DDL in non-Prod environments.
+//!
+//! ## Multi-tenancy limitation
+//!
+//! `RlsPlugin::on_ready` currently applies policies only to the boot
+//! pool's default schema. When paired with `umbral-tenants` (database-
+//! per-tenant or schema-per-tenant), tenant databases/schemas are
+//! **not** automatically covered by these policies; `on_ready` logs a
+//! warning when it detects the `"tenants"` plugin is registered
+//! (gaps7 #75). Apply policies per tenant explicitly if you rely on
+//! Postgres RLS inside tenant databases or schemas.
 //!
 //! ## The sync-vs-async on_ready bridge
 //!
@@ -288,6 +294,17 @@ impl Plugin for RlsPlugin {
     }
 
     fn on_ready(&self, _ctx: &AppContext) -> Result<(), PluginError> {
+        let has_tenants = umbral::migrate::plugin_order_opt()
+            .is_some_and(|plugins| plugins.iter().any(|p| p == "tenants"));
+        if has_tenants {
+            tracing::warn!(
+                plugin = "umbral-rls",
+                "umbral-tenants is registered alongside umbral-rls, but RlsPlugin::on_ready \
+                 only applies RLS policies to the boot pool's default schema. Tenant-specific \
+                 schemas and databases are NOT automatically covered — apply RLS policies per \
+                 tenant explicitly until per-tenant policy application lands (gaps7 #75)."
+            );
+        }
         let pool = umbral::db::pool_dispatched();
         match pool {
             umbral::db::DbPool::Sqlite(_) => {

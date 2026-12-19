@@ -292,3 +292,29 @@ fn choice_values_are_escaped() {
 
     assert_contains(&ts, r#""say\"hi" | "back\\slash""#);
 }
+
+/// Caller-supplied optionality hook (gaps7 #69): layered emitters mark
+/// conditionally-visible `#[umbral(private)]` columns as optional (`cost?: string`)
+/// without changing standalone `typescript_for`.
+#[test]
+fn typescript_for_with_optional_marks_matching_fields_optional() {
+    let model = ModelMeta {
+        view: None,
+        materialized: false,
+        name: "Item".to_string(),
+        table: "item".to_string(),
+        app_label: "app".to_string(),
+        fields: vec![column("id", SqlType::BigInt), column("cost", SqlType::Text)],
+        ..ModelMeta::default()
+    };
+
+    let default_ts = typescript_for(std::slice::from_ref(&model));
+    assert_contains(&default_ts, "  cost: string;");
+
+    let opt_ts = umbral::typegen::typescript_for_with_optional(
+        std::slice::from_ref(&model),
+        |table, col| table == "item" && col.name == "cost",
+    );
+    assert_contains(&opt_ts, "  cost?: string;");
+    assert_contains(&opt_ts, "  id: number;");
+}

@@ -2226,6 +2226,34 @@ pub fn is_hidden(table: &str, field: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Public read: is `field` on `table` denied on inbound writes (hard-denied
+/// secret column, `#[umbral(secret)]`, or explicitly hidden via
+/// `hide(...)`)?
+///
+/// Mirrors [`RestConfig::is_field_write_denied`] so layered emitters like
+/// `umbral-openapi`'s `gen-client` omit write-denied fields from generated
+/// `Create`/`Update` DTOs (gaps7 #70). Note that `#[umbral(private)]` alone
+/// returns `false` here — `private` is a read policy, not a write guard.
+///
+/// When `CONFIG` is not yet initialised, falls back to checking
+/// `HARD_DENIED_FIELDS` and `umbral::orm::is_secret_column` against the
+/// model registry.
+pub fn is_write_denied(table: &str, field: &str) -> bool {
+    if let Some(cfg) = CONFIG.get() {
+        return cfg.is_field_write_denied(table, field);
+    }
+    if HARD_DENIED_FIELDS.contains(&field) {
+        return true;
+    }
+    umbral::migrate::registered_models_opt()
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .find(|m| m.table == table)
+        .and_then(|m| m.fields.iter().find(|c| c.name == field))
+        .is_some_and(umbral::orm::is_secret_column)
+}
+
 /// Is this column **write-only** — settable, but never returned to anyone?
 ///
 /// That is a `#[umbral(private)]` column with no `allow_private_if` to unlock it. It is

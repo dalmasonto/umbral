@@ -598,12 +598,20 @@ fn emit_dts(e: &Emit<'_>) -> String {
     let mut out = String::new();
     out.push_str(&header("client.d.ts — the types", base_path, auth));
 
-    // Row types describe RESPONSES, and `hide(...)` is response-only — a hidden
-    // column (a `password_hash`, an internal `cost`) is never in the JSON the API
-    // returns. So strip hidden columns from the row interfaces. They stay
-    // settable in the create/update DTOs (a hidden field can be write-only), and
-    // FK value types still resolve against the full, unstripped model set.
-    out.push_str(&umbral::typegen::typescript_for(&strip_hidden(exposed)));
+    // Row types describe RESPONSES, so strip hidden columns (`hide(...)`,
+    // `#[umbral(private)]`, `#[umbral(secret)]`, hard-denied) from the row
+    // interfaces. FK value types still resolve against the full, unstripped
+    // model set. In Create/Update DTOs, `in_create`/`in_update` exclude
+    // write-denied columns (`is_write_denied`: `hide(...)`, `secret`,
+    // hard-denied) while keeping `#[umbral(private)]` columns settable.
+    //
+    // Conditionally-visible `#[umbral(private)]` columns (`allow_private_if`)
+    // are emitted as optional (`cost?: string`) to match the OpenAPI schema and
+    // REST's response contract (gaps7 #69).
+    out.push_str(&umbral::typegen::typescript_for_with_optional(
+        &strip_hidden(exposed),
+        |table, col| umbral_rest::is_conditionally_visible(table, &col.name),
+    ));
 
     // gaps3 #29 item 5: `#[derive(Dto)]` structs go in the CLIENT too, not just in
     // `umbral typegen`'s output. `gen-client` is the artefact people actually import —
@@ -889,17 +897,25 @@ fn push_ordering_type(out: &mut String, model: &ModelMeta) {
 /// Excludes the server-managed columns the REST write path fills or refuses:
 /// the primary key (assigned on insert), `#[umbral(noform)]` (stripped from
 /// every write body), `#[umbral(privileged)]` (the mass-assignment guard strips
-/// it by default), and `auto_now`/`auto_now_add` (stamped by the server).
+/// it by default), `auto_now`/`auto_now_add` (stamped by the server), and any
+/// write-denied column (`#[umbral(secret)]`, hard-denied, or `hide(...)`-ed —
+/// see `umbral_rest::is_write_denied`, gaps7 #70).
 /// A `#[umbral(noedit)]` column IS creatable — you can set a username on create,
 /// you just can't change it later (see [`in_update`]).
-fn in_create(col: &Column) -> bool {
-    !(col.primary_key || col.noform || col.privileged || col.auto_now || col.auto_now_add)
+fn in_create(table: &str, col: &Column) -> bool {
+    !(col.primary_key
+        || col.noform
+        || col.privileged
+        || col.auto_now
+        || col.auto_now_add
+        || umbral::orm::is_secret_column(col)
+        || umbral_rest::is_write_denied(table, &col.name))
 }
 
 /// Whether a column can appear in an *update* body: everything creatable, minus
 /// `#[umbral(noedit)]` — the "set once, then read-only" fields.
-fn in_update(col: &Column) -> bool {
-    in_create(col) && !col.noedit
+fn in_update(table: &str, col: &Column) -> bool {
+    in_create(table, col) && !col.noedit
 }
 
 /// The TS type of a writable field's value: the same base type as the row (FK →
@@ -928,7 +944,7 @@ fn push_create_type(out: &mut String, all: &[ModelMeta], model: &ModelMeta) {
     );
     let _ = writeln!(out, "export interface {name} {{");
     for col in &model.fields {
-        if !in_create(col) {
+        if !in_create(&model.table, col) {
             continue;
         }
         let optional = col.nullable || !col.default.is_empty();
@@ -956,7 +972,7 @@ fn push_update_type(out: &mut String, all: &[ModelMeta], model: &ModelMeta) {
     );
     let _ = writeln!(out, "export interface {name} {{");
     for col in &model.fields {
-        if !in_update(col) {
+        if !in_update(&model.table, col) {
             continue;
         }
         let _ = writeln!(

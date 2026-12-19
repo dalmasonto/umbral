@@ -242,10 +242,12 @@ pub fn pool_for_dispatched(alias: &str) -> &'static DbPool {
     if let Some(p) = POOLS.get().and_then(|pools| pools.get(alias)) {
         return p;
     }
-    if let Some(p) = DYNAMIC_POOLS
-        .get()
-        .and_then(|reg| reg.read().ok().and_then(|m| m.get(alias).copied()))
-    {
+    if let Some(p) = DYNAMIC_POOLS.get().and_then(|reg| {
+        reg.read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(alias)
+            .copied()
+    }) {
         return p;
     }
     if POOLS.get().is_none() {
@@ -270,7 +272,7 @@ pub fn register_tenant_pool(alias: impl Into<String>, pool: DbPool) {
     let mut guard = DYNAMIC_POOLS
         .get_or_init(|| std::sync::RwLock::new(HashMap::new()))
         .write()
-        .expect("umbral: dynamic pool registry poisoned");
+        .unwrap_or_else(|e| e.into_inner());
     if guard.contains_key(&alias) {
         return; // first-write-wins; `pool` is dropped here, not leaked
     }
@@ -285,7 +287,11 @@ pub fn pool_alias_registered(alias: &str) -> bool {
     POOLS.get().is_some_and(|p| p.contains_key(alias))
         || DYNAMIC_POOLS
             .get()
-            .and_then(|reg| reg.read().ok().map(|m| m.contains_key(alias)))
+            .map(|reg| {
+                reg.read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains_key(alias)
+            })
             .unwrap_or(false)
 }
 
@@ -834,8 +840,13 @@ pub async fn close() {
     // std::sync::RwLock guard across `.await`.
     let dynamic: Vec<&'static DbPool> = DYNAMIC_POOLS
         .get()
-        .and_then(|m| m.read().ok())
-        .map(|guard| guard.values().copied().collect())
+        .map(|m| {
+            m.read()
+                .unwrap_or_else(|e| e.into_inner())
+                .values()
+                .copied()
+                .collect()
+        })
         .unwrap_or_default();
     for db in dynamic {
         match db {

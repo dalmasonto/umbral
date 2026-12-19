@@ -79,15 +79,21 @@ async fn gen_client_writes_typed_files_and_respects_hide() {
         row.contains("name"),
         "a visible column must be in the row; got:\n{row}"
     );
-    // ...but it stays settable (a hidden field can be write-only).
+    // `hide(...)` is symmetric (WEB-2 / gaps7 #70): hidden from responses AND
+    // denied on writes, so `secret_token` is absent from Create/Update DTOs too.
+    // (Write-only fields use `#[umbral(private)]` without `allow_private_if`.)
     let create = dts
         .split("export interface GcWidgetCreate {")
         .nth(1)
         .and_then(|s| s.split("}\n").next())
         .expect("GcWidgetCreate block");
     assert!(
-        create.contains("secret_token"),
-        "a hidden-but-writable column stays in the create DTO; got:\n{create}",
+        !create.contains("secret_token"),
+        "a hidden (write-denied) column must be omitted from the create DTO; got:\n{create}",
+    );
+    assert!(
+        create.contains("name: string;"),
+        "a visible writable column stays in the create DTO; got:\n{create}",
     );
     assert!(
         dts.contains(r#"  "gc_widget": { row: GcWidget;"#),

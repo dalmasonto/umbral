@@ -77,6 +77,20 @@ pub fn typescript() -> String {
 /// this same list, so a slice holding only *some* of an app's models will type
 /// a dangling FK as its fallback `number` rather than inventing a name.
 pub fn typescript_for(models: &[ModelMeta]) -> String {
+    typescript_for_with_optional(models, |_, _| false)
+}
+
+/// Like [`typescript_for`], with a caller-supplied predicate deciding whether
+/// a row-interface property should be emitted as optional (`name?: T`).
+///
+/// Layered emitters such as `umbral-openapi`'s `gen-client` use this so
+/// conditionally-visible `#[umbral(private)]` columns match the REST response
+/// contract (`cost?: string`) instead of falsely claiming the field is always
+/// present.
+pub fn typescript_for_with_optional(
+    models: &[ModelMeta],
+    is_optional: impl Fn(&str, &Column) -> bool,
+) -> String {
     let resolver = Resolver::new(models);
 
     let mut out = String::new();
@@ -111,7 +125,13 @@ pub fn typescript_for(models: &[ModelMeta]) -> String {
         push_model_docs(&mut out, model);
         let _ = writeln!(out, "export interface {} {{", model.name);
         for column in &model.fields {
-            push_field(&mut out, model, column, &resolver);
+            push_field(
+                &mut out,
+                model,
+                column,
+                &resolver,
+                is_optional(&model.table, column),
+            );
         }
         for relation in &model.m2m_relations {
             let target = resolver
@@ -229,7 +249,13 @@ pub fn ts_base_type(all_models: &[ModelMeta], owning_model: &ModelMeta, column: 
     base_type_with_resolver(&Resolver::new(all_models), owning_model, column)
 }
 
-fn push_field(out: &mut String, model: &ModelMeta, column: &Column, resolver: &Resolver<'_>) {
+fn push_field(
+    out: &mut String,
+    model: &ModelMeta,
+    column: &Column,
+    resolver: &Resolver<'_>,
+    optional: bool,
+) {
     let mut docs: Vec<String> = Vec::new();
     if !column.help.is_empty() {
         docs.push(column.help.clone());
@@ -265,7 +291,8 @@ fn push_field(out: &mut String, model: &ModelMeta, column: &Column, resolver: &R
     } else {
         base
     };
-    let _ = writeln!(out, "  {}: {ty};", column.name);
+    let q = if optional { "?" } else { "" };
+    let _ = writeln!(out, "  {}{q}: {ty};", column.name);
 }
 
 fn push_model_docs(out: &mut String, model: &ModelMeta) {

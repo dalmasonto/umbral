@@ -253,6 +253,39 @@ fn update_dto_is_partial_and_drops_noedit() {
     }
 }
 
+/// gaps7 #70: secret and hard-denied columns are excluded from generated
+/// Create and Update DTOs so the client types never demand a value the server
+/// strips on write.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "cg_secret_item")]
+pub struct CgSecretItem {
+    pub id: i64,
+    pub label: String,
+    #[umbral(secret)]
+    pub api_token: String,
+    pub password_hash: String,
+}
+
+#[test]
+fn create_and_update_dtos_omit_secret_and_hard_denied_columns() {
+    let d = umbral_openapi::client_gen::generate_for(&[ModelMeta::for_::<CgSecretItem>()]).dts;
+    let create = block(&d, "export interface CgSecretItemCreate {");
+    let update = block(&d, "export interface CgSecretItemUpdate {");
+
+    assert!(create.contains("label: string;"), "got:\n{create}");
+    assert!(update.contains("label?: string;"), "got:\n{update}");
+    for gone in ["api_token", "password_hash"] {
+        assert!(
+            !create.contains(gone),
+            "`{gone}` must be omitted from Create; got:\n{create}"
+        );
+        assert!(
+            !update.contains(gone),
+            "`{gone}` must be omitted from Update; got:\n{update}"
+        );
+    }
+}
+
 /// `.create` / `.update` / `.delete` are declared AND implemented.
 #[test]
 fn client_exposes_write_operations() {

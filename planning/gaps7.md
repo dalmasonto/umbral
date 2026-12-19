@@ -68,7 +68,7 @@ Contents: **1 CRITICAL · 28 HIGH · 61 MEDIUM · 85 LOW** tracked below (entrie
 50. [x] **[MEDIUM] umbral-core — FK→i64 keeps the FK constraint on Postgres** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 51. [x] **[MEDIUM] umbral-core — inspectdb's struct-name collision fallback is a no-op** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 52. [x] **[MEDIUM] umbral-core — inspectdb emits struct names unvalidated and the table attribute unescaped** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
-53. [ ] **[MEDIUM] umbral-core — a newly added pk-flagged column is routed to `AddColumn`** — contradicting the render doc's claim; the SQLite render can't add a PK column that way. **Fix:** refuse with `UnsafeAlter` (hand-written migration needed) or route the rebuild; fix the doc. *(src: umbral-core.md CORE-24)*
+53. [x] **[MEDIUM] umbral-core — a newly added pk-flagged column is routed to `AddColumn`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 54. [x] **[MEDIUM] umbral-core — duplicate model `TABLE` names are accepted silently at boot** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 55. [ ] **[MEDIUM] umbral-core — commit→fire-signals transaction protocol hand-copied in four runners** — the gaps6 #15 rationale survives in only two of four. **Fix:** one generic `run_in_tx` helper owning take-commit-fire / rollback-drop. *(src: umbral-core.md CORE-26)*
 56. [x] **[MEDIUM] umbral-core — `db::close()` skipped runtime tenant pools** — archived (`planning/archive/gaps7-done.md`)
@@ -84,13 +84,13 @@ Contents: **1 CRITICAL · 28 HIGH · 61 MEDIUM · 85 LOW** tracked below (entrie
 66. [x] **[MEDIUM] umbral-macros — String→Ident construction lacks keyword/raw-ident handling** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 67. [x] **[MEDIUM] umbral-oauth — rule 3 auto-links verified email to unverified existing account** — archived (`planning/archive/gaps7-done.md`)
 68. [x] **[MEDIUM] umbral-oauth — OAuth callback skips `is_active` check** — archived (`planning/archive/gaps7-done.md`)
-69. [ ] **[MEDIUM] umbral-openapi — generated row interfaces make conditionally-visible private columns required** — contradicts REST's documented `cost?: string` contract and the spec's own optionality. **Fix:** add an emitter optionality rule for this column class (core typegen hook, or post-process). *(src: umbral-openapi.md OPENAPI-1)*
-70. [ ] **[MEDIUM] umbral-openapi — `in_create`/`in_update` consult no write-denial policy** — for hard-denied/`secret` non-nullable columns the DTO demands a value the server strips, making create impossible through the generated types (hide-list half = gaps6 #20, open). **Fix:** exclude `is_field_write_denied` columns from both DTOs (needs a public predicate from umbral-rest). *(src: umbral-openapi.md OPENAPI-2)*
+69. [x] **[MEDIUM] umbral-openapi — generated row interfaces make conditionally-visible private columns required** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+70. [x] **[MEDIUM] umbral-openapi — `in_create`/`in_update` consult no write-denial policy** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 71. [x] **[MEDIUM] umbral-realtime — Redis backplane publishes on a fixed unprefixed channel and trusts every inbound envelope** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 72. [x] **[MEDIUM] umbral-rest — bulk create/update dropped undeclared nested arrays** — archived (`planning/archive/gaps7-done.md`)
 73. [x] **[MEDIUM] umbral-rest — custom-action `ActionError::Internal` mapping** — archived (`planning/archive/gaps7-done.md`)
 74. [x] **[MEDIUM] umbral-rls — policies applied DROP-then-CREATE in autocommit** — archived (`planning/archive/gaps7-done.md`)
-75. [ ] **[MEDIUM] umbral-rls — policies only cover the boot pool's schema (tenants pairing undelivered)** — the features.md-advertised tenants+RLS combination leaves tenant data uncovered (silent in database mode, loud in schema mode). **Fix:** detect + warn/refuse the combination at boot; document the limitation; real fix is per-tenant application. *(src: umbral-rls.md RLS-3)*
+75. [x] **[MEDIUM] umbral-rls — policies only cover the boot pool's schema (tenants pairing undelivered)** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 76. [x] **[MEDIUM] umbral-security — unvalidated CSRF-exempt prefixes** — archived (`planning/archive/gaps7-done.md`)
 77. [x] **[MEDIUM] umbral-sessions — in-request `Messages::add` dropped prior messages** — archived (`planning/archive/gaps7-done.md`)
 78. [ ] **[MEDIUM] umbral-sessions — `create_session`/login fallback bypass the installed store** — under CookieStore/RedisStore they create sessions no store resolves (the two creation sites the store-routing sweep missed). **Fix:** give `SessionStore` a creation path; route both sites through `active_store()`. *(src: umbral-sessions.md SESS-4)*
@@ -126,14 +126,14 @@ Contents: **1 CRITICAL · 28 HIGH · 61 MEDIUM · 85 LOW** tracked below (entrie
 105. [x] **[LOW] umbral-core — a trailing-dot (FQDN) `Host` header fails the prod host guard** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 106. [x] **[LOW] umbral-core — `Field::select` with `nullable = false` marks required but installs zero validators** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 107. [ ] **[LOW] umbral-core — no test drives the slash-redirect layer through `App::builder()`** — the review_3-class snapshot property has no regression cover. **Fix:** integration test with a counting middleware. *(src: umbral-core.md CORE-47)*
-108. [ ] **[LOW] umbral-core — `plugin.rs` module doc says "M7 subset"; `on_ready` doc routes via a method that doesn't exist** — `ctx.runtime()` is fictional. **Fix:** rewrite to the shipped contract (point at gaps6 #8 for the rest). *(src: umbral-core.md CORE-48)*
+108. [x] **[LOW] umbral-core — `plugin.rs` module doc says "M7 subset"; `on_ready` doc routes via a method that doesn't exist** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 109. [ ] **[LOW] umbral-core — milestone-of-record docs stale in three places, two factually wrong** — `backend.rs` still says the pool is SQLite-only "at M4", `check.rs:9` undercounts the catalogue. **Fix:** replace milestone prose with current one-liners. *(src: umbral-core.md CORE-49)*
-110. [ ] **[LOW] umbral-core — rustdoc block collision in `check.rs`** — the wildcard-doc attaches to `auto_user_columns_nullable`; the wildcard check is undocumented. **Fix:** move the doc lines to their function. *(src: umbral-core.md CORE-50)*
+110. [x] **[LOW] umbral-core — rustdoc block collision in `check.rs`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 111. [ ] **[LOW] umbral-core — `ratelimit.rs` module doc denies a sweep that shipped (and is untested)** — "a periodic sweep is a future hardening" while `SWEEP_EVERY` runs. **Fix:** reword + add the shrink test. *(src: umbral-core.md CORE-51)*
 112. [x] **[LOW] umbral-core — `merge_dotenv` silently drops malformed `.env` lines** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 113. [x] **[LOW] umbral-core — `Settings`' manual redacting `Debug` omits `trusted_proxy_hops`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 114. [x] **[LOW] umbral-core — `prompt::ask_target` panics (underflow) on input "0"** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
-115. [ ] **[LOW] umbral-core — dynamic-pool registry poison policy is asymmetric** — writes `.expect()`, reads `.ok()`, so the fail-open read panics later with a message blaming configuration. **Fix:** recover consistently (`PoisonError::into_inner`). *(src: umbral-core.md CORE-55)*
+115. [x] **[LOW] umbral-core — dynamic-pool registry poison policy is asymmetric** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 116. [ ] **[LOW] umbral-core — the Postgres-only SqlType set is duplicated and unpinned** — `check.rs::is_postgres_only` vs `SqliteBackend::map_type` panic arms. **Fix:** an exhaustive test pinning the two in agreement. *(src: umbral-core.md CORE-56)*
 117. [ ] **[LOW] umbral-macros — `SCREAMING-KEBAB-CASE` is rejected by the allow-list although the transformer and a test implement it** — that arm is unreachable from the derive. **Fix:** add it to the allow-list + supported-styles message. *(src: umbral-macros.md MACROS-4)*
 118. [ ] **[LOW] umbral-macros — `#[umbral(geometry|geography)]` silently reclassifies ANY field kind** — every sibling attribute errors on misuse. **Fix:** error (field-spanned) when the kind isn't a geometry kind. *(src: umbral-macros.md MACROS-5)*

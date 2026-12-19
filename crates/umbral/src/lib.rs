@@ -326,7 +326,7 @@ pub mod timezone {
 pub mod typegen {
     pub use umbral_core::typegen::{
         DtoField, DtoMeta, registered_dtos, ts_base_type, typescript, typescript_for,
-        typescript_for_dtos,
+        typescript_for_dtos, typescript_for_with_optional,
     };
 
     /// The `#[derive(Dto)]` proc macro — put a hand-shaped response struct into the
@@ -493,10 +493,10 @@ pub mod migrate {
         fk_effective_type, is_initialised, link_registered_models, make, make_empty, make_empty_in,
         make_in, migrate_apps_into_pool, migrate_apps_into_pool_in, model_alias,
         model_meta_for_table, models_for_plugin, models_registered_in, pk_meta_for_table,
-        plugin_order, record_applied, registered_api_endpoints, registered_models,
-        registered_models_opt, registered_plugins, render_operation_for, run, run_checked,
-        run_checked_in, run_for_schema, run_for_schema_in, run_in, run_shared, run_shared_in, show,
-        show_in, squash_in, table_alias,
+        plugin_order, plugin_order_opt, record_applied, registered_api_endpoints,
+        registered_models, registered_models_opt, registered_plugins, render_operation_for, run,
+        run_checked, run_checked_in, run_for_schema, run_for_schema_in, run_in, run_shared,
+        run_shared_in, show, show_in, squash_in, table_alias,
     };
 }
 

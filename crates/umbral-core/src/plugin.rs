@@ -5,9 +5,13 @@
 //! This module defines the contract, the `AppContext` plugins receive,
 //! and the `BuildError` variants topological-sort issues surface as.
 //!
-//! See `docs/specs/02-plugin-contract.md` for the eventual target
-//! shape; this file ships the M7 v1 subset (no middleware, no commands,
-//! no inventory auto-registration).
+//! See `docs/specs/02-plugin-contract.md` for the design background;
+//! this module ships the active `Plugin` contract including models,
+//! routes, middleware, CLI commands, system checks, static files,
+//! templates, API endpoints, and `on_ready` hooks. (Inventory
+//! auto-registration for plugins themselves is not part of this trait —
+//! plugins are registered explicitly on `AppBuilder::plugin(...)`;
+//! see `planning/gaps6.md` #8 for remaining follow-ups.)
 //!
 //! ## The trait
 //!
@@ -538,8 +542,9 @@ pub trait Plugin: Send + Sync + 'static {
 
     /// Wire signals, start background work, seal admin registrations.
     /// Called after phase 4 (system checks) passes, in topological
-    /// dependency order. Sync, on purpose; spawn async work via
-    /// `ctx.runtime()` when the runtime handle lands.
+    /// dependency order. Sync, on purpose: spawn background async work
+    /// onto the active Tokio runtime (e.g. `tokio::spawn` when inside a
+    /// runtime, or bridge one-shot setup via [`block_on_ready`]).
     fn on_ready(&self, _ctx: &AppContext) -> Result<(), PluginError> {
         Ok(())
     }

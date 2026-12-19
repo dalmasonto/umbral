@@ -403,19 +403,6 @@ fn settings_allowed_hosts(ctx: &CheckContext<'_>) -> Vec<SystemCheckFinding> {
     findings
 }
 
-/// Warn when `allowed_hosts` contains the `"*"` wildcard in
-/// `Environment::Prod` (audit_2 core-app-config #13). A wildcard makes the
-/// Prod-only Host-header guard accept *any* Host, silently defeating the very
-/// control it enforces — the cache-poisoning / poisoned-reset-link vector the
-/// guard exists to close. It's a Warning (some apps front the app with a proxy
-/// that already pins Host), but an explicit, deliberate downgrade should be
-/// visible in the boot log.
-/// An `auto_user` / `auto_user_add` column must be nullable (gaps3 #55).
-///
-/// Not every write has a user. A background job, a CLI command, a migration and
-/// an anonymous request all genuinely have no caller, and the framework stamps
-/// NULL rather than inventing an author. If the column is NOT NULL, that write
-/// dies on a constraint violation at runtime — so say it at boot instead.
 /// Every registered model must claim a unique SQL table name (gaps7 #54 / CORE-25).
 fn unique_model_tables(_ctx: &CheckContext<'_>) -> Vec<SystemCheckFinding> {
     let Some(models) = crate::migrate::registered_models_opt() else {
@@ -445,6 +432,12 @@ fn unique_model_tables(_ctx: &CheckContext<'_>) -> Vec<SystemCheckFinding> {
     out
 }
 
+/// An `auto_user` / `auto_user_add` column must be nullable (gaps3 #55).
+///
+/// Not every write has a user. A background job, a CLI command, a migration and
+/// an anonymous request all genuinely have no caller, and the framework stamps
+/// NULL rather than inventing an author. If the column is NOT NULL, that write
+/// dies on a constraint violation at runtime — so say it at boot instead.
 fn auto_user_columns_nullable(_ctx: &CheckContext<'_>) -> Vec<SystemCheckFinding> {
     let Some(models) = crate::migrate::registered_models_opt() else {
         return Vec::new();
@@ -504,6 +497,13 @@ fn soft_delete_cascade_targets(_ctx: &CheckContext<'_>) -> Vec<SystemCheckFindin
         .collect()
 }
 
+/// Warn when `allowed_hosts` contains the `"*"` wildcard in
+/// `Environment::Prod` (audit_2 core-app-config #13). A wildcard makes the
+/// Prod-only Host-header guard accept *any* Host, silently defeating the very
+/// control it enforces — the cache-poisoning / poisoned-reset-link vector the
+/// guard exists to close. It's a Warning (some apps front the app with a proxy
+/// that already pins Host), but an explicit, deliberate downgrade should be
+/// visible in the boot log.
 fn settings_allowed_hosts_wildcard(ctx: &CheckContext<'_>) -> Vec<SystemCheckFinding> {
     if !allowed_hosts_has_wildcard(&ctx.settings.environment, &ctx.settings.allowed_hosts) {
         return Vec::new();

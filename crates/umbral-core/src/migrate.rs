@@ -258,6 +258,20 @@ pub fn plugin_order() -> Vec<String> {
         .unwrap_or_else(registered_plugins)
 }
 
+/// Non-panicking variant of [`plugin_order`]: returns `None` when neither
+/// `App::build()` has published a plugin order nor the model registry has
+/// been initialised.
+pub fn plugin_order_opt() -> Option<Vec<String>> {
+    if let Some(order) = PLUGIN_ORDER.get() {
+        return Some(order.clone());
+    }
+    let reg = REGISTRY.get()?;
+    let mut names: Vec<String> = reg.iter().map(|(p, _)| p.clone()).collect();
+    names.sort();
+    names.dedup();
+    Some(names)
+}
+
 /// The client-facing API endpoints every registered plugin advertised
 /// via `Plugin::api_endpoints()`, collected by `App::build()`. `None`
 /// until that runs; an app with no advertising plugins publishes an
@@ -5521,6 +5535,19 @@ fn diff_columns(
         if Some(col.name.as_str()) == paired_add {
             continue;
         }
+        if col.primary_key {
+            return Err(MigrateError::UnsafeAlter {
+                model: model.to_string(),
+                column: col.name.clone(),
+                reason: format!(
+                    "adding PRIMARY KEY column `{}` to existing table `{}` cannot be done \
+                     with `AddColumn` on SQLite or Postgres. Write a manual table-recreation \
+                     migration instead (create new table with the desired PK, copy/backfill \
+                     rows, drop old table, rename new table).",
+                    col.name, current.table,
+                ),
+            });
+        }
         // Gap 97 — refuse to add a NOT NULL column without a default
         // (and without `auto_now_add` / `auto_now`, which fill the
         // column server-side at insert). SQLite + Postgres both
@@ -5729,10 +5756,10 @@ async fn applied_names_postgres(
 ///
 /// `AddColumn` ignores the `primary_key` flag: neither SQLite nor
 /// Postgres lets a primary key be added to an existing table without
-/// a table-recreation step, and the autodetector won't route a
-/// pk-flagged column through `AddColumn` anyway. A hand-edited
-/// migration that sets the flag is taken to mean "the user is taking
-/// responsibility".
+/// a table-recreation step. The autodetector refuses newly added
+/// pk-flagged columns with [`MigrateError::UnsafeAlter`] (gaps7 #53);
+/// a hand-edited migration that sets the flag is taken to mean "the
+/// user is taking responsibility".
 fn render_operation(op: &Operation) -> Vec<String> {
     render_operation_for(op, crate::backend::active().name())
 }
@@ -7732,6 +7759,46 @@ mod tests {
                 );
             }
             other => panic!("unique add should be an UnsafeAlter guard; got: {other:?}"),
+        }
+    }
+
+    /// gaps7 #53: adding a newly flagged `primary_key` column to an existing
+    /// table must be refused with `MigrateError::UnsafeAlter` instead of
+    /// emitting `Operation::AddColumn`.
+    #[test]
+    fn diff_columns_refuses_adding_primary_key_column() {
+        let id = Column {
+            name: "id".into(),
+            ty: SqlType::BigInt,
+            primary_key: true,
+            ..Default::default()
+        };
+        let new_pk = Column {
+            name: "alt_id".into(),
+            ty: SqlType::Text,
+            primary_key: true,
+            ..Default::default()
+        };
+        let prev = ModelMeta {
+            table: "items".into(),
+            fields: vec![id.clone()],
+            ..Default::default()
+        };
+        let current = ModelMeta {
+            table: "items".into(),
+            fields: vec![id, new_pk],
+            ..Default::default()
+        };
+
+        match diff_columns("Item", &prev, &current) {
+            Err(MigrateError::UnsafeAlter { column, reason, .. }) => {
+                assert_eq!(column, "alt_id");
+                assert!(
+                    reason.contains("PRIMARY KEY"),
+                    "reason should mention PRIMARY KEY; got: {reason}"
+                );
+            }
+            other => panic!("adding PK column should return UnsafeAlter; got: {other:?}"),
         }
     }
 
