@@ -515,6 +515,219 @@ impl InlineModel {
 }
 
 // =========================================================================
+// Semantic badges (gaps8 #27)
+// =========================================================================
+
+/// Fixed semantic tone vocabulary for admin status badges (gaps8 #27).
+///
+/// Bound to theme-aware semantic tokens rather than raw hex colors so every
+/// badge preserves WCAG-AA contrast across Light, Dark, and custom customer
+/// themes with zero manual overrides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tone {
+    Primary,
+    Success,
+    Warning,
+    Info,
+    Destructive,
+    Accent,
+    Muted,
+}
+
+impl Tone {
+    /// Parse a tone name string (case-insensitive), matching `#[derive(Choices)]`
+    /// `tone = "..."` metadata.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "primary" => Some(Self::Primary),
+            "success" => Some(Self::Success),
+            "warning" => Some(Self::Warning),
+            "info" => Some(Self::Info),
+            "destructive" => Some(Self::Destructive),
+            "accent" => Some(Self::Accent),
+            "muted" => Some(Self::Muted),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Primary => "primary",
+            Self::Success => "success",
+            Self::Warning => "warning",
+            Self::Info => "info",
+            Self::Destructive => "destructive",
+            Self::Accent => "accent",
+            Self::Muted => "muted",
+        }
+    }
+
+    /// Theme-aware Tailwind/token CSS classes for a semantic pill badge.
+    pub fn css_classes(self) -> &'static str {
+        match self {
+            Self::Primary => "bg-primary-container/15 text-primary border border-primary/25",
+            Self::Success => {
+                "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
+            }
+            Self::Warning => {
+                "bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30"
+            }
+            Self::Info => "bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30",
+            Self::Destructive => "bg-error/15 text-error border border-error/30",
+            Self::Accent => {
+                "bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/30"
+            }
+            Self::Muted => {
+                "bg-surface-container-highest text-on-surface-variant border border-outline-variant"
+            }
+        }
+    }
+}
+
+/// Visual rendering spec for one badge value (label + semantic tone + optional
+/// Lucide icon name).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BadgeSpec {
+    pub label: String,
+    pub tone: Tone,
+    pub icon: Option<String>,
+}
+
+/// Per-field mapping from raw DB string values (e.g. `"active"`, `"true"`,
+/// `"false"`) to [`BadgeSpec`]s (gaps8 #27). Attach to an [`AdminModel`] via
+/// [`AdminModel::field_badge`].
+#[derive(Debug, Clone, Default)]
+pub struct BadgeMap {
+    entries: std::collections::HashMap<String, BadgeSpec>,
+}
+
+impl BadgeMap {
+    /// Start an empty value → badge map.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Shorthand starter for boolean columns — chain `.when_true(...)` and
+    /// `.when_false(...)`.
+    pub fn bool() -> Self {
+        Self::default()
+    }
+
+    /// Register a badge for an exact raw string value.
+    pub fn when(
+        mut self,
+        raw_value: impl Into<String>,
+        label: impl Into<String>,
+        tone: Tone,
+        icon: Option<&str>,
+    ) -> Self {
+        self.entries.insert(
+            raw_value.into(),
+            BadgeSpec {
+                label: label.into(),
+                tone,
+                icon: icon.filter(|s| !s.is_empty()).map(str::to_string),
+            },
+        );
+        self
+    }
+
+    /// Register the badge rendered when a boolean field is truthy (`"true"` / `"1"`).
+    pub fn when_true(self, label: impl Into<String>, tone: Tone, icon: &str) -> Self {
+        let label = label.into();
+        let icon_opt = (!icon.is_empty()).then_some(icon);
+        self.when("true", label.clone(), tone, icon_opt)
+            .when("1", label, tone, icon_opt)
+    }
+
+    /// Register the badge rendered when a boolean field is falsy (`"false"` / `"0"`).
+    pub fn when_false(self, label: impl Into<String>, tone: Tone, icon: &str) -> Self {
+        let label = label.into();
+        let icon_opt = (!icon.is_empty()).then_some(icon);
+        self.when("false", label.clone(), tone, icon_opt)
+            .when("0", label, tone, icon_opt)
+    }
+
+    /// Look up the badge spec for one raw cell value.
+    pub fn resolve(&self, raw_value: &str) -> Option<&BadgeSpec> {
+        self.entries.get(raw_value)
+    }
+
+    pub fn entries(&self) -> &std::collections::HashMap<String, BadgeSpec> {
+        &self.entries
+    }
+}
+
+/// Build the merged template-facing `field_badges` JSON map for one model
+/// (`col_name -> raw_value -> { label, tone, icon, classes }`), combining
+/// `#[derive(Choices)]` `ModelMeta::choice_badges` with any runtime overrides
+/// declared via `AdminModel::field_badge(...)` (gaps8 #27).
+pub(crate) fn build_field_badges_json(
+    model: &umbral::migrate::ModelMeta,
+    cfg: Option<&AdminConfig>,
+) -> serde_json::Value {
+    let mut by_col: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+
+    // 1. Model-level `#[derive(Choices)]` tones/icons.
+    for (col_name, tones, icons) in &model.choice_badges {
+        let Some(col) = model.fields.iter().find(|c| &c.name == col_name) else {
+            continue;
+        };
+        let mut val_map = serde_json::Map::new();
+        for (i, raw_val) in col.choices.iter().enumerate() {
+            let tone_str = tones.get(i).map(String::as_str).unwrap_or("");
+            let icon_str = icons.get(i).map(String::as_str).unwrap_or("");
+            if tone_str.is_empty() && icon_str.is_empty() {
+                continue;
+            }
+            let tone = Tone::parse(tone_str).unwrap_or(Tone::Muted);
+            let label = col
+                .choice_labels
+                .get(i)
+                .cloned()
+                .unwrap_or_else(|| raw_val.clone());
+            val_map.insert(
+                raw_val.clone(),
+                serde_json::json!({
+                    "label": label,
+                    "tone": tone.as_str(),
+                    "icon": if icon_str.is_empty() { serde_json::Value::Null } else { serde_json::json!(icon_str) },
+                    "classes": tone.css_classes(),
+                }),
+            );
+        }
+        if !val_map.is_empty() {
+            by_col.insert(col_name.clone(), serde_json::Value::Object(val_map));
+        }
+    }
+
+    // 2. Runtime `AdminModel::field_badge(...)` overrides (win per value).
+    if let Some(cfg) = cfg {
+        for (col_name, badge_map) in &cfg.field_badges {
+            let entry = by_col
+                .entry(col_name.clone())
+                .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+            if let Some(val_map) = entry.as_object_mut() {
+                for (raw_val, spec) in badge_map.entries() {
+                    val_map.insert(
+                        raw_val.clone(),
+                        serde_json::json!({
+                            "label": spec.label,
+                            "tone": spec.tone.as_str(),
+                            "icon": spec.icon,
+                            "classes": spec.tone.css_classes(),
+                        }),
+                    );
+                }
+            }
+        }
+    }
+
+    serde_json::Value::Object(by_col)
+}
+
+// =========================================================================
 // AdminModel
 // =========================================================================
 
@@ -545,6 +758,8 @@ pub struct AdminModel {
     /// - On create forms, render a "Password" + "Confirm password" pair
     ///   that hashes the value on save.
     pub(crate) password_field: Option<String>,
+    /// Per-field semantic badge overrides (gaps8 #27).
+    pub(crate) field_badges: std::collections::HashMap<String, BadgeMap>,
 }
 
 /// Names of sensitive columns that are always read-only by default.
@@ -572,7 +787,20 @@ impl AdminModel {
             inline_edit_fields: Vec::new(),
             column_widths: Vec::new(),
             password_field: None,
+            field_badges: std::collections::HashMap::new(),
         }
+    }
+
+    /// Attach a semantic badge map to `field` (for booleans, status strings,
+    /// or overriding `#[derive(Choices)]` tones/icons, gaps8 #27).
+    pub fn field_badge(mut self, field: impl Into<String>, map: BadgeMap) -> Self {
+        self.field_badges.insert(field.into(), map);
+        self
+    }
+
+    /// Inspect configured per-field badge overrides.
+    pub fn get_field_badges(&self) -> &std::collections::HashMap<String, BadgeMap> {
+        &self.field_badges
     }
 
     pub fn list_display(mut self, fields: &[&str]) -> Self {

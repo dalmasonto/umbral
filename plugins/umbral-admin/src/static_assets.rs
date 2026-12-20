@@ -22,6 +22,14 @@ pub(crate) const ADMIN_CSS_BYTES: &[u8] = include_bytes!("assets/admin.css");
 /// no runtime FS lookup.
 pub(crate) const ADMIN_JS_BYTES: &[u8] = include_bytes!("assets/admin.js");
 
+/// gaps8 #15 — bundled pinned vendor scripts (htmx 2.0.4, lucide 0.475.0,
+/// apexcharts 5.14.0) served locally from the admin binary so superuser
+/// sessions never execute unverified third-party CDN scripts, survive
+/// offline/air-gapped deploys, and work under a strict `script-src 'self'` CSP.
+pub(crate) const HTMX_JS_BYTES: &[u8] = include_bytes!("assets/vendor/htmx.min.js");
+pub(crate) const LUCIDE_JS_BYTES: &[u8] = include_bytes!("assets/vendor/lucide.min.js");
+pub(crate) const APEXCHARTS_JS_BYTES: &[u8] = include_bytes!("assets/vendor/apexcharts.min.js");
+
 /// The list of static files this plugin ships. If the admin grows
 /// more bundle output (font subset, separate widget bundles), append
 /// here.
@@ -51,6 +59,24 @@ pub(crate) fn admin_static_files() -> Vec<StaticFile> {
             content_type: "application/javascript; charset=utf-8",
             body: ADMIN_JS_BYTES,
             cache_control: Some("public, max-age=86400"),
+        },
+        StaticFile {
+            url_path: "/static/admin/vendor/htmx.min.js",
+            content_type: "application/javascript; charset=utf-8",
+            body: HTMX_JS_BYTES,
+            cache_control: Some("public, max-age=31536000, immutable"),
+        },
+        StaticFile {
+            url_path: "/static/admin/vendor/lucide.min.js",
+            content_type: "application/javascript; charset=utf-8",
+            body: LUCIDE_JS_BYTES,
+            cache_control: Some("public, max-age=31536000, immutable"),
+        },
+        StaticFile {
+            url_path: "/static/admin/vendor/apexcharts.min.js",
+            content_type: "application/javascript; charset=utf-8",
+            body: APEXCHARTS_JS_BYTES,
+            cache_control: Some("public, max-age=31536000, immutable"),
         },
     ]
 }

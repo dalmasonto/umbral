@@ -37,8 +37,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
 14. [x] **[HIGH] umbral-admin — admin login unthrottled + missing `Retry-After`** — archived (`planning/archive/gaps8-done.md`)
 
-15. [ ] **[MEDIUM] umbral-admin — admin loads scripts from public CDNs with floating versions and no integrity checks** — admin page templates load assets including `lucide@latest` from unpkg.com and Tailwind from its CDN. Compromise executes code in a superuser's session, an outage breaks the admin, and a strict CSP has to allow those hosts.
-    **Suggested fix:** bundle and serve the assets locally from `umbral-admin`; failing that, pin exact versions and add `integrity` (SRI) attributes. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` B4, 2026-12-19)*
+15. [x] **[MEDIUM] umbral-admin — admin loads scripts from public CDNs with floating versions and no integrity checks** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
 16. [x] **[MEDIUM] umbral-core (orm) — no ordering by a related model's column** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
@@ -63,8 +62,8 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
 26. [x] **[FEATURE] umbral-storage — cascade-delete attached files when a row is hard-deleted** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
-27. [ ] **[FEATURE] umbral-admin / umbral-macros — declarative semantic colors & Lucide icons for `Choices` enums and boolean/status fields** — allow attaching `tone` (`Primary`/`Success`/`Warning`/`Info`/`Destructive`/`Accent`/`Muted`) and `icon` to `Choices` variants and via `AdminModel::field_badge(...)` so DataTables, detail headers, schema inspector, and `⌘K` previews render WCAG-AA theme-aware semantic badges automatically. Full proposal in `planning/admin-ergonomics-gaps.md` §1. *(src: Designer `#TSK1638`, 2026-12-20)*
+27. [x] **[FEATURE] umbral-admin / umbral-macros — declarative semantic colors & Lucide icons for `Choices` enums and boolean/status fields** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
-28. [ ] **[FEATURE] umbral-logs / umbral-admin — pre-designed operational widgets bundled behind `umbral-logs`'s `admin` feature** — ship opt-in composable widgets (`logs_2xx_rate`, `logs_4xx_summary`, `logs_5xx_spikes`, `logs_status_distribution`) querying `logs_requestlog` with click-to-filter links and RBAC inheritance. Full proposal in `planning/admin-ergonomics-gaps.md` §2. *(src: Designer `#TSK1638`, 2026-12-20)*
+28. [x] **[FEATURE] umbral-logs / umbral-admin — pre-designed operational widgets bundled behind `umbral-logs`'s `admin` feature** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
-29. [ ] **[FEATURE] umbral-admin — declarative user avatar field binding on `AdminBranding`** — expose `AdminBranding::user_avatar_field(table, column)` to render avatars (with token-tinted monogram fallbacks) in the sidebar footer, topbar, FK user cells, audit log actor column, `RequestLog` user column, and `⌘K` results. Full proposal in `planning/admin-ergonomics-gaps.md` §3. *(src: Designer `#TSK1637`, 2026-12-20)*
+29. [x] **[FEATURE] umbral-admin — declarative user avatar field binding on `AdminBranding`** — archived in `planning/archive/gaps8-done.md` (2026-12-20).

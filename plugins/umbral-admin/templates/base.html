@@ -387,8 +387,28 @@ antialiased flex admin-shell" id="umbral-admin-body"{% endblock %} {% block body
 
     <!-- Sidebar footer -->
     <div
-        class="p-md border-t border-outline-variant bg-surface-container-low flex-shrink-0"
+        class="p-md border-t border-outline-variant bg-surface-container-low flex-shrink-0 space-y-2"
     >
+        {% if user is defined and user %}
+        <div class="flex items-center gap-sm px-sm py-1">
+            {% if operator_avatar is defined and operator_avatar and operator_avatar.url %}
+            <img
+                src="{{ operator_avatar.url }}"
+                alt="{{ user }}"
+                class="w-7 h-7 rounded-full object-cover border border-outline-variant flex-shrink-0"
+            />
+            {% elif operator_avatar is defined and operator_avatar %}
+            <span
+                class="w-7 h-7 rounded-full inline-flex items-center justify-center text-[11px] font-semibold flex-shrink-0 {{ operator_avatar.tint }}"
+            >{{ operator_avatar.monogram }}</span>
+            {% else %}
+            <span
+                class="w-7 h-7 rounded-full inline-flex items-center justify-center text-[11px] font-semibold flex-shrink-0 bg-primary-container text-on-primary-container uppercase"
+            >{{ user[:2] }}</span>
+            {% endif %}
+            <span class="sidebar-footer-text text-body-sm font-medium text-on-surface truncate">{{ user }}</span>
+        </div>
+        {% endif %}
         <a
             href="{{ admin_base }}/logout"
             class="sidebar-link flex items-center gap-sm px-sm py-1.5 rounded-xl text-on-surface-variant font-body-sm transition-all"
@@ -530,7 +550,20 @@ antialiased flex admin-shell" id="umbral-admin-body"{% endblock %} {% block body
                         Staff
                     </p>
                 </div>
-                <!-- Avatar initials circle -->
+                <!-- Avatar photo or deterministic monogram -->
+                {% if operator_avatar is defined and operator_avatar and operator_avatar.url %}
+                <img
+                    src="{{ operator_avatar.url }}"
+                    alt="{{ user }}"
+                    class="w-9 h-9 rounded-lg object-cover border border-outline-variant group-hover:border-primary transition-colors"
+                />
+                {% elif operator_avatar is defined and operator_avatar %}
+                <div
+                    class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors {{ operator_avatar.tint }}"
+                >
+                    <span class="font-label-sm text-label-sm uppercase">{{ operator_avatar.monogram }}</span>
+                </div>
+                {% else %}
                 <div
                     class="w-9 h-9 rounded-lg bg-primary-container flex items-center justify-center border border-outline-variant group-hover:border-primary transition-colors"
                 >
@@ -539,6 +572,7 @@ antialiased flex admin-shell" id="umbral-admin-body"{% endblock %} {% block body
                         >{{ user[:2] }}</span
                     >
                 </div>
+                {% endif %}
             </div>
         </div>
     </header>

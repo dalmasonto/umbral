@@ -494,6 +494,10 @@ pub struct ModelMeta {
     /// gaps8 #19: mirrors `Model::AUDIT_REDACT_FIELDS` (`#[umbral(audit = "redact")]`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audit_redact_fields: Vec<String>,
+    /// gaps8 #27: mirrors `Model::CHOICE_BADGES` — `(column_name, tones, icons)`
+    /// for choices fields whose enum declared semantic tones and/or Lucide icons.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choice_badges: Vec<(String, Vec<String>, Vec<String>)>,
 }
 
 fn default_app_label() -> String {
@@ -529,6 +533,7 @@ impl Default for ModelMeta {
             audit_scope_field: None,
             audit_skip_fields: Vec::new(),
             audit_redact_fields: Vec::new(),
+            choice_badges: Vec::new(),
         }
     }
 }
@@ -670,6 +675,19 @@ impl ModelMeta {
             audit_redact_fields: T::AUDIT_REDACT_FIELDS
                 .iter()
                 .map(|s| s.to_string())
+                .collect(),
+            choice_badges: T::CHOICE_BADGES
+                .iter()
+                .filter(|(_, tones, icons)| {
+                    tones.iter().any(|t| !t.is_empty()) || icons.iter().any(|i| !i.is_empty())
+                })
+                .map(|(col, tones, icons)| {
+                    (
+                        (*col).to_string(),
+                        tones.iter().map(|s| (*s).to_string()).collect(),
+                        icons.iter().map(|s| (*s).to_string()).collect(),
+                    )
+                })
                 .collect(),
         }
     }
@@ -7355,6 +7373,7 @@ mod tests {
                 audit_scope_field: None,
                 audit_skip_fields: Vec::new(),
                 audit_redact_fields: Vec::new(),
+                choice_badges: Vec::new(),
             }],
         );
         per_plugin.insert(
@@ -7386,6 +7405,7 @@ mod tests {
                 audit_scope_field: None,
                 audit_skip_fields: Vec::new(),
                 audit_redact_fields: Vec::new(),
+                choice_badges: Vec::new(),
             }],
         );
         init_plugins(per_plugin);
@@ -7798,6 +7818,7 @@ mod tests {
                 audit_scope_field: None,
                 audit_skip_fields: Vec::new(),
                 audit_redact_fields: Vec::new(),
+                choice_badges: Vec::new(),
             }
         }
         let prev = meta_with(baseline());

@@ -3940,6 +3940,33 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
         quote!(&[ #(#names),* ])
     };
 
+    // gaps8 #27: collect `(col, TONES, ICONS)` for every `#[umbral(choices)]`
+    // field so `umbral-admin` can render semantic badges automatically.
+    let mut choice_badge_entries: Vec<TokenStream2> = Vec::new();
+    for f in fields {
+        let Some(ident) = f.ident.as_ref() else {
+            continue;
+        };
+        let name = strip_raw_ident(&ident.to_string()).to_string();
+        if let Ok(a) = parse_umbral_field_attr(&f.attrs)
+            && a.choices_ty.is_some()
+        {
+            let inner_ty = option_inner_type(&f.ty).unwrap_or(&f.ty);
+            choice_badge_entries.push(quote! {
+                (
+                    #name,
+                    <#inner_ty as ::umbral::orm::ChoiceField>::TONES,
+                    <#inner_ty as ::umbral::orm::ChoiceField>::ICONS,
+                )
+            });
+        }
+    }
+    let choice_badges_tokens: TokenStream2 = if choice_badge_entries.is_empty() {
+        quote!(&[])
+    } else {
+        quote!(&[ #(#choice_badge_entries),* ])
+    };
+
     let output = quote! {
         // gaps3 #46: self-register into the link-time model slice, so
         // `AppBuilder::auto_models()` can find this model without the app naming
@@ -3971,6 +3998,7 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
             const AUDIT_SCOPE_FIELD: ::core::option::Option<&'static str> = #audit_scope_tokens;
             const AUDIT_SKIP_FIELDS: &'static [&'static str] = #audit_skip_tokens;
             const AUDIT_REDACT_FIELDS: &'static [&'static str] = #audit_redact_tokens;
+            const CHOICE_BADGES: &'static [(&'static str, &'static [&'static str], &'static [&'static str])] = #choice_badges_tokens;
             const VIEW: ::core::option::Option<&'static str> = #view_tokens;
             const MATERIALIZED: bool = #materialized_lit;
             const UNIQUE_TOGETHER: &'static [&'static [&'static str]] = #unique_together_tokens;
@@ -6726,7 +6754,7 @@ fn expand_main(args: TokenStream2, input: TokenStream2) -> syn::Result<TokenStre
 /// variant name + `rename_all`) and one human label (the variant name
 /// verbatim). `#[choices(value = "...")]` and `#[choices(label = "...")]`
 /// on a single variant override its DB value and label respectively.
-#[proc_macro_derive(Choices, attributes(choices))]
+#[proc_macro_derive(Choices, attributes(choices, umbral))]
 pub fn derive_choices(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     expand_choices(input)
@@ -6804,10 +6832,13 @@ fn expand_choices(input: DeriveInput) -> syn::Result<TokenStream2> {
     }
 
     // Walk variants. Each must be unit (no fields). Per-variant
-    // `#[choices(value = "...", label = "...")]` overrides apply.
+    // `#[choices(value = "...", label = "...", tone = "...", icon = "...")]`
+    // (or `#[umbral(...)]` alias, gaps8 #27) overrides apply.
     let mut variant_idents: Vec<&syn::Ident> = Vec::new();
     let mut values: Vec<String> = Vec::new();
     let mut labels: Vec<String> = Vec::new();
+    let mut tones: Vec<String> = Vec::new();
+    let mut icons: Vec<String> = Vec::new();
     for v in variants {
         if !matches!(v.fields, Fields::Unit) {
             return Err(syn::Error::new_spanned(
@@ -6817,8 +6848,10 @@ fn expand_choices(input: DeriveInput) -> syn::Result<TokenStream2> {
         }
         let mut value: Option<String> = None;
         let mut label: Option<String> = None;
+        let mut tone: Option<String> = None;
+        let mut icon: Option<String> = None;
         for attr in &v.attrs {
-            if !attr.path().is_ident("choices") {
+            if !attr.path().is_ident("choices") && !attr.path().is_ident("umbral") {
                 continue;
             }
             attr.parse_nested_meta(|meta| {
@@ -6830,9 +6863,37 @@ fn expand_choices(input: DeriveInput) -> syn::Result<TokenStream2> {
                     let lit: syn::LitStr = meta.value()?.parse()?;
                     label = Some(lit.value());
                     Ok(())
+                } else if meta.path.is_ident("tone") {
+                    let lit: syn::LitStr = meta.value()?.parse()?;
+                    let raw_tone = lit.value().to_ascii_lowercase();
+                    const VALID_TONES: &[&str] = &[
+                        "primary",
+                        "success",
+                        "warning",
+                        "info",
+                        "destructive",
+                        "accent",
+                        "muted",
+                    ];
+                    if !VALID_TONES.contains(&raw_tone.as_str()) {
+                        return Err(syn::Error::new_spanned(
+                            &lit,
+                            format!(
+                                "umbral::Choices: unknown tone `{raw_tone}`. Known tones: \
+                                 primary, success, warning, info, destructive, accent, muted"
+                            ),
+                        ));
+                    }
+                    tone = Some(raw_tone);
+                    Ok(())
+                } else if meta.path.is_ident("icon") {
+                    let lit: syn::LitStr = meta.value()?.parse()?;
+                    icon = Some(lit.value());
+                    Ok(())
                 } else {
                     Err(meta.error(
-                        "umbral::Choices variant attr accepts `value = \"...\"` or `label = \"...\"`",
+                        "umbral::Choices variant attr accepts `value = \"...\"`, \
+                         `label = \"...\"`, `tone = \"...\"`, or `icon = \"...\"`",
                     ))
                 }
             })?;
@@ -6843,6 +6904,8 @@ fn expand_choices(input: DeriveInput) -> syn::Result<TokenStream2> {
         variant_idents.push(&v.ident);
         values.push(v_value);
         labels.push(v_label);
+        tones.push(tone.unwrap_or_default());
+        icons.push(icon.unwrap_or_default());
     }
 
     // Check for duplicates in the DB value list — silent duplicates
@@ -6864,6 +6927,20 @@ fn expand_choices(input: DeriveInput) -> syn::Result<TokenStream2> {
 
     let values_lits: Vec<_> = values.iter().map(|s| quote!(#s)).collect();
     let labels_lits: Vec<_> = labels.iter().map(|s| quote!(#s)).collect();
+    let has_any_tone = tones.iter().any(|t| !t.is_empty());
+    let has_any_icon = icons.iter().any(|i| !i.is_empty());
+    let tones_lits: Vec<_> = tones.iter().map(|s| quote!(#s)).collect();
+    let icons_lits: Vec<_> = icons.iter().map(|s| quote!(#s)).collect();
+    let tones_tokens = if has_any_tone {
+        quote!(&[ #(#tones_lits),* ])
+    } else {
+        quote!(&[])
+    };
+    let icons_tokens = if has_any_icon {
+        quote!(&[ #(#icons_lits),* ])
+    } else {
+        quote!(&[])
+    };
     let from_arms: Vec<_> = values
         .iter()
         .zip(variant_idents.iter())
@@ -6882,6 +6959,8 @@ fn expand_choices(input: DeriveInput) -> syn::Result<TokenStream2> {
         impl ::umbral::orm::ChoiceField for #enum_name {
             const VALUES: &'static [&'static str] = &[ #(#values_lits),* ];
             const LABELS: &'static [&'static str] = &[ #(#labels_lits),* ];
+            const TONES: &'static [&'static str] = #tones_tokens;
+            const ICONS: &'static [&'static str] = #icons_tokens;
 
             fn as_str(&self) -> &'static str {
                 match self {

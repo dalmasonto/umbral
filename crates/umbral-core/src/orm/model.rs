@@ -353,6 +353,16 @@ pub trait Model: Sized + Send + Sync + Unpin + 'static {
     /// values.
     const AUDIT_REDACT_FIELDS: &'static [&'static str] = &[];
 
+    /// gaps8 #27 — per-choices-column `(column_name, TONES, ICONS)` badge
+    /// metadata lowered from `#[derive(Choices)]` variants that declare
+    /// `tone = "..."` and/or `icon = "..."`. Consumed by `umbral-admin` to
+    /// render WCAG-AA theme-aware semantic badges with Lucide icons.
+    const CHOICE_BADGES: &'static [(
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+    )] = &[];
+
     /// features #73 — `#[umbral(view = "SELECT ...")]`. When set, this model is
     /// backed by a database VIEW rather than a table: the migration engine emits
     /// `CREATE VIEW <table> AS <this SQL>` and never a `CREATE TABLE`.

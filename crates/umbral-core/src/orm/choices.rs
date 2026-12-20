@@ -48,6 +48,17 @@ pub trait ChoiceField: Sized + Copy + 'static {
     /// is not supplied.
     const LABELS: &'static [&'static str];
 
+    /// Optional semantic badge tone per variant (gaps8 #27), in declaration
+    /// order: one of `"primary"`, `"success"`, `"warning"`, `"info"`,
+    /// `"destructive"`, `"accent"`, `"muted"`, or `""` when unset. Empty slice
+    /// means no variant declared a tone.
+    const TONES: &'static [&'static str] = &[];
+
+    /// Optional Lucide icon name per variant (gaps8 #27), in declaration order
+    /// (e.g. `"check-circle"`, `"clock"`, `"ban"`), or `""` when unset. Empty
+    /// slice means no variant declared an icon.
+    const ICONS: &'static [&'static str] = &[];
+
     /// The DB-stored string for this value.
     fn as_str(&self) -> &'static str;
 

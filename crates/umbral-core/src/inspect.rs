@@ -2159,6 +2159,7 @@ pub fn render_initial_migration(schema: &IntrospectedSchema) -> MigrationFile {
             audit_scope_field: None,
             audit_skip_fields: Vec::new(),
             audit_redact_fields: Vec::new(),
+            choice_badges: Vec::new(),
         })
         .collect();
     models.sort_by(|a, b| a.name.cmp(&b.name));

@@ -5496,6 +5496,7 @@ dependencies = [
  "tracing-subscriber",
  "umbral",
  "umbral-admin",
+ "umbral-auth",
 ]
 
 [[package]]

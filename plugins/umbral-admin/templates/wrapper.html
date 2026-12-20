@@ -41,21 +41,15 @@
        rather than replacing it. -->
   <script>window.umbral = window.umbral || {};</script>
   {#
-    Tailwind CDN is loaded only in development. In production
-    (settings.environment == "prod"), the framework expects a
-    pre-compiled stylesheet at {{ static("admin/admin.css") }}. Until that
-    lands as a phase-4 hardening task, the CDN warning in dev is a
-    known footgun, documented in docs/v0.0.1/plugins/admin.mdx.
+    gaps8 #15: serve all core admin CSS and JS (compiled Tailwind CSS,
+    htmx 2.0.4, lucide 0.475.0, apexcharts 5.14.0) locally from the binary
+    with zero third-party CDN dependencies, no floating version tags, and
+    full compatibility with strict `script-src 'self'` CSPs.
   #}
-  {% if environment == "dev" or environment is undefined %}
-  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
-  {% else %}
   <link href="{{ static("admin/admin.css") }}" rel="stylesheet"/>
-  {% endif %}
-  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
-  <script src="https://unpkg.com/lucide@latest"></script>
-  <script src="https://cdn.jsdelivr.net/npm/apexcharts@5.14.0/dist/apexcharts.min.js"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+  <script src="{{ static("admin/vendor/htmx.min.js") }}"></script>
+  <script src="{{ static("admin/vendor/lucide.min.js") }}"></script>
+  <script src="{{ static("admin/vendor/apexcharts.min.js") }}"></script>
 
   <!--
     Theme bridge for the rich field-editor widgets (features.md #4).

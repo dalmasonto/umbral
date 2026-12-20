@@ -1181,10 +1181,17 @@
   // stored value is markdown / HTML / JSON text either way.
   window.umbral = window.umbral || {};
 
+  // Pinned optional rich-editor assets with SHA-384 Subresource Integrity
+  // hashes (gaps8 #15) — never floating `@latest`, always verified by the browser.
+  var SRI = {};
   var MD_CSS = 'https://unpkg.com/easymde@2.18.0/dist/easymde.min.css';
+  SRI[MD_CSS] = 'sha384-uqD/OYCNfagd1EgXMgl5QedTD5K+B3e9b8GYo/41t7+Serf7CBxvl+tU1gHd+qd1';
   var MD_JS  = 'https://unpkg.com/easymde@2.18.0/dist/easymde.min.js';
+  SRI[MD_JS] = 'sha384-KtB38COewxfrhJxoN2d+olxJAeT08LF8cVZ6DQ8Poqu89zIptqO6zAXoIxpGNWYE';
   var RTE_CSS = 'https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.snow.css';
+  SRI[RTE_CSS] = 'sha384-ecIckRi4QlKYya/FQUbBUjS4qp65jF/J87Guw5uzTbO1C1Jfa/6kYmd6dXUF6D7i';
   var RTE_JS  = 'https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js';
+  SRI[RTE_JS] = 'sha384-utBUCeG4SYaCm4m7GQZYr8Hy8Fpy3V4KGjBZaf4WTKOcwhCYpt/0PfeEe3HNlwx8';
   // DOMPurify sandboxes the editor previews: EasyMDE renders markdown
   // with `marked` (no sanitize) and Quill loads existing content via
   // `dangerouslyPasteHTML` — both would otherwise let authored content
@@ -1193,12 +1200,16 @@
   // each editor; the server-side `| markdown` / `| sanitize` filters are
   // the matching display-side layer (defense in depth).
   var PURIFY_JS = 'https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js';
+  SRI[PURIFY_JS] = 'sha384-+VfUPEb0PdtChMwmBcBmykRMDd+v6D/oFmB3rZM/puCMDYcIvF968OimRh4KQY9a';
   // CodeMirror powers the `code` widget (JSON + structured text):
   // highlighting + line numbers. The JSON `mode` script depends on the
   // core being loaded first (see the load sequence in initWidgetEditors).
   var CM_CSS  = 'https://cdn.jsdelivr.net/npm/codemirror@5.65.16/lib/codemirror.min.css';
+  SRI[CM_CSS] = 'sha384-phfEUVAmRZV1Pzn/Xgxc3NH6zPMDuer0wHU9jRQKhNBBLyV4MP1gaBY1sxfxxPRT';
   var CM_JS   = 'https://cdn.jsdelivr.net/npm/codemirror@5.65.16/lib/codemirror.min.js';
+  SRI[CM_JS] = 'sha384-CtBuRlcKITyrd+aBeTPNFB1/T8+kvtNQiWMCLtiGvD6NpLOJAdt8e8PpJJ2Gn1D0';
   var CM_MODE = 'https://cdn.jsdelivr.net/npm/codemirror@5.65.16/mode/javascript/javascript.min.js';
+  SRI[CM_MODE] = 'sha384-mNZ6k35sVNu7sE23KjWGt9HV//tFtxOxxBee7FzGSe32oiIpEd2jtDYWLJyciRSy';
 
   // Sanitize HTML before it lands in a preview pane. Uses DOMPurify when
   // present; if it somehow isn't loaded yet, fail CLOSED (drop all tags)
@@ -1210,8 +1221,8 @@
     return d.innerHTML;
   }
 
-  // CDN loader — inject each asset once; resolve the script's promise
-  // when it's ready so multiple textareas share one load.
+  // CDN loader — inject each asset once with Subresource Integrity; resolve
+  // the script's promise when it's ready so multiple textareas share one load.
   var assets = {};
   function loadCss(url) {
     if (assets[url]) return;
@@ -1219,6 +1230,7 @@
     var l = document.createElement('link');
     l.rel = 'stylesheet';
     l.href = url;
+    if (SRI[url]) { l.integrity = SRI[url]; l.crossOrigin = 'anonymous'; }
     document.head.appendChild(l);
   }
   function loadScript(url) {
@@ -1227,6 +1239,7 @@
       var s = document.createElement('script');
       s.src = url;
       s.async = true;
+      if (SRI[url]) { s.integrity = SRI[url]; s.crossOrigin = 'anonymous'; }
       s.onload = function() { resolve(); };
       s.onerror = function() { reject(new Error('umbral: failed to load ' + url)); };
       document.head.appendChild(s);

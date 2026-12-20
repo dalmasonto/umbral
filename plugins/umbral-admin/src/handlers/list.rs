@@ -382,11 +382,14 @@ pub(crate) async fn index(
     let now_minute: u32 = now.minute();
 
     let initial_theme = user_theme(&user).await;
+    let operator_avatar =
+        crate::branding::resolve_operator_avatar(&user.id.to_string(), &user.username).await;
 
     match render(
         "admin/dashboard.html",
         context!(
             user                      => user.username.clone(),
+            operator_avatar           => operator_avatar,
             widget_sections           => widget_sections,
             model_cards               => model_cards,
             dashboard_models_title    => state.dashboard_models_title.clone(),
@@ -652,11 +655,18 @@ pub(crate) async fn list(
     };
 
     let initial_theme = user_theme(&user).await;
+    let field_badges = crate::config::build_field_badges_json(&model, cfg);
+    let operator_avatar =
+        crate::branding::resolve_operator_avatar(&user.id.to_string(), &user.username).await;
+    let row_avatars = build_row_avatars_json(&model, &display_cols, &rows).await;
 
     match render(
         "admin/changelist.html",
         context!(
             user               => user.username.clone(),
+            operator_avatar    => operator_avatar,
+            field_badges       => field_badges,
+            row_avatars        => row_avatars,
             model              => model_for_template_cols(&model, &display_cols),
             rows               => rows,
             columns            => columns,
@@ -824,6 +834,9 @@ pub(crate) async fn rows_fragment(
         _ => model.inline_edit_fields.clone(),
     };
 
+    let field_badges = crate::config::build_field_badges_json(&model, cfg);
+    let row_avatars = build_row_avatars_json(&model, &display_cols, &rows).await;
+
     match render(
         "admin/rows_fragment.html",
         context!(
@@ -832,6 +845,8 @@ pub(crate) async fn rows_fragment(
             rows               => rows,
             pk                 => pk.name.clone(),
             columns            => columns,
+            field_badges       => field_badges,
+            row_avatars        => row_avatars,
             pagination         => pagination,
             active_filters     => active_filter_list,
             filter_qs          => filter_qs,
@@ -1087,4 +1102,77 @@ fn shape_sort_directive(sort_col: &str, sort_order: &str) -> String {
     } else {
         sort_col.to_string()
     }
+}
+
+/// Batch-resolve avatars for any user-referencing columns in the current
+/// changelist page (`col_name -> raw_id -> { url, monogram, tint }`, gaps8 #29).
+/// Runs at most ONE `WHERE pk IN (...)` query per page render; returns `{}`
+/// when `AdminBranding::user_avatar_field` is unset or no column matches.
+async fn build_row_avatars_json(
+    model: &umbral::migrate::ModelMeta,
+    display_cols: &[String],
+    rows: &[HashMap<String, String>],
+) -> serde_json::Value {
+    let Some((avatar_table, _)) = crate::branding::current().user_avatar_field else {
+        return serde_json::Value::Object(serde_json::Map::new());
+    };
+    let is_actor_log_table = matches!(
+        model.table.as_str(),
+        "logs_requestlog" | "admin_audit_log" | "umbral_audit"
+    );
+    let target_cols: Vec<&String> = display_cols
+        .iter()
+        .filter(|col_name| {
+            let Some(col) = model.fields.iter().find(|f| &f.name == *col_name) else {
+                return false;
+            };
+            if col.fk_target.as_deref() == Some(avatar_table.as_str()) {
+                return true;
+            }
+            if is_actor_log_table && matches!(col.name.as_str(), "user_id" | "actor" | "actor_id") {
+                return true;
+            }
+            false
+        })
+        .collect();
+    if target_cols.is_empty() || rows.is_empty() {
+        return serde_json::Value::Object(serde_json::Map::new());
+    }
+
+    let mut unique_ids: Vec<String> = Vec::new();
+    for row in rows {
+        for col_name in &target_cols {
+            if let Some(v) = row.get(*col_name)
+                && !v.is_empty()
+                && !unique_ids.contains(v)
+            {
+                unique_ids.push(v.clone());
+            }
+        }
+    }
+    let resolved = crate::branding::resolve_user_avatars(&unique_ids).await;
+
+    let mut by_col = serde_json::Map::new();
+    for col_name in &target_cols {
+        let mut by_val = serde_json::Map::new();
+        for row in rows {
+            if let Some(v) = row.get(*col_name)
+                && !v.is_empty()
+                && !by_val.contains_key(v)
+            {
+                by_val.insert(
+                    v.clone(),
+                    serde_json::json!({
+                        "url": resolved.get(v).cloned(),
+                        "monogram": crate::branding::avatar_monogram(v),
+                        "tint": crate::branding::avatar_tint_class(v),
+                    }),
+                );
+            }
+        }
+        if !by_val.is_empty() {
+            by_col.insert((*col_name).clone(), serde_json::Value::Object(by_val));
+        }
+    }
+    serde_json::Value::Object(by_col)
 }

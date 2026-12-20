@@ -45,6 +45,14 @@
 pub mod observability;
 pub use observability::{ObservabilityConfig, ObservabilityGuard, init as init_observability};
 
+#[cfg(feature = "admin")]
+pub mod widgets;
+#[cfg(feature = "admin")]
+pub use widgets::{
+    SLOW_REQUEST_THRESHOLD_MS, VIEW_REQUESTLOG_PERMISSION, admin_widgets, logs_2xx_rate,
+    logs_4xx_summary, logs_5xx_spikes, logs_status_distribution,
+};
+
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;

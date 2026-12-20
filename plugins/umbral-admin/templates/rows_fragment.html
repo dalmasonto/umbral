@@ -104,7 +104,22 @@
       {% endif %}
     >
       {% set val = row[col.name] %}
-      {% if col.name == "published" or col.name == "is_active" or col.name == "is_staff" %}
+      {% set col_badges = field_badges[col.name] if field_badges is defined and field_badges else none %}
+      {% set badge = col_badges[val] if col_badges else none %}
+      {% set col_avatars = row_avatars[col.name] if row_avatars is defined and row_avatars else none %}
+      {% set avatar = col_avatars[val] if col_avatars else none %}
+      {% if badge %}
+        <span class="inline-flex items-center gap-1 px-sm py-xs rounded-full font-label-sm text-label-sm {{ badge.classes }}">{% if badge.icon %}<i data-lucide="{{ badge.icon }}" class="w-3 h-3"></i>{% endif %}{{ badge.label }}</span>
+      {% elif avatar %}
+        <span class="inline-flex items-center gap-xs">
+          {% if avatar.url %}
+          <img src="{{ avatar.url }}" alt="{{ val }}" class="w-6 h-6 rounded-full object-cover border border-outline-variant flex-shrink-0" />
+          {% else %}
+          <span class="w-6 h-6 rounded-full inline-flex items-center justify-center text-[10px] font-semibold flex-shrink-0 {{ avatar.tint }}">{{ avatar.monogram }}</span>
+          {% endif %}
+          <span class="text-on-surface text-body-md tabular-nums">{{ val }}</span>
+        </span>
+      {% elif col.name == "published" or col.name == "is_active" or col.name == "is_staff" %}
         {% if val == "true" %}
         <span class="px-sm py-xs bg-primary-container/10 text-primary border border-primary/20 rounded-full font-label-sm text-label-sm">Yes</span>
         {% else %}

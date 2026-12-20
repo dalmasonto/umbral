@@ -79,9 +79,12 @@ pub use files::{file_descriptor, resolve_preview_kind};
 pub(crate) use static_assets::admin_static_files;
 pub(crate) use util::q;
 
+pub use branding::{
+    AdminBranding, avatar_monogram, avatar_tint_class, resolve_user_avatars, sanitize_avatar_url,
+};
 pub use config::{
     Action, ActionInvocation, ActionResult, ActionScope, ActionVariant, AdminConfig, AdminContext,
-    AdminModel, InlineKind, InlineModel, ToastLevel,
+    AdminModel, BadgeMap, BadgeSpec, InlineKind, InlineModel, ToastLevel, Tone,
 };
 pub use registry::{AdminRegistration, AdminRegistry, App as AdminApp};
 // The two builtin dashboard widgets — `Models by Plugin` (bar)
@@ -298,6 +301,28 @@ impl AdminPlugin {
     /// ```
     pub fn register_widget(mut self, widget: Widget) -> Self {
         self.widget_catalog.push(widget);
+        self
+    }
+
+    /// Register a batch of dashboard widgets (e.g. `umbral_logs::admin_widgets()`).
+    pub fn register_widgets(mut self, widgets: impl IntoIterator<Item = Widget>) -> Self {
+        self.widget_catalog.extend(widgets);
+        self
+    }
+
+    /// Replace the admin branding bundle (e.g. `AdminBranding::new("Acme").user_avatar_field("accounts", "avatar_url")`, gaps8 #29).
+    pub fn branding(mut self, branding: AdminBranding) -> Self {
+        self.branding = branding;
+        self
+    }
+
+    /// Shorthand for [`AdminBranding::user_avatar_field`] directly on `AdminPlugin` (gaps8 #29).
+    pub fn user_avatar_field(
+        mut self,
+        table: impl Into<String>,
+        column: impl Into<String>,
+    ) -> Self {
+        self.branding.user_avatar_field = Some((table.into(), column.into()));
         self
     }
 

@@ -1229,6 +1229,11 @@ impl WidgetDataFn {
     {
         Self(Arc::new(move |user, params| Box::pin(f(user, params))))
     }
+
+    /// Invoke the widget's data closure for `user` and `params`.
+    pub async fn call(&self, user: AuthUser, params: WidgetParams) -> WidgetPayload {
+        (self.0)(user, params).await
+    }
 }
 
 impl std::fmt::Debug for WidgetDataFn {
