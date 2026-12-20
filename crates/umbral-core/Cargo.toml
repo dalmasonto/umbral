@@ -81,7 +81,7 @@ bigdecimal = { version = "0.4", features = ["serde"] }
 # above enables Decode/Encode/Type; this direct dep is so user code
 # (and the generated `models.rs` from inspectdb) can name the type
 # without depending on sqlx's transitive re-export.
-ipnetwork = { version = "0.20", features = ["serde"] }
+ipnetwork = { version = "0.21", features = ["serde"] }
 # Postgres MACADDR — Phase 4.4. The `mac_address::MacAddress` type
 # pairs with sqlx's `mac_address` feature.
 mac_address = { version = "1", features = ["serde"] }
