@@ -417,6 +417,10 @@ pub mod request_memo {
     struct MemoState {
         session: Option<(u64, Option<Identity>)>,
         bearer: Option<(u64, Option<Identity>)>,
+        /// Single-pass parsed `Cookie` pairs cached for this request
+        /// (improvments #5) so security/CSRF, sessions, and auth layers don't
+        /// re-walk and split `Cookie` headers independently.
+        cookies: Option<(u64, Vec<(String, String)>)>,
     }
 
     tokio::task_local! {
@@ -430,6 +434,59 @@ pub mod request_memo {
             0xffu8.hash(&mut h);
         }
         h.finish()
+    }
+
+    fn parse_cookie_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for raw in headers.get_all(COOKIE) {
+            if let Ok(s) = raw.to_str() {
+                for part in s.split(';') {
+                    let part = part.trim();
+                    if let Some((k, v)) = part.split_once('=') {
+                        out.push((k.trim().to_string(), v.trim().to_string()));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Look up cookie `name` from `headers`, parsing the `Cookie` header at
+    /// most once per request when inside a [`scope`] (improvments #5). Falls
+    /// back to a direct single-pass parse outside a scope.
+    pub fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+        let key = header_hash(headers, COOKIE);
+        let from_memo = REQUEST_AUTH_MEMO.try_with(|m| {
+            let mut guard = m.lock().unwrap_or_else(|p| p.into_inner());
+            let hit = guard.cookies.as_ref().is_some_and(|(k, _)| *k == key);
+            if !hit {
+                guard.cookies = Some((key, parse_cookie_pairs(headers)));
+            }
+            guard.cookies.as_ref().and_then(|(_, pairs)| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v.clone())
+            })
+        });
+        match from_memo {
+            Ok(val) => val,
+            Err(_) => {
+                for raw in headers.get_all(COOKIE) {
+                    if let Ok(s) = raw.to_str() {
+                        for part in s.split(';') {
+                            let part = part.trim();
+                            if let Some((k, v)) = part.split_once('=')
+                                && k.trim() == name
+                            {
+                                return Some(v.trim().to_string());
+                            }
+                        }
+                    }
+                }
+                None
+            }
+        }
     }
 
     /// True if the current task is already executing inside a [`scope`].

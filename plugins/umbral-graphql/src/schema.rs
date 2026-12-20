@@ -643,11 +643,15 @@ pub fn build_with_config(
                             .and_then(|v| v.u64().ok())
                             .unwrap_or(0);
                         let unlocks = crate::privacy::from_ctx(&ctx);
-                        let rows = crate::loader::fetch_list(
+                        let projected =
+                            projected_columns_from_selection(&m, ctx.field().selection_set(), &[]);
+                        let proj_refs: Vec<&str> = projected.iter().map(String::as_str).collect();
+                        let rows = crate::loader::fetch_list_projected(
                             &m,
                             limit,
                             offset,
                             unlocks.for_table(&m.table),
+                            Some(&proj_refs),
                         )
                         .await?;
                         Ok(Some(FieldValue::list(
@@ -697,7 +701,147 @@ pub fn build_with_config(
     if let Some(c) = max_complexity {
         schema = schema.limit_complexity(c);
     }
+    // improvments #6: cache parsed GraphQL ExecutableDocuments by query text
+    // so repeated API queries skip parsing on every request.
+    schema = schema.extension(QueryParseCache::new(1024));
     schema.finish()
+}
+
+/// Number of parsed-document cache hits across GraphQL requests (improvments #6;
+/// used by tests and diagnostics).
+#[doc(hidden)]
+pub static QUERY_PARSE_CACHE_HITS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Bounded in-memory parsed-AST cache (`hash -> (query, ExecutableDocument)`)
+/// installed as an `async_graphql` extension on every built schema (improvments #6).
+struct QueryParseCache {
+    max_entries: usize,
+    cache: Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<
+                u64,
+                (String, async_graphql::parser::types::ExecutableDocument),
+            >,
+        >,
+    >,
+}
+
+impl QueryParseCache {
+    fn new(max_entries: usize) -> Self {
+        Self {
+            max_entries: max_entries.max(16),
+            cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        }
+    }
+}
+
+impl async_graphql::extensions::ExtensionFactory for QueryParseCache {
+    fn create(&self) -> Arc<dyn async_graphql::extensions::Extension> {
+        Arc::new(QueryParseCacheExt {
+            max_entries: self.max_entries,
+            cache: self.cache.clone(),
+        })
+    }
+}
+
+struct QueryParseCacheExt {
+    max_entries: usize,
+    cache: Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<
+                u64,
+                (String, async_graphql::parser::types::ExecutableDocument),
+            >,
+        >,
+    >,
+}
+
+#[async_trait::async_trait]
+impl async_graphql::extensions::Extension for QueryParseCacheExt {
+    async fn parse_query(
+        &self,
+        ctx: &async_graphql::extensions::ExtensionContext<'_>,
+        query: &str,
+        variables: &async_graphql::Variables,
+        next: async_graphql::extensions::NextParseQuery<'_>,
+    ) -> async_graphql::ServerResult<async_graphql::parser::types::ExecutableDocument> {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        query.hash(&mut h);
+        let key = h.finish();
+
+        if let Ok(guard) = self.cache.lock()
+            && let Some((cached_query, doc)) = guard.get(&key)
+            && cached_query == query
+        {
+            QUERY_PARSE_CACHE_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Ok(doc.clone());
+        }
+
+        let doc = next.run(ctx, query, variables).await?;
+        if let Ok(mut guard) = self.cache.lock() {
+            if guard.len() >= self.max_entries {
+                let excess = guard.len() / 8 + 1;
+                let victims: Vec<u64> = guard.keys().take(excess).copied().collect();
+                for k in victims {
+                    guard.remove(&k);
+                }
+            }
+            guard.insert(key, (query.to_string(), doc.clone()));
+        }
+        Ok(doc)
+    }
+}
+
+/// Derive the minimal SQL column set needed from `meta` to satisfy a GraphQL
+/// `selection_set` (improvments #6). Always retains the model's primary key
+/// plus `extra_required` (e.g. cursor sort column) and maps both direct scalar
+/// fields and forward-FK relation fields (`author` / `author_id`) back to
+/// their underlying SQL column names.
+pub(crate) fn projected_columns_from_selection<'a>(
+    meta: &ModelMeta,
+    selection: impl Iterator<Item = async_graphql::SelectionField<'a>>,
+    extra_required: &[&str],
+) -> Vec<String> {
+    let mut wanted: Vec<String> = Vec::new();
+    let mut push_unique = |col: &str| {
+        if !wanted.iter().any(|c| c == col) {
+            wanted.push(col.to_string());
+        }
+    };
+
+    if let Some(pk) = meta.pk_column() {
+        push_unique(&pk.name);
+    }
+    for req in extra_required {
+        if meta.fields.iter().any(|c| c.name == *req) {
+            push_unique(req);
+        }
+    }
+
+    for field in selection {
+        let name = field.name();
+        if name.starts_with("__") {
+            continue;
+        }
+        if let Some(col) = meta.fields.iter().find(|c| c.name == name) {
+            push_unique(&col.name);
+            continue;
+        }
+        // Forward-FK object field (`author` for `author_id` or `author`) or
+        // `<base>_id` raw-id field -> select the underlying FK column.
+        for col in &meta.fields {
+            if col.fk_target.is_some() {
+                let base = col.name.strip_suffix("_id").unwrap_or(&col.name);
+                if name == base || name == format!("{base}_id") {
+                    push_unique(&col.name);
+                }
+            }
+        }
+    }
+
+    wanted
 }
 
 fn pk_of(row: &Json, pk: &str) -> String {

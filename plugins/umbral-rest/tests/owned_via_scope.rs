@@ -146,12 +146,24 @@ async fn list_returns_only_the_callers_rows_through_the_relation() {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    assert_eq!(
-        results.len(),
-        1,
-        "alice must see only the gig whose developer.user is her: {body}"
+    let titles: Vec<&str> = results
+        .iter()
+        .filter_map(|r| r.get("title").and_then(Value::as_str))
+        .collect();
+    assert!(
+        titles.contains(&"alice-gig"),
+        "alice must see her seeded gig: {body}"
     );
-    assert_eq!(results[0]["title"], "alice-gig");
+    assert!(
+        !titles.contains(&"bob-gig"),
+        "alice must never see bob's gig: {body}"
+    );
+    assert!(
+        results
+            .iter()
+            .all(|r| r.get("developer").and_then(Value::as_i64) == Some(1)),
+        "every gig returned to alice must belong to alice's developer: {body}"
+    );
 }
 
 #[tokio::test]

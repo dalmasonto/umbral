@@ -126,6 +126,17 @@ async fn cursor_pagination_walks_ascending_descending_filtered_and_rejects_bad_c
     assert_eq!(pf["results"][1]["label"], "item-3");
     assert_eq!(pf["has_next"], true);
 
+    // Sparse flat `?fields=id,label` on direct JSON fast path returns only requested columns.
+    let (ssp, psp) = get_json(&router, "/api/kp_item/?fields=id,label&limit=2").await;
+    assert_eq!(ssp, StatusCode::OK);
+    let first_obj = psp["results"][0].as_object().unwrap();
+    assert!(first_obj.contains_key("id"));
+    assert!(first_obj.contains_key("label"));
+    assert!(
+        !first_obj.contains_key("category"),
+        "unrequested column must be omitted by direct JSON projection"
+    );
+
     // Invalid cursor -> 400.
     let (s_bad, _) = get_json(&router, "/api/kp_item/?cursor=not-an-int").await;
     assert_eq!(s_bad, StatusCode::BAD_REQUEST);

@@ -20,32 +20,13 @@ Conventions (same as gaps8): `[ ]` = open. Numbers are stable identifiers; never
 
 3. [x] **[HIGH] umbral-rest — `list_impl` clones `ModelMeta`/`Column`s per request and pays an extra `COUNT(*)` round-trip for pagination** — archived in `planning/archive/improvments-done.md` (2026-12-20).
 
-4. [ ] **[HIGH] umbral-rest / umbral-core (orm) — `serde_json::Value` DOM double-materialization on hot JSON read paths** — `fetch_rows` (`plugins/umbral-rest/src/lib.rs:5438-5510`) builds a dynamic `serde_json::Map<String, Value>` per row, re-walks every row for `apply_overrides_with_meta` and `apply_sparse_fields`, wraps the rows in another `Value` envelope, and then serializes the whole tree to bytes. The silo CPU profile flagged allocator churn as ≥17.3% of all four cores (pre-mimalloc) and `serialize` as the single largest non-DB line on `/api/feed` (86.4 µs). Meanwhile `reports/2026-10-21-typed-prefetch-fix.md` already measured typed `FromRow` decoding at **8.6 µs** vs metadata row→JSON at **28.3 µs** (**3.3× faster**).
-    **Suggestions:**
-    1. **Direct `Row → JSON bytes` writer.** Serialize rows straight from `SqliteRow`/`PgRow` into a reusable `Vec<u8>` buffer (skipping hidden columns during decode rather than decoding them into a `Map` and removing them afterward).
-    2. **Postgres JSON pushdown.** On Postgres list endpoints without per-row Rust overrides, emit the page via `json_agg(jsonb_build_object(...))` so the server returns pre-encoded JSON bytes copied directly to the HTTP body with `Content-Type: application/json`.
-    3. **Keep typed `query_with` + manual `FromRow`.** Never regress to `query_as_with` on batch/prefetch paths (saves ~50 µs per 25-row batch).
-    **Acceptance:** Hot REST list serialization allocates no intermediate `serde_json::Map`/`Value` tree; benchmark shows ≥2–3× reduction in `serialize` + decode µs and measurable reduction in heap allocations per request (`dhat`). *(src: codebase audit + typed-prefetch benchmark 2026-12-19)*
+4. [x] **[HIGH] umbral-rest / umbral-core (orm) — `serde_json::Value` DOM double-materialization on hot JSON read paths** — archived in `planning/archive/improvments-done.md` (2026-12-20).
 
-5. [ ] **[MEDIUM] umbral-core (middleware) — `#[async_trait]` allocates a `BoxFuture` per hook per middleware and separate layers re-parse `Cookie` / `Authorization` headers** — `MiddlewareStack::run_stack` (`crates/umbral-core/src/middleware.rs:143-192`) drives `#[async_trait]` hooks, heap-allocating a `Box<dyn Future>` on **every `before_request` and `after_response`** for every middleware layer on every request (5–8 middleware → 10–16 allocs/frees/req just for dispatch). In addition, separate `wrap_router` layers (`security`, `sessions`, `auth`/`db_session_var`, `rest`) each walk headers and parse `Cookie` / `Authorization` independently.
-    **Suggestions:**
-    1. **Sync fast-path / zero-alloc dispatch.** Split synchronous hooks (header injection, CSRF prefix check, in-memory rate-limit check) from async hooks — or use enum dispatch for built-in framework layers — so non-awaiting middleware allocates **0 `BoxFuture`s**.
-    2. **Single-pass header extraction.** Parse `Cookie`, `Authorization`, and key request metadata once at the outer security boundary into a borrowed/indexed extension reused by `security`, `sessions`, `auth`, and `rls`.
-    3. **Default to `mimalloc` in server scaffolds.** Already ABAB-proven at **+20.5%** RPS in Cycle B (`reports/2026-10-14-cycle-b-mimalloc-win.md`); make it the documented/scaffolded default.
-    **Acceptance:** Dispatch overhead for a 5-middleware sync stack drops to ~0 heap allocations per request; `Cookie`/`Authorization` are parsed exactly once per request; security invariants (constant-time CSRF compare, handler header precedence) remain locked by existing tests. *(src: codebase audit 2026-12-19)*
+5. [x] **[MEDIUM] umbral-core (middleware) — `#[async_trait]` allocates a `BoxFuture` per hook per middleware and separate layers re-parse `Cookie` / `Authorization` headers** — archived in `planning/archive/improvments-done.md` (2026-12-20).
 
-6. [ ] **[MEDIUM] umbral-graphql — `serde_json::Value` parent passing, uncached query parsing, and `SELECT *` resolvers** — `plugins/umbral-graphql/src/schema.rs:21` passes a `serde_json::Value` row down as the parent value in every resolver, paying the same DOM allocation/clone churn as REST. Under repeated API traffic, GraphQL queries are also re-parsed/re-validated per request and can fetch unrequested columns.
-    **Suggestions:**
-    1. **Persisted queries / parsed AST cache.** Cache `hash → parsed & validated execution plan` so repeated queries skip parsing and validation.
-    2. **Selection-set column projection.** Push requested GraphQL fields down into `SELECT col1, col2, ...` instead of `SELECT *`.
-    3. **Batch DataLoaders on `query_with` + manual `FromRow`.** Reuse the fast typed fetch path proven in `reports/2026-10-21-typed-prefetch-fix.md`.
-    **Acceptance:** Repeated paginated GraphQL queries with a relation execute with bounded query count (no N+1), zero re-parsing, and only requested columns transferred. *(src: codebase audit 2026-12-19)*
+6. [x] **[MEDIUM] umbral-graphql — `serde_json::Value` parent passing, uncached query parsing, and `SELECT *` resolvers** — archived in `planning/archive/improvments-done.md` (2026-12-20).
 
-7. [ ] **[MEDIUM] umbral-core (orm) — variable-length `IN ($1, ..., $N)` batches churn Postgres prepared-statement caches** — batch lookups (prefetches, `?include=`, `?expand=`, DataLoaders) that emit `WHERE id IN ($1, $2, ..., $N)` produce a distinct SQL string for every batch size `N`, reducing prepared-statement cache hit rates and forcing extra parse/plan work on Postgres.
-    **Suggestions:**
-    1. Emit `WHERE id = ANY($1)` with a single typed array bind on Postgres (keeping `IN (?, ...)` on SQLite).
-    2. Ensure `sqlx` statement cache capacity covers the app's REST/GraphQL shapes and keep dynamic query strings canonical.
-    **Acceptance:** Postgres `pg_prepared_statements` shows a single cached statement per relation prefetch regardless of batch size; verified across `i64`/`Uuid`/string PKs. *(src: codebase audit 2026-12-19)*
+7. [x] **[MEDIUM] umbral-core (orm) — variable-length `IN ($1, ..., $N)` batches churn Postgres prepared-statement caches** — archived in `planning/archive/improvments-done.md` (2026-12-20).
 
 8. [ ] **[MEDIUM] harness / bench — standalone Postgres ablation server for `auth + rls + rest + graphql + pagination + security middleware` (R0–R6)** — current silo measurements exercise the social-feed harness (SQLite + Postgres without the full `rls + rest + graphql + security` composition). Without a dedicated benchmark for this stack, we cannot honestly track progress toward **17.5×** or isolate which layer delivered each multiplier.
     **Suggestions:**

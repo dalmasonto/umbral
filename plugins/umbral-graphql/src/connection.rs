@@ -306,6 +306,28 @@ pub(crate) fn query_field(e: &Exposed) -> Field {
                 let unlocked = unlocks.for_table(&e.meta.table);
                 let refs: Vec<&str> = unlocked.iter().map(String::as_str).collect();
                 let mut qs = DynQuerySet::for_meta(&e.meta).allow_private(&refs);
+                // improvments #6: push the requested `edges { node { ... } }`
+                // selection set down into `SELECT col1, col2, ...` instead of
+                // fetching every column on the model.
+                let mut node_fields = Vec::new();
+                for top in ctx.field().selection_set() {
+                    if top.name() == "edges" {
+                        for edge_field in top.selection_set() {
+                            if edge_field.name() == "node" {
+                                node_fields.extend(edge_field.selection_set());
+                            }
+                        }
+                    }
+                }
+                let projected = crate::schema::projected_columns_from_selection(
+                    &e.meta,
+                    node_fields.into_iter(),
+                    &[pk.as_str(), sort.as_str()],
+                );
+                if !projected.is_empty() {
+                    let proj_refs: Vec<&str> = projected.iter().map(String::as_str).collect();
+                    qs = qs.only_cols(&proj_refs);
+                }
                 if let Some(c) = &cursor {
                     qs = qs.filter_condition(keyset(&e.meta, &sort, &pk, c)?);
                 }

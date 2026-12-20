@@ -370,17 +370,24 @@ fn sea_or(meta: &ModelMeta, col: &str, ids: &[String]) -> Option<sea_query::Cond
     matched.then_some(cond)
 }
 
-/// A plain list read for a top-level `Query.posts(...)`.
-pub async fn fetch_list(
+/// A plain list read for a top-level `Query.posts(...)`, optionally restricted
+/// to `only_cols` pushed down from the GraphQL selection set (improvments #6).
+pub async fn fetch_list_projected(
     meta: &ModelMeta,
     limit: u64,
     offset: u64,
     unlocked: &[String],
+    only_cols: Option<&[&str]>,
 ) -> async_graphql::Result<Vec<Json>> {
     DB_READS.fetch_add(1, Ordering::Relaxed);
     let refs: Vec<&str> = unlocked.iter().map(String::as_str).collect();
-    let rows = DynQuerySet::for_meta(meta)
-        .allow_private(&refs)
+    let mut qs = DynQuerySet::for_meta(meta).allow_private(&refs);
+    if let Some(cols) = only_cols
+        && !cols.is_empty()
+    {
+        qs = qs.only_cols(cols);
+    }
+    let rows = qs
         .limit(limit)
         .offset(offset)
         .fetch_as_json()

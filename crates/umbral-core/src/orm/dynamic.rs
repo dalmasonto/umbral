@@ -52,6 +52,27 @@ fn resolve_pool_dyn(meta: &crate::migrate::ModelMeta, op: crate::db::RouteOp) ->
     pool_for_dispatched(alias.as_str()).clone()
 }
 
+/// Result of [`DynQuerySet::fetch_as_json_bytes`] (improvments #4): a
+/// pre-serialized JSON array (`[...]`) streamed directly from database rows
+/// without materializing intermediate `serde_json::Map` / `serde_json::Value`
+/// DOM trees.
+#[derive(Debug, Clone)]
+pub struct DirectJsonPage {
+    /// Pre-serialized JSON array bytes (`[...]`).
+    pub results_json: Vec<u8>,
+    /// Number of rows written into `results_json`.
+    pub row_count: usize,
+    /// Value of the optional `window_total_alias` (`COUNT(*) OVER()`) column
+    /// from the first row, if requested and at least one row was returned.
+    pub window_total: Option<i64>,
+    /// Stringified primary key of the last emitted row (when `capture_last_pk`
+    /// is `true`), used for keyset `CursorPagination::next_cursor`.
+    pub last_pk: Option<String>,
+    /// True when more rows were returned than `truncate_at` (for `LIMIT + 1`
+    /// cursor / unpaginated truncation probes).
+    pub truncated: bool,
+}
+
 /// Errors a runtime-typed query can produce.
 ///
 /// Carries the structured [`WriteError`] when the failure originates
@@ -581,6 +602,26 @@ impl<'a> DynQuerySet<'a> {
     pub fn allow_privileged(mut self, cols: &[&str]) -> Self {
         self.allow_privileged
             .extend(cols.iter().map(|c| c.to_string()));
+        self
+    }
+
+    /// Restrict the SELECT list to only the named columns (unknown names are
+    /// ignored). Useful for GraphQL selection-set column projection
+    /// (improvments #6) and REST `?fields=` projection (improvments #4).
+    ///
+    /// Note: security visibility rules (`secret`, un-unlocked `private`,
+    /// `HARD_DENIED_FIELDS`) still apply on top via `visible_select_cols()`.
+    pub fn only_cols(mut self, cols: &[&str]) -> Self {
+        self.select_cols
+            .retain(|c| cols.iter().any(|wanted| wanted == c));
+        self
+    }
+
+    /// Exclude specific columns from the SELECT list (e.g. REST `.hide()`
+    /// columns on the direct JSON fast path, improvments #4).
+    pub fn exclude_cols(mut self, cols: &[&str]) -> Self {
+        self.select_cols
+            .retain(|c| !cols.iter().any(|drop| drop == c));
         self
     }
 
@@ -2136,7 +2177,356 @@ impl<'a> DynQuerySet<'a> {
         }
         Ok(out)
     }
+
+    /// Stream rows directly from SQLite/Postgres into a pre-allocated JSON
+    /// array byte buffer (`[...]`), bypassing intermediate `serde_json::Map`
+    /// and `serde_json::Value` DOM trees (improvments #4).
+    ///
+    /// - `window_total_alias`: if `Some(alias)`, reads that `extra_selects`
+    ///   column (e.g. `COUNT(*) OVER()`) from the first row into
+    ///   `DirectJsonPage::window_total` and omits it from the JSON output.
+    /// - `truncate_at`: if `Some(limit)`, writes at most `limit` rows into
+    ///   `results_json` and sets `truncated = total_fetched > limit` (for
+    ///   `LIMIT + 1` cursor / unpaginated probes).
+    /// - `capture_last_pk`: if `true`, records the PK string of the last
+    ///   emitted row in `DirectJsonPage::last_pk`.
+    pub async fn fetch_as_json_bytes(
+        self,
+        window_total_alias: Option<&str>,
+        truncate_at: Option<usize>,
+        capture_last_pk: bool,
+    ) -> Result<DirectJsonPage, DynError> {
+        use std::io::Write;
+
+        let select_cols = self.visible_select_cols();
+        let mut q = Query::select();
+        q.from(crate::db::router::schema_qualified_table(&self.meta.table));
+        for c in &select_cols {
+            q.column(Alias::new(c));
+        }
+        for (alias, expr) in &self.extra_selects {
+            q.expr_as(expr.clone(), Alias::new(alias));
+        }
+        let where_clauses = self.effective_where_clauses();
+        for cond in &where_clauses {
+            q.cond_where(cond.clone());
+        }
+        for (col, descending) in &self.order {
+            let dir = if *descending { Order::Desc } else { Order::Asc };
+            if self.order_nulls_last {
+                q.order_by_with_nulls(Alias::new(col), dir, sea_query::NullOrdering::Last);
+            } else {
+                q.order_by(Alias::new(col), dir);
+            }
+        }
+        if let Some(n) = self.limit {
+            q.limit(n);
+        }
+        if let Some(n) = self.offset {
+            q.offset(n);
+        }
+
+        let pk_col_meta = self.meta.pk_column();
+        let selected_cols: Vec<(&String, &Column)> = select_cols
+            .iter()
+            .filter_map(|col_name| {
+                self.meta
+                    .fields
+                    .iter()
+                    .find(|c| &c.name == col_name)
+                    .map(|col| (col_name, col))
+            })
+            .collect();
+        // Pre-serialize quoted JSON key prefixes `"col":` once per query rather
+        // than per row, avoiding repeated key allocations and escaping.
+        let col_prefixes: Vec<Vec<u8>> = selected_cols
+            .iter()
+            .map(|(name, _)| {
+                let mut k = Vec::with_capacity(name.len() + 3);
+                let _ = serde_json::to_writer(&mut k, name.as_str());
+                k.push(b':');
+                k
+            })
+            .collect();
+        let extra_visible: Vec<(&String, Vec<u8>)> = self
+            .extra_selects
+            .iter()
+            .filter(|(a, _)| window_total_alias != Some(a.as_str()))
+            .map(|(a, _)| {
+                let mut k = Vec::with_capacity(a.len() + 3);
+                let _ = serde_json::to_writer(&mut k, a.as_str());
+                k.push(b':');
+                (a, k)
+            })
+            .collect();
+
+        let mut buf: Vec<u8> = Vec::with_capacity(2048);
+        buf.push(b'[');
+        let mut window_total: Option<i64> = None;
+        let mut last_pk: Option<String> = None;
+        let mut emitted = 0usize;
+        let mut truncated = false;
+
+        match resolve_pool_dyn(self.meta, crate::db::RouteOp::Read) {
+            DbPool::Sqlite(pool) => {
+                let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
+                let rows = sqlx::query_with(&sql, values).fetch_all(&pool).await?;
+                if let Some(alias) = window_total_alias
+                    && let Some(first) = rows.first()
+                {
+                    window_total = decode_sqlite_dynamic_expr(first, alias).as_i64();
+                }
+                let max_emit = match truncate_at {
+                    Some(lim) if rows.len() > lim => {
+                        truncated = true;
+                        lim
+                    }
+                    _ => rows.len(),
+                };
+                buf.reserve(max_emit * (selected_cols.len() * 24 + 8));
+                for (row_idx, row) in rows.iter().take(max_emit).enumerate() {
+                    if row_idx > 0 {
+                        buf.push(b',');
+                    }
+                    buf.push(b'{');
+                    let mut first_field = true;
+                    for ((_, col_meta), key_prefix) in selected_cols.iter().zip(&col_prefixes) {
+                        if !first_field {
+                            buf.push(b',');
+                        }
+                        first_field = false;
+                        buf.extend_from_slice(key_prefix);
+                        write_sqlite_col_json(&mut buf, row, col_meta, &self)?;
+                    }
+                    for (alias, key_prefix) in &extra_visible {
+                        if !first_field {
+                            buf.push(b',');
+                        }
+                        first_field = false;
+                        buf.extend_from_slice(key_prefix);
+                        let v = decode_sqlite_dynamic_expr(row, alias);
+                        let _ = serde_json::to_writer(&mut buf, &v);
+                    }
+                    buf.push(b'}');
+                    emitted += 1;
+                    if capture_last_pk
+                        && row_idx + 1 == max_emit
+                        && let Some(pk_c) = pk_col_meta
+                    {
+                        let pk_val = decode_to_json(row, pk_c)?;
+                        last_pk = Some(match pk_val {
+                            serde_json::Value::String(s) => s,
+                            other => other.to_string(),
+                        });
+                    }
+                }
+            }
+            DbPool::Postgres(pool) => {
+                let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
+                let rows = sqlx::query_with(&sql, values).fetch_all(&pool).await?;
+                if let Some(alias) = window_total_alias
+                    && let Some(first) = rows.first()
+                {
+                    window_total = decode_pg_dynamic_expr(first, alias).as_i64();
+                }
+                let max_emit = match truncate_at {
+                    Some(lim) if rows.len() > lim => {
+                        truncated = true;
+                        lim
+                    }
+                    _ => rows.len(),
+                };
+                buf.reserve(max_emit * (selected_cols.len() * 24 + 8));
+                for (row_idx, row) in rows.iter().take(max_emit).enumerate() {
+                    if row_idx > 0 {
+                        buf.push(b',');
+                    }
+                    buf.push(b'{');
+                    let mut first_field = true;
+                    for ((_, col_meta), key_prefix) in selected_cols.iter().zip(&col_prefixes) {
+                        if !first_field {
+                            buf.push(b',');
+                        }
+                        first_field = false;
+                        buf.extend_from_slice(key_prefix);
+                        write_pg_col_json(&mut buf, row, col_meta, &self)?;
+                    }
+                    for (alias, key_prefix) in &extra_visible {
+                        if !first_field {
+                            buf.push(b',');
+                        }
+                        first_field = false;
+                        buf.extend_from_slice(key_prefix);
+                        let v = decode_pg_dynamic_expr(row, alias);
+                        let _ = serde_json::to_writer(&mut buf, &v);
+                    }
+                    buf.push(b'}');
+                    emitted += 1;
+                    if capture_last_pk
+                        && row_idx + 1 == max_emit
+                        && let Some(pk_c) = pk_col_meta
+                    {
+                        let pk_val = decode_pg_to_json(row, pk_c)?;
+                        last_pk = Some(match pk_val {
+                            serde_json::Value::String(s) => s,
+                            other => other.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+
+        buf.push(b']');
+        let _ = buf.flush();
+        Ok(DirectJsonPage {
+            results_json: buf,
+            row_count: emitted,
+            window_total,
+            last_pk,
+            truncated,
+        })
+    }
 }
+
+/// Write one SQLite column value straight into `buf` as JSON without
+/// allocating an intermediate `serde_json::Value` for common scalar types
+/// (improvments #4). Masked and complex column types fall back cleanly to
+/// `reveal_value(col, decode_to_json)`.
+fn write_sqlite_col_json(
+    buf: &mut Vec<u8>,
+    row: &sqlx::sqlite::SqliteRow,
+    col: &Column,
+    qs: &DynQuerySet<'_>,
+) -> Result<(), sqlx::Error> {
+    use std::io::Write;
+    if !crate::orm::write::is_masked_col(col) {
+        let name = col.name.as_str();
+        match col.ty {
+            SqlType::SmallInt | SqlType::Integer | SqlType::BigInt => {
+                match row.try_get::<Option<i64>, _>(name)? {
+                    Some(n) => {
+                        let _ = write!(buf, "{n}");
+                    }
+                    None => buf.extend_from_slice(b"null"),
+                }
+                return Ok(());
+            }
+            SqlType::Boolean => {
+                match row.try_get::<Option<bool>, _>(name)? {
+                    Some(true) => buf.extend_from_slice(b"true"),
+                    Some(false) => buf.extend_from_slice(b"false"),
+                    None => buf.extend_from_slice(b"null"),
+                }
+                return Ok(());
+            }
+            SqlType::Real | SqlType::Double => {
+                match row.try_get::<Option<f64>, _>(name)? {
+                    Some(f) if f.is_finite() => {
+                        let _ = serde_json::to_writer(&mut *buf, &f);
+                    }
+                    _ => buf.extend_from_slice(b"null"),
+                }
+                return Ok(());
+            }
+            SqlType::Text => {
+                match row.try_get::<Option<String>, _>(name)? {
+                    Some(s) => {
+                        let _ = serde_json::to_writer(&mut *buf, &s);
+                    }
+                    None => buf.extend_from_slice(b"null"),
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+    let v = qs.reveal_value(col, decode_to_json(row, col)?);
+    let _ = serde_json::to_writer(buf, &v);
+    Ok(())
+}
+
+/// Postgres sibling of [`write_sqlite_col_json`] (improvments #4).
+fn write_pg_col_json(
+    buf: &mut Vec<u8>,
+    row: &sqlx::postgres::PgRow,
+    col: &Column,
+    qs: &DynQuerySet<'_>,
+) -> Result<(), sqlx::Error> {
+    use std::io::Write;
+    if !crate::orm::write::is_masked_col(col) {
+        let name = col.name.as_str();
+        match col.ty {
+            SqlType::SmallInt => {
+                match row.try_get::<Option<i16>, _>(name)? {
+                    Some(n) => {
+                        let _ = write!(buf, "{n}");
+                    }
+                    None => buf.extend_from_slice(b"null"),
+                }
+                return Ok(());
+            }
+            SqlType::Integer => {
+                match row.try_get::<Option<i32>, _>(name)? {
+                    Some(n) => {
+                        let _ = write!(buf, "{n}");
+                    }
+                    None => buf.extend_from_slice(b"null"),
+                }
+                return Ok(());
+            }
+            SqlType::BigInt => {
+                match row.try_get::<Option<i64>, _>(name)? {
+                    Some(n) => {
+                        let _ = write!(buf, "{n}");
+                    }
+                    None => buf.extend_from_slice(b"null"),
+                }
+                return Ok(());
+            }
+            SqlType::Boolean => {
+                match row.try_get::<Option<bool>, _>(name)? {
+                    Some(true) => buf.extend_from_slice(b"true"),
+                    Some(false) => buf.extend_from_slice(b"false"),
+                    None => buf.extend_from_slice(b"null"),
+                }
+                return Ok(());
+            }
+            SqlType::Real => {
+                match row.try_get::<Option<f32>, _>(name)? {
+                    Some(f) if f.is_finite() => {
+                        let _ = serde_json::to_writer(&mut *buf, &f);
+                    }
+                    _ => buf.extend_from_slice(b"null"),
+                }
+                return Ok(());
+            }
+            SqlType::Double => {
+                match row.try_get::<Option<f64>, _>(name)? {
+                    Some(f) if f.is_finite() => {
+                        let _ = serde_json::to_writer(&mut *buf, &f);
+                    }
+                    _ => buf.extend_from_slice(b"null"),
+                }
+                return Ok(());
+            }
+            SqlType::Text => {
+                match pg_text_or_enum(row, name)? {
+                    Some(s) => {
+                        let _ = serde_json::to_writer(&mut *buf, &s);
+                    }
+                    None => buf.extend_from_slice(b"null"),
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+    let v = qs.reveal_value(col, decode_pg_to_json(row, col)?);
+    let _ = serde_json::to_writer(buf, &v);
+    Ok(())
+}
+
+impl<'a> DynQuerySet<'a> {}
 
 /// Best-effort dynamic JSON decode for an `annotate_expr` alias on SQLite
 /// (gaps8 #1). Handles integers, floats, strings, booleans, and NULL.
@@ -4570,11 +4960,11 @@ async fn hydrate_m2m_batched(
         sel.from(crate::db::router::schema_qualified_table(&junction_table));
         sel.column(Alias::new("parent_id"));
         sel.column(Alias::new("child_id"));
-        sel.and_where(Expr::col(Alias::new("parent_id")).is_in(parent_sea_vals.clone()));
 
         let mut children_by_parent: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
         match resolve_pool_dyn(meta, crate::db::RouteOp::Read) {
             DbPool::Sqlite(pool) => {
+                sel.and_where(Expr::col(Alias::new("parent_id")).is_in(parent_sea_vals.clone()));
                 let (sql, values) = sel.build_sqlx(SqliteQueryBuilder);
                 let db_rows = sqlx::query_with(&sql, values).fetch_all(&pool).await?;
                 for r in &db_rows {
@@ -4587,8 +4977,21 @@ async fn hydrate_m2m_batched(
                 }
             }
             DbPool::Postgres(pool) => {
-                let (sql, values) = sel.build_sqlx(PostgresQueryBuilder);
-                let db_rows = sqlx::query_with(&sql, values).fetch_all(&pool).await?;
+                let db_rows = if let Some(bind) =
+                    crate::orm::queryset::hydration::PgAnyBind::from_sea_values(&parent_sea_vals)
+                {
+                    sel.and_where(crate::orm::queryset::hydration::pg_any_eq_expr(Alias::new(
+                        "parent_id",
+                    )));
+                    let sql = sel.to_string(PostgresQueryBuilder);
+                    bind.fetch_all(&pool, &sql).await?
+                } else {
+                    sel.and_where(
+                        Expr::col(Alias::new("parent_id")).is_in(parent_sea_vals.clone()),
+                    );
+                    let (sql, values) = sel.build_sqlx(PostgresQueryBuilder);
+                    sqlx::query_with(&sql, values).fetch_all(&pool).await?
+                };
                 for r in &db_rows {
                     let parent = read_junction_id_pg(r, "parent_id")?;
                     let child = read_junction_id_pg(r, "child_id")?;

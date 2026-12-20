@@ -32,6 +32,33 @@ use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
 
+/// Return value of [`Middleware::before_request_sync`] — the zero-allocation
+/// synchronous fast path (improvments #5).
+///
+/// Middleware whose `before_request` does not `.await` (header injection,
+/// CSRF prefix checks, in-memory rate-limit checks) overrides
+/// [`Middleware::before_request_sync`] and returns [`Self::Continue`] or
+/// [`Self::ShortCircuit`], skipping `#[async_trait]`'s per-call `BoxFuture`
+/// heap allocation entirely.
+pub enum SyncBefore {
+    /// Continue down the stack with the (possibly modified) request.
+    Continue(Request),
+    /// Short-circuit immediately with this response (skips handler and inner
+    /// middleware, matching `before_request` returning `Err(resp)`).
+    ShortCircuit(Response),
+    /// Fall back to the async [`Middleware::before_request`] hook.
+    RunAsync(Request),
+}
+
+/// Return value of [`Middleware::after_response_sync`] — the zero-allocation
+/// synchronous fast path (improvments #5).
+pub enum SyncAfter {
+    /// Finished modifying the response synchronously (0 `BoxFuture` allocs).
+    Handled(Response),
+    /// Fall back to the async [`Middleware::after_response`] hook.
+    RunAsync(Response),
+}
+
 /// A typed request/response middleware. Implement either hook (or both);
 /// the defaults pass through untouched.
 ///
@@ -67,6 +94,24 @@ pub trait Middleware: Send + Sync + 'static {
     /// without depending on registration timing. Default `0`.
     fn order(&self) -> i32 {
         0
+    }
+
+    /// Zero-allocation synchronous fast path for `before_request` (improvments #5).
+    ///
+    /// Override this instead of `before_request` whenever the hook does not
+    /// need `.await`: `run_stack` invokes it directly without allocating a
+    /// `Box<dyn Future>`. The default delegates to [`Self::before_request`].
+    fn before_request_sync(&self, req: Request) -> SyncBefore {
+        SyncBefore::RunAsync(req)
+    }
+
+    /// Zero-allocation synchronous fast path for `after_response` (improvments #5).
+    ///
+    /// Override this instead of `after_response` whenever the hook does not
+    /// need `.await`: `run_stack` invokes it directly without allocating a
+    /// `Box<dyn Future>`. The default delegates to [`Self::after_response`].
+    fn after_response_sync(&self, res: Response) -> SyncAfter {
+        SyncAfter::RunAsync(res)
     }
 
     /// Inspect or modify the request before it reaches the handler.
@@ -162,15 +207,25 @@ async fn run_stack(
         let req = req_opt
             .take()
             .expect("request present for each before hook");
-        match mw.before_request(req).await {
-            Ok(modified) => {
+        match mw.before_request_sync(req) {
+            SyncBefore::Continue(modified) => {
                 req_opt = Some(modified);
                 ran += 1;
             }
-            Err(resp) => {
+            SyncBefore::ShortCircuit(resp) => {
                 short_circuit = Some(resp);
                 break;
             }
+            SyncBefore::RunAsync(req) => match mw.before_request(req).await {
+                Ok(modified) => {
+                    req_opt = Some(modified);
+                    ran += 1;
+                }
+                Err(resp) => {
+                    short_circuit = Some(resp);
+                    break;
+                }
+            },
         }
     }
 
@@ -191,7 +246,10 @@ async fn run_stack(
     // middleware does not see its own `after_response` because it produced the
     // response directly (gaps7 #104).
     for mw in stack.iter().take(ran).rev() {
-        res = mw.after_response(res).await;
+        res = match mw.after_response_sync(res) {
+            SyncAfter::Handled(modified) => modified,
+            SyncAfter::RunAsync(res) => mw.after_response(res).await,
+        };
     }
     res
 }

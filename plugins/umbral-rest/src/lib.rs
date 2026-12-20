@@ -3904,8 +3904,13 @@ struct CompiledResource {
     pk_name: String,
     queryable_fields: Vec<umbral::migrate::Column>,
     custom_filter_keys: std::collections::HashSet<String>,
+    hidden_cols: Vec<String>,
     filters_on: bool,
     search_on: bool,
+    has_file_fields: bool,
+    has_transforms: bool,
+    has_computed: bool,
+    has_page_hydrator: bool,
 }
 
 static COMPILED_RESOURCES: std::sync::LazyLock<
@@ -3953,13 +3958,32 @@ fn compiled_resource(cfg: &RestPlugin, table: &str) -> Result<Arc<CompiledResour
         .get(table)
         .map(|defs| defs.iter().map(|(k, _)| k.clone()).collect())
         .unwrap_or_default();
+    let hidden_cols: Vec<String> = cfg
+        .hidden
+        .iter()
+        .filter(|(t, _)| t == table)
+        .map(|(_, f)| f.clone())
+        .filter(|f| cfg.is_field_hidden(table, f))
+        .collect();
+    let has_file_fields = model
+        .fields
+        .iter()
+        .any(|c| matches!(c.widget.as_deref(), Some("file") | Some("image")));
+    let has_transforms = cfg.transforms.iter().any(|(t, _, _)| t == table);
+    let has_computed = cfg.computed.iter().any(|(t, _, _)| t == table);
+    let has_page_hydrator = cfg.page_hydrators.contains_key(table);
     let compiled = Arc::new(CompiledResource {
         model,
         pk_name,
         queryable_fields,
         custom_filter_keys,
+        hidden_cols,
         filters_on: !cfg.filters_disabled.contains(table),
         search_on: !cfg.search_disabled.contains(table),
+        has_file_fields,
+        has_transforms,
+        has_computed,
+        has_page_hydrator,
     });
     COMPILED_RESOURCES
         .write()
@@ -4252,6 +4276,204 @@ async fn list_impl(
             WINDOW_TOTAL_ALIAS.to_string(),
             sea_query::Expr::cust("COUNT(*) OVER()"),
         ));
+    }
+
+    // improvments #4: zero-DOM direct Row -> JSON bytes fast path.
+    // Eligible whenever no post-fetch Map mutations (`?include=`, `?expand=`,
+    // M2M, file URL rewrites, transforms, computed, page hydrators, nested
+    // `?fields=`, or custom paginators) apply. Streams rows directly into a
+    // single pre-sized `Vec<u8>` buffer with 0 `serde_json::Map` / `Value`
+    // allocations per row and pushes flat `?fields=` + `.hide()` straight into
+    // the SQL `SELECT` column list.
+    let style = cfg.pagination.style();
+    let flat_fields_ok = match fields_param {
+        None => true,
+        Some(raw) => {
+            !raw.contains('.')
+                && !raw.contains("__")
+                && annotation_exprs.len() <= usize::from(use_window_total)
+                && raw
+                    .split(',')
+                    .map(str::trim)
+                    .any(|f| compiled.queryable_fields.iter().any(|c| c.name == f))
+        }
+    };
+    let fast_path_ok = include.is_empty()
+        && expand.is_empty()
+        && model.m2m_relations.is_empty()
+        && !compiled.has_file_fields
+        && !compiled.has_transforms
+        && !compiled.has_computed
+        && !compiled.has_page_hydrator
+        && flat_fields_ok
+        && (is_keyset
+            || matches!(
+                style,
+                PaginationStyle::None | PaginationStyle::PageNumber | PaginationStyle::LimitOffset
+            ));
+
+    if fast_path_ok {
+        let unlocked = cfg.unlocked_private(&model.table, identity.as_ref());
+        let revealed = cfg.revealed_cols(&model.table, identity.as_ref());
+        let mut qs = umbral::orm::DynQuerySet::for_meta(model);
+        for (alias, expr) in &annotation_exprs {
+            qs = qs.annotate_expr(alias.clone(), expr.clone());
+        }
+        if !unlocked.is_empty() {
+            let refs: Vec<&str> = unlocked.iter().map(String::as_str).collect();
+            qs = qs.allow_private(&refs);
+        }
+        if !revealed.is_empty() {
+            let refs: Vec<&str> = revealed.iter().map(String::as_str).collect();
+            qs = qs.reveal(&refs);
+        }
+        if !compiled.hidden_cols.is_empty() {
+            let drop_cols: Vec<&str> = compiled
+                .hidden_cols
+                .iter()
+                .filter(|c| !revealed.iter().any(|r| r == *c))
+                .map(String::as_str)
+                .collect();
+            if !drop_cols.is_empty() {
+                qs = qs.exclude_cols(&drop_cols);
+            }
+        }
+        if let Some(raw_fields) = fields_param {
+            let wanted: Vec<&str> = raw_fields
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !wanted.is_empty() {
+                qs = qs.only_cols(&wanted);
+            }
+        }
+        if !filter.is_empty()
+            && let Some(cond) = filter.condition_clone()
+        {
+            qs = qs.filter_condition(cond);
+        }
+        for (col, desc) in &ordering {
+            qs = qs.order_by_col(col, *desc);
+        }
+        let effective_limit = fetch_page.limit.min(MAX_LIST_ROWS + 1);
+        qs = qs.limit(effective_limit).offset(fetch_page.offset);
+
+        let truncate_at = if is_keyset {
+            Some(page_req.limit.min(MAX_LIST_ROWS) as usize)
+        } else if probe_unpaginated {
+            Some(MAX_LIST_ROWS as usize)
+        } else {
+            None
+        };
+        let page = qs
+            .fetch_as_json_bytes(
+                use_window_total.then_some(WINDOW_TOTAL_ALIAS),
+                truncate_at,
+                is_keyset,
+            )
+            .await?;
+
+        use std::io::Write;
+        let mut body = Vec::with_capacity(page.results_json.len() + 192);
+        if is_keyset {
+            let lim = page_req.limit.min(MAX_LIST_ROWS);
+            body.extend_from_slice(b"{\"results\":");
+            body.extend_from_slice(&page.results_json);
+            body.extend_from_slice(b",\"next_cursor\":");
+            if page.truncated
+                && let Some(ref cur) = page.last_pk
+            {
+                let _ = serde_json::to_writer(&mut body, cur);
+            } else {
+                body.extend_from_slice(b"null");
+            }
+            let _ = write!(
+                &mut body,
+                ",\"has_next\":{},\"limit\":{}}}",
+                page.truncated, lim
+            );
+        } else {
+            let total = if cfg.pagination.needs_total() {
+                match page.window_total {
+                    Some(n) => n,
+                    None if page_req.offset == 0 => 0,
+                    None => count_rows_filtered(model, &filter).await?,
+                }
+            } else {
+                page.row_count as i64
+            };
+            match style {
+                PaginationStyle::None => {
+                    let _ = write!(&mut body, "{{\"count\":{},\"results\":", page.row_count);
+                    body.extend_from_slice(&page.results_json);
+                    if page.truncated {
+                        body.extend_from_slice(b",\"truncated\":true");
+                    }
+                    body.push(b'}');
+                }
+                PaginationStyle::PageNumber => {
+                    let current_page = page_req.page.unwrap_or(1);
+                    let page_size = page_req.limit.max(1);
+                    let total_pages = if total <= 0 {
+                        0
+                    } else {
+                        ((total as u64).div_ceil(page_size)).max(1)
+                    };
+                    let _ = write!(
+                        &mut body,
+                        "{{\"count\":{total},\"total_pages\":{total_pages},\"current_page\":{current_page},\"page_size\":{page_size},\"next\":"
+                    );
+                    if current_page < total_pages {
+                        let _ = write!(&mut body, "{}", current_page + 1);
+                    } else {
+                        body.extend_from_slice(b"null");
+                    }
+                    body.extend_from_slice(b",\"previous\":");
+                    if current_page > 1 {
+                        let _ = write!(&mut body, "{}", current_page - 1);
+                    } else {
+                        body.extend_from_slice(b"null");
+                    }
+                    body.extend_from_slice(b",\"results\":");
+                    body.extend_from_slice(&page.results_json);
+                    body.push(b'}');
+                }
+                PaginationStyle::LimitOffset => {
+                    let next_offset = page_req.offset.saturating_add(page_req.limit);
+                    let _ = write!(
+                        &mut body,
+                        "{{\"count\":{total},\"limit\":{},\"offset\":{},\"next\":",
+                        page_req.limit, page_req.offset
+                    );
+                    if (next_offset as i64) < total {
+                        let _ = write!(&mut body, "{next_offset}");
+                    } else {
+                        body.extend_from_slice(b"null");
+                    }
+                    body.extend_from_slice(b",\"previous\":");
+                    if page_req.offset > 0 {
+                        let _ = write!(
+                            &mut body,
+                            "{}",
+                            page_req.offset.saturating_sub(page_req.limit)
+                        );
+                    } else {
+                        body.extend_from_slice(b"null");
+                    }
+                    body.extend_from_slice(b",\"results\":");
+                    body.extend_from_slice(&page.results_json);
+                    body.push(b'}');
+                }
+                PaginationStyle::Custom => unreachable!("gated above"),
+            }
+        }
+        return Ok((
+            StatusCode::OK,
+            [(http::header::CONTENT_TYPE, "application/json")],
+            body,
+        )
+            .into_response());
     }
 
     let mut rows = fetch_rows_annotated(

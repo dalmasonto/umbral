@@ -739,14 +739,10 @@ pub(super) async fn hydrate_prefetch_related<T: Model + HydrateRelated>(
                 sea_query::Alias::new("c"),
                 sea_query::Alias::new(child_pk_col.as_str()),
             )),
-        )
-        .and_where(
-            sea_query::Expr::col((
-                sea_query::Alias::new("j"),
-                sea_query::Alias::new("parent_id"),
-            ))
-            .is_in(parent_seavals),
         );
+        // Execute and group by parent_id, keyed PK-agnostically. The
+        // `__parent_id` value decodes through the same shape-aware helper
+        // as the child columns, using the parent PK's SqlType.
         if child_meta.soft_delete {
             q.and_where(
                 sea_query::Expr::col((
@@ -756,13 +752,16 @@ pub(super) async fn hydrate_prefetch_related<T: Model + HydrateRelated>(
                 .is_null(),
             );
         }
-
-        // Execute and group by parent_id, keyed PK-agnostically. The
-        // `__parent_id` value decodes through the same shape-aware helper
-        // as the child columns, using the parent PK's SqlType.
         let mut buckets: HashMap<String, Vec<JsonValue>> = HashMap::new();
         match pool {
             DbPool::Sqlite(p) => {
+                q.and_where(
+                    sea_query::Expr::col((
+                        sea_query::Alias::new("j"),
+                        sea_query::Alias::new("parent_id"),
+                    ))
+                    .is_in(parent_seavals),
+                );
                 let (sql, vals) = q.build_sqlx(SqliteQueryBuilder);
                 let raw_rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, vals)
                     .fetch_all(p)
@@ -781,10 +780,26 @@ pub(super) async fn hydrate_prefetch_related<T: Model + HydrateRelated>(
                 }
             }
             DbPool::Postgres(p) => {
-                let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
-                let raw_rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, vals)
-                    .fetch_all(p)
-                    .await?;
+                let raw_rows = if let Some(bind) = PgAnyBind::from_simple_exprs(&parent_seavals) {
+                    q.and_where(pg_any_eq_expr((
+                        sea_query::Alias::new("j"),
+                        sea_query::Alias::new("parent_id"),
+                    )));
+                    let sql = q.to_string(PostgresQueryBuilder);
+                    bind.fetch_all(p, &sql).await?
+                } else {
+                    q.and_where(
+                        sea_query::Expr::col((
+                            sea_query::Alias::new("j"),
+                            sea_query::Alias::new("parent_id"),
+                        ))
+                        .is_in(parent_seavals),
+                    );
+                    let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
+                    sqlx::query_with::<sqlx::Postgres, _>(&sql, vals)
+                        .fetch_all(p)
+                        .await?
+                };
                 for raw in &raw_rows {
                     let parent_json = crate::orm::dynamic::decode_pg_to_json(raw, &parent_id_col)?;
                     let mut obj = serde_json::Map::with_capacity(child_meta.fields.len());
@@ -870,11 +885,7 @@ pub(crate) async fn fetch_related_as_json_by_pk(
 
     let mut q = sea_query::Query::select();
     q.column(sea_query::Asterisk)
-        .from(crate::db::router::schema_qualified_table(table))
-        .and_where(
-            sea_query::Expr::col(sea_query::Alias::new(pk_col))
-                .is_in(seavals.into_iter().map(sea_query::SimpleExpr::Value)),
-        );
+        .from(crate::db::router::schema_qualified_table(table));
     if soft_delete {
         q.and_where(sea_query::Expr::col(sea_query::Alias::new("deleted_at")).is_null());
     }
@@ -900,6 +911,10 @@ pub(crate) async fn fetch_related_as_json_by_pk(
 
     match pool {
         DbPool::Sqlite(pool) => {
+            q.and_where(
+                sea_query::Expr::col(sea_query::Alias::new(pk_col))
+                    .is_in(seavals.into_iter().map(sea_query::SimpleExpr::Value)),
+            );
             let (sql, args) = q.build_sqlx(SqliteQueryBuilder);
             let rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, args)
                 .fetch_all(pool)
@@ -909,10 +924,20 @@ pub(crate) async fn fetch_related_as_json_by_pk(
                 .collect()
         }
         DbPool::Postgres(pool) => {
-            let (sql, args) = q.build_sqlx(PostgresQueryBuilder);
-            let rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, args)
-                .fetch_all(pool)
-                .await?;
+            let rows = if let Some(bind) = PgAnyBind::from_sea_values(&seavals) {
+                q.and_where(pg_any_eq_expr(sea_query::Alias::new(pk_col)));
+                let sql = q.to_string(PostgresQueryBuilder);
+                bind.fetch_all(pool, &sql).await?
+            } else {
+                q.and_where(
+                    sea_query::Expr::col(sea_query::Alias::new(pk_col))
+                        .is_in(seavals.into_iter().map(sea_query::SimpleExpr::Value)),
+                );
+                let (sql, args) = q.build_sqlx(PostgresQueryBuilder);
+                sqlx::query_with::<sqlx::Postgres, _>(&sql, args)
+                    .fetch_all(pool)
+                    .await?
+            };
             rows.iter()
                 .map(|row| prefetch_row_to_json_pg(row, meta))
                 .collect()
@@ -1060,17 +1085,17 @@ where
 
     let mut q = sea_query::Query::select();
     q.column(sea_query::Asterisk)
-        .from(crate::db::router::schema_qualified_table(T::TABLE))
-        .and_where(
-            sea_query::Expr::col(sea_query::Alias::new(&pk_name))
-                .is_in(seavals.into_iter().map(sea_query::SimpleExpr::Value)),
-        );
+        .from(crate::db::router::schema_qualified_table(T::TABLE));
     if soft_delete {
         q.and_where(sea_query::Expr::col(sea_query::Alias::new("deleted_at")).is_null());
     }
 
     match pool {
         DbPool::Sqlite(pool) => {
+            q.and_where(
+                sea_query::Expr::col(sea_query::Alias::new(&pk_name))
+                    .is_in(seavals.into_iter().map(sea_query::SimpleExpr::Value)),
+            );
             let (sql, args) = q.build_sqlx(SqliteQueryBuilder);
             // `query_with` + manual `from_row`, NOT `query_as_with`: the
             // benchmark showed the `QueryAs` fetch path costs ~50 µs more
@@ -1089,10 +1114,20 @@ where
             Ok(out)
         }
         DbPool::Postgres(pool) => {
-            let (sql, args) = q.build_sqlx(PostgresQueryBuilder);
-            let rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, args)
-                .fetch_all(pool)
-                .await?;
+            let rows = if let Some(bind) = PgAnyBind::from_sea_values(&seavals) {
+                q.and_where(pg_any_eq_expr(sea_query::Alias::new(&pk_name)));
+                let sql = q.to_string(PostgresQueryBuilder);
+                bind.fetch_all(pool, &sql).await?
+            } else {
+                q.and_where(
+                    sea_query::Expr::col(sea_query::Alias::new(&pk_name))
+                        .is_in(seavals.into_iter().map(sea_query::SimpleExpr::Value)),
+                );
+                let (sql, args) = q.build_sqlx(PostgresQueryBuilder);
+                sqlx::query_with::<sqlx::Postgres, _>(&sql, args)
+                    .fetch_all(pool)
+                    .await?
+            };
             let mut out = Vec::with_capacity(rows.len());
             for row in &rows {
                 out.push(<T as sqlx::FromRow<'_, sqlx::postgres::PgRow>>::from_row(
@@ -1198,4 +1233,156 @@ pub fn __bench_decode_row_json<T: Model>(
     meta: &crate::migrate::ModelMeta,
 ) -> Result<JsonValue, sqlx::Error> {
     prefetch_row_to_json(row, Some(meta))
+}
+
+/// Build `col = ANY($1)` cleanly without extraneous outer parentheses around
+/// `ANY(...)` (which Postgres rejects as a syntax error).
+pub(crate) fn pg_any_eq_expr(col: impl sea_query::IntoColumnRef) -> sea_query::SimpleExpr {
+    sea_query::Expr::col(col)
+        .eq(sea_query::Func::cust(sea_query::Alias::new("ANY")).arg(sea_query::Expr::cust("$1")))
+}
+
+/// Typed array bind for canonical Postgres `WHERE col = ANY($1)` batch
+/// lookups (improvments #7). Keeps `pg_prepared_statements` at ONE cached
+/// statement per table/column regardless of batch size `N` (unlike
+/// variable-length `IN ($1, ..., $N)`).
+pub(crate) enum PgAnyBind {
+    I64(Vec<i64>),
+    I32(Vec<i32>),
+    Text(Vec<String>),
+    Uuid(Vec<uuid::Uuid>),
+}
+
+impl PgAnyBind {
+    /// Extract a typed array bind from `SimpleExpr::Value(...)` slices.
+    pub(crate) fn from_simple_exprs(exprs: &[sea_query::SimpleExpr]) -> Option<Self> {
+        let mut vals = Vec::with_capacity(exprs.len());
+        for e in exprs {
+            match e {
+                sea_query::SimpleExpr::Value(v) => vals.push(v.clone()),
+                _ => return None,
+            }
+        }
+        Self::from_sea_values(&vals)
+    }
+
+    /// Extract a homogeneous typed array bind from `vals`, returning `None`
+    /// for empty slices or unusual/mixed value variants (which fall back to
+    /// `IN (...)`).
+    pub(crate) fn from_sea_values(vals: &[sea_query::Value]) -> Option<Self> {
+        let first = vals.first()?;
+        match first {
+            sea_query::Value::BigInt(Some(_)) => {
+                let mut out = Vec::with_capacity(vals.len());
+                for v in vals {
+                    match v {
+                        sea_query::Value::BigInt(Some(n)) => out.push(*n),
+                        _ => return None,
+                    }
+                }
+                Some(Self::I64(out))
+            }
+            sea_query::Value::Int(Some(_)) => {
+                let mut out = Vec::with_capacity(vals.len());
+                for v in vals {
+                    match v {
+                        sea_query::Value::Int(Some(n)) => out.push(*n),
+                        _ => return None,
+                    }
+                }
+                Some(Self::I32(out))
+            }
+            sea_query::Value::String(Some(_)) => {
+                let mut out = Vec::with_capacity(vals.len());
+                for v in vals {
+                    match v {
+                        sea_query::Value::String(Some(s)) => out.push((**s).clone()),
+                        _ => return None,
+                    }
+                }
+                Some(Self::Text(out))
+            }
+            sea_query::Value::Uuid(Some(_)) => {
+                let mut out = Vec::with_capacity(vals.len());
+                for v in vals {
+                    match v {
+                        sea_query::Value::Uuid(Some(u)) => out.push(**u),
+                        _ => return None,
+                    }
+                }
+                Some(Self::Uuid(out))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) async fn fetch_all(
+        &self,
+        pool: &sqlx::PgPool,
+        sql: &str,
+    ) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
+        match self {
+            Self::I64(v) => sqlx::query(sql).bind(v).fetch_all(pool).await,
+            Self::I32(v) => sqlx::query(sql).bind(v).fetch_all(pool).await,
+            Self::Text(v) => sqlx::query(sql).bind(v).fetch_all(pool).await,
+            Self::Uuid(v) => sqlx::query(sql).bind(v).fetch_all(pool).await,
+        }
+    }
+}
+
+#[cfg(test)]
+mod pg_any_tests {
+    use super::*;
+
+    fn build_canonical_pg_sql(table: &str, pk_col: &str, vals: &[sea_query::Value]) -> String {
+        assert!(PgAnyBind::from_sea_values(vals).is_some());
+        let mut q = sea_query::Query::select();
+        q.column(sea_query::Asterisk)
+            .from(sea_query::Alias::new(table))
+            .and_where(pg_any_eq_expr(sea_query::Alias::new(pk_col)));
+        q.to_string(PostgresQueryBuilder)
+    }
+
+    #[test]
+    fn pg_any_produces_identical_sql_across_batch_sizes_and_pk_types() {
+        let i64_1 = build_canonical_pg_sql("author", "id", &[sea_query::Value::BigInt(Some(1))]);
+        let i64_25 = build_canonical_pg_sql(
+            "author",
+            "id",
+            &(1..=25)
+                .map(|n| sea_query::Value::BigInt(Some(n)))
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(i64_1, i64_25);
+        assert!(i64_1.contains("= ANY($1)"), "got: {i64_1}");
+
+        let uuid_1 = build_canonical_pg_sql(
+            "doc",
+            "id",
+            &[sea_query::Value::Uuid(Some(Box::new(uuid::Uuid::new_v4())))],
+        );
+        let uuid_5 = build_canonical_pg_sql(
+            "doc",
+            "id",
+            &(0..5)
+                .map(|_| sea_query::Value::Uuid(Some(Box::new(uuid::Uuid::new_v4()))))
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(uuid_1, uuid_5);
+
+        let str_1 = build_canonical_pg_sql(
+            "tag",
+            "slug",
+            &[sea_query::Value::String(Some(Box::new("rust".into())))],
+        );
+        let str_3 = build_canonical_pg_sql(
+            "tag",
+            "slug",
+            &["rust", "pg", "orm"]
+                .into_iter()
+                .map(|s| sea_query::Value::String(Some(Box::new(s.into()))))
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(str_1, str_3);
+    }
 }

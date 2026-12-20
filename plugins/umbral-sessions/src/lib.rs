@@ -695,15 +695,12 @@ pub fn cookie_from_headers(headers: &HeaderMap) -> Option<String> {
 }
 
 /// Same as [`cookie_from_headers`] but with a custom cookie name.
+///
+/// Uses the per-request single-pass `Cookie` cache when running inside an
+/// HTTP request scope (improvments #5), avoiding repeated header scans and
+/// per-pair `format!` allocations.
 pub fn cookie_from_headers_named(headers: &HeaderMap, name: &str) -> Option<String> {
-    let header = headers.get(header::COOKIE)?.to_str().ok()?;
-    for pair in header.split(';') {
-        let pair = pair.trim();
-        if let Some(value) = pair.strip_prefix(&format!("{name}=")) {
-            return Some(value.to_string());
-        }
-    }
-    None
+    umbral::auth::request_memo::cookie_value(headers, name)
 }
 
 /// Build the `Set-Cookie` header value for a newly-issued session.

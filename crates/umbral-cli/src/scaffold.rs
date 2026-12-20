@@ -548,6 +548,8 @@ serde = {{ version = "1", features = ["derive"] }}
 chrono = {{ version = "0.4", features = ["serde"] }}
 # Shared with scaffolded plugins (their generated handlers use an async trait).
 async-trait = "0.1"
+# High-throughput allocator (Cycle B ABAB-proven +20.5% RPS on JSON/ORM hot paths).
+mimalloc = "0.1"
 # The `sqlx` version umbral itself resolves (gaps4 #65). `#[derive(sqlx::FromRow)]`
 # needs a direct `sqlx` dependency in every member no matter what — sqlx's derive
 # hardcodes `::sqlx::...` paths with no `#[sqlx(crate = "...")]` escape hatch — but
@@ -605,6 +607,7 @@ tracing-subscriber.workspace = true
 serde.workspace = true
 chrono.workspace = true
 sqlx.workspace = true
+mimalloc.workspace = true
 
 # Once you `umbral startplugin <plugin>`, the crate is appended to `[workspace].members`
 # above and registered here as a path dep:
@@ -685,6 +688,9 @@ pub struct Post {{
 // ---------------------------------------------------------------------------
 // App wiring
 // ---------------------------------------------------------------------------
+
+#[global_allocator]
+static GLOBAL_ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {{

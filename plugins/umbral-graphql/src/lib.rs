@@ -75,6 +75,7 @@ pub(crate) use schema::id_string as schema_id_string;
 /// Test-only: the number of database reads this plugin has performed.
 #[doc(hidden)]
 pub use loader::DB_READS;
+pub use schema::QUERY_PARSE_CACHE_HITS;
 
 /// Test-only: build a schema from an explicit `Exposed` list.
 #[doc(hidden)]
