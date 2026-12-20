@@ -141,7 +141,7 @@ impl std::fmt::Display for ScaffoldError {
             ),
             Self::AlreadyExists(p) => write!(
                 f,
-                "a directory already exists at `{}`; remove it, rename it, or pick a different name",
+                "an app already exists at `{}`; remove it, rename it, or pick a different name",
                 p.display()
             ),
             Self::ReservedName(s) => write!(

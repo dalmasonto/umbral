@@ -36,12 +36,10 @@
 //!   replica its own counters; the effective limit is `num × replicas`.
 //!   A Redis-backed store is the multi-instance follow-up (mirrors the
 //!   same gap `umbral-auth`'s throttle has).
-//! - **Unbounded key set.** The `HashMap` grows one entry per distinct
-//!   key and entries are pruned lazily on next `check` of that key, never
-//!   swept globally. For IP/user keys on a normal app this is bounded by
-//!   the active client set; an adversarial key explosion is a known edge
-//!   (the same shape `umbral-auth`'s throttle has) — a periodic sweep is a
-//!   future hardening.
+//! - **Bounded key set via periodic sweep.** Per-key timestamps are pruned on
+//!   each `check`, and every [`SWEEP_EVERY`] calls [`RateLimiter::sweep_at`]
+//!   scans the map to evict keys whose timestamps have all aged out, keeping
+//!   memory bounded even under adversarial key rotation.
 //!
 //! ## Consolidated: `umbral-auth::throttle` adopts this primitive
 //!

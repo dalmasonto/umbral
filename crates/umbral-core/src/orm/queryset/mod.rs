@@ -2289,9 +2289,10 @@ impl<T: Model> QuerySet<T> {
     /// Caveats: pages are stable only if the result set isn't being
     /// mutated concurrently. For consistent-snapshot iteration over
     /// a live table, wrap the call in a serialised-or-repeatable-read
-    /// transaction. `select_related` and `prefetch_related` hooks
-    /// are NOT applied on each row — `try_for_each` is intentionally
-    /// the "raw column data, one row at a time" terminal.
+    /// transaction. `select_related`, `prefetch_related`, `join_related`,
+    /// and `.only()` are NOT applied by `try_for_each` — chaining any of
+    /// them returns an error rather than silently dropping them (gaps7 #92).
+    /// Each yielded row has its `M2M` parent ids wired (`set_m2m_parent_ids`).
     pub async fn try_for_each<F, E>(
         self,
         chunk_size: usize,
@@ -2304,6 +2305,14 @@ impl<T: Model> QuerySet<T> {
         F: FnMut(T) -> Result<(), E>,
     {
         self.check_annotations().map_err(TryForEachError::Sqlx)?;
+        guard_pg_terminal_unsupported(
+            "try_for_each",
+            &self.select_related,
+            &self.prefetch_related,
+            &self.join_related,
+            &self.only_cols,
+        )
+        .map_err(TryForEachError::Sqlx)?;
         let chunk_size = chunk_size.max(1);
         let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Read);
         // gaps4 #27: honor a caller `.limit(n)` as a TOTAL cap across the whole
@@ -2350,7 +2359,8 @@ impl<T: Model> QuerySet<T> {
             if fetched == 0 {
                 break;
             }
-            for row in rows.drain(..) {
+            for mut row in rows.drain(..) {
+                row.set_m2m_parent_ids();
                 callback(row).map_err(TryForEachError::Callback)?;
             }
             seen += fetched as u64;

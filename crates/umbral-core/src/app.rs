@@ -904,7 +904,7 @@ impl AppBuilder {
         self
     }
 
-    /// Install a CORS policy as the outermost middleware.
+    /// Install a global CORS policy.
     ///
     /// The framework doesn't install a `CorsLayer` by default —
     /// same-origin requests need no policy, and CORS is too
@@ -914,23 +914,26 @@ impl AppBuilder {
     /// production or [`CorsConfig::permissive`](crate::cors::CorsConfig::permissive)
     /// for dev).
     ///
-    /// ```ignore
-    /// use umbral::prelude::*;
-    /// use umbral::cors::CorsConfig;
+    /// ```no_run
+    /// # fn example() -> Result<(), umbral_core::app::BuildError> {
+    /// use umbral_core::app::App;
+    /// use umbral_core::cors::CorsConfig;
     ///
-    /// App::builder()
+    /// let _app = App::builder()
     ///     .cors(CorsConfig::strict()
     ///         .allow_origin("https://app.example.com")
     ///         .allow_credentials(true))
-    ///     .build()
-    ///     .await?
+    ///     .build()?;
+    /// # Ok(())
+    /// # }
     /// ```
     ///
-    /// The layer is applied LAST in the middleware chain so it
-    /// becomes the outermost wrapper — preflight `OPTIONS` is
-    /// answered before any plugin / handler sees the request, and
-    /// the response headers are added on the way back out
-    /// regardless of which downstream layer produced the body.
+    /// Layer position: applied after plugins, typed middleware, slash
+    /// redirects, panic catching, and compression (so preflight `OPTIONS`
+    /// is answered before any plugin or handler runs, and CORS headers are
+    /// added on the way out), and inside the outer hardening wrappers
+    /// (Host-header validation, request body-size cap, request timeout,
+    /// default security headers, and the top-level tracing span).
     pub fn cors(mut self, config: crate::cors::CorsConfig) -> Self {
         self.cors = Some(config);
         self
@@ -949,8 +952,7 @@ impl AppBuilder {
     ///     .cors_for("/api", CorsConfig::strict()
     ///         .allow_origins(vec!["https://app.example.com"])
     ///         .allow_credentials(true))
-    ///     .build()
-    ///     .await?
+    ///     .build()?;
     /// ```
     pub fn cors_for(mut self, prefix: impl Into<String>, config: crate::cors::CorsConfig) -> Self {
         self.cors_scoped.push((prefix.into(), config));
@@ -1025,7 +1027,7 @@ impl AppBuilder {
     /// ```ignore
     /// App::builder()
     ///     .max_request_body(Some(8 * 1024 * 1024)) // 8 MiB
-    ///     .build().await?;
+    ///     .build()?;
     /// ```
     pub fn max_request_body(mut self, limit: Option<usize>) -> Self {
         self.max_request_body_bytes = limit;
@@ -1047,7 +1049,7 @@ impl AppBuilder {
     /// use std::time::Duration;
     /// App::builder()
     ///     .request_timeout(Some(Duration::from_secs(10)))
-    ///     .build().await?;
+    ///     .build()?;
     /// ```
     pub fn request_timeout(mut self, timeout: Option<std::time::Duration>) -> Self {
         self.request_timeout = timeout;
@@ -1888,11 +1890,12 @@ impl AppBuilder {
             router = router.layer(tower_http::compression::CompressionLayer::new());
         }
 
-        // Phase 5.9 — CORS, applied last so it's the outermost
-        // wrapper. Preflight `OPTIONS` is answered before any
-        // plugin/handler sees the request; response headers are
-        // added on the way back out regardless of which downstream
-        // layer produced the body.
+        // Phase 5.9 — CORS, applied outside plugins, middleware, and
+        // compression (and inside host-guard, body-limit, timeout, default
+        // security headers, and the top-level tracing span). Preflight
+        // `OPTIONS` is answered before any plugin/handler sees the request;
+        // response headers are added on the way back out regardless of which
+        // downstream layer produced the body.
         if let Some(cors) = self.cors.take() {
             router = router.layer(cors.into_layer());
         }

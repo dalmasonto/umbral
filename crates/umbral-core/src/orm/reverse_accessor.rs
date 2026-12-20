@@ -66,7 +66,7 @@ pub enum ReverseError {
     },
     /// This instance's PK could not be read or bound into the child FK
     /// predicate.
-    NonI64Pk { parent: &'static str },
+    PkBindFailed { parent: &'static str },
 }
 
 impl std::fmt::Display for ReverseError {
@@ -103,7 +103,7 @@ impl std::fmt::Display for ReverseError {
                 "umbral::orm::reverse_via: column `{column}` on `{child}` is not a foreign key \
                  to `{parent_table}`"
             ),
-            ReverseError::NonI64Pk { parent } => write!(
+            ReverseError::PkBindFailed { parent } => write!(
                 f,
                 "umbral::orm::reverse: `{parent}` primary key could not be bound into the \
                  reverse relation predicate"
@@ -169,7 +169,7 @@ pub trait ReverseRelations: Model + HydrateRelated {
     ) -> Result<QuerySet<C>, ReverseError> {
         let pk = self
             .pk_as_json()
-            .ok_or(ReverseError::NonI64Pk { parent: Self::NAME })?;
+            .ok_or(ReverseError::PkBindFailed { parent: Self::NAME })?;
         let spec = C::FIELDS.iter().find(|f| f.name == fk_col).ok_or_else(|| {
             ReverseError::UnknownColumn {
                 child: C::NAME,
@@ -179,7 +179,7 @@ pub trait ReverseRelations: Model + HydrateRelated {
         let parent_pk_ty = Self::FIELDS.iter().find(|f| f.primary_key).map(|f| f.ty);
         let pk_value =
             crate::orm::write::json_to_sea_value(spec.ty, &pk, false, fk_col, parent_pk_ty)
-                .map_err(|_| ReverseError::NonI64Pk { parent: Self::NAME })?;
+                .map_err(|_| ReverseError::PkBindFailed { parent: Self::NAME })?;
         // Build the predicate from a runtime column name + the parent
         // PK. `Predicate::new` is crate-internal, which is exactly why
         // this accessor lives in umbral-core rather than in a plugin:

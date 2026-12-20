@@ -30,8 +30,7 @@
 //!             .allow_credentials(true)
 //!             .max_age(Duration::from_secs(3600)),
 //!     )
-//!     .build()
-//!     .await?;
+//!     .build()?;
 //! ```
 
 use std::convert::Infallible;

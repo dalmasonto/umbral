@@ -7,16 +7,12 @@
 //! and the migration engine (M5, `06-migration-engine.md`) can ask the
 //! same questions of every backend.
 //!
-//! M4 ships two backends:
+//! Umbral ships two backends:
 //!
-//! - [`SqliteBackend`] — the runtime default. SQLite is what the M0–M3
-//!   pool already opens; this just gives it a queryable identity in the
-//!   check phase.
-//! - [`PostgresBackend`] — declared and queryable for compatibility
-//!   checks, but the umbral pool is still `sqlx::SqlitePool` at M4. The
-//!   real `sqlx::PgPool` wiring lands when there's a real user need;
-//!   the trait is in place so M5's migration engine can render Postgres
-//!   DDL today and run it tomorrow.
+//! - [`SqliteBackend`] — lightweight file or in-memory SQLite via `sqlx::SqlitePool`.
+//! - [`PostgresBackend`] — production Postgres via `sqlx::PgPool`, unlocking
+//!   Postgres-only column types (`Array`, `Inet`, `Decimal`, PostGIS, etc.) and
+//!   Row-Level Security.
 //!
 //! `MySqlBackend`, `OracleBackend`, and friends stay in the deferred
 //! backlog per PRD §14.
@@ -28,14 +24,8 @@ use std::sync::OnceLock;
 
 /// One umbral-supported relational backend.
 ///
-/// Trait surface kept narrow at M4: identity (`name`), feature queries
-/// (`supports`), and SQL-type mapping for the migration engine
-/// (`map_type`). `quote_identifier`, `render_upsert`, and dialect-
-/// specific rendering helpers get added when M5's migration engine and
-/// bulk-insert paths need them; sea-query exposes those via per-backend
-/// `QueryBuilder` types rather than a single dialect enum, so umbral
-/// dispatches through `name()` for now and adds typed rendering helpers
-/// when there's a real consumer.
+/// Surfaces dialect identity (`name`), feature queries (`supports`), and
+/// SQL-type mapping for the migration engine (`map_type` / `map_column`).
 pub trait DatabaseBackend: std::fmt::Debug + Send + Sync + 'static {
     /// Stable string identifier. `"postgres"`, `"sqlite"`, etc. Used as
     /// the matching key in `FieldSpec::supported_backends`, and shown
@@ -432,7 +422,7 @@ impl std::fmt::Display for BackendDetectError {
             BackendDetectError::Unsupported(scheme) => write!(
                 f,
                 "umbral: no backend shipped for URL scheme `{scheme}://`. \
-                 M4 supports `sqlite://` and `postgres://`. \
+                 Supported schemes are `sqlite://` and `postgres://`. \
                  MySQL, Oracle, and other backends are in the deferred backlog."
             ),
         }

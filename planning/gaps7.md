@@ -110,31 +110,31 @@ Contents: **1 CRITICAL · 28 HIGH · 61 MEDIUM · 85 LOW** tracked below (entrie
 ## LOW
 
 91. [x] **[LOW] umbral-core — `save()`'s doc claims `create` does NOT fire per-row `post_save`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
-92. [ ] **[LOW] umbral-core — `try_for_each`'s caveat under-documents what it drops** — `join_related` silently ignored, `.only()` unguarded, returned rows' M2M handles unattached (so `add()` no-ops). **Fix:** extend the caveat and add the same guards the other terminals use. *(src: umbral-core.md CORE-32)*
+92. [x] **[LOW] umbral-core — `try_for_each`'s caveat under-documents what it drops** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 93. [x] **[LOW] umbral-core — `forms_runtime::validate_fk_exists` reports DB failures as "no matching record"** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 94. [x] **[LOW] umbral-core — `public_fields`/`serializable_fields` ignore the `is_secret_column` deny** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
-95. [ ] **[LOW] umbral-core — model/relation docstrings claim shipped features are out of scope; one error variant name is a lie** — four doc blocks stale; `NonI64Pk` no longer describes its condition. **Fix:** refresh docs; rename the variant (e.g. `PkBindFailed`). *(src: umbral-core.md CORE-35)*
+95. [x] **[LOW] umbral-core — model/relation docstrings claim shipped features are out of scope; one error variant name is a lie** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 96. [x] **[LOW] umbral-core — `MultiChoice` CSV storage has no escaping** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 97. [x] **[LOW] umbral-core — `reset_sequence` swallows its own failure** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 98. [x] **[LOW] umbral-core — backup restore: SQLite binder truncates ints with `as` where PG uses checked conversions** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 99. [x] **[LOW] umbral-core — backup module doc says `SELECT *`; code selects an explicit column list** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 100. [x] **[LOW] umbral-core — >64 KiB error bodies are silently swapped for an empty string** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 101. [x] **[LOW] umbral-core — `StreamingResponse` panics on an invalid caller-supplied `content_type`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
-102. [ ] **[LOW] umbral-core — five `ignore`d doc examples call `.build().await?` on a synchronous builder** — copy-paste damage in rustdoc. **Fix:** drop `.await`; un-ignore one to pin the signature. *(src: umbral-core.md CORE-42)*
-103. [ ] **[LOW] umbral-core — `cors()` doc claims "outermost wrapper"; the installed layering says otherwise** — describes the opposite of where it sits. **Fix:** reword to the actual order. *(src: umbral-core.md CORE-43)*
-104. [ ] **[LOW] umbral-core — a middleware short-circuiting from `before_request` never gets its own `after_response`** — docs and the pinning test are silent on the onion semantics. **Fix:** decide, document in both sites, pin with a test. *(src: umbral-core.md CORE-44)*
+102. [x] **[LOW] umbral-core — five `ignore`d doc examples call `.build().await?` on a synchronous builder** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+103. [x] **[LOW] umbral-core — `cors()` doc claims "outermost wrapper"; the installed layering says otherwise** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+104. [x] **[LOW] umbral-core — a middleware short-circuiting from `before_request` never gets its own `after_response`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 105. [x] **[LOW] umbral-core — a trailing-dot (FQDN) `Host` header fails the prod host guard** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 106. [x] **[LOW] umbral-core — `Field::select` with `nullable = false` marks required but installs zero validators** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
-107. [ ] **[LOW] umbral-core — no test drives the slash-redirect layer through `App::builder()`** — the review_3-class snapshot property has no regression cover. **Fix:** integration test with a counting middleware. *(src: umbral-core.md CORE-47)*
+107. [x] **[LOW] umbral-core — no test drives the slash-redirect layer through `App::builder()`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 108. [x] **[LOW] umbral-core — `plugin.rs` module doc says "M7 subset"; `on_ready` doc routes via a method that doesn't exist** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
-109. [ ] **[LOW] umbral-core — milestone-of-record docs stale in three places, two factually wrong** — `backend.rs` still says the pool is SQLite-only "at M4", `check.rs:9` undercounts the catalogue. **Fix:** replace milestone prose with current one-liners. *(src: umbral-core.md CORE-49)*
+109. [x] **[LOW] umbral-core — milestone-of-record docs stale in three places, two factually wrong** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 110. [x] **[LOW] umbral-core — rustdoc block collision in `check.rs`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
-111. [ ] **[LOW] umbral-core — `ratelimit.rs` module doc denies a sweep that shipped (and is untested)** — "a periodic sweep is a future hardening" while `SWEEP_EVERY` runs. **Fix:** reword + add the shrink test. *(src: umbral-core.md CORE-51)*
+111. [x] **[LOW] umbral-core — `ratelimit.rs` module doc denies a sweep that shipped (and is untested)** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 112. [x] **[LOW] umbral-core — `merge_dotenv` silently drops malformed `.env` lines** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 113. [x] **[LOW] umbral-core — `Settings`' manual redacting `Debug` omits `trusted_proxy_hops`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 114. [x] **[LOW] umbral-core — `prompt::ask_target` panics (underflow) on input "0"** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 115. [x] **[LOW] umbral-core — dynamic-pool registry poison policy is asymmetric** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
-116. [ ] **[LOW] umbral-core — the Postgres-only SqlType set is duplicated and unpinned** — `check.rs::is_postgres_only` vs `SqliteBackend::map_type` panic arms. **Fix:** an exhaustive test pinning the two in agreement. *(src: umbral-core.md CORE-56)*
+116. [x] **[LOW] umbral-core — the Postgres-only SqlType set is duplicated and unpinned** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 117. [ ] **[LOW] umbral-macros — `SCREAMING-KEBAB-CASE` is rejected by the allow-list although the transformer and a test implement it** — that arm is unreachable from the derive. **Fix:** add it to the allow-list + supported-styles message. *(src: umbral-macros.md MACROS-4)*
 118. [ ] **[LOW] umbral-macros — `#[umbral(geometry|geography)]` silently reclassifies ANY field kind** — every sibling attribute errors on misuse. **Fix:** error (field-spanned) when the kind isn't a geometry kind. *(src: umbral-macros.md MACROS-5)*
 119. [ ] **[LOW] umbral-macros — rustdoc + unknown-attribute messages advertise surfaces the derive doesn't have** — six one-line drifts; accepted-key lists rotted. **Fix:** refresh lists/messages. *(src: umbral-macros.md MACROS-6)*

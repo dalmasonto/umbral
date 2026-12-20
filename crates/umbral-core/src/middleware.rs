@@ -19,8 +19,10 @@
 //! registered after it — the standard onion model that makes
 //! composition predictable. A `before_request` may short-circuit by
 //! returning `Err(response)`: the handler and every later middleware are
-//! skipped, and only the `after_response` hooks of the middleware that
-//! already ran (in reverse) get to see the short-circuit response.
+//! skipped, the short-circuiting middleware itself does **not** receive
+//! its own `after_response` (it already constructed the response), and
+//! only the outer middleware whose `before_request` returned `Ok(req)`
+//! run `after_response` in reverse.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -71,8 +73,9 @@ pub trait Middleware: Send + Sync + 'static {
     ///
     /// Return `Ok(req)` to continue (with the possibly-modified request),
     /// or `Err(response)` to short-circuit: the handler and all later
-    /// middleware are skipped, and the response unwinds back out through
-    /// the `after_response` hooks of the middleware that already ran.
+    /// middleware are skipped, this middleware's own `after_response` is
+    /// **not** invoked, and the response unwinds back out through the
+    /// `after_response` hooks of the outer middleware that returned `Ok(req)`.
     ///
     /// Default: pass the request through unchanged.
     async fn before_request(&self, req: Request) -> Result<Request, Response> {
@@ -183,8 +186,10 @@ async fn run_stack(
         }
     };
 
-    // Only the middleware whose `before_request` ran get an
-    // `after_response`, in reverse (onion unwind).
+    // Only the outer middleware whose `before_request` returned `Ok(req)` get
+    // an `after_response`, in reverse (onion unwind). The short-circuiting
+    // middleware does not see its own `after_response` because it produced the
+    // response directly (gaps7 #104).
     for mw in stack.iter().take(ran).rev() {
         res = mw.after_response(res).await;
     }
@@ -421,5 +426,89 @@ mod tests {
             .map(|s| s.name.as_str())
             .collect();
         assert_eq!(effective, vec!["first", "second", "third"]);
+    }
+
+    #[tokio::test]
+    async fn short_circuit_skips_own_after_response_and_unwinds_outer_only() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use axum::response::IntoResponse;
+        use axum::routing::get;
+        use std::sync::Mutex;
+        use tower::ServiceExt;
+
+        let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+
+        struct Trace {
+            name: &'static str,
+            short_circuit: bool,
+            log: Arc<Mutex<Vec<&'static str>>>,
+        }
+
+        #[async_trait]
+        impl Middleware for Trace {
+            async fn before_request(&self, req: Request<Body>) -> Result<Request<Body>, Response> {
+                self.log.lock().unwrap().push(match self.name {
+                    "outer" => "outer:before",
+                    "stopper" => "stopper:before",
+                    _ => "inner:before",
+                });
+                if self.short_circuit {
+                    Err((StatusCode::FORBIDDEN, "stopped").into_response())
+                } else {
+                    Ok(req)
+                }
+            }
+
+            async fn after_response(&self, res: Response) -> Response {
+                self.log.lock().unwrap().push(match self.name {
+                    "outer" => "outer:after",
+                    "stopper" => "stopper:after",
+                    _ => "inner:after",
+                });
+                res
+            }
+        }
+
+        let mut stack = MiddlewareStack::new();
+        stack.push(Arc::new(Trace {
+            name: "outer",
+            short_circuit: false,
+            log: log.clone(),
+        }));
+        stack.push(Arc::new(Trace {
+            name: "stopper",
+            short_circuit: true,
+            log: log.clone(),
+        }));
+        stack.push(Arc::new(Trace {
+            name: "inner",
+            short_circuit: false,
+            log: log.clone(),
+        }));
+
+        let handler_log = log.clone();
+        let router = stack.apply(axum::Router::new().route(
+            "/ping",
+            get(move || {
+                let handler_log = handler_log.clone();
+                async move {
+                    handler_log.lock().unwrap().push("handler");
+                    "ok"
+                }
+            }),
+        ));
+
+        let resp = router
+            .oneshot(Request::builder().uri("/ping").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec!["outer:before", "stopper:before", "outer:after"],
+            "short-circuiting middleware must skip handler, inner, and its own after_response; \
+             only outer middleware that returned Ok(req) unwind"
+        );
     }
 }

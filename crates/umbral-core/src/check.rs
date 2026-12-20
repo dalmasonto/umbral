@@ -1,21 +1,10 @@
 //! The boot-time system check framework.
 //!
-//! The `App::builder().build()` lifecycle runs the system check as
-//! phase 4 (per spec 01 §Lifecycle phases). The framework's built-in
-//! checks live here; plugin-contributed checks land at M7 via
-//! `Plugin::system_checks()`.
-//!
-//! At M4 the only check that's meaningful without a model registry or
-//! Plugin walk is [`settings_required`] — it verifies that production
-//! `Settings` have safe values (most importantly that `secret_key`
-//! isn't left at the insecure dev default). More checks (`field.
-//! backend`, `model.pk.present`, `model.table.unique`, `route.
-//! collision`, `plugin.dependency.*`) land alongside the registries
-//! they need: M5's migration engine for the model walk, M7's Plugin
-//! contract for plugin/route walks.
-//!
-//! See `docs/specs/05-backends-and-system-check.md` for the full
-//! built-in catalogue.
+//! The `App::builder().build()` lifecycle runs the built-in catalogue
+//! ([`framework_checks`]) plus every plugin's `Plugin::system_checks()`
+//! as phase 4. Built-in checks validate settings, host/secret safety,
+//! backend/URL agreement, model table uniqueness, soft-delete cascades,
+//! auto-user nullability, choices/multichoice values, and plugin hygiene.
 
 use crate::backend::DatabaseBackend;
 use crate::settings::{Environment, Settings};
@@ -183,14 +172,8 @@ pub enum CheckLocation {
     Settings,
 }
 
-/// Return the framework's built-in checks.
-///
-/// At M4 the catalogue is intentionally short: there's no model
-/// registry (M5) or plugin walk (M7) yet, so only checks that read
-/// purely from `Settings` and the active backend are meaningful. The
-/// rest of the built-in catalogue (`field.backend`, `model.pk.present`,
-/// `model.table.unique`, `route.collision`, `plugin.dependency.*`)
-/// lands alongside the registries it needs.
+/// Return the framework's built-in system checks (model, field, backend,
+/// settings, and plugin hygiene checks).
 pub fn framework_checks() -> Vec<SystemCheck> {
     vec![
         SystemCheck {
@@ -1235,5 +1218,95 @@ mod tests {
             "postgres://***@host/db"
         );
         assert_eq!(redact_url_userinfo("sqlite::memory:"), "sqlite::memory:");
+    }
+
+    /// gaps7 #116: pin `check::is_postgres_only` in exact agreement with
+    /// `SqliteBackend::map_type`'s panic arms across EVERY `SqlType` variant.
+    #[test]
+    fn is_postgres_only_agrees_with_sqlite_backend_map_type() {
+        use super::is_postgres_only;
+        use crate::backend::{DatabaseBackend, SqliteBackend};
+        use crate::orm::{ArrayElement, DecimalSpec, GeometryKind, GeometrySpec, SqlType};
+
+        let samples: &[SqlType] = &[
+            SqlType::ForeignKey,
+            SqlType::SmallInt,
+            SqlType::Integer,
+            SqlType::BigInt,
+            SqlType::Real,
+            SqlType::Double,
+            SqlType::Boolean,
+            SqlType::Text,
+            SqlType::Date,
+            SqlType::Time,
+            SqlType::Timestamptz,
+            SqlType::Timestamp,
+            SqlType::Uuid,
+            SqlType::Json,
+            SqlType::Array(ArrayElement::Text),
+            SqlType::Inet,
+            SqlType::Cidr,
+            SqlType::MacAddr,
+            SqlType::Xml,
+            SqlType::Ltree,
+            SqlType::Bit,
+            SqlType::FullText,
+            SqlType::Bytes,
+            SqlType::Decimal,
+            SqlType::BigDecimal,
+            SqlType::DecimalN(DecimalSpec {
+                precision: 10,
+                scale: 2,
+            }),
+            SqlType::Geometry(GeometrySpec {
+                kind: GeometryKind::Point,
+                srid: 4326,
+            }),
+            SqlType::Geography(GeometrySpec {
+                kind: GeometryKind::Point,
+                srid: 4326,
+            }),
+        ];
+
+        for &ty in samples {
+            // Exhaustive match forces compile failure if a new SqlType variant
+            // is ever added without updating `samples`.
+            match ty {
+                SqlType::ForeignKey
+                | SqlType::SmallInt
+                | SqlType::Integer
+                | SqlType::BigInt
+                | SqlType::Real
+                | SqlType::Double
+                | SqlType::Boolean
+                | SqlType::Text
+                | SqlType::Date
+                | SqlType::Time
+                | SqlType::Timestamptz
+                | SqlType::Timestamp
+                | SqlType::Uuid
+                | SqlType::Json
+                | SqlType::Array(_)
+                | SqlType::Inet
+                | SqlType::Cidr
+                | SqlType::MacAddr
+                | SqlType::Xml
+                | SqlType::Ltree
+                | SqlType::Bit
+                | SqlType::FullText
+                | SqlType::Bytes
+                | SqlType::Decimal
+                | SqlType::BigDecimal
+                | SqlType::DecimalN(_)
+                | SqlType::Geometry(_)
+                | SqlType::Geography(_) => {}
+            }
+            let sqlite_panics = std::panic::catch_unwind(|| SqliteBackend.map_type(ty)).is_err();
+            assert_eq!(
+                is_postgres_only(ty),
+                sqlite_panics,
+                "is_postgres_only({ty:?}) disagrees with SqliteBackend::map_type panic behavior"
+            );
+        }
     }
 }
