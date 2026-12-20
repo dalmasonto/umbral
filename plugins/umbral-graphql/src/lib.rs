@@ -62,7 +62,7 @@ mod privacy;
 mod schema;
 mod subscription;
 
-pub use schema::{AccessFn, Exposed};
+pub use schema::{AccessFn, Exposed, NestedConfig};
 
 /// Default page size for a list query when the client does not say.
 pub const DEFAULT_LIMIT: u64 = 50;
@@ -82,6 +82,20 @@ pub fn build_schema_for_tests(
     exposed: &[Exposed],
 ) -> Result<Schema, async_graphql::dynamic::SchemaError> {
     schema::build(exposed)
+}
+
+/// Test-only: build a schema from an explicit `Exposed` list and [`NestedConfig`].
+#[doc(hidden)]
+pub fn build_schema_with_nested_for_tests(
+    exposed: &[Exposed],
+    nested: &NestedConfig,
+) -> Result<Schema, async_graphql::dynamic::SchemaError> {
+    schema::build_with_config(
+        exposed,
+        Some(schema::DEFAULT_MAX_DEPTH),
+        Some(schema::DEFAULT_MAX_COMPLEXITY),
+        nested,
+    )
 }
 
 /// Test-only: a fresh per-request loader set.
@@ -269,6 +283,8 @@ pub struct GraphqlPlugin {
     /// unbounded query, so these are ON by default.
     max_depth: Option<usize>,
     max_complexity: Option<usize>,
+    /// Declared nested mutation relations & natural-key lookup specs (gaps8 #25).
+    nested_cfg: NestedConfig,
 }
 
 /// Accepts `"cost"`, `["cost", "supplier"]`, or a `Vec<String>` — the same shape
@@ -559,6 +575,66 @@ impl GraphqlPlugin {
         self
     }
 
+    /// Declare a writable reverse-FK nested relation on `parent_table` under
+    /// `field_name` targeting `child_table` (gaps8 #25).
+    ///
+    /// Both `parent_table` and `child_table` must be `.expose(...)` + `.mutable(...)`.
+    /// When `child_table`'s FK to `parent_table` is `unique` (`OneToOneField`), the
+    /// generated input field is a single object; otherwise it is a list of child
+    /// input objects (use [`Self::nested_one`] to force single-object shape on a
+    /// non-unique FK).
+    ///
+    /// Writes execute atomically on a single transaction via
+    /// `umbral::orm::nested::write_nested_tree_gated` / `update_nested_tree_gated`.
+    pub fn nested(
+        mut self,
+        parent_table: impl Into<String>,
+        field_name: impl Into<String>,
+        child_table: impl Into<String>,
+    ) -> Self {
+        self.nested_cfg
+            .nested
+            .entry(parent_table.into())
+            .or_default()
+            .push((field_name.into(), child_table.into()));
+        self
+    }
+
+    /// Like [`Self::nested`], explicitly marking `(parent_table, field_name)` as
+    /// a 1:1 single-object nested input rather than a list (gaps8 #25).
+    pub fn nested_one(
+        mut self,
+        parent_table: impl Into<String>,
+        field_name: impl Into<String>,
+        child_table: impl Into<String>,
+    ) -> Self {
+        let p = parent_table.into();
+        let f = field_name.into();
+        let c = child_table.into();
+        self.nested_cfg
+            .nested_singles
+            .insert((p.clone(), f.clone()));
+        self.nested_cfg.nested.entry(p).or_default().push((f, c));
+        self
+    }
+
+    /// Declare natural-key lookup columns for idempotent get-or-create on `table`
+    /// when passed as a nested forward-FK `<fk>_input` object or as an M2M object
+    /// item inside a GraphQL mutation (gaps8 #25).
+    ///
+    /// ```rust,ignore
+    /// GraphqlPlugin::new()
+    ///     .expose("category").mutable("category")
+    ///     .lookup_by("category", &["name"])
+    /// ```
+    pub fn lookup_by(mut self, table: impl Into<String>, columns: &[&str]) -> Self {
+        self.nested_cfg.lookups.insert(
+            table.into(),
+            columns.iter().map(|s| (*s).to_string()).collect(),
+        );
+        self
+    }
+
     fn resolve_exposed(&self) -> Vec<Exposed> {
         let registry = umbral::migrate::registered_models();
 
@@ -714,7 +790,12 @@ impl Plugin for GraphqlPlugin {
         // defaults) so a public endpoint can't be DoS'd by an unbounded query.
         let max_depth = self.max_depth.or(Some(schema::DEFAULT_MAX_DEPTH));
         let max_complexity = self.max_complexity.or(Some(schema::DEFAULT_MAX_COMPLEXITY));
-        let schema: Schema = match schema::build_with_limits(&exposed, max_depth, max_complexity) {
+        let schema: Schema = match schema::build_with_config(
+            &exposed,
+            max_depth,
+            max_complexity,
+            &self.nested_cfg,
+        ) {
             Ok(s) => s,
             Err(e) => {
                 tracing::error!(error = %e, "umbral-graphql: failed to build the schema");

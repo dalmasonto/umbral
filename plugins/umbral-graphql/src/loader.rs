@@ -197,6 +197,38 @@ impl Loaders {
         })
     }
 
+    pub async fn load_many_by_pk(
+        &self,
+        meta: &ModelMeta,
+        ids: Vec<String>,
+    ) -> async_graphql::Result<Vec<Json>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let keys: Vec<PkKey> = ids
+            .iter()
+            .map(|id| PkKey {
+                table: meta.table.clone(),
+                id: id.clone(),
+            })
+            .collect();
+        let map = self.rows.load_many(keys).await.map_err(|e| {
+            tracing::error!(error = %e.message, "umbral-graphql: RowLoader batch DB error");
+            async_graphql::Error::new("database error")
+        })?;
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            let key = PkKey {
+                table: meta.table.clone(),
+                id,
+            };
+            if let Some(row) = map.get(&key) {
+                out.push(row.clone());
+            }
+        }
+        Ok(out)
+    }
+
     pub async fn load_children(
         &self,
         child: &ModelMeta,

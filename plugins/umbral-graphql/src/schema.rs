@@ -23,7 +23,7 @@
 //! and asks the loader for the target row — batched, so a list of 100 posts costs ONE
 //! query for their authors, not 100.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use async_graphql::dynamic::{
@@ -213,6 +213,48 @@ pub fn build(exposed: &[Exposed]) -> Result<Schema, SchemaError> {
     )
 }
 
+/// Nested mutation & natural-key lookup configuration (gaps8 #25).
+#[derive(Debug, Clone, Default)]
+pub struct NestedConfig {
+    /// Declared reverse-FK children: `parent_table -> [(field_name, child_table)]`.
+    pub nested: umbral::orm::nested::NestedSpec,
+    /// `(parent_table, field_name)` pairs explicitly declared as 1:1 single-object
+    /// nested inputs via `.nested_one(...)`. Reverse FKs whose child FK column has
+    /// `unique == true` (`OneToOneField`) are also treated as 1:1 automatically.
+    pub nested_singles: HashSet<(String, String)>,
+    /// Natural-key lookup columns per table for idempotent get-or-create on
+    /// forward-FK nested objects and M2M object items.
+    pub lookups: umbral::orm::nested::LookupSpec,
+}
+
+impl NestedConfig {
+    pub fn has_nested_or_lookup(&self) -> bool {
+        !self.nested.is_empty() || !self.lookups.is_empty()
+    }
+
+    /// True when `(parent_table, field_name)` targeting `child_meta` should be
+    /// exposed as a single nested object (1:1) rather than a list (1:N).
+    pub fn is_single_nested(
+        &self,
+        parent_table: &str,
+        field_name: &str,
+        child_meta: &ModelMeta,
+    ) -> bool {
+        if self
+            .nested_singles
+            .contains(&(parent_table.to_string(), field_name.to_string()))
+        {
+            return true;
+        }
+        let matching_fks: Vec<&Column> = child_meta
+            .fields
+            .iter()
+            .filter(|c| c.fk_target.as_deref() == Some(parent_table))
+            .collect();
+        matching_fks.len() == 1 && matching_fks[0].unique
+    }
+}
+
 /// Build the schema, applying the given depth / complexity budget. `None`
 /// leaves that dimension uncapped — only sensible on a trusted internal
 /// endpoint.
@@ -220,6 +262,16 @@ pub fn build_with_limits(
     exposed: &[Exposed],
     max_depth: Option<usize>,
     max_complexity: Option<usize>,
+) -> Result<Schema, SchemaError> {
+    build_with_config(exposed, max_depth, max_complexity, &NestedConfig::default())
+}
+
+/// Build the schema with full depth, complexity, and nested-mutation config.
+pub fn build_with_config(
+    exposed: &[Exposed],
+    max_depth: Option<usize>,
+    max_complexity: Option<usize>,
+    nested: &NestedConfig,
 ) -> Result<Schema, SchemaError> {
     let by_table: BTreeMap<String, Exposed> = exposed
         .iter()
@@ -233,6 +285,7 @@ pub fn build_with_limits(
         let meta = e.meta.clone();
         let tname = type_name(&meta);
         let mut obj = Object::new(&tname);
+        let mut emitted_fields: HashSet<String> = HashSet::new();
 
         // ---- scalar fields -------------------------------------------------
         for col in &meta.fields {
@@ -253,6 +306,7 @@ pub fn build_with_limits(
             {
                 continue;
             }
+            emitted_fields.insert(col.name.clone());
             let key = col.name.clone();
             let c = col.clone();
             // A conditionally-visible column is nullable whatever the database says: the
@@ -298,6 +352,7 @@ pub fn build_with_limits(
             // always available under `<name>_id` for a client that just wants the key.
             let field_name = fk_col.strip_suffix("_id").unwrap_or(&fk_col).to_string();
             let id_field = format!("{field_name}_id");
+            emitted_fields.insert(id_field.clone());
             obj = obj.field(Field::new(id_field, TypeRef::named(TypeRef::STRING), {
                 let fk_col = fk_col.clone();
                 move |ctx| {
@@ -310,6 +365,7 @@ pub fn build_with_limits(
             }));
 
             let nullable = col.nullable;
+            emitted_fields.insert(field_name.clone());
             obj = obj.field(Field::new(
                 field_name,
                 if nullable {
@@ -338,15 +394,18 @@ pub fn build_with_limits(
             ));
         }
 
-        // ---- reverse FK: `author.posts` -> [Post] ---------------------------
+        // ---- reverse FK: `author.posts` -> [Post], `user.account` -> Account --
         //
         // Derived by INVERTING the forward edges: any exposed model with a column whose
-        // fk_target is this table is a child of it. Nothing extra needs to be declared —
-        // the registry already knows.
+        // fk_target is this table is a child of it (including self-referential trees like
+        // Category.parent -> Category). Unique reverse FKs (OneToOneField) emit a singular
+        // nullable object; non-unique reverse FKs emit a list.
+        let parent_pk = meta
+            .pk_column()
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| "id".to_string());
+
         for other in exposed {
-            if other.meta.table == meta.table {
-                continue;
-            }
             for col in &other.meta.fields {
                 if col.fk_target.as_deref() != Some(meta.table.as_str()) {
                     continue;
@@ -360,32 +419,178 @@ pub fn build_with_limits(
                 let child_meta = other.meta.clone();
                 let child_type = type_name(&child_meta);
                 let fk_col = col.name.clone();
-                let field = list_field_name(&child_meta);
-                // The parent's pk column is known HERE, at schema-build time — no runtime
-                // registry lookup, and no way for the resolver to guess wrong.
-                let parent_pk = meta
-                    .pk_column()
-                    .map(|c| c.name.clone())
-                    .unwrap_or_else(|| "id".to_string());
-                obj = obj.field(Field::new(
-                    field,
-                    TypeRef::named_nn_list_nn(&child_type),
-                    move |ctx| {
+                let is_one_to_one = col.unique && other.meta.table != meta.table;
+                let field = if is_one_to_one {
+                    snake(&child_type)
+                } else {
+                    list_field_name(&child_meta)
+                };
+                if !emitted_fields.insert(field.clone()) {
+                    continue;
+                }
+                if is_one_to_one {
+                    let parent_pk_c = parent_pk.clone();
+                    obj = obj.field(Field::new(field, TypeRef::named(&child_type), move |ctx| {
                         let child_meta = child_meta.clone();
                         let fk_col = fk_col.clone();
-                        let parent_pk = parent_pk.clone();
+                        let parent_pk = parent_pk_c.clone();
                         FieldFuture::new(async move {
                             let row = ctx.parent_value.try_downcast_ref::<Row>()?;
                             let pk = pk_of(row, &parent_pk);
                             let loaders = ctx.data::<Loaders>()?;
                             let rows = loaders.load_children(&child_meta, &fk_col, pk).await?;
-                            Ok(Some(FieldValue::list(
-                                rows.into_iter().map(FieldValue::owned_any),
-                            )))
+                            Ok(rows.into_iter().next().map(FieldValue::owned_any))
                         })
-                    },
-                ));
+                    }));
+                } else {
+                    let parent_pk_c = parent_pk.clone();
+                    obj = obj.field(Field::new(
+                        field,
+                        TypeRef::named_nn_list_nn(&child_type),
+                        move |ctx| {
+                            let child_meta = child_meta.clone();
+                            let fk_col = fk_col.clone();
+                            let parent_pk = parent_pk_c.clone();
+                            FieldFuture::new(async move {
+                                let row = ctx.parent_value.try_downcast_ref::<Row>()?;
+                                let pk = pk_of(row, &parent_pk);
+                                let loaders = ctx.data::<Loaders>()?;
+                                let rows = loaders.load_children(&child_meta, &fk_col, pk).await?;
+                                Ok(Some(FieldValue::list(
+                                    rows.into_iter().map(FieldValue::owned_any),
+                                )))
+                            })
+                        },
+                    ));
+                }
             }
+        }
+
+        // ---- declared `.nested(parent, field, child)` aliases ----------------
+        //
+        // If a developer declared `.nested("user", "profile", "account")` using a custom
+        // field name that differs from the auto-derived plural/singular name above, also
+        // expose that field on the output Object so mutations and queries speak the same name.
+        if let Some(children) = nested.nested.get(&meta.table) {
+            for (field_name, child_table) in children {
+                if emitted_fields.contains(field_name) {
+                    continue;
+                }
+                let Some(child_exposed) = by_table.get(child_table) else {
+                    continue;
+                };
+                let matching_fks: Vec<&Column> = child_exposed
+                    .meta
+                    .fields
+                    .iter()
+                    .filter(|c| {
+                        c.fk_target.as_deref() == Some(meta.table.as_str())
+                            && is_visible(child_exposed, &c.name)
+                    })
+                    .collect();
+                if matching_fks.len() != 1 {
+                    continue;
+                }
+                let fk_col = matching_fks[0].name.clone();
+                let child_meta = child_exposed.meta.clone();
+                let child_type = type_name(&child_meta);
+                let is_single = nested.is_single_nested(&meta.table, field_name, &child_meta);
+                emitted_fields.insert(field_name.clone());
+                let parent_pk_c = parent_pk.clone();
+                if is_single {
+                    obj = obj.field(Field::new(
+                        field_name.clone(),
+                        TypeRef::named(&child_type),
+                        move |ctx| {
+                            let child_meta = child_meta.clone();
+                            let fk_col = fk_col.clone();
+                            let parent_pk = parent_pk_c.clone();
+                            FieldFuture::new(async move {
+                                let row = ctx.parent_value.try_downcast_ref::<Row>()?;
+                                let pk = pk_of(row, &parent_pk);
+                                let loaders = ctx.data::<Loaders>()?;
+                                let rows = loaders.load_children(&child_meta, &fk_col, pk).await?;
+                                Ok(rows.into_iter().next().map(FieldValue::owned_any))
+                            })
+                        },
+                    ));
+                } else {
+                    obj = obj.field(Field::new(
+                        field_name.clone(),
+                        TypeRef::named_nn_list_nn(&child_type),
+                        move |ctx| {
+                            let child_meta = child_meta.clone();
+                            let fk_col = fk_col.clone();
+                            let parent_pk = parent_pk_c.clone();
+                            FieldFuture::new(async move {
+                                let row = ctx.parent_value.try_downcast_ref::<Row>()?;
+                                let pk = pk_of(row, &parent_pk);
+                                let loaders = ctx.data::<Loaders>()?;
+                                let rows = loaders.load_children(&child_meta, &fk_col, pk).await?;
+                                Ok(Some(FieldValue::list(
+                                    rows.into_iter().map(FieldValue::owned_any),
+                                )))
+                            })
+                        },
+                    ));
+                }
+            }
+        }
+
+        // ---- M2M relations: `blog.categories` -> [Category!]! ---------------
+        //
+        // Exposed only when the target table is also exposed. `DynQuerySet::fetch_as_json`
+        // hydrates `row[rel.field_name]` with the target PKs in one batched query per
+        // relation; this resolver loads the target rows in one DataLoader batch.
+        for rel in &meta.m2m_relations {
+            let Some(target) = by_table.get(&rel.target_table) else {
+                continue;
+            };
+            if e.hidden.iter().any(|h| h == &rel.field_name) {
+                continue;
+            }
+            if !emitted_fields.insert(rel.field_name.clone()) {
+                continue;
+            }
+            let target_meta = target.meta.clone();
+            let target_type = type_name(&target_meta);
+            let target_pk = target_meta
+                .pk_column()
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| "id".to_string());
+            let rel_field = rel.field_name.clone();
+            obj = obj.field(Field::new(
+                rel.field_name.clone(),
+                TypeRef::named_nn_list_nn(&target_type),
+                move |ctx| {
+                    let target_meta = target_meta.clone();
+                    let target_pk = target_pk.clone();
+                    let rel_field = rel_field.clone();
+                    FieldFuture::new(async move {
+                        let row = ctx.parent_value.try_downcast_ref::<Row>()?;
+                        let Some(Json::Array(items)) = row.get(&rel_field) else {
+                            return Ok(Some(FieldValue::list(Vec::<FieldValue<'_>>::new())));
+                        };
+                        let mut ids = Vec::with_capacity(items.len());
+                        for item in items {
+                            match item {
+                                Json::Object(map) => {
+                                    if let Some(pk_val) = map.get(&target_pk) {
+                                        ids.push(id_string(pk_val));
+                                    }
+                                }
+                                Json::Null => {}
+                                other => ids.push(id_string(other)),
+                            }
+                        }
+                        let loaders = ctx.data::<Loaders>()?;
+                        let rows = loaders.load_many_by_pk(&target_meta, ids).await?;
+                        Ok(Some(FieldValue::list(
+                            rows.into_iter().map(FieldValue::owned_any),
+                        )))
+                    })
+                },
+            ));
         }
 
         objects.push(obj);
@@ -464,7 +669,7 @@ pub fn build_with_limits(
         objects.push(crate::connection::page_info_type());
     }
 
-    let mutation = crate::mutation::build(exposed);
+    let mutation = crate::mutation::build(exposed, nested);
     let subscription = crate::subscription::build(exposed);
     let mut schema = Schema::build(
         "Query",
