@@ -52,9 +52,6 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use umbral::orm::Manager;
-use umbral::orm::Predicate;
-use umbral_auth::AuthUser;
 use umbral_rest::auth::Authentication;
 use umbral_rest::auth::Identity;
 use umbral_rest::permission::{Action, Permission, PermissionError};
@@ -106,27 +103,22 @@ impl<A: Authentication> Authentication for WithPermissions<A> {
         // `middleware.rs::auth_user_flags` got this right: a non-i64 id means "not the
         // built-in AuthUser", so fall through to the string-keyed `has_perm` rather than
         // deny. This now matches it.
-        let auth_user_flags: Option<(bool, bool)> = match identity.user_id.parse::<i64>() {
-            Ok(auth_user_id) => Some(
-                Manager::<AuthUser>::default()
-                    .filter(Predicate::<AuthUser>::col_eq("id", auth_user_id))
-                    .first()
-                    .await
-                    .ok()
-                    .flatten()
-                    .map(|u| (u.is_active, u.is_superuser && u.is_active))
-                    // The id IS an i64 but the row is gone — the user vanished between
-                    // authenticate and now. Deny-by-default, as before.
-                    .unwrap_or((false, false)),
-            ),
-            // Not an `AuthUser` id. We cannot read this user model's row from here (the
-            // active `UserModel` is a compile-time type this plugin does not know), so we
-            // assert NOTHING about its flags and let the codename check govern. That is
-            // not fail-open: `user_perms` is keyed by the string id, and a user with no
-            // grants is still denied — by the permission check, which is the thing whose
-            // job that is.
-            Err(_) => None,
-        };
+        // gaps7 #152 / PERM-1: share the `AuthUser` flags probe with
+        // `middleware.rs` so DB errors always log a warning instead of
+        // silently collapsing into a deny.
+        let auth_user_flags: Option<(bool, bool)> =
+            match crate::middleware::probe_auth_user_flags(&identity.user_id).await {
+                crate::middleware::AuthUserProbe::Found {
+                    is_active,
+                    is_superuser,
+                } => Some((is_active, is_superuser && is_active)),
+                // The id IS an i64 but the row is gone (or DB errored, already
+                // logged by `probe_auth_user_flags`). Deny-by-default.
+                crate::middleware::AuthUserProbe::NotFound
+                | crate::middleware::AuthUserProbe::DbError => Some((false, false)),
+                // Not an `AuthUser` id — let the string-keyed codename check govern.
+                crate::middleware::AuthUserProbe::NotAuthUserId => None,
+            };
 
         // Store the flags so `HasPermission::check` can read them without touching the
         // database — it is intentionally sync. An ABSENT `is_active` means "unknowable",
@@ -149,12 +141,21 @@ impl<A: Authentication> Authentication for WithPermissions<A> {
         // because for that user the codename check is the ONLY authorization there is.
         let known_inactive = matches!(auth_user_flags, Some((false, _)));
         if !known_inactive && !is_superuser {
-            if let Ok(perms) = crate::user_perms(&identity.user_id).await {
-                let arr: Vec<serde_json::Value> =
-                    perms.into_iter().map(serde_json::Value::String).collect();
-                identity
-                    .extras
-                    .insert("permissions".to_string(), serde_json::Value::Array(arr));
+            match crate::user_perms(&identity.user_id).await {
+                Ok(perms) => {
+                    let arr: Vec<serde_json::Value> =
+                        perms.into_iter().map(serde_json::Value::String).collect();
+                    identity
+                        .extras
+                        .insert("permissions".to_string(), serde_json::Value::Array(arr));
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        user_id = %identity.user_id,
+                        "umbral-permissions: user_perms lookup failed; denying (fail-closed)"
+                    );
+                }
             }
         }
 

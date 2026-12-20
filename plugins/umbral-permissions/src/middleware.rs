@@ -207,7 +207,15 @@ where
             // error (never trust the request when we can't identify it).
             let user_id_str = match umbral_sessions::current_user_id_str(req.headers()).await {
                 Ok(Some(id)) => id,
-                _ => return Ok(config.unauth_response(&uri)),
+                Ok(None) => return Ok(config.unauth_response(&uri)),
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        perm = %config.perm,
+                        "umbral-permissions: session user lookup failed; denying (fail-closed)"
+                    );
+                    return Ok(config.unauth_response(&uri));
+                }
             };
 
             // One probe of the built-in AuthUser gives both the account's
@@ -277,26 +285,57 @@ fn pre_perm_check(flags: Option<(bool, bool)>) -> PrePermCheck {
     }
 }
 
+/// Result of probing the built-in `AuthUser` table for `(is_active, is_superuser)`.
+/// Shared by `middleware` and `rest` so DB failures always log a warning
+/// instead of silently collapsing into a miss (gaps7 #152 / PERM-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AuthUserProbe {
+    Found { is_active: bool, is_superuser: bool },
+    NotFound,
+    NotAuthUserId,
+    DbError,
+}
+
+/// Shared DB probe of the built-in `AuthUser` table for `(is_active, is_superuser)`.
+/// Logs `tracing::warn!` on DB error so transient outages never deny silently.
+pub(crate) async fn probe_auth_user_flags(user_id: &str) -> AuthUserProbe {
+    use umbral_auth::AuthUser;
+    let Ok(id) = user_id.parse::<i64>() else {
+        return AuthUserProbe::NotAuthUserId;
+    };
+    match AuthUser::objects()
+        .filter(umbral::orm::Predicate::<AuthUser>::col_eq("id", id))
+        .first()
+        .await
+    {
+        Ok(Some(u)) => AuthUserProbe::Found {
+            is_active: u.is_active,
+            is_superuser: u.is_superuser,
+        },
+        Ok(None) => AuthUserProbe::NotFound,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                user_id = %user_id,
+                "umbral-permissions: AuthUser flags lookup failed"
+            );
+            AuthUserProbe::DbError
+        }
+    }
+}
+
 /// Best-effort `(is_active, is_superuser)` probe of the built-in AuthUser via
 /// the ORM (backend-aware QuerySet). Returns `None` when the id doesn't resolve
 /// to an `AuthUser` (a custom user model, or any query error) so custom models
 /// aren't locked out — `AuthUser` is the only model probed here. One query
 /// serves both the P3 deactivation gate and the superuser bypass.
 async fn auth_user_flags(user_id: &str) -> Option<(bool, bool)> {
-    use umbral_auth::AuthUser;
-    // The built-in AuthUser has an i64 PK. A `user_id` that doesn't parse as
-    // i64 is a custom user model (UUID/slug PK) — not this AuthUser — so we
-    // return `None` and let the request fall through to the `has_perm` check
-    // rather than locking it out (audit_2 P4). Deactivation/superuser (P3) still
-    // apply to the built-in AuthUser.
-    let id: i64 = user_id.parse().ok()?;
-    match AuthUser::objects()
-        .filter(umbral::orm::Predicate::<AuthUser>::col_eq("id", id))
-        .first()
-        .await
-    {
-        Ok(Some(u)) => Some((u.is_active, u.is_superuser)),
-        _ => None,
+    match probe_auth_user_flags(user_id).await {
+        AuthUserProbe::Found {
+            is_active,
+            is_superuser,
+        } => Some((is_active, is_superuser)),
+        AuthUserProbe::NotFound | AuthUserProbe::NotAuthUserId | AuthUserProbe::DbError => None,
     }
 }
 

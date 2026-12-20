@@ -2,7 +2,7 @@
 //!
 //! ## Design: free functions, not a trait method
 //!
-//! `has_perm` takes `user_id: i64` rather than a `&impl UserModel` receiver
+//! `has_perm` takes `user_id: &str` rather than a `&impl UserModel` receiver
 //! so this crate does not depend on `umbral-auth`. If `has_perm` lived on the
 //! `UserModel` trait in `umbral-auth`, we'd need `umbral-auth` → `umbral-permissions`
 //! (to call the perm query) AND `umbral-permissions` → `umbral-auth` (to read
@@ -14,7 +14,7 @@
 //! use umbral_permissions::has_perm;
 //!
 //! // In a handler, after extracting the logged-in user:
-//! if !has_perm(user.id(), "blog.publish_post").await? {
+//! if !has_perm(&user.id().to_string(), "blog.publish_post").await? {
 //!     return Err(StatusCode::FORBIDDEN);
 //! }
 //! ```
@@ -26,7 +26,7 @@
 //! superuser bypass. The typical shape:
 //!
 //! ```ignore
-//! if user.is_superuser() || has_perm(user.id(), "blog.publish_post").await? {
+//! if user.is_superuser() || has_perm(&user.id().to_string(), "blog.publish_post").await? {
 //!     // allowed
 //! }
 //! ```

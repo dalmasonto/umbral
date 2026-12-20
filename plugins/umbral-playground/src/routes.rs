@@ -145,14 +145,26 @@ fn html_escape_attr(s: &str) -> String {
         .collect()
 }
 
-/// JSON-string escape — quotes the value inline so the inline
-/// `<script>` tag carries `window.__UMBRAL_PLAYGROUND_APP__ =
-/// "<value>"` with backslash-escaping for the dangerous chars
-/// (`"`, `\`, `/`, control chars). Backed by `serde_json::to_string`
-/// for correctness; the result includes the surrounding double
-/// quotes.
+/// JSON-string escape safe for inline `<script>` context — quotes the value
+/// inline so the `<script>` tag carries `window.__UMBRAL_PLAYGROUND_APP__ =
+/// "<value>"` with escaping for JSON specials (`"`, `\`, control chars) AND
+/// HTML script-breakout sequences (`<`, `>`, `&`, U+2028, U+2029) (gaps7 #161).
+/// Backed by `serde_json::to_string`; the result is valid JSON and includes
+/// the surrounding double quotes.
 fn json_escape(s: &str) -> String {
-    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
+    let raw = serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string());
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '&' => out.push_str("\\u0026"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 /// `GET {base_path}/` — HTML shell.
@@ -184,4 +196,26 @@ pub fn router(state: PlaygroundState) -> axum::Router {
     axum::Router::new()
         .route(&format!("{base_trimmed}/"), get(shell))
         .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::json_escape;
+
+    /// gaps7 #161: `json_escape` must prevent `</script>` / `<!--` / U+2028 /
+    /// U+2029 breakouts when embedded inside an inline `<script>` block while
+    /// remaining valid JSON that decodes back to the original string.
+    #[test]
+    fn json_escape_is_script_context_safe() {
+        let hostile = "</script><script>alert(1)&<!--\u{2028}\u{2029}";
+        let escaped = json_escape(hostile);
+        assert!(!escaped.contains("</script>"));
+        assert!(!escaped.contains('<'));
+        assert!(!escaped.contains('>'));
+        assert!(!escaped.contains('&'));
+        assert!(!escaped.contains('\u{2028}'));
+        assert!(!escaped.contains('\u{2029}'));
+        let decoded: String = serde_json::from_str(&escaped).expect("valid JSON");
+        assert_eq!(decoded, hostile);
+    }
 }

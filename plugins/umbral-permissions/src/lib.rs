@@ -37,9 +37,10 @@
 //! will refuse to compile.
 //!
 //! The clean resolution: `has_perm` / `user_perms` are free functions in
-//! this crate that take `user_id: i64`. The `UserModel` trait doesn't
-//! need to know about permissions. Any code that has a `U: UserModel` just
-//! calls `umbral_permissions::has_perm(user.id(), "blog.publish_post").await`.
+//! this crate that take `user_id: &str` (PK-agnostic: pass `&user.id().to_string()`
+//! for `i64`/`Uuid` PKs or pass `String` PKs directly). The `UserModel` trait
+//! doesn't need to know about permissions. Any code that has a `U: UserModel`
+//! just calls `umbral_permissions::has_perm(&user.id().to_string(), "blog.publish_post").await`.
 //!
 //! ## Standard permission auto-creation
 //!
@@ -63,7 +64,6 @@
 //! ## Deferred
 //!
 //! - Admin UI for RBAC (gap 19 + follow-on to gap 33).
-//! - `permission_required(perm)` tower layer / extractor (gap 26 follow-on).
 //! - RLS predicate injection wired through `umbral-rls`.
 //! - ContentType auto-population for plugins not yet loaded at boot.
 

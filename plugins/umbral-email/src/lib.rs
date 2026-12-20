@@ -472,6 +472,9 @@ impl From<TemplateError> for EmailError {
 #[derive(Clone)]
 struct EmailConfig {
     backend: BackendKind,
+    /// True when the operator explicitly set `UMBRAL_EMAIL_BACKEND=console`
+    /// (gaps7 #155 — honors the documented opt-in even outside Dev/Test).
+    env_forced_console: bool,
     /// Host. None ⇒ console mode regardless of port / creds.
     smtp_host: Option<String>,
     smtp_port: u16,
@@ -635,6 +638,7 @@ fn load_config() -> EmailConfig {
 
     EmailConfig {
         backend,
+        env_forced_console,
         smtp_host,
         smtp_port,
         smtp_user,
@@ -730,16 +734,24 @@ pub async fn send(message: &EmailMessage) -> Result<(), EmailError> {
             // panic. With settings absent we treat the environment as
             // unknown and take the safe path: refuse to print secrets.
             let env = umbral::settings::get_opt().map(|s| s.environment);
-            let is_dev_or_test = matches!(
-                env,
-                Some(umbral::Environment::Dev) | Some(umbral::Environment::Test)
-            );
-            if !is_dev_or_test {
+            if !console_backend_allowed(env, cfg.env_forced_console) {
                 tracing::error!(
                     "umbral-email: console backend refused to deliver in a non-Dev/Test \
-                     environment. Configure `email_smtp_host` for production.",
+                     environment. Configure `email_smtp_host` for production, or set \
+                     `UMBRAL_EMAIL_BACKEND=console` to opt in explicitly.",
                 );
                 return Err(EmailError::ConsoleBackendInProduction);
+            }
+            if cfg.env_forced_console
+                && !matches!(
+                    env,
+                    Some(umbral::Environment::Dev) | Some(umbral::Environment::Test)
+                )
+            {
+                tracing::warn!(
+                    "umbral-email: delivering via console backend in a non-Dev/Test \
+                     environment because UMBRAL_EMAIL_BACKEND=console was explicitly set"
+                );
             }
             ConsoleBackend.deliver(&composed, message)
         }
@@ -898,7 +910,25 @@ fn build_attachment_part(att: &Attachment) -> Result<SinglePart, EmailError> {
         .body(att.data.clone()))
 }
 
-async fn deliver_smtp(cfg: &EmailConfig, message: Message) -> Result<(), EmailError> {
+/// Cached SMTP transport built once from the process-wide `EmailConfig`
+/// (gaps7 #156 — reuses lettre's connection pool instead of rebuilding
+/// TCP + STARTTLS on every send).
+static SMTP_TRANSPORT: OnceLock<std::sync::Mutex<Option<AsyncSmtpTransport<Tokio1Executor>>>> =
+    OnceLock::new();
+
+/// Whether the console backend may deliver under `env` and explicit
+/// `UMBRAL_EMAIL_BACKEND=console` opt-in (gaps7 #155).
+fn console_backend_allowed(env: Option<umbral::Environment>, env_forced_console: bool) -> bool {
+    env_forced_console
+        || matches!(
+            env,
+            Some(umbral::Environment::Dev) | Some(umbral::Environment::Test)
+        )
+}
+
+fn build_smtp_transport(
+    cfg: &EmailConfig,
+) -> Result<AsyncSmtpTransport<Tokio1Executor>, EmailError> {
     use std::time::Duration;
 
     let host = cfg
@@ -927,7 +957,24 @@ async fn deliver_smtp(cfg: &EmailConfig, message: Message) -> Result<(), EmailEr
     };
     transport = transport.timeout(timeout);
 
-    let transport = transport.build();
+    Ok(transport.build())
+}
+
+fn cached_smtp_transport(
+    cfg: &EmailConfig,
+) -> Result<AsyncSmtpTransport<Tokio1Executor>, EmailError> {
+    let slot = SMTP_TRANSPORT.get_or_init(|| std::sync::Mutex::new(None));
+    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = guard.as_ref() {
+        return Ok(existing.clone());
+    }
+    let built = build_smtp_transport(cfg)?;
+    *guard = Some(built.clone());
+    Ok(built)
+}
+
+async fn deliver_smtp(cfg: &EmailConfig, message: Message) -> Result<(), EmailError> {
+    let transport = cached_smtp_transport(cfg)?;
     transport.send(message).await?;
     Ok(())
 }
@@ -1431,6 +1478,7 @@ mod tests {
     fn email_config_debug_redacts_secrets() {
         let cfg = EmailConfig {
             backend: BackendKind::Smtp,
+            env_forced_console: false,
             smtp_host: Some("mail.acme.test".into()),
             smtp_port: 587,
             smtp_user: Some("mailer".into()),
@@ -1459,6 +1507,7 @@ mod tests {
         // A secret-free config shows the absence.
         let empty = EmailConfig {
             backend: BackendKind::Console,
+            env_forced_console: false,
             smtp_host: None,
             smtp_port: 587,
             smtp_user: None,
@@ -1505,5 +1554,28 @@ mod tests {
             "smtp_timeout_secs should default to 10 s; got {}",
             cfg.smtp_timeout_secs
         );
+    }
+
+    #[test]
+    fn console_opt_in_is_honored_in_production() {
+        assert!(console_backend_allowed(
+            Some(umbral::Environment::Dev),
+            false
+        ));
+        assert!(console_backend_allowed(
+            Some(umbral::Environment::Test),
+            false
+        ));
+        assert!(!console_backend_allowed(
+            Some(umbral::Environment::Prod),
+            false
+        ));
+        assert!(!console_backend_allowed(None, false));
+        // gaps7 #155: explicit UMBRAL_EMAIL_BACKEND=console opt-in works in Prod.
+        assert!(console_backend_allowed(
+            Some(umbral::Environment::Prod),
+            true
+        ));
+        assert!(console_backend_allowed(None, true));
     }
 }

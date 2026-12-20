@@ -360,8 +360,8 @@ async fn shell_scope_escapes_dangerous_chars() {
         "attribute must HTML-escape the unsafe chars; got: {s}"
     );
     assert!(
-        s.contains(r#"window.__UMBRAL_PLAYGROUND_APP__ = "my\"shop & <test>";"#),
-        "window assignment must JSON-escape the unsafe chars; got: {s}"
+        s.contains(r#"window.__UMBRAL_PLAYGROUND_APP__ = "my\"shop \u0026 \u003ctest\u003e";"#),
+        "window assignment must script-context JSON-escape the unsafe chars (gaps7 #161); got: {s}"
     );
 }
 

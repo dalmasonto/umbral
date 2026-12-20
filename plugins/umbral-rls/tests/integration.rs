@@ -15,8 +15,9 @@ use umbral_rls::{Action, RlsPlugin};
 
 #[tokio::test]
 async fn rls_plugin_skips_on_sqlite_without_failing_boot() {
-    // Boot with a SQLite pool. The plugin should run on_ready and
-    // skip silently — App::build returns Ok.
+    // Boot with a SQLite pool in non-Prod. The plugin runs on_ready, logs a
+    // loud warning, and skips DDL (under Environment::Prod it fails closed;
+    // see `tests/sqlite_prod_fail.rs`). App::build returns Ok here.
     let mut settings = Settings::from_env().expect("figment defaults");
     settings.database_url = "sqlite::memory:".to_string();
     let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
@@ -125,13 +126,9 @@ async fn rls_plugin_applies_policies_on_postgres() {
             "user_id = current_setting('app.user_id')::int",
         ))
         .build();
-    // The second boot should leave just one policy now (the second
-    // RlsPlugin only declared one). The first plugin's
-    // `user_can_create_own` policy is NOT explicitly dropped by the
-    // second boot — the plugin only drops policies it's about to
-    // recreate. This is the honest behavior: declarations are
-    // append-only across boots; users who want to revoke policies do
-    // it explicitly.
+    // The second boot reconciles live policies on managed tables: any policy
+    // removed from the builder (`user_can_create_own`) is dropped inside the
+    // same transaction (audit_2 R5), leaving only `user_can_read_own`.
     let after_reboot: Vec<(String,)> = sqlx::query_as(
         "SELECT policyname FROM pg_policies \
          WHERE schemaname = 'public' AND tablename = 'umbral_phase45_post'",
@@ -140,7 +137,7 @@ async fn rls_plugin_applies_policies_on_postgres() {
     .await
     .unwrap();
     let names: Vec<&str> = after_reboot.iter().map(|(n,)| n.as_str()).collect();
-    assert!(names.contains(&"user_can_read_own"));
+    assert_eq!(names, vec!["user_can_read_own"]);
 
     // App is dropped here; the policies stay on the table until next
     // run. The test cleans the table on entry, so no further work.

@@ -459,11 +459,13 @@ impl CacheBackend for MemoryBackend {
 
     async fn set(&self, key: &str, value: Vec<u8>, ttl: Option<Duration>) {
         let expires_at = expiry(ttl);
-        self.inner
-            .lock()
-            .await
-            .values
+        let mut st = self.inner.lock().await;
+        st.values
             .insert(key.to_string(), MemoryEntry { value, expires_at });
+        // gaps7 #151: plain `set` overwrites any prior tagged entry, so prune
+        // stale tag memberships to avoid a later `bust_tag` on an old tag
+        // evicting the newly-stored untagged value.
+        st.untag(key);
     }
 
     async fn delete(&self, key: &str) {
@@ -571,27 +573,8 @@ impl SqliteBackend {
         .map_err(CacheError::Sqlx)?;
         Ok(result.rows_affected())
     }
-}
 
-#[async_trait]
-impl CacheBackend for SqliteBackend {
-    async fn get(&self, key: &str) -> Option<Vec<u8>> {
-        let row: Option<(Vec<u8>, Option<DateTime<Utc>>)> =
-            sqlx::query_as("SELECT value, expires_at FROM umbral_cache WHERE key = ?")
-                .bind(key)
-                .fetch_optional(&self.pool)
-                .await
-                .ok()?;
-        let (value, expires_at) = row?;
-        if let Some(exp) = expires_at {
-            if Utc::now() >= exp {
-                return None;
-            }
-        }
-        Some(value)
-    }
-
-    async fn set(&self, key: &str, value: Vec<u8>, ttl: Option<Duration>) {
+    async fn upsert_value(&self, key: &str, value: Vec<u8>, ttl: Option<Duration>) {
         let expires_at = ttl.and_then(|d| {
             chrono::Duration::from_std(d)
                 .ok()
@@ -615,6 +598,50 @@ impl CacheBackend for SqliteBackend {
         }
     }
 
+    async fn untag_key(&self, key: &str) {
+        if let Err(e) = sqlx::query("DELETE FROM umbral_cache_tag WHERE key = ?")
+            .bind(key)
+            .execute(&self.pool)
+            .await
+        {
+            tracing::warn!(error = %e, key, "umbral-cache: SQLite cache tag index prune failed (swallowed)");
+        }
+    }
+}
+
+#[async_trait]
+impl CacheBackend for SqliteBackend {
+    async fn get(&self, key: &str) -> Option<Vec<u8>> {
+        let row: Option<(Vec<u8>, Option<DateTime<Utc>>)> = match sqlx::query_as(
+            "SELECT value, expires_at FROM umbral_cache WHERE key = ?",
+        )
+        .bind(key)
+        .fetch_optional(&self.pool)
+        .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                // gaps7 #149: log swallowed read errors so a locked or broken
+                // SQLite cache doesn't silently degrade to 100% misses.
+                tracing::warn!(error = %e, key, "umbral-cache: SQLite cache get failed (swallowed)");
+                return None;
+            }
+        };
+        let (value, expires_at) = row?;
+        if let Some(exp) = expires_at {
+            if Utc::now() >= exp {
+                return None;
+            }
+        }
+        Some(value)
+    }
+
+    async fn set(&self, key: &str, value: Vec<u8>, ttl: Option<Duration>) {
+        self.upsert_value(key, value, ttl).await;
+        // gaps7 #151: prune prior tag memberships on plain overwrite.
+        self.untag_key(key).await;
+    }
+
     async fn delete(&self, key: &str) {
         if let Err(e) = sqlx::query("DELETE FROM umbral_cache WHERE key = ?")
             .bind(key)
@@ -627,13 +654,7 @@ impl CacheBackend for SqliteBackend {
         // a stale (tag, key) row can survive a delete and, if the key name
         // is later reused untagged (or under a different tag), a bust_tag on
         // the old tag would wrongly evict the reused key's live value.
-        if let Err(e) = sqlx::query("DELETE FROM umbral_cache_tag WHERE key = ?")
-            .bind(key)
-            .execute(&self.pool)
-            .await
-        {
-            tracing::warn!(error = %e, key, "umbral-cache: SQLite cache tag index delete failed (swallowed)");
-        }
+        self.untag_key(key).await;
     }
 
     async fn clear(&self) {
@@ -652,18 +673,12 @@ impl CacheBackend for SqliteBackend {
     }
 
     async fn set_tagged(&self, key: &str, value: Vec<u8>, ttl: Option<Duration>, tags: &[String]) {
-        self.set(key, value, ttl).await;
+        self.upsert_value(key, value, ttl).await;
         // Prune the key's prior tag rows before inserting the current set,
         // mirroring MemoryBackend::untag — otherwise a re-tag leaves the key
         // indexed under its old tags too, and a bust_tag on a now-stale tag
         // would wrongly evict a value that was re-tagged away from it.
-        if let Err(e) = sqlx::query("DELETE FROM umbral_cache_tag WHERE key = ?")
-            .bind(key)
-            .execute(&self.pool)
-            .await
-        {
-            tracing::warn!(error = %e, key, "umbral-cache: SQLite cache tag index prune failed (swallowed)");
-        }
+        self.untag_key(key).await;
         for t in tags {
             if let Err(e) = sqlx::query(
                 "INSERT INTO umbral_cache_tag (tag, key) VALUES (?, ?) ON CONFLICT DO NOTHING",
@@ -703,7 +718,8 @@ impl CacheBackend for SqliteBackend {
 /// Redis-backed cache. Requires the `redis` cargo feature.
 ///
 /// Uses `redis::aio::ConnectionManager` for automatic reconnection. TTL
-/// is stored natively via Redis `SETEX` when a duration is supplied, so
+/// is stored natively via Redis `PSETEX` (millisecond precision, matching
+/// Memory/SQLite for sub-second TTLs) when a duration is supplied, so
 /// expiry is handled server-side and does not require a background sweep.
 ///
 /// gaps4 #21: every key is namespaced under [`Self::DEFAULT_PREFIX`], and
@@ -763,46 +779,31 @@ impl RedisBackend {
     fn unprefixed<'a>(&self, member: &'a str) -> &'a str {
         member.strip_prefix(&self.prefix).unwrap_or(member)
     }
-}
 
-#[cfg(feature = "redis")]
-#[async_trait]
-impl CacheBackend for RedisBackend {
-    async fn get(&self, key: &str) -> Option<Vec<u8>> {
+    async fn set_value_only(&self, key: &str, value: Vec<u8>, ttl: Option<Duration>) {
         use redis::AsyncCommands;
         let mut conn = self.client.clone();
-        conn.get::<_, Option<Vec<u8>>>(self.k(key))
-            .await
-            .ok()
-            .flatten()
-    }
-
-    async fn set(&self, key: &str, value: Vec<u8>, ttl: Option<Duration>) {
-        use redis::AsyncCommands;
-        let mut conn = self.client.clone();
-        let key = self.k(key);
+        let namespaced = self.k(key);
         // BROKEN-12: log swallowed errors — a dead Redis that no-ops every
         // write should not be silent (the trait doc promised "and log them").
+        // gaps7 #150: use PSETEX (millisecond precision) so sub-second TTLs
+        // match Memory/SQLite instead of rounding up to 1s.
         let res: Result<(), _> = if let Some(dur) = ttl {
-            let secs = dur.as_secs().max(1);
-            conn.set_ex(&key, value, secs).await
+            let ms = u64::try_from(dur.as_millis()).unwrap_or(u64::MAX).max(1);
+            conn.pset_ex(&namespaced, value, ms).await
         } else {
-            conn.set(&key, value).await
+            conn.set(&namespaced, value).await
         };
         if let Err(e) = res {
-            tracing::warn!(error = %e, key, "umbral-cache: Redis cache set failed (swallowed)");
+            tracing::warn!(error = %e, key = %namespaced, "umbral-cache: Redis cache set failed (swallowed)");
         }
     }
 
-    async fn delete(&self, key: &str) {
+    async fn untag_key(&self, key: &str) {
         use redis::AsyncCommands;
         let mut conn = self.client.clone();
         let member = self.k(key);
         let keytags_key = self.keytags_key(key);
-        // Prune the reverse index too (gaps6 #11), mirroring
-        // Memory/SqliteBackend — otherwise a stale (tag, key) membership
-        // survives and a later bust_tag on the old tag wrongly evicts a
-        // reused key name.
         let old_tags: Vec<String> = match conn.smembers(&keytags_key).await {
             Ok(v) => v,
             Err(e) => {
@@ -813,7 +814,7 @@ impl CacheBackend for RedisBackend {
         for t in &old_tags {
             let tag_key = self.k(&format!("utag:{t}"));
             if let Err(e) = conn.srem::<_, _, ()>(&tag_key, &member).await {
-                tracing::warn!(error = %e, key, tag = %t, "umbral-cache: Redis cache tag index SREM (delete prune) failed (swallowed)");
+                tracing::warn!(error = %e, key, tag = %t, "umbral-cache: Redis cache tag index SREM (prune) failed (swallowed)");
             }
         }
         if !old_tags.is_empty() {
@@ -821,6 +822,41 @@ impl CacheBackend for RedisBackend {
                 tracing::warn!(error = %e, key, "umbral-cache: Redis cache keytags DEL failed (swallowed)");
             }
         }
+    }
+}
+
+#[cfg(feature = "redis")]
+#[async_trait]
+impl CacheBackend for RedisBackend {
+    async fn get(&self, key: &str) -> Option<Vec<u8>> {
+        use redis::AsyncCommands;
+        let mut conn = self.client.clone();
+        match conn.get::<_, Option<Vec<u8>>>(self.k(key)).await {
+            Ok(v) => v,
+            Err(e) => {
+                // gaps7 #149: log swallowed read errors so a dead Redis doesn't
+                // silently degrade to 100% misses.
+                tracing::warn!(error = %e, key, "umbral-cache: Redis cache get failed (swallowed)");
+                None
+            }
+        }
+    }
+
+    async fn set(&self, key: &str, value: Vec<u8>, ttl: Option<Duration>) {
+        self.set_value_only(key, value, ttl).await;
+        // gaps7 #151: prune prior tag memberships on plain overwrite.
+        self.untag_key(key).await;
+    }
+
+    async fn delete(&self, key: &str) {
+        use redis::AsyncCommands;
+        let mut conn = self.client.clone();
+        let member = self.k(key);
+        // Prune the reverse index too (gaps6 #11), mirroring
+        // Memory/SqliteBackend — otherwise a stale (tag, key) membership
+        // survives and a later bust_tag on the old tag wrongly evicts a
+        // reused key name.
+        self.untag_key(key).await;
         if let Err(e) = conn.del::<_, ()>(&member).await {
             tracing::warn!(error = %e, key, "umbral-cache: Redis cache delete failed (swallowed)");
         }
@@ -875,25 +911,8 @@ impl CacheBackend for RedisBackend {
         let member = self.k(key);
         let keytags_key = self.keytags_key(key);
 
-        let old_tags: Vec<String> = match conn.smembers(&keytags_key).await {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::warn!(error = %e, key, "umbral-cache: Redis cache keytags SMEMBERS failed (swallowed)");
-                Vec::new()
-            }
-        };
-        for t in &old_tags {
-            let tag_key = self.k(&format!("utag:{t}"));
-            if let Err(e) = conn.srem::<_, _, ()>(&tag_key, &member).await {
-                tracing::warn!(error = %e, key, tag = %t, "umbral-cache: Redis cache tag index SREM (retag prune) failed (swallowed)");
-            }
-        }
-
-        self.set(key, value, ttl).await; // reuse existing SET/EX
-
-        if let Err(e) = conn.del::<_, ()>(&keytags_key).await {
-            tracing::warn!(error = %e, key, "umbral-cache: Redis cache keytags DEL failed (swallowed)");
-        }
+        self.untag_key(key).await;
+        self.set_value_only(key, value, ttl).await;
         for t in tags {
             let tag_key = self.k(&format!("utag:{t}"));
             if let Err(e) = conn.sadd::<_, _, ()>(&tag_key, &member).await {
@@ -1194,5 +1213,30 @@ mod bust_log_tests {
             log.busted_since(&["fresh:tag".to_string()], before).await,
             "a recent bust must not be evicted by compaction",
         );
+    }
+
+    /// gaps7 #151: overwriting a tagged entry with a plain `set` must prune
+    /// old tag memberships so a later `bust_tag` on the old tag does not evict
+    /// the newly stored untagged value.
+    #[tokio::test]
+    async fn plain_set_prunes_prior_tag_membership_memory_and_sqlite() {
+        use super::{CacheBackend, MemoryBackend, SqliteBackend};
+
+        // MemoryBackend
+        let mem = MemoryBackend::default();
+        mem.set_tagged("k", b"v1".to_vec(), None, &["old".to_string()])
+            .await;
+        mem.set("k", b"v2".to_vec(), None).await;
+        mem.bust_tag("old").await;
+        assert_eq!(mem.get("k").await, Some(b"v2".to_vec()));
+
+        // SqliteBackend
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let sql = SqliteBackend::new(pool).await.unwrap();
+        sql.set_tagged("k", b"v1".to_vec(), None, &["old".to_string()])
+            .await;
+        sql.set("k", b"v2".to_vec(), None).await;
+        sql.bust_tag("old").await;
+        assert_eq!(sql.get("k").await, Some(b"v2".to_vec()));
     }
 }

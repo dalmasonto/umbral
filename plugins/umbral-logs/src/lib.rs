@@ -86,7 +86,7 @@ pub struct RequestLog {
     /// such a user was recorded **unattributed** — the one field the log exists to carry.
     pub user_id: Option<String>,
     /// Client IP, resolved from `X-Forwarded-For` under the trusted-proxy-hops
-    /// policy (the `(hops+1)`-th entry from the right; `X-Real-IP` is not used).
+    /// policy (the `hops`-th entry from the right; `X-Real-IP` is not used).
     pub ip: Option<String>,
     /// `User-Agent` header value, if present.
     pub user_agent: Option<String>,
@@ -271,6 +271,14 @@ pub struct LogsConfig {
 }
 
 impl LogsConfig {
+    /// Whether `path` matches any configured exclusion prefix. Single source of
+    /// truth shared by [`Self::should_capture`] and [`capture_layer`] (gaps7 #160).
+    pub fn is_excluded(&self, path: &str) -> bool {
+        self.exclude_prefixes
+            .iter()
+            .any(|p| path.starts_with(p.as_str()))
+    }
+
     /// Decide whether a request should be captured, given its `path`,
     /// response `status`, and the request's 0-based sequence number `seq`
     /// (used by the deterministic sampler). This is the exact predicate the
@@ -278,11 +286,7 @@ impl LogsConfig {
     /// sampling rules are unit-testable with explicit configs (the runtime
     /// config is process-global and sealed once at boot).
     pub fn should_capture(&self, path: &str, status: i32, seq: u64) -> bool {
-        if self
-            .exclude_prefixes
-            .iter()
-            .any(|p| path.starts_with(p.as_str()))
-        {
+        if self.is_excluded(path) {
             return false;
         }
         if status < self.min_status {
@@ -382,15 +386,13 @@ pub async fn capture_layer(
 ) -> axum::response::Response {
     let cfg = config();
 
+    // gaps7 #160: short-circuit excluded paths BEFORE reading headers or
+    // allocating method/ip/user_agent strings — actually skips the bookkeeping.
+    if cfg.is_excluded(req.uri().path()) {
+        return next.run(req).await;
+    }
+
     let path = req.uri().path().to_string();
-
-    // Exclusion check up front: skip the handler-side bookkeeping entirely
-    // for excluded paths.
-    let excluded = cfg
-        .exclude_prefixes
-        .iter()
-        .any(|p| path.starts_with(p.as_str()));
-
     let method = req.method().to_string();
     let ip = resolve_ip(req.headers());
     let user_agent = req
@@ -405,14 +407,11 @@ pub async fn capture_layer(
     let duration_ms = started.elapsed().as_millis() as i64;
     let status = response.status().as_u16() as i32;
 
-    // Exclusion + status floor first (cheap, counter-free), so excluded /
-    // below-floor requests don't perturb the sampler cadence.
-    if excluded || status < cfg.min_status {
+    // Status floor before advancing the sampler counter so below-floor
+    // responses don't perturb the deterministic cadence.
+    if status < cfg.min_status {
         return response;
     }
-    // Deterministic sampling: advance the counter for every candidate request
-    // (those that passed exclusion + status), so the cadence is stable. The
-    // full predicate is `LogsConfig::should_capture` — kept consistent here.
     let seq = SAMPLE_COUNTER.fetch_add(1, Ordering::Relaxed);
     if !cfg.should_capture(&path, status, seq) {
         return response;

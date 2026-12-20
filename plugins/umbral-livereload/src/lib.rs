@@ -390,9 +390,16 @@ async fn inject_client(
     let (mut parts, body) = res.into_parts();
     let bytes = match axum::body::to_bytes(body, usize::MAX).await {
         Ok(b) => b,
-        // Body already consumed and unreadable — return an empty body with
-        // the original headers rather than panicking (dev-only path).
-        Err(_) => return axum::response::Response::from_parts(parts, axum::body::Body::empty()),
+        // gaps7 #166: body already consumed and unreadable — log loudly so a
+        // blank dev page is never silent, then return an empty body rather than
+        // panicking (dev-only path).
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                "livereload: failed to read HTML response body for script injection; returning empty body"
+            );
+            return axum::response::Response::from_parts(parts, axum::body::Body::empty());
+        }
     };
 
     let html = String::from_utf8_lossy(&bytes);

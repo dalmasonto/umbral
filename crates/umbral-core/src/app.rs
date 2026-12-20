@@ -1716,6 +1716,27 @@ impl AppBuilder {
             }
         }
 
+        // Phase 5.48 — install the 404 fallback BEFORE plugin `wrap_router`
+        // layers (gaps7 #157 / SEC-2).
+        //
+        // In axum, `router.layer(L)` wraps routes and any fallback installed so
+        // far, whereas a `.fallback(...)` attached AFTER `.layer(L)` bypasses
+        // `L`. Installing the 404 fallback here ensures every plugin layer —
+        // notably `SecurityPlugin`'s security headers and CSRF guard, and
+        // `LogsPlugin` — wraps 404 responses too, matching the contract that
+        // security headers apply to every response.
+        //
+        // The fallback only renders 404 BODIES (the configured template,
+        // the embedded default, or plain text). It is installed whenever a
+        // template/default-pages source exists, or whenever slash-redirect
+        // is on (so the no-alternate 404 keeps the same rendered body it
+        // had when the redirect logic lived in the fallback itself).
+        let need_not_found_fallback = self.not_found_template.is_some() || self.default_error_pages;
+        if need_not_found_fallback || self.slash_redirect != crate::slash::SlashRedirect::Off {
+            let fallback = crate::errors::not_found_fallback(self.not_found_template.clone());
+            router = router.fallback(fallback);
+        }
+
         // Phase 5.5 — apply each plugin's middleware in topological
         // order. Later plugins wrap earlier ones, so a security
         // plugin declared after the auth plugin sees the auth-
@@ -1726,37 +1747,13 @@ impl AppBuilder {
             router = plugin.wrap_router(router);
         }
 
-        // Phase 5.6 — install the 404 fallback + the slash-redirect layer.
-        //
-        // The fallback only renders 404 BODIES (the configured template,
-        // the embedded default, or plain text). It is installed whenever a
-        // template/default-pages source exists, or whenever slash-redirect
-        // is on (so the no-alternate 404 keeps the same rendered body it
-        // had when the redirect logic lived in the fallback itself).
-        //
-        // The redirect itself is a LAYER over the whole router, not a
-        // fallback (gaps4 #50): a 404 from a MATCHED route — a wildcard
-        // capture like REST's `/api/{table}`, a nested service, an admin
-        // catch-all — never reaches a fallback, so "slash redirect is on
-        // but some URLs don't redirect" was structural. The layer sees
-        // every 404 regardless of origin and probes the alternate form
-        // against a snapshot taken before the layer is applied (so the
-        // probe can't recursively re-enter it).
-        //
-        // Only the 404 FALLBACK is wired here; the redirect layer itself is
-        // installed AFTER the framework middleware stack below (Phase 5.65)
-        // so the snapshot it probes INCLUDES that stack. Taking the snapshot
-        // here — before the stack was applied — meant a probe that matched a
-        // GET handler on the alternate form executed that handler OUTSIDE
-        // the global middleware (rate-limit / auth), bypassing it. Snapshotting
-        // after the stack routes the probe through the same middleware a real
-        // request pays, while still excluding the redirect layer itself (which
-        // is applied last) so recursion stays impossible.
-        let need_not_found_fallback = self.not_found_template.is_some() || self.default_error_pages;
-        if need_not_found_fallback || self.slash_redirect != crate::slash::SlashRedirect::Off {
-            let fallback = crate::errors::not_found_fallback(self.not_found_template.clone());
-            router = router.fallback(fallback);
-        }
+        // Phase 5.6 — slash-redirect note: the 404 fallback was already wired
+        // in Phase 5.48 (before plugin layers). The redirect itself is a LAYER
+        // over the whole router, installed AFTER the framework middleware stack
+        // below (Phase 5.65) so the snapshot it probes INCLUDES plugins and the
+        // middleware stack (routing alternate-form probes through rate-limit /
+        // auth rather than around them), while excluding the redirect layer
+        // itself so recursion stays impossible (gaps4 #50).
 
         // Phase 5.65 — framework middleware stack (feature #68). App-level
         // middleware first, then every plugin's contribution in topological

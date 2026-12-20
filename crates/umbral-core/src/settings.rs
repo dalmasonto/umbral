@@ -149,9 +149,9 @@ fn default_trusted_proxy_hops() -> usize {
 ///
 /// - `trusted_proxy_hops == 0`: trust nothing. `X-Forwarded-For` is
 ///   client-controlled with no proxy in front, so it's ignored → `None`.
-/// - `trusted_proxy_hops == n`: take the `(n+1)`-th `X-Forwarded-For` entry from
-///   the RIGHT (skipping the `n` entries your own proxies appended). A chain
-///   shorter than that is malformed/spoofed → `None` (fail closed).
+/// - `trusted_proxy_hops == n`: take the `n`-th `X-Forwarded-For` entry from
+///   the RIGHT (the address the outermost trusted proxy recorded). A chain
+///   shorter than `n` is malformed/spoofed → `None` (fail closed).
 pub fn client_ip(headers: &crate::web::HeaderMap) -> Option<String> {
     let hops = get_opt().map(|s| s.trusted_proxy_hops).unwrap_or(0);
     client_ip_with_hops(headers, hops)
@@ -461,9 +461,9 @@ pub struct Settings {
     ///
     /// Set it to the number of proxies YOU control that append to the header
     /// (e.g. `1` behind a single nginx / cloud LB). The real client IP is then
-    /// taken as the `(hops+1)`-th entry from the RIGHT of the chain — the
-    /// entries your own proxies added are trusted; anything the client prepended
-    /// is ignored. Set `UMBRAL_TRUSTED_PROXY_HOPS` or `umbral.toml`.
+    /// taken as the `hops`-th entry from the RIGHT of the chain — the address
+    /// the outermost trusted proxy recorded; anything the client prepended
+    /// further left is ignored. Set `UMBRAL_TRUSTED_PROXY_HOPS` or `umbral.toml`.
     #[serde(default = "default_trusted_proxy_hops")]
     pub trusted_proxy_hops: usize,
 

@@ -106,9 +106,15 @@ pub trait HealthCheck: Send + Sync + 'static {
 /// rather than stalling the response indefinitely.
 const DEFAULT_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Built-in readiness check names reserved by `/ready`. User-supplied checks
+/// colliding with these (or with another user check) are disambiguated with a
+/// `#2`, `#3`, ... suffix at registration so `checks.insert(...)` can never
+/// silently overwrite a failing check with a passing one (gaps7 #163).
+const RESERVED_CHECK_NAMES: &[&str] = &["database", "migrations", "shutdown"];
+
 #[derive(Clone)]
 struct HealthState {
-    checks: Arc<Vec<Arc<dyn HealthCheck>>>,
+    checks: Arc<Vec<(String, Arc<dyn HealthCheck>)>>,
     /// Per-check timeout. On elapsed the check is recorded as unhealthy
     /// with a `"timed out"` detail instead of hanging the probe.
     check_timeout: Duration,
@@ -148,7 +154,7 @@ fn evaluate_migrations(report: &umbral::migrate::DriftReport) -> Result<(), Stri
 /// authentication — by design, k8s and load balancers must reach
 /// them without credentials.
 pub struct HealthPlugin {
-    checks: Vec<Arc<dyn HealthCheck>>,
+    checks: Vec<(String, Arc<dyn HealthCheck>)>,
     /// Per-check timeout applied to every check in the readiness runner
     /// (including the built-in DB probe). Defaults to 5 s.
     check_timeout: Duration,
@@ -178,9 +184,42 @@ impl Default for HealthPlugin {
 
 impl HealthPlugin {
     /// Register a [`HealthCheck`]. Chainable.
+    ///
+    /// If `check.name()` collides with a previously registered check or a
+    /// built-in name (`database`, `migrations`, `shutdown`), the duplicate is
+    /// disambiguated with a `#2`, `#3`, ... suffix and logged at `warn` so a
+    /// failing check can never be silently overwritten in the `/ready` JSON
+    /// map (gaps7 #163).
     pub fn check<C: HealthCheck>(mut self, check: C) -> Self {
-        self.checks.push(Arc::new(check));
+        let base = check.name();
+        let name = self.unique_check_name(base);
+        if name != base {
+            tracing::warn!(
+                original = base,
+                renamed = %name,
+                "umbral-health: duplicate or reserved HealthCheck name disambiguated"
+            );
+        }
+        self.checks.push((name, Arc::new(check)));
         self
+    }
+
+    fn unique_check_name(&self, base: &str) -> String {
+        let taken = |candidate: &str| {
+            RESERVED_CHECK_NAMES.contains(&candidate)
+                || self.checks.iter().any(|(n, _)| n == candidate)
+        };
+        if !taken(base) {
+            return base.to_string();
+        }
+        let mut n = 2usize;
+        loop {
+            let candidate = format!("{base}#{n}");
+            if !taken(&candidate) {
+                return candidate;
+            }
+            n += 1;
+        }
     }
 
     /// Override the per-check timeout (default: 5 s).
@@ -368,25 +407,25 @@ async fn readiness(State(state): State<HealthState>) -> impl IntoResponse {
     // concurrently — concurrency would multiply tail latencies
     // and amplify the cost of one slow check across every probe.
     // Each check is bounded by the same configured timeout.
-    for check in state.checks.iter() {
-        let name = check.name().to_string();
+    for (name, check) in state.checks.iter() {
+        let key = name.clone();
         match tokio::time::timeout(timeout, check.check()).await {
             Ok(Ok(())) => {
-                checks.insert(name, serde_json::json!({"status": "ok"}));
+                checks.insert(key, serde_json::json!({"status": "ok"}));
             }
             Ok(Err(e)) => {
-                tracing::warn!(check = %check.name(), reason = %e, "health: check failed");
+                tracing::warn!(check = %name, reason = %e, "health: check failed");
                 all_ok = false;
                 checks.insert(
-                    name,
+                    key,
                     serde_json::json!({"status": "fail", "reason": e.reason}),
                 );
             }
             Err(_elapsed) => {
-                tracing::warn!(check = %check.name(), "health: check timed out");
+                tracing::warn!(check = %name, "health: check timed out");
                 all_ok = false;
                 checks.insert(
-                    name,
+                    key,
                     serde_json::json!({"status": "fail", "reason": "timed out"}),
                 );
             }
@@ -485,5 +524,33 @@ mod tests {
             ])),
             Err("1 migration pending".to_string()),
         );
+    }
+
+    /// gaps7 #163: duplicate or reserved check names are disambiguated at
+    /// registration so `/ready` can never overwrite a failing check with a
+    /// passing sibling of the same name.
+    #[test]
+    fn duplicate_and_reserved_check_names_are_disambiguated() {
+        use super::{HealthCheck, HealthError, HealthPlugin};
+
+        struct Named(&'static str);
+        #[async_trait::async_trait]
+        impl HealthCheck for Named {
+            fn name(&self) -> &'static str {
+                self.0
+            }
+            async fn check(&self) -> Result<(), HealthError> {
+                Ok(())
+            }
+        }
+
+        let plugin = HealthPlugin::default()
+            .check(Named("redis"))
+            .check(Named("redis"))
+            .check(Named("redis"))
+            .check(Named("database"));
+
+        let names: Vec<&str> = plugin.checks.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, vec!["redis", "redis#2", "redis#3", "database#2"]);
     }
 }

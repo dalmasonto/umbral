@@ -62,6 +62,21 @@ use umbral::prelude::*;
 /// Default PostHog ingest host (US region).
 pub const DEFAULT_POSTHOG_HOST: &str = "https://us.i.posthog.com";
 
+/// Default request-path prefixes excluded from automatic `$pageview` capture
+/// (gaps7 #164 — prevents health probes, static assets, favicons, realtime
+/// streams, and dev livereload endpoints from polluting analytics). Additive
+/// with [`AnalyticsPlugin::exclude_path_prefix`].
+pub const DEFAULT_EXCLUDE_PREFIXES: &[&str] = &[
+    "/healthz",
+    "/ready",
+    "/readyz",
+    "/favicon.ico",
+    "/static/",
+    "/admin/static/",
+    "/realtime/",
+    "/__umbral/",
+];
+
 /// HTTP request timeout for PostHog API calls (seconds).
 const HTTP_TIMEOUT_SECS: u64 = 10;
 
@@ -499,16 +514,50 @@ impl AnalyticsPlugin {
 
     /// Exclude a request-path prefix from auto `$pageview` capture so its path
     /// never ships to the analytics host (audit_2 plugin-observability #4).
-    /// Add every route whose path can carry a secret or PII — password-reset
-    /// and email-verification links, per-user resource paths, signed URLs, etc.
-    /// Call more than once to exclude several prefixes.
+    /// Additive with [`DEFAULT_EXCLUDE_PREFIXES`]. Add every route whose path
+    /// can carry a secret or PII — password-reset and email-verification links,
+    /// per-user resource paths, signed URLs, etc. Call more than once to
+    /// exclude several prefixes.
     pub fn exclude_path_prefix(mut self, prefix: impl Into<String>) -> Self {
         self.exclude_prefixes.push(prefix.into());
         self
     }
 
+    /// The merged exclusion prefixes installed at boot:
+    /// [`DEFAULT_EXCLUDE_PREFIXES`] plus any caller-supplied
+    /// [`Self::exclude_path_prefix`] entries (gaps7 #164).
+    pub fn resolved_exclude_prefixes(&self) -> Vec<String> {
+        let mut prefixes: Vec<String> = DEFAULT_EXCLUDE_PREFIXES
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        prefixes.extend(self.exclude_prefixes.iter().cloned());
+        prefixes
+    }
+
+    fn extra_str(settings: Option<&umbral::Settings>, key: &str) -> Option<String> {
+        let lookup = |s: &umbral::Settings| {
+            s.extra
+                .get(key)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        if let Some(s) = settings {
+            return lookup(s);
+        }
+        if let Some(s) = umbral::settings::get_opt() {
+            return lookup(s);
+        }
+        umbral::Settings::from_env().ok().and_then(|s| lookup(&s))
+    }
+
     /// Resolve the API key: builder field beats env var beats settings.
-    fn resolve_api_key(&self) -> Option<String> {
+    /// Prefers explicit/ambient `Settings` (covers programmatic
+    /// `App::builder().settings(...)`, gaps7 #165), falling back to
+    /// `Settings::from_env()` only when no ambient settings exist yet.
+    fn resolve_api_key(&self, settings: Option<&umbral::Settings>) -> Option<String> {
         // Builder arg wins.
         if let Some(ref key) = self.api_key {
             if !key.trim().is_empty() {
@@ -523,23 +572,13 @@ impl AnalyticsPlugin {
             }
         }
 
-        // umbral.toml extra key last.
-        if let Ok(settings) = umbral::Settings::from_env() {
-            if let Some(v) = settings.extra.get("posthog_api_key") {
-                if let Some(key) = v.as_str() {
-                    if !key.trim().is_empty() {
-                        return Some(key.to_string());
-                    }
-                }
-            }
-        }
-
-        None
+        // Programmatic / ambient Settings next, then `from_env()` fallback.
+        Self::extra_str(settings, "posthog_api_key")
     }
 
     /// Resolve the PostHog host: builder field beats env var beats settings,
     /// with [`DEFAULT_POSTHOG_HOST`] as the final fallback.
-    fn resolve_host(&self) -> String {
+    fn resolve_host(&self, settings: Option<&umbral::Settings>) -> String {
         // Builder field (already defaulted in ::new / ::default).
         if self.host != DEFAULT_POSTHOG_HOST {
             return self.host.clone();
@@ -552,18 +591,9 @@ impl AnalyticsPlugin {
             }
         }
 
-        // umbral.toml extra key.
-        if let Ok(settings) = umbral::Settings::from_env() {
-            if let Some(v) = settings.extra.get("posthog_host") {
-                if let Some(h) = v.as_str() {
-                    if !h.trim().is_empty() {
-                        return h.to_string();
-                    }
-                }
-            }
-        }
-
-        DEFAULT_POSTHOG_HOST.to_string()
+        // Programmatic / ambient Settings next, then `from_env()` fallback.
+        Self::extra_str(settings, "posthog_host")
+            .unwrap_or_else(|| DEFAULT_POSTHOG_HOST.to_string())
     }
 }
 
@@ -583,12 +613,12 @@ impl Plugin for AnalyticsPlugin {
         "analytics"
     }
 
-    fn on_ready(&self, _ctx: &AppContext) -> Result<(), PluginError> {
-        match self.resolve_api_key() {
+    fn on_ready(&self, ctx: &AppContext) -> Result<(), PluginError> {
+        match self.resolve_api_key(Some(&ctx.settings)) {
             Some(key) => {
-                let host = self.resolve_host();
+                let host = self.resolve_host(Some(&ctx.settings));
                 let client = AnalyticsClient::new(key, host.clone())
-                    .with_exclude_prefixes(self.exclude_prefixes.clone());
+                    .with_exclude_prefixes(self.resolved_exclude_prefixes());
                 if AMBIENT_CLIENT.set(client).is_err() {
                     warn!(
                         "AnalyticsPlugin: an ambient analytics client was already installed; \
@@ -697,6 +727,57 @@ mod tests {
         assert_eq!(
             AnalyticsClient::scrub_path("/verify/deadbeefcafebabe"),
             "/verify/:token"
+        );
+    }
+
+    /// gaps7 #164: `AnalyticsPlugin` excludes health, favicon, static,
+    /// realtime, and dev livereload paths by default, additive with
+    /// `.exclude_path_prefix(...)`.
+    #[test]
+    fn plugin_default_exclude_prefixes_are_additive() {
+        let plugin = super::AnalyticsPlugin::default().exclude_path_prefix("/reset-password");
+        let client = AnalyticsClient::new("k", "https://h")
+            .with_exclude_prefixes(plugin.resolved_exclude_prefixes());
+        for noisy in [
+            "/healthz",
+            "/ready",
+            "/readyz",
+            "/favicon.ico",
+            "/static/app.css",
+            "/admin/static/app.js",
+            "/realtime/sse",
+            "/__umbral/livereload",
+            "/reset-password/abc",
+        ] {
+            assert!(
+                !client.should_capture_path(noisy),
+                "{noisy} should be excluded by default or custom prefix"
+            );
+        }
+        assert!(client.should_capture_path("/pricing"));
+    }
+
+    /// gaps7 #165: programmatic `Settings` passed via `AppContext` are honored
+    /// by `resolve_api_key` and `resolve_host` without requiring env vars.
+    #[test]
+    fn resolvers_honor_programmatic_settings() {
+        let mut settings = umbral::Settings::from_env().expect("settings");
+        settings.extra.insert(
+            "posthog_api_key".to_string(),
+            serde_json::from_str("\"phc_programmatic_123\"").expect("value"),
+        );
+        settings.extra.insert(
+            "posthog_host".to_string(),
+            serde_json::from_str("\"https://eu.i.posthog.com\"").expect("value"),
+        );
+        let plugin = super::AnalyticsPlugin::default();
+        assert_eq!(
+            plugin.resolve_api_key(Some(&settings)).as_deref(),
+            Some("phc_programmatic_123")
+        );
+        assert_eq!(
+            plugin.resolve_host(Some(&settings)),
+            "https://eu.i.posthog.com"
         );
     }
 }

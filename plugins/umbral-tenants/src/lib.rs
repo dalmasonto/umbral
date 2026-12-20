@@ -86,8 +86,12 @@ pub enum TenantStrategy {
 #[umbral(table = "tenant")]
 pub struct Tenant {
     pub id: i64,
-    /// The Postgres schema this tenant's tables live in. Unique, and validated
-    /// as a safe PG identifier ([`Schema::new`]) at create time.
+    /// The Postgres schema this tenant's tables live in. Unique; validated as a
+    /// safe PG identifier ([`Schema::new`]) by [`TenantsPlugin::create_tenant`]
+    /// and [`TenantsPlugin::register_tenant_database`]. Direct ORM inserts that
+    /// bypass those helpers are still caught at request resolution (500) and by
+    /// [`TenantRouter::schema_for_table`] (fails closed to an unroutable
+    /// sentinel schema instead of falling back to `public`).
     #[umbral(unique)]
     pub schema_name: String,
     /// Human-friendly display name.
@@ -174,6 +178,13 @@ const DEFAULT_SHARED_APPS: &[&str] = &["app", "tenants", "auth", "sessions", "pe
 /// database and commingling un-onboarded tenants there (TEN-2). The tenant key
 /// is appended so the panic/error names the offending tenant for the operator.
 const UNROUTED_TENANT_PREFIX: &str = "__umbral_unrouted_tenant__";
+
+/// Sentinel Postgres schema returned in schema-per-tenant mode when a
+/// `RouteContext` carries an invalid `schema_name` (gaps7 #154 / TENANTS-2).
+/// Deliberately a valid PG identifier that is never created, so queries fail
+/// closed (`schema "__umbral_invalid_tenant_schema__" does not exist`) instead
+/// of returning `None` and silently running against `public`.
+const INVALID_TENANT_SCHEMA: &str = "__umbral_invalid_tenant_schema__";
 
 /// Resolve the SHARED app-label set from the plugin's config. When `tenant_apps`
 /// is set (the recommended safe-by-default mode), the shared set is **every
@@ -637,8 +648,24 @@ impl DatabaseRouter for TenantRouter {
         }
         // Tenant-owned table: route to the active tenant's schema if one is set,
         // else public (bare-domain / background work — no silent tenant guess).
+        // gaps7 #154: if a tenant key IS set but is not a valid PG schema
+        // identifier, FAIL CLOSED with an unroutable sentinel schema instead of
+        // collapsing to `None` (= `public`), mirroring `UNROUTED_TENANT_PREFIX`.
         match ctx.tenant() {
-            Some(key) => Schema::new(key.as_str()),
+            Some(key) => match Schema::new(key.as_str()) {
+                Some(schema) => Some(schema),
+                None => {
+                    tracing::error!(
+                        tenant = %key.as_str(),
+                        table,
+                        "umbral-tenants: invalid stored tenant schema_name; failing closed to sentinel schema"
+                    );
+                    Some(
+                        Schema::new(INVALID_TENANT_SCHEMA)
+                            .expect("INVALID_TENANT_SCHEMA is a valid PG identifier"),
+                    )
+                }
+            },
             None => None,
         }
     }
@@ -886,6 +913,22 @@ async fn tenant_resolution_middleware(
                 check_membership(cfg.membership.as_ref(), req.headers(), &key).await
             {
                 return rejection;
+            }
+            // gaps7 #154 / TENANTS-2: validate stored `schema_name` before
+            // scoping so a corrupted/bypassed registry row fails closed with
+            // 500 instead of silently routing to `public`.
+            if Schema::new(&t.schema_name).is_none() {
+                tracing::error!(
+                    key = %key,
+                    schema_name = %t.schema_name,
+                    "umbral-tenants: resolved tenant has an invalid schema_name; failing closed"
+                );
+                use axum::response::IntoResponse;
+                return (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    "tenant resolution failed",
+                )
+                    .into_response();
             }
             let ctx = RouteContext::new().with_tenant(TenantKey::new(t.schema_name));
             umbral::db::route_context_scope(ctx, next.run(req)).await
@@ -1169,11 +1212,17 @@ mod tests {
 
     #[test]
     fn router_rejects_bad_tenant_key_as_schema() {
-        // A tenant key that isn't a valid PG identifier yields no schema (the
-        // SQL builder then emits a bare table) — Schema::new is the gate.
+        // gaps7 #154 / TENANTS-2: a tenant key that isn't a valid PG identifier
+        // must fail closed to the unroutable sentinel schema rather than
+        // returning `None` (which would silently query `public`).
         let router = TenantRouter::new(shared_set(&["tenant"]));
         let ctx = RouteContext::new().with_tenant(TenantKey::new("bad key;--"));
-        assert!(router.schema_for_table(&ctx, "post").is_none());
+        assert_eq!(
+            router
+                .schema_for_table(&ctx, "post")
+                .map(|s| s.as_str().to_string()),
+            Some(INVALID_TENANT_SCHEMA.to_string())
+        );
     }
 
     #[test]
@@ -1383,5 +1432,19 @@ mod tests {
         let post = meta_for_table("post");
         assert_eq!(router.db_for_write(&post, &ctx).as_str(), "default");
         assert_eq!(router.db_for_read(&post, &ctx).as_str(), "default");
+    }
+
+    /// gaps7 #154 / TENANTS-2: an invalid tenant schema name must NEVER collapse
+    /// to `None` (= `public`). It must fail closed to an unroutable sentinel.
+    #[test]
+    fn schema_mode_invalid_schema_name_fails_closed_to_sentinel() {
+        let router = TenantRouter::new(shared_set(&["tenant"]));
+        for bad in ["bad;DROP TABLE x", "123_starts_with_digit", "", "has-dash"] {
+            let ctx = RouteContext::new().with_tenant(TenantKey::new(bad));
+            let resolved = router
+                .schema_for_table(&ctx, "post")
+                .expect("invalid schema_name must fail closed, never return None (public)");
+            assert_eq!(resolved.as_str(), INVALID_TENANT_SCHEMA);
+        }
     }
 }

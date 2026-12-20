@@ -1,11 +1,13 @@
 //! Postgres Row-Level Security plugin for umbral.
 //!
 //! Declares RLS policies once at `App::build()` time; the plugin's
-//! `on_ready` hook applies them by walking the policy list, running
-//! `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` on each enabled table,
-//! then `DROP POLICY IF EXISTS ...; CREATE POLICY ...` for each
-//! registered policy. Idempotent: re-running an App boot applies the
-//! same policies cleanly.
+//! `on_ready` hook applies them inside a single Postgres transaction by
+//! running `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` and
+//! `ALTER TABLE ... FORCE ROW LEVEL SECURITY` on each managed table,
+//! dropping any undeclared policies on those tables, and running
+//! `DROP POLICY IF EXISTS ...; CREATE POLICY ...` for each registered
+//! policy. Idempotent: re-running an App boot reconciles live policies
+//! to match the builder cleanly.
 //!
 //! ## Usage
 //!
@@ -56,9 +58,10 @@ use umbral::web::Router;
 ///
 /// Carries the policy name, the operation it applies to, the SQL
 /// expression that gates row visibility (`USING` clause), and an
-/// optional `WITH CHECK` clause (for INSERT/UPDATE). When
-/// `with_check` is `None` and the action is INSERT or UPDATE,
-/// Postgres uses `USING` for `WITH CHECK` automatically.
+/// optional `WITH CHECK` clause (for INSERT/UPDATE/ALL). For
+/// `Action::Insert`, Postgres only permits `WITH CHECK`, so `using`
+/// is reused as `WITH CHECK` when `with_check` is `None`. For
+/// `Action::Select` and `Action::Delete`, `WITH CHECK` is omitted.
 #[derive(Debug, Clone)]
 pub struct Policy {
     /// The SQL table the policy attaches to. Must match a real table
@@ -427,9 +430,10 @@ impl RlsPlugin {
         self.apply_policies(pool).await
     }
 
-    /// Apply every ENABLE and policy to the given Postgres pool.
-    /// Async because sqlx execution is async; called from on_ready
-    /// via `tokio::runtime::Handle::current().block_on()`.
+    /// Apply every ENABLE, FORCE, undeclared-policy drop, and declared policy
+    /// to the given Postgres pool inside one transaction. Async because sqlx
+    /// execution is async; called from `on_ready` via
+    /// [`umbral::plugin::block_on_ready`].
     async fn apply_policies(&self, pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
         // gaps7 #74 / RLS-2: Postgres DDL is transactional — wrap ENABLE/FORCE,
         // undeclared-policy drops, and DROP/CREATE in one transaction so a

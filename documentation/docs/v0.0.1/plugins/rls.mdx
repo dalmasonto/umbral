@@ -53,13 +53,16 @@ without any policy attached yet.
 
 ## The policy SQL
 
-At `on_ready` time the plugin runs these statements in order:
+At `on_ready` time the plugin wraps all DDL in a single Postgres transaction
+and runs these statements in order:
 
 ```sql
 -- for every table registered via .enable_on() or .policy()
 ALTER TABLE "post" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "post" FORCE ROW LEVEL SECURITY;
 
--- for every policy
+-- drop any undeclared policies previously present on managed tables, then
+-- recreate every declared policy:
 DROP POLICY IF EXISTS "user_can_read" ON "post";
 CREATE POLICY "user_can_read" ON "post"
     FOR SELECT
@@ -174,39 +177,29 @@ from a middleware someone can forget to mount.
 ## SQLite story
 
 <Callout type="warning">
-`umbral-rls` is Postgres-only. When the active backend is SQLite, the plugin
-logs a `tracing::warn` and returns `Ok(())` from `on_ready` - it does not
-refuse to boot. All declared tables and policies are silently skipped.
+`umbral-rls` is Postgres-only — SQLite provides no row-level isolation.
 
-This follows umbral's convention for backend-specific features: the feature
-is absent, not fatal, on an incompatible backend. If you want a hard failure
-on misconfiguration, check the pool variant yourself in your boot path:
-
-```rust
-use umbral::db::{pool_dispatched, DbPool};
-
-match pool_dispatched() {
-    DbPool::Postgres(_) => { /* ok */ }
-    DbPool::Sqlite(_) => panic!("this app requires Postgres (RLS)"),
-}
-```
+- Under `Environment::Prod`, `on_ready` **fails closed** and returns a boot
+  error so a production deploy can never start with a false isolation guarantee.
+- Under `Environment::Dev` / `Environment::Test`, `on_ready` logs a loud
+  `tracing::warn!` and skips all policy DDL so local SQLite development still
+  boots.
 </Callout>
 
 ## Reboot semantics
 
-Policies are applied at every boot, but they are **not** removed when you
-delete them from the builder. If you drop a policy from the `RlsPlugin` chain,
-the Postgres policy object remains on the table until you remove it explicitly:
+Every boot reconciles managed tables inside a single Postgres transaction:
 
-```sql
-DROP POLICY "user_can_read" ON "post";
-```
+- All declared policies are re-applied (`DROP POLICY IF EXISTS` + `CREATE POLICY`).
+- Any policy still present in `pg_policies` on a managed table that is **no
+  longer declared** in the `RlsPlugin` builder is automatically dropped, so
+  revoked permissive policies cannot linger and keep granting access.
+- If any policy statement fails, the whole transaction rolls back cleanly so
+  live policies are never left half-applied.
 
-This is intentional. The plugin cannot diff what is in the database against
-what is in the builder without taking a broader migration ownership it doesn't
-have. Treating RLS policies like schema migrations - where removals produce
-`DROP` operations - is a planned enhancement; for now, explicit cleanup is the
-safe shape.
+Note: if you remove an entire **table** from `RlsPlugin` (neither `.enable_on`
+nor `.policy` references it anymore), drop its policies / disable RLS
+explicitly in SQL, since the plugin only reconciles tables it still manages.
 
 The spec and implementation live in `plugins/umbral-rls/src/lib.rs` and
 `docs/specs/` (Phase 4.5).
