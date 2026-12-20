@@ -2852,17 +2852,17 @@ impl Plugin for RestPlugin {
                 // what it does not claim reaches here.
                 .route(
                     &format!("{base}/{{parent}}/{{parent_id}}/{{table}}"),
-                    get(nested_list).post(nested_create),
+                    get(nested_list).post(nested_route_create),
                 )
                 .route(
                     &format!("{base}/{{parent}}/{{parent_id}}/{{table}}/"),
-                    get(nested_list).post(nested_create),
+                    get(nested_list).post(nested_route_create),
                 )
                 .route(
                     &format!("{base}/{{parent}}/{{parent_id}}/{{table}}/{{id}}"),
                     get(nested_retrieve)
-                        .put(nested_update)
-                        .patch(nested_update)
+                        .put(nested_route_update)
+                        .patch(nested_route_update)
                         .delete(nested_destroy),
                 );
 
@@ -3207,8 +3207,13 @@ struct ApiErrorBody {
     available: Vec<String>,
 }
 
+/// Structured REST error returned by built-in endpoints and public helpers
+/// such as [`nested_create`], [`nested_update`], and [`nested_bulk_create`].
+/// Implements [`IntoResponse`] so custom axum views can return
+/// `Result<_, umbral_rest::ApiError>` directly and emit the same JSON error
+/// envelope as the built-in REST handlers.
 #[derive(Debug)]
-enum ApiError {
+pub enum ApiError {
     NotFound(String),
     BadInput(String),
     /// 400 — DB constraint violation reshaped into
@@ -3261,6 +3266,28 @@ enum ApiError {
     /// an opaque "internal server error" response.
     Internal(String),
 }
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ApiError::NotFound(m)
+            | ApiError::BadInput(m)
+            | ApiError::NotAcceptable(m)
+            | ApiError::Internal(m) => f.write_str(m),
+            ApiError::Validation { code, .. } => write!(f, "validation error: {code}"),
+            ApiError::Sqlx(e) => write!(f, "database error: {e}"),
+            ApiError::Json(e) => write!(f, "json error: {e}"),
+            ApiError::Unauthenticated => f.write_str("authentication required"),
+            ApiError::Forbidden => f.write_str("forbidden"),
+            ApiError::Throttled { .. } => f.write_str("request throttled"),
+            ApiError::MethodNotAllowed { allow } => {
+                write!(f, "method not allowed (allow: {allow})")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ApiError {}
 
 impl From<sqlx::Error> for ApiError {
     fn from(e: sqlx::Error) -> Self {
@@ -4895,7 +4922,7 @@ async fn create(
 }
 
 /// `POST /api/{parent}/{parent_id}/{table}` (gaps3 #29 item 2).
-async fn nested_create(
+async fn nested_route_create(
     Path((parent_table, parent_id, table)): Path<(String, String, String)>,
     uri: axum::http::Uri,
     headers: umbral::web::HeaderMap,
@@ -5642,6 +5669,245 @@ async fn update_nested(
     Ok(row)
 }
 
+// =========================================================================
+// Public REST nested write/update helpers for custom views & @actions.
+// =========================================================================
+
+fn installed_config() -> Result<&'static RestPlugin, ApiError> {
+    CONFIG
+        .get()
+        .ok_or_else(|| ApiError::Internal("RestPlugin is not initialized".into()))
+}
+
+/// Perform an atomic REST-gated nested create for `table` from a custom view
+/// or `@action` handler.
+///
+/// Runs the exact same security & validation pipeline as `POST /api/<table>/`:
+/// table allow-list, `Action::Create` permission check, hidden-field
+/// stripping, server-side `owned_by` injection, object-level create scope,
+/// per-child [`RestNestedGate`] checks, natural-key `lookup_by` deduplication,
+/// and response overrides — all inside a single atomic transaction.
+///
+/// Works for both deeply nested payloads (forward FK, reverse FK, M2M) and
+/// flat payloads. Returns `Result<_, ApiError>` so custom axum views can use
+/// `?` directly.
+pub async fn nested_create(
+    table: &str,
+    mut body: Map<String, Value>,
+    identity: Option<&Identity>,
+) -> Result<Map<String, Value>, ApiError> {
+    let mut tx = umbral::db::begin().await?;
+    let row = nested_create_in_tx(table, &mut body, identity, &mut tx).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+/// Same as [`nested_create`], using the table name of model `M`.
+pub async fn nested_create_model<M: umbral::orm::Model>(
+    body: Map<String, Value>,
+    identity: Option<&Identity>,
+) -> Result<Map<String, Value>, ApiError> {
+    nested_create(M::TABLE, body, identity).await
+}
+
+/// Perform a REST-gated nested create inside a caller-owned database
+/// transaction `tx`, allowing a custom view to compose nested writes
+/// atomically with additional ORM/SQL work.
+pub async fn nested_create_in_tx(
+    table: &str,
+    body: &mut Map<String, Value>,
+    identity: Option<&Identity>,
+    tx: &mut umbral::db::Transaction,
+) -> Result<Map<String, Value>, ApiError> {
+    let cfg = installed_config()?;
+    let compiled = compiled_resource(cfg, table)?;
+    let model = &compiled.model;
+    cfg.gate(table, &Action::Create, EndpointKind::Collection, identity)?;
+
+    cfg.strip_hidden_for_write(table, identity, body);
+    inject_owner_field(cfg, model, identity, body)?;
+    cfg.object_scope_allows_create(table, identity, body)
+        .await?;
+
+    let has_declared_nested = cfg.nested.get(table).is_some_and(|v| !v.is_empty());
+    let use_nested = has_declared_nested || umbral::orm::nested::has_object_relations(model, body);
+    if !use_nested {
+        reject_undeclared_nested(model, body)?;
+        let mut row = as_user(
+            identity,
+            umbral::orm::DynQuerySet::for_meta(model).insert_json_in_tx(body, tx),
+        )
+        .await?;
+        cfg.apply_overrides(table, &mut row);
+        return Ok(row);
+    }
+
+    let gate = RestNestedGate { cfg, identity };
+    let mut row = as_user(
+        identity,
+        umbral::orm::nested::write_nested_tree_gated(&gate, &cfg.nested, model, body, tx),
+    )
+    .await?;
+    cfg.apply_overrides(table, &mut row);
+    Ok(row)
+}
+
+/// Perform an atomic REST-gated bulk nested create for `table` from a custom
+/// view or `@action` handler.
+///
+/// Enforces `Action::Create` permission, `MAX_BULK_ITEMS` and shared
+/// `MAX_NEST_NODES` ceilings, hidden-field stripping, owner injection, object
+/// create scopes, natural-key `lookup_by` deduplication across items, and
+/// response overrides in a single all-or-nothing transaction.
+pub async fn nested_bulk_create(
+    table: &str,
+    items: Vec<Value>,
+    identity: Option<&Identity>,
+) -> Result<Vec<Value>, ApiError> {
+    let cfg = installed_config()?;
+    let compiled = compiled_resource(cfg, table)?;
+    cfg.gate(table, &Action::Create, EndpointKind::Collection, identity)?;
+    let (_, Json(val)) =
+        bulk_create(cfg, table, compiled.model.clone(), items, identity, None).await?;
+    match val {
+        Value::Array(rows) => Ok(rows),
+        other => Ok(vec![other]),
+    }
+}
+
+/// Same as [`nested_bulk_create`], using the table name of model `M`.
+pub async fn nested_bulk_create_model<M: umbral::orm::Model>(
+    items: Vec<Value>,
+    identity: Option<&Identity>,
+) -> Result<Vec<Value>, ApiError> {
+    nested_bulk_create(M::TABLE, items, identity).await
+}
+
+/// Perform an atomic REST-gated nested update/upsert for row `id` of `table`
+/// from a custom view or `@action` handler.
+///
+/// Runs the exact same security & validation pipeline as `PATCH /api/<table>/<id>`:
+/// table allow-list, `Action::Update` permission check, hidden-field stripping,
+/// object-level update scope & existence check (`404` on missing or out-of-scope
+/// rows), per-child [`RestNestedGate`] create/update checks, natural-key
+/// `lookup_by` deduplication, and response overrides — all inside one atomic
+/// transaction.
+pub async fn nested_update(
+    table: &str,
+    id: &str,
+    mut body: Map<String, Value>,
+    identity: Option<&Identity>,
+) -> Result<Map<String, Value>, ApiError> {
+    let mut tx = umbral::db::begin().await?;
+    let row = nested_update_in_tx(table, id, &mut body, identity, &mut tx).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+/// Same as [`nested_update`], using the table name of model `M`.
+pub async fn nested_update_model<M: umbral::orm::Model>(
+    id: impl std::fmt::Display,
+    body: Map<String, Value>,
+    identity: Option<&Identity>,
+) -> Result<Map<String, Value>, ApiError> {
+    nested_update(M::TABLE, &id.to_string(), body, identity).await
+}
+
+/// Perform a REST-gated nested update/upsert inside a caller-owned database
+/// transaction `tx`, allowing a custom view to compose nested updates
+/// atomically with additional ORM/SQL work.
+pub async fn nested_update_in_tx(
+    table: &str,
+    id: &str,
+    body: &mut Map<String, Value>,
+    identity: Option<&Identity>,
+    tx: &mut umbral::db::Transaction,
+) -> Result<Map<String, Value>, ApiError> {
+    let cfg = installed_config()?;
+    let compiled = compiled_resource(cfg, table)?;
+    let model = &compiled.model;
+    cfg.gate(table, &Action::Update, EndpointKind::Detail, identity)?;
+    let pk_name = pk_column(model)?.name.clone();
+
+    cfg.strip_hidden_for_write(table, identity, body);
+
+    let scope_cond = match cfg
+        .object_scope(table, identity, None, &Action::Update)
+        .await
+    {
+        ObjectScopeOutcome::DenyAll => {
+            return Err(ApiError::NotFound(format!(
+                "no row with {pk_name} = {id} in {table}"
+            )));
+        }
+        ObjectScopeOutcome::Filter(cond) => Some(cond),
+        ObjectScopeOutcome::Unconstrained => None,
+    };
+
+    // Existence + object-scope check runs inside `tx` so callers composing
+    // writes on SQLite never contend with the ambient pool and can update
+    // rows created earlier in the same transaction.
+    let mut check_qs = umbral::orm::DynQuerySet::for_meta(model).filter_eq_string(&pk_name, id);
+    if let Some(ref c) = scope_cond {
+        check_qs = check_qs.filter_condition(c.clone());
+    }
+    let existing = check_qs.fetch_one_json_in_tx(tx).await?;
+    if existing.is_none() {
+        return Err(ApiError::NotFound(format!(
+            "no row with {pk_name} = {id} in {table}"
+        )));
+    }
+
+    let has_declared_nested = cfg.nested.get(table).is_some_and(|v| !v.is_empty());
+    let use_nested = has_declared_nested || umbral::orm::nested::has_object_relations(model, body);
+    if use_nested {
+        let gate = RestNestedGate { cfg, identity };
+        let mut row = as_user(
+            identity,
+            umbral::orm::nested::update_nested_tree_gated(
+                &gate,
+                &cfg.nested,
+                model,
+                &pk_name,
+                id,
+                body,
+                tx,
+            ),
+        )
+        .await?;
+        cfg.apply_overrides(table, &mut row);
+        return Ok(row);
+    }
+
+    reject_undeclared_nested(model, body)?;
+    let mut update_qs = umbral::orm::DynQuerySet::for_meta(model).filter_eq_string(&pk_name, id);
+    if let Some(ref c) = scope_cond {
+        update_qs = update_qs.filter_condition(c.clone());
+    }
+    as_user(identity, update_qs.update_json_in_tx(body, tx)).await?;
+
+    let mut read_qs = umbral::orm::DynQuerySet::for_meta(model).filter_eq_string(&pk_name, id);
+    let unlocked = cfg.unlocked_private(&model.table, identity);
+    if !unlocked.is_empty() {
+        let refs: Vec<&str> = unlocked.iter().map(String::as_str).collect();
+        read_qs = read_qs.allow_private(&refs);
+    }
+    let revealed = cfg.revealed_cols(&model.table, identity);
+    if !revealed.is_empty() {
+        let refs: Vec<&str> = revealed.iter().map(String::as_str).collect();
+        read_qs = read_qs.reveal(&refs);
+    }
+    if let Some(c) = scope_cond {
+        read_qs = read_qs.filter_condition(c);
+    }
+    let mut row = read_qs
+        .fetch_one_json_in_tx(tx)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("no row with {pk_name} = {id} in {table}")))?;
+    cfg.apply_overrides(table, &mut row);
+    Ok(row)
+}
+
 async fn update(
     Path((table, id)): Path<(String, String)>,
     uri: axum::http::Uri,
@@ -5652,7 +5918,7 @@ async fn update(
 }
 
 /// `PUT`/`PATCH /api/{parent}/{parent_id}/{table}/{id}` (gaps3 #29 item 2).
-async fn nested_update(
+async fn nested_route_update(
     Path((parent_table, parent_id, table, id)): Path<(String, String, String, String)>,
     uri: axum::http::Uri,
     headers: umbral::web::HeaderMap,

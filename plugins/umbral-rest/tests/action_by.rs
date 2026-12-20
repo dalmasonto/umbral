@@ -200,18 +200,30 @@ async fn no_match_on_either_lookup_or_pk_is_404() {
 async fn write_verbs_at_the_same_url_still_use_the_standard_pk_handlers() {
     let router = boot().await.clone();
 
+    // Use a dedicated row so parallel read tests against seeded row #1
+    // (`acme-corp`) never observe a concurrent rename.
+    let (created_status, created) = run(
+        router.clone(),
+        Method::POST,
+        "/api/community/",
+        Some(json!({ "slug": "mutable-corp", "name": "Mutable Corp" })),
+    )
+    .await;
+    assert_eq!(created_status, StatusCode::CREATED, "body was {created}");
+    let id = created["id"].as_i64().expect("created id");
+
     let (status, body) = run(
         router.clone(),
         Method::PATCH,
-        "/api/community/1/",
-        Some(json!({ "name": "Acme Corp Renamed" })),
+        &format!("/api/community/{id}/"),
+        Some(json!({ "name": "Mutable Corp Renamed" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body was {body}");
-    assert_eq!(body["name"], json!("Acme Corp Renamed"));
+    assert_eq!(body["name"], json!("Mutable Corp Renamed"));
 
     // Read it back through the lookup-field path to confirm the write landed.
-    let (status, body) = run(router, Method::GET, "/api/community/acme-corp/", None).await;
+    let (status, body) = run(router, Method::GET, "/api/community/mutable-corp/", None).await;
     assert_eq!(status, StatusCode::OK, "body was {body}");
-    assert_eq!(body["community"]["name"], json!("Acme Corp Renamed"));
+    assert_eq!(body["community"]["name"], json!("Mutable Corp Renamed"));
 }
