@@ -578,6 +578,9 @@ struct UmbralStructAttr {
     /// gaps3 #54 — `#[umbral(audited)]`. Every write to this model records an
     /// `umbral_audit` row: who, when, which row, and which fields changed.
     audited: bool,
+    /// gaps8 #18 — `#[umbral(audited(scope = "club_id"))]`. Optional column
+    /// name copied into `umbral_audit.scope` on every audited write.
+    audit_scope_field: Option<String>,
     /// features #73 — `#[umbral(view = "SELECT ...")]` /
     /// `#[umbral(materialized_view = "SELECT ...")]`. The model is backed by a
     /// database VIEW: the migration engine emits `CREATE [MATERIALIZED] VIEW` and
@@ -806,6 +809,10 @@ struct UmbralFieldAttr {
     /// arms so `prefetch_related("comment_set")` lights up.
     /// Required when the field type is `ReverseSet<C>`; ignored on
     /// any other field type.
+    /// `#[umbral(audit = "skip" | "redact")]` — per-field audit trail privacy
+    /// policy (gaps8 #19). `"skip"` omits the field from `umbral_audit.changes`;
+    /// `"redact"` records `"changed"` without values.
+    audit: Option<String>,
     reverse_fk: Option<String>,
     /// `#[umbral(email)]` / `#[umbral(url)]` / `#[umbral(slug)]` — declare
     /// the text format of a plain `String` field, exactly the marker the
@@ -951,6 +958,7 @@ fn parse_umbral_field_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralFieldA
         min: None,
         max: None,
         slug_from: None,
+        audit: None,
         reverse_fk: None,
         text_format: None,
         flatten: false,
@@ -1217,6 +1225,21 @@ fn parse_umbral_field_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralFieldA
                 let lit: syn::LitStr = value.parse()?;
                 parsed.reverse_fk = Some(lit.value());
                 Ok(())
+            } else if meta.path.is_ident("audit") {
+                // gaps8 #19: per-field audit privacy policy: `"skip"` omits the
+                // column from `umbral_audit.changes`; `"redact"` records
+                // `"changed"` without capturing before/after values.
+                let value = meta.value()?;
+                let lit: syn::LitStr = value.parse()?;
+                let mode = lit.value();
+                if mode != "skip" && mode != "redact" {
+                    return Err(syn::Error::new_spanned(
+                        &lit,
+                        "umbral: `audit` expects `\"skip\"` or `\"redact\"`",
+                    ));
+                }
+                parsed.audit = Some(mode);
+                Ok(())
             } else if meta.path.is_ident("email") {
                 // gaps4 #35 — text-format markers on a plain String field,
                 // same vocabulary as #[derive(Validate)]. The Email/Url/
@@ -1397,6 +1420,7 @@ fn parse_umbral_struct_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralStruc
         singleton: false,
         soft_delete: false,
         audited: false,
+        audit_scope_field: None,
         unique_together: Vec::new(),
         indexes: Vec::new(),
         ordering: Vec::new(),
@@ -1456,6 +1480,22 @@ fn parse_umbral_struct_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralStruc
                 Ok(())
             } else if meta.path.is_ident("audited") {
                 parsed.audited = true;
+                // gaps8 #18: accept both bare `#[umbral(audited)]` and
+                // `#[umbral(audited(scope = "club_id"))]`.
+                if meta.input.peek(syn::token::Paren) {
+                    meta.parse_nested_meta(|nested| {
+                        if nested.path.is_ident("scope") {
+                            let val = nested.value()?;
+                            let lit: syn::LitStr = val.parse()?;
+                            parsed.audit_scope_field = Some(lit.value());
+                            Ok(())
+                        } else {
+                            Err(nested.error(
+                                "umbral: `audited(...)` accepts only `scope = \"<column>\"`",
+                            ))
+                        }
+                    })?;
+                }
                 Ok(())
             } else if meta.path.is_ident("view") {
                 // features #73 — `#[umbral(view = "SELECT ...")]`. The body is an
@@ -3867,6 +3907,39 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
         quote!(&[ #(#names),* ])
     };
 
+    // gaps8 #18/#19: audit scope field + per-field skip/redact lists.
+    let audit_scope_tokens: TokenStream2 = match &struct_attr.audit_scope_field {
+        Some(col) => quote!(::core::option::Option::Some(#col)),
+        None => quote!(::core::option::Option::None),
+    };
+    let mut audit_skip_fields: Vec<String> = Vec::new();
+    let mut audit_redact_fields: Vec<String> = Vec::new();
+    for f in fields {
+        let Some(ident) = f.ident.as_ref() else {
+            continue;
+        };
+        let name = strip_raw_ident(&ident.to_string()).to_string();
+        if let Ok(a) = parse_umbral_field_attr(&f.attrs) {
+            match a.audit.as_deref() {
+                Some("skip") => audit_skip_fields.push(name),
+                Some("redact") => audit_redact_fields.push(name),
+                _ => {}
+            }
+        }
+    }
+    let audit_skip_tokens: TokenStream2 = if audit_skip_fields.is_empty() {
+        quote!(&[])
+    } else {
+        let names = audit_skip_fields.iter();
+        quote!(&[ #(#names),* ])
+    };
+    let audit_redact_tokens: TokenStream2 = if audit_redact_fields.is_empty() {
+        quote!(&[])
+    } else {
+        let names = audit_redact_fields.iter();
+        quote!(&[ #(#names),* ])
+    };
+
     let output = quote! {
         // gaps3 #46: self-register into the link-time model slice, so
         // `AppBuilder::auto_models()` can find this model without the app naming
@@ -3895,6 +3968,9 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
             const SINGLETON: bool = #singleton_lit;
             const SOFT_DELETE: bool = #soft_delete_lit;
             const AUDITED: bool = #audited_lit;
+            const AUDIT_SCOPE_FIELD: ::core::option::Option<&'static str> = #audit_scope_tokens;
+            const AUDIT_SKIP_FIELDS: &'static [&'static str] = #audit_skip_tokens;
+            const AUDIT_REDACT_FIELDS: &'static [&'static str] = #audit_redact_tokens;
             const VIEW: ::core::option::Option<&'static str> = #view_tokens;
             const MATERIALIZED: bool = #materialized_lit;
             const UNIQUE_TOGETHER: &'static [&'static [&'static str]] = #unique_together_tokens;

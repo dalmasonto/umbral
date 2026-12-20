@@ -2700,6 +2700,33 @@ pub struct ForeignKeyCol<T> {
     _phantom: PhantomData<T>,
 }
 
+/// Target expressions accepted by [`ForeignKeyCol::to`] and
+/// [`NullableForeignKeyCol::to`] (gaps4 #76, gaps8 #16): both filter
+/// predicates (`Predicate<Target>`) and ordering directives
+/// (`OrderExpr<Target>`), including arbitrarily nested multi-hop `.to(...)`
+/// chains.
+pub trait RelatedTarget<Owner, Target> {
+    type Output;
+    #[doc(hidden)]
+    fn apply_hop(fk_col: &'static str, leaf: Self) -> Self::Output;
+}
+
+impl<Owner, Target: crate::orm::Model> RelatedTarget<Owner, Target> for Predicate<Target> {
+    type Output = Predicate<Owner>;
+    fn apply_hop(fk_col: &'static str, leaf: Self) -> Self::Output {
+        crate::orm::queryset::relation_filter::typed_forward_hop::<Owner, Target>(fk_col, leaf)
+    }
+}
+
+impl<Owner: crate::orm::Model, Target: crate::orm::Model> RelatedTarget<Owner, Target>
+    for OrderExpr<Target>
+{
+    type Output = OrderExpr<Owner>;
+    fn apply_hop(fk_col: &'static str, leaf: Self) -> Self::Output {
+        OrderExpr::<Owner>::with_hop::<Target>(Owner::TABLE, fk_col, leaf)
+    }
+}
+
 impl<T> ForeignKeyCol<T> {
     pub const fn new(name: &'static str) -> Self {
         Self {
@@ -2801,8 +2828,11 @@ impl<T> ForeignKeyCol<T> {
     ///     .first()
     ///     .await?;
     /// ```
-    pub fn to<Target: crate::orm::Model>(&self, leaf: Predicate<Target>) -> Predicate<T> {
-        crate::orm::queryset::relation_filter::typed_forward_hop::<T, Target>(self.name, leaf)
+    ///
+    /// Also accepts an [`OrderExpr`] (gaps8 #16):
+    /// `Membership::ACCOUNT.to(Account::FULL_NAME.asc())`.
+    pub fn to<Target: crate::orm::Model, R: RelatedTarget<T, Target>>(&self, leaf: R) -> R::Output {
+        R::apply_hop(self.name, leaf)
     }
 
     /// SQL `ORDER BY ... ASC`.
@@ -2855,12 +2885,13 @@ impl<T> NullableForeignKeyCol<T> {
         Predicate::new(Expr::col(Alias::new(self.name)).is_not_null())
     }
 
-    /// Typed forward FK / O2O `__`-traversal filter (gaps4 #76). Identical to
-    /// [`ForeignKeyCol::to`] for the nullable-FK shape: rows whose FK is NULL
-    /// simply don't match the `IN (SELECT …)`, so they're excluded (Django's
-    /// `field__related=…` semantics).
-    pub fn to<Target: crate::orm::Model>(&self, leaf: Predicate<Target>) -> Predicate<T> {
-        crate::orm::queryset::relation_filter::typed_forward_hop::<T, Target>(self.name, leaf)
+    /// Typed forward FK / O2O traversal for BOTH filtering (`Predicate<Target>`)
+    /// and ordering (`OrderExpr<Target>`, gaps8 #16) on nullable FKs.
+    ///
+    /// For filtering, rows whose FK is NULL don't match the `IN (SELECT …)`.
+    /// For ordering, rows whose FK is NULL evaluate the scalar subquery to NULL.
+    pub fn to<Target: crate::orm::Model, R: RelatedTarget<T, Target>>(&self, leaf: R) -> R::Output {
+        R::apply_hop(self.name, leaf)
     }
 
     /// SQL `ORDER BY ... ASC`.

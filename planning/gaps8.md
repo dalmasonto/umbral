@@ -59,19 +59,15 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 15. [ ] **[MEDIUM] umbral-admin — admin loads scripts from public CDNs with floating versions and no integrity checks** — admin page templates load assets including `lucide@latest` from unpkg.com and Tailwind from its CDN. Compromise executes code in a superuser's session, an outage breaks the admin, and a strict CSP has to allow those hosts.
     **Suggested fix:** bundle and serve the assets locally from `umbral-admin`; failing that, pin exact versions and add `integrity` (SRI) attributes. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` B4, 2026-12-19)*
 
-16. [ ] **[MEDIUM] umbral-core (orm) — no ordering by a related model's column** — filters support FK traversal (`membership::ACCOUNT.to(account::FULL_NAME.icontains(q))`), but `order_by` accepts only the model's own columns, so `order_by(membership::ACCOUNT.to(account::FULL_NAME.asc()))` does not compile. Lists sorted by a related field cannot be paginated in the DB and must load all rows to sort in application code.
-    **Suggested fix:** support `.order_by(FK.to(col.asc()))`, reusing the join machinery `.to()` already uses in filters. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` C1, 2026-12-19)*
+16. [x] **[MEDIUM] umbral-core (orm) — no ordering by a related model's column** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
 17. [x] **[MEDIUM] umbral-core (orm) — audit table indexes on `(table_name, row_pk)` and `at`** — archived (`planning/archive/gaps8-done.md`)
 
-18. [ ] **[MEDIUM] umbral-core (orm) — audit table has no tenant or scope column (Medium for multi-tenant)** — `umbral_audit` stores `table_name`, `row_pk`, `action`, `actor`, `at`, and `changes`, with nothing identifying which tenant (organisation, workspace, club…) owns the change. Multi-tenant apps can neither filter the audit log by tenant in SQL nor protect it with RLS like other tenant tables, forcing row-by-row checks against source records.
-    **Suggested fix:** add an optional scope column populated from a configured session variable or a model attribute such as `#[umbral(audited(scope = "club"))]` so RLS policies apply directly to `umbral_audit`. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` C3, 2026-12-19)*
+18. [x] **[MEDIUM] umbral-core (orm) — audit table has no tenant or scope column (Medium for multi-tenant)** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
-19. [ ] **[MEDIUM] umbral-core (orm) — audit log can't omit, redact, or erase sensitive fields (privacy law)** — `orm/audit.rs` `diff` records every changed field including private ones, with no way to omit a field, record only that it changed, or erase a person's historical values on deletion requests. Apps subject to data-erasure rules must exclude those models from auditing and maintain a separate log.
-    **Suggested fix:** add a per-field attribute such as `#[umbral(audit = "skip" | "redact")]` (where `"redact"` records `"changed"` without values) plus a helper to erase one record's audit values. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` C4, 2026-12-19)*
+19. [x] **[MEDIUM] umbral-core (orm) — audit log can't omit, redact, or erase sensitive fields (privacy law)** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
-20. [ ] **[LOW] umbral-core (orm) — audit log can't record where a change came from** — `actor` in `umbral_audit` is a user or `NULL`, with no field distinguishing web, API token, background job, CLI, or bot edits in admin screens.
-    **Suggested fix:** add an optional `source` column set from a session or request value (e.g. `with_audit_source("job")`). *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` C5, 2026-12-19)*
+20. [x] **[LOW] umbral-core (orm) — audit log can't record where a change came from** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
 21. [x] **[LOW] umbral-core (orm) — `Choices` fields can't be optional** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 

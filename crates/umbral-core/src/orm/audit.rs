@@ -29,6 +29,9 @@
 //! keeps no pre-image. So an audited update/delete reads the affected rows first
 //! — one extra SELECT. Models without `#[umbral(audited)]` pay nothing.
 
+use std::future::Future;
+use std::sync::{Mutex, OnceLock};
+
 use serde_json::{Map, Value, json};
 
 use crate::migrate::{Column, ModelMeta};
@@ -41,6 +44,56 @@ pub const AUDIT_TABLE: &str = "umbral_audit";
 pub const CREATE: &str = "create";
 pub const UPDATE: &str = "update";
 pub const DELETE: &str = "delete";
+
+tokio::task_local! {
+    static AUDIT_SCOPE: String;
+    static AUDIT_SOURCE: String;
+}
+
+static AUDIT_SCOPE_SESSION_VAR: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn scope_var_slot() -> &'static Mutex<Option<String>> {
+    AUDIT_SCOPE_SESSION_VAR.get_or_init(|| Mutex::new(None))
+}
+
+/// Configure a Postgres/request session-variable name (set via
+/// `RouteContext::with_session_var(name, value)`) to populate
+/// `umbral_audit.scope` automatically when neither `#[umbral(audited(scope = "..."))]`
+/// nor [`with_audit_scope`] overrides it (gaps8 #18).
+pub fn set_audit_scope_session_var(var_name: Option<impl Into<String>>) {
+    let mut slot = scope_var_slot().lock().unwrap_or_else(|e| e.into_inner());
+    *slot = var_name.map(Into::into);
+}
+
+/// Current configured session-variable name for `umbral_audit.scope`.
+pub fn audit_scope_session_var() -> Option<String> {
+    scope_var_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// Run `fut` with an explicit tenant/scope identifier recorded into
+/// `umbral_audit.scope` for every audited write inside `fut` (gaps8 #18).
+pub async fn with_audit_scope<F: Future>(scope: impl Into<String>, fut: F) -> F::Output {
+    AUDIT_SCOPE.scope(scope.into(), fut).await
+}
+
+/// Current explicit audit scope from [`with_audit_scope`], if set.
+pub fn current_audit_scope() -> Option<String> {
+    AUDIT_SCOPE.try_with(Clone::clone).ok()
+}
+
+/// Run `fut` with an explicit change-origin tag (e.g. `"web"`, `"api"`,
+/// `"job"`, `"cli"`, `"bot"`) recorded into `umbral_audit.source` (gaps8 #20).
+pub async fn with_audit_source<F: Future>(source: impl Into<String>, fut: F) -> F::Output {
+    AUDIT_SOURCE.scope(source.into(), fut).await
+}
+
+/// Current audit source tag from [`with_audit_source`], if set.
+pub fn current_audit_source() -> Option<String> {
+    AUDIT_SOURCE.try_with(Clone::clone).ok()
+}
 
 /// The audit table's schema, as a `ModelMeta`.
 ///
@@ -78,50 +131,137 @@ pub fn audit_meta() -> ModelMeta {
             // NULL for a background job, the CLI, a migration, an anonymous
             // request. We record "nobody was authenticated", never a guess.
             col("actor", SqlType::Text, true),
+            // gaps8 #18: optional tenant/organisation scope so multi-tenant
+            // apps can filter and RLS-protect `umbral_audit` directly in SQL.
+            col("scope", SqlType::Text, true),
+            // gaps8 #20: optional origin tag ("web", "api", "job", "cli", ...).
+            col("source", SqlType::Text, true),
             col("at", SqlType::Timestamptz, false),
             // JSON: {"field": {"from": <old>, "to": <new>}, ...}
             col("changes", SqlType::Text, false),
         ],
-        // gaps8 #17 / C2: index history-of-record lookups `(table_name, row_pk)`
-        // and time-range queries on `at` so audit reads don't full-scan.
+        // gaps8 #17 / C2 + #18: index history-of-record lookups
+        // `(table_name, row_pk)`, time-range queries on `at`, and multi-tenant
+        // queries on `scope` so audit reads don't full-scan.
         indexes: vec![
             vec!["table_name".to_string(), "row_pk".to_string()],
             vec!["at".to_string()],
+            vec!["scope".to_string()],
         ],
         ordering: vec![("id".to_string(), true)],
         ..ModelMeta::default()
     }
 }
 
-/// The fields that actually changed, as `{"field": {"from": .., "to": ..}}`.
-///
-/// Only *changed* fields are recorded. Writing every column on every update
-/// makes the log enormous and unreadable — the question an audit answers is
-/// "what changed", and a diff that includes the 40 fields that didn't buries it.
-fn diff(before: Option<&Map<String, Value>>, after: Option<&Map<String, Value>>) -> Value {
+/// The fields that actually changed, respecting per-field privacy policies
+/// (`#[umbral(audit = "skip" | "redact")]`, gaps8 #19):
+/// - normal fields: `{"from": <old>, "to": <new>}`
+/// - `"redact"` fields: `"changed"` (records the mutation without values)
+/// - `"skip"` fields: omitted completely
+fn diff(
+    meta: &ModelMeta,
+    before: Option<&Map<String, Value>>,
+    after: Option<&Map<String, Value>>,
+) -> Value {
+    let is_skip = |k: &str| meta.audit_skip_fields.iter().any(|f| f == k);
+    let is_redact = |k: &str| meta.audit_redact_fields.iter().any(|f| f == k);
     let mut out = Map::new();
     match (before, after) {
         (None, Some(a)) => {
             for (k, v) in a {
-                out.insert(k.clone(), json!({ "from": Value::Null, "to": v }));
+                if is_skip(k) {
+                    continue;
+                }
+                if is_redact(k) {
+                    if !v.is_null() {
+                        out.insert(k.clone(), json!("changed"));
+                    }
+                } else {
+                    out.insert(k.clone(), json!({ "from": Value::Null, "to": v }));
+                }
             }
         }
         (Some(b), None) => {
             for (k, v) in b {
-                out.insert(k.clone(), json!({ "from": v, "to": Value::Null }));
+                if is_skip(k) {
+                    continue;
+                }
+                if is_redact(k) {
+                    if !v.is_null() {
+                        out.insert(k.clone(), json!("changed"));
+                    }
+                } else {
+                    out.insert(k.clone(), json!({ "from": v, "to": Value::Null }));
+                }
             }
         }
         (Some(b), Some(a)) => {
             for (k, new) in a {
+                if is_skip(k) {
+                    continue;
+                }
                 let old = b.get(k).unwrap_or(&Value::Null);
                 if old != new {
-                    out.insert(k.clone(), json!({ "from": old, "to": new }));
+                    if is_redact(k) {
+                        out.insert(k.clone(), json!("changed"));
+                    } else {
+                        out.insert(k.clone(), json!({ "from": old, "to": new }));
+                    }
                 }
             }
         }
         (None, None) => {}
     }
     Value::Object(out)
+}
+
+fn value_to_scope_string(v: &Value) -> Option<String> {
+    match v {
+        Value::Null => None,
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::String(_) => None,
+        other => Some(other.to_string()),
+    }
+}
+
+/// Resolve the `umbral_audit.scope` value for one audited write (gaps8 #18):
+/// 1. `#[umbral(audited(scope = "<col>"))]` value from the row (`after`, else `before`),
+/// 2. explicit `with_audit_scope(...)` task-local,
+/// 3. configured session variable (`set_audit_scope_session_var`) from `RouteContext`,
+/// 4. ambient `RouteContext::tenant()`.
+fn resolve_scope(
+    meta: &ModelMeta,
+    before: Option<&Map<String, Value>>,
+    after: Option<&Map<String, Value>>,
+) -> Option<String> {
+    if let Some(col) = meta.audit_scope_field.as_deref() {
+        let from_row = after
+            .and_then(|m| m.get(col))
+            .and_then(value_to_scope_string)
+            .or_else(|| {
+                before
+                    .and_then(|m| m.get(col))
+                    .and_then(value_to_scope_string)
+            });
+        if from_row.is_some() {
+            return from_row;
+        }
+    }
+    if let Some(explicit) = current_audit_scope() {
+        return Some(explicit);
+    }
+    let ctx = crate::db::route_context::current();
+    if let Some(var_name) = audit_scope_session_var()
+        && let Some((_, val)) = ctx
+            .session_vars()
+            .iter()
+            .rev()
+            .find(|(k, _)| k == &var_name)
+        && !val.is_empty()
+    {
+        return Some(val.clone());
+    }
+    ctx.tenant().map(|t| t.as_str().to_string())
 }
 
 /// Record one write against one row. A no-op unless the model is `audited`.
@@ -229,8 +369,9 @@ fn audit_body(
     if !meta.audited {
         return None;
     }
-    let changes = diff(before, after);
-    // An update that changed nothing is not an event worth a row.
+    let changes = diff(meta, before, after);
+    // An update that changed nothing (or only touched `audit = "skip"` fields)
+    // is not an event worth a row.
     if action == UPDATE && changes.as_object().is_some_and(Map::is_empty) {
         return None;
     }
@@ -243,6 +384,20 @@ fn audit_body(
         "actor".into(),
         match crate::db::route_context::current_user_id() {
             Some(u) => json!(u),
+            None => Value::Null,
+        },
+    );
+    body.insert(
+        "scope".into(),
+        match resolve_scope(meta, before, after) {
+            Some(s) => json!(s),
+            None => Value::Null,
+        },
+    );
+    body.insert(
+        "source".into(),
+        match current_audit_source() {
+            Some(s) => json!(s),
             None => Value::Null,
         },
     );
@@ -323,4 +478,77 @@ pub fn pk_of(meta: &ModelMeta, row: &Map<String, Value>) -> String {
             other => other.to_string(),
         })
         .unwrap_or_default()
+}
+
+/// Sentinel stored in `umbral_audit.changes` after [`erase_record_values`]
+/// wipes a record's historical field values for privacy / GDPR erasure
+/// (gaps8 #19).
+pub const ERASED_CHANGES_JSON: &str = "{\"_erased\":true}";
+
+/// Erase all historical field values recorded in `umbral_audit` for one
+/// `(table_name, row_pk)` record (gaps8 #19, privacy / GDPR right-to-erasure).
+///
+/// Replaces `changes` with [`ERASED_CHANGES_JSON`] while preserving the
+/// structural audit timeline (`table_name`, `row_pk`, `action`, `actor`,
+/// `scope`, `source`, `at`). Returns the number of audit rows scrubbed.
+pub async fn erase_record_values(table_name: &str, row_pk: &str) -> Result<u64, sqlx::Error> {
+    use sea_query::{Alias, Expr, PostgresQueryBuilder, Query, SqliteQueryBuilder};
+    use sea_query_binder::SqlxBinder;
+
+    let mut stmt = Query::update();
+    stmt.table(crate::db::router::schema_qualified_table(AUDIT_TABLE))
+        .value(Alias::new("changes"), ERASED_CHANGES_JSON)
+        .and_where(Expr::col(Alias::new("table_name")).eq(table_name))
+        .and_where(Expr::col(Alias::new("row_pk")).eq(row_pk));
+
+    let res = match crate::db::pool_dispatched() {
+        crate::db::DbPool::Sqlite(pool) => {
+            let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
+            sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
+                .execute(pool)
+                .await?
+                .rows_affected()
+        }
+        crate::db::DbPool::Postgres(pool) => {
+            let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
+            sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
+                .execute(pool)
+                .await?
+                .rows_affected()
+        }
+    };
+    Ok(res)
+}
+
+/// Transaction-bound sibling of [`erase_record_values`] so an app can erase a
+/// person's audit values atomically alongside deleting their account row.
+pub async fn erase_record_values_in_tx(
+    table_name: &str,
+    row_pk: &str,
+    tx: &mut crate::db::Transaction,
+) -> Result<u64, sqlx::Error> {
+    use sea_query::{Alias, Expr, PostgresQueryBuilder, Query, SqliteQueryBuilder};
+    use sea_query_binder::SqlxBinder;
+
+    let mut stmt = Query::update();
+    stmt.table(crate::db::router::schema_qualified_table(AUDIT_TABLE))
+        .value(Alias::new("changes"), ERASED_CHANGES_JSON)
+        .and_where(Expr::col(Alias::new("table_name")).eq(table_name))
+        .and_where(Expr::col(Alias::new("row_pk")).eq(row_pk));
+
+    if let Some(inner) = tx.as_sqlite_mut() {
+        let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
+        Ok(sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
+            .execute(&mut **inner)
+            .await?
+            .rows_affected())
+    } else if let Some(inner) = tx.as_pg_mut() {
+        let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
+        Ok(sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
+            .execute(&mut **inner)
+            .await?
+            .rows_affected())
+    } else {
+        Ok(0)
+    }
 }

@@ -911,6 +911,10 @@ pub mod orm {
     #[cfg(feature = "postgis")]
     pub use umbral_core::orm::gis;
 
+    /// Model-level audit trail helpers (`with_audit_scope`, `with_audit_source`,
+    /// `set_audit_scope_session_var`, `erase_record_values`, gaps8 #18/#19/#20).
+    pub use umbral_core::orm::audit;
+
     /// The reusable nested-tree writer (gaps4 #77): hand ONE nested JSON
     /// document to ONE call and write a parent plus every declared reverse-FK
     /// child subtree (and any M2M links carried in each node) on ONE

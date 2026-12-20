@@ -338,6 +338,21 @@ pub trait Model: Sized + Send + Sync + Unpin + 'static {
     /// row (who / when / which row / which fields changed).
     const AUDITED: bool = false;
 
+    /// gaps8 #18 — optional tenant/scope column name set via
+    /// `#[umbral(audited(scope = "club_id"))]`. When set, every audit row
+    /// copies that column's value into `umbral_audit.scope` so multi-tenant
+    /// apps can filter and RLS-protect audit rows by tenant directly in SQL.
+    const AUDIT_SCOPE_FIELD: Option<&'static str> = None;
+
+    /// gaps8 #19 — column names tagged `#[umbral(audit = "skip")]`. Omitted
+    /// completely from `umbral_audit.changes`.
+    const AUDIT_SKIP_FIELDS: &'static [&'static str] = &[];
+
+    /// gaps8 #19 — column names tagged `#[umbral(audit = "redact")]`. Recorded
+    /// as `"changed"` in `umbral_audit.changes` without capturing old or new
+    /// values.
+    const AUDIT_REDACT_FIELDS: &'static [&'static str] = &[];
+
     /// features #73 — `#[umbral(view = "SELECT ...")]`. When set, this model is
     /// backed by a database VIEW rather than a table: the migration engine emits
     /// `CREATE VIEW <table> AS <this SQL>` and never a `CREATE TABLE`.

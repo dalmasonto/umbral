@@ -485,6 +485,15 @@ pub struct ModelMeta {
     /// as `list_display` etc.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub signal_skip_fields: Vec<String>,
+    /// gaps8 #18: mirrors `Model::AUDIT_SCOPE_FIELD` (`#[umbral(audited(scope = "..."))]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit_scope_field: Option<String>,
+    /// gaps8 #19: mirrors `Model::AUDIT_SKIP_FIELDS` (`#[umbral(audit = "skip")]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audit_skip_fields: Vec<String>,
+    /// gaps8 #19: mirrors `Model::AUDIT_REDACT_FIELDS` (`#[umbral(audit = "redact")]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audit_redact_fields: Vec<String>,
 }
 
 fn default_app_label() -> String {
@@ -517,6 +526,9 @@ impl Default for ModelMeta {
             inline_edit_fields: Vec::new(),
             readonly_fields: Vec::new(),
             signal_skip_fields: Vec::new(),
+            audit_scope_field: None,
+            audit_skip_fields: Vec::new(),
+            audit_redact_fields: Vec::new(),
         }
     }
 }
@@ -650,6 +662,12 @@ impl ModelMeta {
                 .collect(),
             readonly_fields: T::READONLY_FIELDS.iter().map(|s| s.to_string()).collect(),
             signal_skip_fields: T::SIGNAL_SKIP_FIELDS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            audit_scope_field: T::AUDIT_SCOPE_FIELD.map(|s| s.to_string()),
+            audit_skip_fields: T::AUDIT_SKIP_FIELDS.iter().map(|s| s.to_string()).collect(),
+            audit_redact_fields: T::AUDIT_REDACT_FIELDS
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
@@ -7334,6 +7352,9 @@ mod tests {
                 inline_edit_fields: Vec::new(),
                 readonly_fields: Vec::new(),
                 signal_skip_fields: Vec::new(),
+                audit_scope_field: None,
+                audit_skip_fields: Vec::new(),
+                audit_redact_fields: Vec::new(),
             }],
         );
         per_plugin.insert(
@@ -7362,6 +7383,9 @@ mod tests {
                 inline_edit_fields: Vec::new(),
                 readonly_fields: Vec::new(),
                 signal_skip_fields: Vec::new(),
+                audit_scope_field: None,
+                audit_skip_fields: Vec::new(),
+                audit_redact_fields: Vec::new(),
             }],
         );
         init_plugins(per_plugin);
@@ -7771,6 +7795,9 @@ mod tests {
                 inline_edit_fields: Vec::new(),
                 readonly_fields: Vec::new(),
                 signal_skip_fields: Vec::new(),
+                audit_scope_field: None,
+                audit_skip_fields: Vec::new(),
+                audit_redact_fields: Vec::new(),
             }
         }
         let prev = meta_with(baseline());

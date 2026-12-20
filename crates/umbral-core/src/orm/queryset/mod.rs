@@ -178,7 +178,7 @@ pub struct QuerySet<T> {
     /// guaranteed by Postgres to be honored by the enclosing query, so the
     /// final result could come back in the wrong order (or, combined with
     /// an outer `LIMIT`, the wrong ROWS entirely).
-    pub(crate) explicit_order_cols: Vec<(&'static str, bool)>,
+    pub(crate) explicit_orders: Vec<OrderExpr<T>>,
     /// Per-QuerySet override for the `atomic_transactions` builder
     /// default. `None` = inherit the global default via
     /// [`crate::db::atomic_default`]; `Some(true)` = wrap this
@@ -350,7 +350,7 @@ impl<T> Clone for QuerySet<T> {
             prefetch_related: self.prefetch_related.clone(),
             default_ordering: self.default_ordering.clone(),
             explicit_order: self.explicit_order,
-            explicit_order_cols: self.explicit_order_cols.clone(),
+            explicit_orders: self.explicit_orders.clone(),
             atomic: self.atomic,
             soft_delete_active: self.soft_delete_active,
             with_deleted: self.with_deleted,
@@ -568,7 +568,7 @@ impl<T> QuerySet<T> {
             query,
             default_ordering: Vec::new(),
             explicit_order: false,
-            explicit_order_cols: Vec::new(),
+            explicit_orders: Vec::new(),
             predicates: Vec::new(),
             explicit_pool: None,
             select_related: Vec::new(),
@@ -922,12 +922,23 @@ impl<T> QuerySet<T> {
                 let order = if *desc { Order::Desc } else { Order::Asc };
                 q.order_by(Alias::new(alias.as_str()), order);
             }
-            // BUG-8: default ORDER BY applies only when the caller didn't
-            // supply an explicit `.order_by(...)`: the model-default
-            // ordering semantics. (An explicit `.order_by(...)` is already
-            // baked into `q` via the `self.query.clone()` at the top of
-            // this function — nothing extra to do for it here.)
-            if !self.explicit_order {
+            // BUG-8 / gaps8 #16: explicit `.order_by(...)` directives (own
+            // column OR related-model `.to(col.asc())` scalar subqueries)
+            // replace the model's `#[umbral(ordering = [...])]` default.
+            if self.explicit_order {
+                for ord in &self.explicit_orders {
+                    let order = if ord.descending {
+                        Order::Desc
+                    } else {
+                        Order::Asc
+                    };
+                    if ord.hops.is_empty() {
+                        q.order_by(Alias::new(ord.column), order);
+                    } else {
+                        q.order_by_expr(ord.to_sea_expr(None), order);
+                    }
+                }
+            } else {
                 for (col, desc) in &self.default_ordering {
                     let order = if *desc { Order::Desc } else { Order::Asc };
                     q.order_by(Alias::new(*col), order);
@@ -1001,9 +1012,17 @@ impl<T> QuerySet<T> {
                 outer.order_by(Alias::new(alias.as_str()), order);
             }
             if self.explicit_order {
-                for (col, desc) in &self.explicit_order_cols {
-                    let order = if *desc { Order::Desc } else { Order::Asc };
-                    outer.order_by(Alias::new(*col), order);
+                for ord in &self.explicit_orders {
+                    let order = if ord.descending {
+                        Order::Desc
+                    } else {
+                        Order::Asc
+                    };
+                    if ord.hops.is_empty() {
+                        outer.order_by(Alias::new(ord.column), order);
+                    } else {
+                        outer.order_by_expr(ord.to_sea_expr(Some("__anno")), order);
+                    }
                 }
             } else {
                 for (col, desc) in &self.default_ordering {
@@ -1054,16 +1073,11 @@ impl<T> QuerySet<T> {
     /// `#[umbral(ordering = [...])]` default (BUG-8): explicit ordering
     /// replaces the default rather than stacking on top of it.
     pub fn order_by(mut self, o: OrderExpr<T>) -> Self {
-        let order = if o.descending {
-            Order::Desc
-        } else {
-            Order::Asc
-        };
-        self.query.order_by(Alias::new(o.column), order);
-        // Retained as data too (not just baked into `self.query`) so a
-        // `filter_annotation` wrap can re-apply it to the outer statement
-        // — see the field's doc comment.
-        self.explicit_order_cols.push((o.column, o.descending));
+        // Retained as structured `OrderExpr<T>` and applied inside
+        // `build_query_for` where `T::TABLE` is known, so BOTH own-column and
+        // related-model `.to(col.asc())` orders (gaps8 #16) work cleanly on
+        // direct queries and `filter_annotation` derived-table wraps alike.
+        self.explicit_orders.push(o);
         self.explicit_order = true;
         self.prefetched = None;
         self

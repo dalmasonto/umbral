@@ -385,15 +385,39 @@ impl<T> BitOr for Predicate<T> {
     }
 }
 
-/// An ordering directive for one column.
+/// One forward-FK hop along a related `ORDER BY` path (gaps8 #16), e.g.
+/// `membership::ACCOUNT.to(account::FULL_NAME.asc())`.
+#[derive(Debug, Clone)]
+pub(crate) struct RelatedOrderHop {
+    pub(crate) owner_table: &'static str,
+    pub(crate) fk_col: &'static str,
+    pub(crate) target_table: &'static str,
+    pub(crate) target_pk: &'static str,
+}
+
+/// An ordering directive for one column — either a column on `T` itself
+/// (`col.asc()` / `col.desc()`) or a column on a related model reached via
+/// forward FK hops (`fk.to(related::COL.asc())`, gaps8 #16).
 ///
-/// Built by `.asc()` / `.desc()` on a column constant and passed to
-/// `QuerySet::order_by`. The type parameter `T` ties the directive to its
-/// model the same way `Predicate<T>` does.
+/// Built by `.asc()` / `.desc()` on a column constant (optionally wrapped in
+/// `.to(...)`) and passed to `QuerySet::order_by`. The type parameter `T` ties
+/// the directive to its model the same way `Predicate<T>` does.
 pub struct OrderExpr<T> {
     pub(crate) column: &'static str,
     pub(crate) descending: bool,
+    pub(crate) hops: Vec<RelatedOrderHop>,
     _phantom: PhantomData<T>,
+}
+
+impl<T> Clone for OrderExpr<T> {
+    fn clone(&self) -> Self {
+        Self {
+            column: self.column,
+            descending: self.descending,
+            hops: self.hops.clone(),
+            _phantom: PhantomData,
+        }
+    }
 }
 
 impl<T> OrderExpr<T> {
@@ -401,7 +425,76 @@ impl<T> OrderExpr<T> {
         Self {
             column,
             descending,
+            hops: Vec::new(),
             _phantom: PhantomData,
         }
+    }
+
+    /// Prepend one forward-FK hop (`owner.<fk_col> -> Target.<pk>`) onto a
+    /// target-model `OrderExpr`, lifting `OrderExpr<Target>` to `OrderExpr<Owner>`.
+    pub(crate) fn with_hop<Target: model::Model>(
+        owner_table: &'static str,
+        fk_col: &'static str,
+        inner: OrderExpr<Target>,
+    ) -> OrderExpr<T> {
+        let target_pk = Target::FIELDS
+            .iter()
+            .find(|f| f.primary_key)
+            .map(|f| f.name)
+            .unwrap_or("id");
+        let mut hops = Vec::with_capacity(inner.hops.len() + 1);
+        hops.push(RelatedOrderHop {
+            owner_table,
+            fk_col,
+            target_table: Target::TABLE,
+            target_pk,
+        });
+        hops.extend(inner.hops);
+        OrderExpr {
+            column: inner.column,
+            descending: inner.descending,
+            hops,
+            _phantom: PhantomData,
+        }
+    }
+
+    /// Render this ordering directive as a `sea_query::SimpleExpr`.
+    /// When `outer_alias_override` is `Some("__anno")` (derived-table wrap),
+    /// the outermost hop correlates against that alias instead of `owner_table`.
+    pub(crate) fn to_sea_expr(&self, outer_alias_override: Option<&str>) -> sea_query::SimpleExpr {
+        use sea_query::{Alias, Expr, Query, SimpleExpr, SubQueryStatement};
+        if self.hops.is_empty() {
+            return Expr::col(Alias::new(self.column)).into();
+        }
+        // Build from the innermost hop outward.
+        let last_idx = self.hops.len() - 1;
+        let mut inner_expr: SimpleExpr = Expr::col((
+            Alias::new(format!("__umbral_ord_{last_idx}")),
+            Alias::new(self.column),
+        ))
+        .into();
+        for idx in (0..self.hops.len()).rev() {
+            let hop = &self.hops[idx];
+            let my_alias = Alias::new(format!("__umbral_ord_{idx}"));
+            let parent_alias = if idx == 0 {
+                Alias::new(outer_alias_override.unwrap_or(hop.owner_table))
+            } else {
+                Alias::new(format!("__umbral_ord_{}", idx - 1))
+            };
+            let mut sub = Query::select();
+            sub.expr(inner_expr)
+                .from_as(
+                    crate::db::router::schema_qualified_table(hop.target_table),
+                    my_alias.clone(),
+                )
+                .and_where(
+                    Expr::col((my_alias, Alias::new(hop.target_pk)))
+                        .equals((parent_alias, Alias::new(hop.fk_col))),
+                )
+                .limit(1);
+            inner_expr =
+                SimpleExpr::SubQuery(None, Box::new(SubQueryStatement::SelectStatement(sub)));
+        }
+        inner_expr
     }
 }
