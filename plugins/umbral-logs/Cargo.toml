@@ -36,7 +36,7 @@ axum = "0.8"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt", "registry"] }
 tracing-opentelemetry = { version = "0.33", optional = true }
 opentelemetry = { version = "0.32", optional = true }
-opentelemetry_sdk = { version = "0.32", optional = true, features = ["rt-tokio"] }
+opentelemetry_sdk = { version = "0.33", optional = true, features = ["rt-tokio"] }
 opentelemetry-otlp = { version = "0.32", optional = true, features = ["grpc-tonic", "trace"] }
 # `trace` feature of tower-http gives TraceLayer (request span per HTTP call).
 tower-http = { version = "0.6", optional = true, features = ["trace"] }
@@ -67,4 +67,4 @@ tower = { version = "0.5", features = ["util"] }
 axum = "0.8"
 umbral-auth = { path = "../umbral-auth", version = "0.0.13" }
 # In-memory OTLP span exporter for the span-export test (no live collector).
-opentelemetry_sdk = { version = "0.32", features = ["rt-tokio", "testing"] }
+opentelemetry_sdk = { version = "0.33", features = ["rt-tokio", "testing"] }
