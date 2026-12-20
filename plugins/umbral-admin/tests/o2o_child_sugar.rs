@@ -16,7 +16,7 @@
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use sqlx::sqlite::SqlitePoolOptions;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use tokio::sync::OnceCell;
 use umbral::orm::OneToOne;
 use umbral_auth::{AuthUser, create_user};
@@ -35,11 +35,23 @@ static BOOT: OnceCell<()> = OnceCell::const_new();
 async fn boot() {
     BOOT.get_or_init(|| async {
         let settings = umbral::Settings::from_env().expect("figment defaults");
+        // Use a temp-file SQLite DB rather than `sqlite::memory:`: each
+        // `#[tokio::test]` runs on its own runtime, so when the first test's
+        // runtime exits, an in-memory connection dropped by the pool loses its
+        // schema for subsequent tests (`no such table: auth_user`).
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("o2o_child_sugar.sqlite");
+        std::mem::forget(tmp);
         let pool = SqlitePoolOptions::new()
             .max_connections(5)
-            .connect("sqlite::memory:")
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .busy_timeout(std::time::Duration::from_secs(5))
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
             .await
-            .expect("in-memory sqlite");
+            .expect("sqlite pool");
 
         umbral::App::builder()
             .settings(settings)

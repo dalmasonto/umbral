@@ -1314,6 +1314,13 @@ impl Widget {
         self
     }
 
+    /// Gate this widget strictly to superusers (`user.is_superuser == true`),
+    /// enforced even when `PermissionsPlugin` is not installed (gaps7 #178).
+    pub fn superuser_only(mut self) -> Self {
+        self.permission = Some(crate::permcheck::SUPERUSER_ONLY_PERMISSION);
+        self
+    }
+
     /// Add one filter control to the widget header.
     pub fn filter(mut self, filter: WidgetFilter) -> Self {
         self.filters.push(filter);

@@ -54,6 +54,18 @@
 use umbral::plugin::{AppContext, Plugin, PluginError, block_on_ready};
 use umbral::web::Router;
 
+pub mod status;
+pub use status::{
+    HealthCheckSeverity, LivePgPolicy, LivePgTable, PolicyStatusRow, PolicySyncStatus,
+    RlsBackendState, RlsHealthFinding, RlsSnapshot, RlsStatusReport, TableRlsStatus,
+    current_snapshot, extract_guc_names, inspect_postgres, reconcile_status, rls_status,
+};
+
+#[cfg(feature = "admin")]
+pub mod admin;
+#[cfg(feature = "admin")]
+pub use admin::{ADMIN_VIEW_PATH, admin_card_widget, admin_rls_url, admin_view, admin_widget};
+
 /// One row-level security policy.
 ///
 /// Carries the policy name, the operation it applies to, the SQL
@@ -335,6 +347,12 @@ impl Plugin for RlsPlugin {
                     self.tables.len(),
                     self.policies.len()
                 );
+                status::record_snapshot(status::RlsSnapshot {
+                    backend: status::RlsBackendState::SkippedOnSqlite,
+                    tables: self.tables.clone(),
+                    policies: self.policies.clone(),
+                    tenants_warning: has_tenants,
+                });
                 Ok(())
             }
             umbral::db::DbPool::Postgres(pg_pool) => {
@@ -344,6 +362,12 @@ impl Plugin for RlsPlugin {
                 // and the no-runtime case without panicking.
                 block_on_ready(self.apply_policies(pg_pool))
                     .map_err(|e| -> PluginError { Box::new(e) })?;
+                status::record_snapshot(status::RlsSnapshot {
+                    backend: status::RlsBackendState::ActivePostgres,
+                    tables: self.tables.clone(),
+                    policies: self.policies.clone(),
+                    tenants_warning: has_tenants,
+                });
                 Ok(())
             }
         }

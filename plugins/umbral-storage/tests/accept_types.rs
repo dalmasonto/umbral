@@ -19,10 +19,8 @@ const ELF: &[u8] = &[0x7F, b'E', b'L', b'F', 1, 1, 1, 0, 0, 0, 0, 0];
 
 fn images() -> Arc<dyn Storage> {
     let dir = tempfile::tempdir().expect("tempdir");
-    let inner: Arc<dyn Storage> = Arc::new(FsStorage::new(
-        dir.keep().to_string_lossy().to_string(),
-        "/media",
-    ));
+    // FsStorage::new(mount, dir) — mount is the URL prefix, dir is the on-disk root.
+    let inner: Arc<dyn Storage> = Arc::new(FsStorage::new("/media", dir.keep()));
     StoragePlugin::type_limited_for_test(inner, &["image/png", "image/jpeg"])
 }
 

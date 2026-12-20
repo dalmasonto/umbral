@@ -201,5 +201,32 @@ Note: if you remove an entire **table** from `RlsPlugin` (neither `.enable_on`
 nor `.policy` references it anymore), drop its policies / disable RLS
 explicitly in SQL, since the plugin only reconciles tables it still manages.
 
+## Admin dashboard visibility
+
+With the default `admin` feature enabled (disable via `default-features = false`
+for slim builds without `umbral-admin`), `umbral-rls` exposes a **read-only**,
+**superuser-only** dashboard widget and full inspection page:
+
+```rust
+App::builder()
+    .plugin(RlsPlugin::new().policy("post", "read_own", Action::Select, "..."))
+    .plugin(
+        AdminPlugin::default()
+            .view(umbral_rls::admin_view())
+            .register_widget(umbral_rls::admin_widget()),
+    )
+    .build()?;
+```
+
+- `umbral_rls::admin_widget()` adds a compact summary card on the admin
+  dashboard (backend state, managed/forced table counts, declared vs live
+  policies, detected session GUCs, and drift/SQLite warnings) linking directly
+  to `/admin/custom-views/security/rls/`.
+- `umbral_rls::admin_view()` mounts the full read-only inspection page under the
+  **Security** sidebar group with live `pg_class` / `pg_policies` drift
+  reconciliation on Postgres and an explicit SQLite no-op warning on SQLite.
+- Both surfaces are strictly read-only and gated to superusers
+  (`is_superuser == true`), even when `PermissionsPlugin` is not installed.
+
 The spec and implementation live in `plugins/umbral-rls/src/lib.rs` and
 `docs/specs/` (Phase 4.5).

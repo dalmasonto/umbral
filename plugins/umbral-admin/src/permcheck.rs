@@ -21,6 +21,13 @@ use serde::Serialize;
 use umbral::web::{IntoResponse, Response, StatusCode};
 use umbral_auth::AuthUser;
 
+/// Reserved permission codename enforcing `user.is_superuser` unconditionally —
+/// even when `PermissionsPlugin` is NOT installed (gaps7 #178). Use
+/// [`crate::AdminView::superuser_only`] or [`crate::Widget::superuser_only`]
+/// for security-sensitive views/widgets (like Postgres RLS policy inspection)
+/// that must never be exposed to non-superuser staff.
+pub const SUPERUSER_ONLY_PERMISSION: &str = "umbral.superuser_only";
+
 /// CRUD actions the admin enforces. Matches the four standard
 /// permissions `PermissionsPlugin::on_ready` auto-creates per model.
 #[derive(Debug, Clone, Copy)]
@@ -110,10 +117,16 @@ pub(crate) async fn require(
 
 /// Check an arbitrary permission codename directly (not the
 /// `(plugin, table, action)` triple) — used by custom admin views, which
-/// aren't model-bound. Returns `true` when permissions aren't installed
-/// (staff-only baseline), the user is a superuser, or the user holds the
-/// codename directly / via a group.
+/// aren't model-bound.
+///
+/// [`SUPERUSER_ONLY_PERMISSION`] always enforces `user.is_superuser` regardless
+/// of whether `PermissionsPlugin` is installed. For any other codename, returns
+/// `true` when permissions aren't installed (staff-only baseline), the user is
+/// a superuser, or the user holds the codename directly / via a group.
 pub(crate) async fn has_codename(user: &AuthUser, codename: &str) -> bool {
+    if codename == SUPERUSER_ONLY_PERMISSION {
+        return user.is_superuser;
+    }
     if !permissions_installed() {
         return true;
     }
@@ -399,6 +412,42 @@ mod tests {
                 .await
                 .is_ok(),
             "require_codename Ok when allowed"
+        );
+    }
+
+    // gaps7 #178: SUPERUSER_ONLY_PERMISSION must ALWAYS enforce `is_superuser`,
+    // even when `PermissionsPlugin` is not installed.
+    #[tokio::test]
+    async fn superuser_only_permission_denies_non_superuser_even_without_permissions_plugin() {
+        use chrono::Utc;
+        let staff = umbral_auth::AuthUser {
+            id: 2,
+            username: "staff".to_string(),
+            email: "staff@example.com".to_string(),
+            password_hash: "!".to_string(),
+            is_active: true,
+            is_staff: true,
+            is_superuser: false,
+            date_joined: Utc::now(),
+            last_login: None,
+            email_verified_at: None,
+        };
+        let mut superuser = staff.clone();
+        superuser.is_superuser = true;
+
+        assert!(
+            !super::has_codename(&staff, super::SUPERUSER_ONLY_PERMISSION).await,
+            "non-superuser staff must be denied SUPERUSER_ONLY_PERMISSION"
+        );
+        assert!(
+            super::require_codename(&staff, super::SUPERUSER_ONLY_PERMISSION)
+                .await
+                .is_err(),
+            "require_codename must return 403 for non-superuser staff"
+        );
+        assert!(
+            super::has_codename(&superuser, super::SUPERUSER_ONLY_PERMISSION).await,
+            "superuser must be allowed SUPERUSER_ONLY_PERMISSION"
         );
     }
 }

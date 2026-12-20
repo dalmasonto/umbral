@@ -35,3 +35,5 @@ jobs:
         run: cargo test --workspace
       - name: Slim umbral-tasks build (--no-default-features)
         run: cargo check -p umbral-tasks --no-default-features
+      - name: Slim umbral-rls build (--no-default-features)
+        run: cargo check -p umbral-rls --no-default-features

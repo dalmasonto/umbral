@@ -32,11 +32,17 @@ fn png_bytes(w: u32, h: u32) -> Vec<u8> {
 }
 
 async fn boot_storage() -> Arc<dyn Storage> {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let fs = FsStorage::new(dir.keep().to_string_lossy().to_string(), "/media");
-    let storage: Arc<dyn Storage> = Arc::new(fs);
-    umbral::storage::set_storage(storage.clone());
-    storage
+    static STORAGE: std::sync::OnceLock<Arc<dyn Storage>> = std::sync::OnceLock::new();
+    STORAGE
+        .get_or_init(|| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            // FsStorage::new(mount, dir) — mount is the URL prefix, dir is the on-disk root.
+            let fs = FsStorage::new("/media", dir.keep());
+            let storage: Arc<dyn Storage> = Arc::new(fs);
+            umbral::storage::set_storage(storage.clone());
+            storage
+        })
+        .clone()
 }
 
 /// The feature: an uploaded image gets its resized variants written, fitted

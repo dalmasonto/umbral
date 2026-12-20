@@ -91,7 +91,14 @@ pub use registry::{AdminRegistration, AdminRegistry, App as AdminApp};
 // `.with_span(cols, rows)`. See `AdminPlugin::register_widget`
 // for the wiring shape.
 pub use handlers::dashboard::{builtin_recent_users_widget, builtin_total_models_widget};
+pub use permcheck::SUPERUSER_ONLY_PERMISSION;
 pub use views::AdminView;
+
+/// The configured admin base path (default `"/admin"`), without trailing slash.
+/// Plugin widgets/views can use this to build links into `{base}/custom-views/...`.
+pub fn admin_base_path() -> String {
+    branding::current().base_path
+}
 pub use widgets::{
     BarPayload, CardPayload, CatalogEntry, ChartPoint, DonutPayload, DonutSlice, FeedItem,
     FeedPayload, FilterOption, HeatmapCell, HeatmapPayload, HeatmapRow, KpiPayload, LinePayload,

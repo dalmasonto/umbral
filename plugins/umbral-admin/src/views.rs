@@ -80,6 +80,13 @@ impl AdminView {
         self
     }
 
+    /// Gate this view strictly to superusers (`user.is_superuser == true`),
+    /// enforced even when `PermissionsPlugin` is not installed (gaps7 #178).
+    pub fn superuser_only(mut self) -> Self {
+        self.permission = Some(crate::permcheck::SUPERUSER_ONLY_PERMISSION.to_string());
+        self
+    }
+
     /// Keep the view routable but hide it from the sidebar.
     pub fn hide(mut self) -> Self {
         self.hidden = true;
