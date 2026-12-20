@@ -149,11 +149,10 @@ postgis = ["dep:geo-types", "dep:geozero"]
 # the "test" feature.
 figment = { version = "0.10", features = ["test"] }
 # PostGIS end-to-end test (tests/postgis_field.rs, `postgis` feature) reads the
-# real Kenyan GeoJSON datasets — `zip` unpacks the boundaries archive and
-# `geo-types` lets the test assert the decoded `Geometry` is a Point. Integration
-# tests are a separate crate and only see dev-deps, so these are named here even
-# though geo-types is already an optional lib dep under the feature.
-zip = { version = "2", default-features = false, features = ["deflate"] }
+# real Kenyan GeoJSON datasets — `geo-types` lets the test assert the decoded
+# `Geometry` is a Point. Integration tests are a separate crate and only see
+# dev-deps, so this is named here even though geo-types is already an optional
+# lib dep under the feature.
 geo-types = "0.7"
 # `stream::iter` to synthesize streams in the streaming-response tests
 # (feature #70). It's also a normal dep, but integration tests are a

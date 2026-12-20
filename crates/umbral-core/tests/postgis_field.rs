@@ -138,15 +138,17 @@ fn load_facilities(limit: usize) -> Option<Vec<(String, String, serde_json::Valu
 
 /// Load the 47 county Polygons as (name, geojson-geometry) from the zip.
 fn load_counties() -> Option<Vec<(String, serde_json::Value)>> {
-    let file = std::fs::File::open(BOUNDARIES).ok()?;
-    let mut zip = zip::ZipArchive::new(file).ok()?;
-    let mut buf = String::new();
-    {
-        use std::io::Read;
-        let mut entry = zip.by_name("ken_admin1.geojson").ok()?;
-        entry.read_to_string(&mut buf).ok()?;
+    if !std::path::Path::new(BOUNDARIES).exists() {
+        return None;
     }
-    let doc: serde_json::Value = serde_json::from_str(&buf).ok()?;
+    let output = std::process::Command::new("unzip")
+        .args(["-p", BOUNDARIES, "ken_admin1.geojson"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let doc: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
     let feats = doc.get("features")?.as_array()?;
     let mut out = Vec::new();
     for feat in feats {
