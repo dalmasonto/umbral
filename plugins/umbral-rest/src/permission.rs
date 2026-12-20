@@ -21,7 +21,8 @@
 //!
 //! ## Built-ins
 //!
-//! - [`AllowAny`] — default. Every action allowed, anonymous OK.
+//! - [`AllowAny`] — opt-in. Every action allowed, anonymous OK.
+//!   (The plugin default is [`ReadOnly`], not `AllowAny`.)
 //! - [`IsAuthenticated`] — require some identity for any action.
 //! - [`IsStaff`] — require an identity with `is_staff = true`.
 //! - [`ReadOnly`] — allow List/Retrieve to anyone, deny everything

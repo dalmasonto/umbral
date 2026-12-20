@@ -677,9 +677,9 @@ impl StoragePlugin {
     }
 
     /// Serve uploads backed by a custom [`Storage`] mounted at `mount` (the
-    /// old `MediaPlugin::with_storage`). The GET-serving `ServeDir` still
-    /// reads `mount` as a dir; a non-filesystem backend serves its own
-    /// URLs, so the route is a no-op for keys that never hit local disk.
+    /// old `MediaPlugin::with_storage`). No local `ServeDir` is mounted —
+    /// `GET {mount}/*key` serves exclusively through the storage proxy
+    /// (with access control / signed-URL gating when configured).
     pub fn media_with_storage(
         mut self,
         mount: impl Into<String>,

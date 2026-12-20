@@ -157,10 +157,11 @@ pub const DEFAULT_TTL_SECONDS: i64 = 14 * 24 * 60 * 60;
 
 /// The session row.
 ///
-/// `id` is a random UUID written to the client cookie. `user_id` is
-/// the user this session belongs to (nullable so anonymous sessions
-/// are possible). `data` is a free-form JSON string the application
-/// stores per-session.
+/// `id` is the hex-encoded **SHA-256 hash** of the raw session token stored
+/// in the client cookie (so a database leak never surrenders live session
+/// tokens). `user_id` is the user this session belongs to (nullable so
+/// anonymous sessions are possible). `data` is a free-form JSON string the
+/// application stores per-session.
 ///
 /// ## `user_id` is polymorphic
 ///
@@ -456,10 +457,8 @@ impl umbral::cli::PluginCommand for ClearSessionsCommand {
     }
 
     async fn run(&self, _matches: &clap::ArgMatches) -> Result<(), umbral::cli::CliError> {
-        let now = Utc::now();
-        let deleted = Session::objects()
-            .filter(session::EXPIRES_AT.lt(now))
-            .delete()
+        let deleted = active_store()
+            .purge_expired()
             .await
             .map_err(|e| format!("clearsessions: {e:?}"))?;
         println!("Deleted {deleted} expired session(s).");
@@ -1215,7 +1214,17 @@ pub mod messages {
             let Some(token) = self.token.as_deref() else {
                 return;
             };
-            let mut current = self.read(token).await.unwrap_or_default();
+            // gaps7 #142: on a store read error, log and skip the write so a
+            // transient failure never clobbers pending flash messages.
+            let mut current = match self.read(token).await {
+                Ok(msgs) => msgs,
+                Err(e) => {
+                    tracing::warn!(
+                        "messages: failed to read flash queue on add; skipping write: {e}"
+                    );
+                    return;
+                }
+            };
             current.push(Message {
                 level,
                 text: text.into(),
@@ -1279,7 +1288,13 @@ pub mod messages {
             let Some(token) = self.token.as_deref() else {
                 return Vec::new();
             };
-            self.read(token).await.unwrap_or_default()
+            match self.read(token).await {
+                Ok(msgs) => msgs,
+                Err(e) => {
+                    tracing::warn!("messages: failed to read flash queue on peek: {e}");
+                    Vec::new()
+                }
+            }
         }
 
         async fn read(&self, token: &str) -> Result<Vec<Message>, super::SessionError> {

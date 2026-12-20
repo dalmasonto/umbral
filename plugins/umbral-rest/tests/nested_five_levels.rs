@@ -197,6 +197,7 @@ async fn count_where(table: &str, col: &str, val: &str) -> i64 {
 #[tokio::test]
 async fn five_level_user_account_country_blogs_tags_and_self_ref_categories() {
     let _g = lock().lock().await;
+    let _ = boot().await;
 
     let payload = json!({
         "name": "Dalmas",

@@ -816,7 +816,7 @@
   umbral._bulkDeleteSelected = function(btn) {
     var table = btn.getAttribute('data-table') || btn.closest('[data-table]').getAttribute('data-table');
     var selected = Array.from(document.querySelectorAll('.row-cb:checked')).map(function(cb) {
-      return parseInt(cb.value, 10);
+      return cb.value;
     });
     if (selected.length === 0) return;
     var count = selected.length;
@@ -861,7 +861,7 @@
       function deleteNext() {
         if (pending.length === 0) { finish(); return; }
         var id = pending.shift();
-        fetch('{{ admin_base }}/' + table + '/' + id, {
+        fetch('{{ admin_base }}/' + table + '/' + encodeURIComponent(id), {
           method: 'DELETE',
           headers: { 'HX-Request': 'true', 'X-CSRF-Token': umbral._csrfToken() }
         }).then(function(resp) {
@@ -886,7 +886,7 @@
     var confirmMsg = btn.getAttribute('data-action-confirm');
     if (confirmMsg && !confirm(confirmMsg)) return;
     var selected = Array.from(document.querySelectorAll('.row-cb:checked')).map(function(cb) {
-      return parseInt(cb.value, 10);
+      return cb.value;
     });
     if (selected.length === 0) return;
     fetch('{{ admin_base }}/' + table + '/actions/' + key, {

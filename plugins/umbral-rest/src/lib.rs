@@ -3863,10 +3863,24 @@ async fn list_impl(
     }
 
     let page_req = cfg.pagination.extract_request(&params);
+    // gaps7 #133: under NoPagination (`limit == u64::MAX`), fetch `MAX_LIST_ROWS + 1`
+    // so we can detect when the 1000-row safety ceiling actually truncated rows
+    // and surface `"truncated": true` on the envelope.
+    let probe_unpaginated =
+        cfg.pagination.style() == PaginationStyle::None && page_req.limit >= MAX_LIST_ROWS;
+    let fetch_page = if probe_unpaginated {
+        PageRequest {
+            limit: MAX_LIST_ROWS + 1,
+            offset: page_req.offset,
+            page: page_req.page,
+        }
+    } else {
+        page_req
+    };
     let mut rows = fetch_rows(
         &model,
         None,
-        Some(page_req),
+        Some(fetch_page),
         &filter,
         &include,
         &ordering,
@@ -3874,6 +3888,12 @@ async fn list_impl(
         &cfg.revealed_cols(&model.table, identity.as_ref()),
     )
     .await?;
+    let truncated = if probe_unpaginated && rows.len() > MAX_LIST_ROWS as usize {
+        rows.truncate(MAX_LIST_ROWS as usize);
+        true
+    } else {
+        false
+    };
     // gaps4 #72: embed every `?expand=`'d relation ACROSS THE WHOLE PAGE in one
     // shot — one `IN (...)` query per relation, not one per row — before the
     // per-row override loop below, so the loop's hidden-column recursion (see
@@ -3896,7 +3916,12 @@ async fn list_impl(
     } else {
         rows.len() as i64
     };
-    let envelope = cfg.pagination.paginate(rows, total, &page_req);
+    let mut envelope = cfg.pagination.paginate(rows, total, &page_req);
+    if truncated {
+        if let Some(obj) = envelope.as_object_mut() {
+            obj.insert("truncated".to_string(), Value::Bool(true));
+        }
+    }
     Ok(Json(envelope).into_response())
 }
 
@@ -5623,11 +5648,10 @@ async fn fetch_rows(
             // PERF-1: a list request must never issue an unbounded
             // `SELECT * FROM table` that buffers a whole (possibly
             // million-row) table into RAM — a DoS surface, and worse now
-            // that the endpoint is anonymously readable by default. When
-            // the paginator asks for "everything" (`NoPagination` →
-            // `limit u64::MAX`) we still clamp to a hard safety ceiling.
-            // A real bounded paginator passes a concrete limit, used as-is.
-            let effective_limit = req.limit.min(MAX_LIST_ROWS);
+            // that the endpoint is anonymously readable by default. Allow
+            // `MAX_LIST_ROWS + 1` so `NoPagination` can probe for truncation
+            // (gaps7 #133) while still bounding memory.
+            let effective_limit = req.limit.min(MAX_LIST_ROWS + 1);
             qs = qs.limit(effective_limit).offset(req.offset);
         }
     }

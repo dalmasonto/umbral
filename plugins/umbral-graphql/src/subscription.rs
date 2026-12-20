@@ -197,13 +197,27 @@ pub(crate) fn build(exposed: &[Exposed]) -> Option<Subscription> {
                                         }
                                         // Re-read through the ORM: redacted, current, and a
                                         // real node in the graph (its relations resolve).
-                                        let row = crate::loader::load_one_json(
+                                        // gaps7 #148: distinguish DB read failure (log) from a
+                                        // deleted/absent row (silent skip).
+                                        let row = match crate::loader::load_one_json(
                                             &meta,
                                             &ev.pk,
                                             unlocks.for_table(&meta.table),
                                         )
                                         .await
-                                        .ok()??;
+                                        {
+                                            Ok(Some(row)) => row,
+                                            Ok(None) => return None,
+                                            Err(err) => {
+                                                tracing::warn!(
+                                                    table = %table,
+                                                    pk = %ev.pk,
+                                                    error = %err,
+                                                    "umbral-graphql: subscription row read failed; skipping event"
+                                                );
+                                                return None;
+                                            }
+                                        };
                                         Some(Ok(FieldValue::owned_any(serde_json::Value::Object(
                                             row,
                                         ))))

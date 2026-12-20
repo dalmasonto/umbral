@@ -46,6 +46,9 @@ const ENVELOPE_EVENT: &str = "u";
 #[derive(Deserialize)]
 pub(crate) struct SseQuery {
     groups: Option<String>,
+    /// Query-param fallback for `Last-Event-ID` used when the SharedWorker
+    /// opens a fresh `EventSource` over an updated group union (gaps7 #139).
+    last_event_id: Option<String>,
 }
 
 /// The SSE endpoint handler. Identity → group policy → register → stream.
@@ -73,6 +76,7 @@ pub(crate) async fn sse_handler(headers: HeaderMap, Query(q): Query<SseQuery>) -
     let last_event_id = headers
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())
+        .or(q.last_event_id.as_deref())
         .and_then(|s| s.trim().parse::<u64>().ok());
 
     // Replayed events are per-connection (one reconnecting client), so each

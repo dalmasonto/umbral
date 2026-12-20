@@ -321,8 +321,8 @@ pub struct ResourceConfig {
     pub(crate) reveal_unlocks: Vec<(String, PrivateFn)>,
     pub(crate) transforms: Vec<(String, TransformFn)>,
     pub(crate) computed: Vec<(String, ComputedFn)>,
-    /// Permission class for this resource. `None` defaults to
-    /// [`crate::permission::AllowAny`] at merge time.
+    /// Permission class for this resource. `None` inherits the plugin's
+    /// default permission ([`crate::permission::ReadOnly`] unless overridden).
     pub(crate) permission: Option<Arc<dyn Permission>>,
     /// Throttles for this resource. Run (after the plugin-wide
     /// `default_throttle`s) on every request to this table — all must

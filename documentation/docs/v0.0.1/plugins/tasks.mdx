@@ -136,7 +136,7 @@ SendWelcome::enqueue_with(payload, EnqueueOptions { max_attempts: Some(5), ..Def
   With the handle, a typo or a rename is a **compile error**. The payload can't drift either — the handler and the enqueue site name the same type.
 </Callout>
 
-Scheduled tasks take the same treatment, and need it more — a beat entry pointing at a deleted task fires forever into `HandlerNotFound` and is the *last* place anyone looks:
+Scheduled tasks take the same treatment, and need it more — a beat entry pointing at a deleted task fires forever into `HandlerNotFound` and is the *last* place anyone looks. Note that all `Schedule::cron` expressions are evaluated in **UTC**:
 
 ```rust
 TasksPlugin::default()

@@ -578,7 +578,13 @@ fn model_schema(
         if umbral_rest::is_conditionally_visible(&model.table, &col.name) {
             continue;
         }
-        if !col.nullable && !col.primary_key && !col.auto_now && !col.auto_now_add && !col.noform {
+        if !col.nullable
+            && !col.primary_key
+            && !col.auto_now
+            && !col.auto_now_add
+            && !col.noform
+            && col.default.is_empty()
+        {
             required.push(Value::String(col.name.clone()));
         }
     }
@@ -2045,5 +2051,50 @@ mod tests {
         assert_eq!(lo_params[1]["name"], "offset");
         assert_eq!(lo_params[1]["x-umbral-pagination"], "offset");
         assert_eq!(lo_params[1]["schema"]["minimum"], 0);
+    }
+
+    #[test]
+    fn defaulted_columns_are_not_marked_required_in_openapi_schema() {
+        use umbral::migrate::{Column, ModelMeta};
+        use umbral::orm::SqlType;
+
+        let defaulted = Column {
+            name: "status".to_string(),
+            ty: SqlType::Text,
+            default: "draft".to_string(),
+            ..Column::default()
+        };
+        let required_col = Column {
+            name: "title".to_string(),
+            ty: SqlType::Text,
+            ..Column::default()
+        };
+        let pk = Column {
+            name: "id".to_string(),
+            ty: SqlType::BigInt,
+            primary_key: true,
+            ..Column::default()
+        };
+
+        let model = ModelMeta {
+            name: "Article".to_string(),
+            table: "article".to_string(),
+            app_label: "app".to_string(),
+            fields: vec![pk, required_col, defaulted],
+            ..ModelMeta::default()
+        };
+        let table_to_schema = std::collections::HashMap::new();
+        let schema = model_schema(&model, &table_to_schema);
+        let req = schema["required"]
+            .as_array()
+            .expect("required array present");
+        assert!(
+            req.iter().any(|v| v == "title"),
+            "non-defaulted non-null column must be required: {req:?}"
+        );
+        assert!(
+            !req.iter().any(|v| v == "status"),
+            "defaulted column must NOT be required (gaps7 #147): {req:?}"
+        );
     }
 }

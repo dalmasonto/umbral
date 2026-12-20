@@ -287,7 +287,9 @@ fn bad_login_response_with_csrf(
 pub(crate) async fn logout_handler(headers: HeaderMap) -> Response {
     let base = crate::branding::current().base_path;
     let mut response = Redirect::to(&format!("{base}/login")).into_response();
-    let _ = umbral_sessions::logout(&headers, response.headers_mut()).await;
+    if let Err(e) = umbral_sessions::logout(&headers, response.headers_mut()).await {
+        tracing::error!(error = %e, "admin: logout failed to destroy session");
+    }
     response
 }
 

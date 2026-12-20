@@ -462,7 +462,8 @@ impl Storage for S3Storage {
             Ok((_head, 200)) => Ok(true),
             Ok((_head, 404)) => Ok(false),
             Ok((_head, status)) if (200..400).contains(&status) => Ok(true),
-            Ok((_head, status)) if (400..500).contains(&status) => Ok(false),
+            // gaps7 #137: only 404 means "object does not exist"; 401/403 and
+            // other 4xx/5xx responses are real backend/auth errors.
             Ok((_head, status)) => Err(StorageError::Backend(format!(
                 "head_object `{object_key}` returned status {status}"
             ))),

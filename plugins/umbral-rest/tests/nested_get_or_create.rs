@@ -247,6 +247,7 @@ async fn single_post_reuses_existing_m2m_and_deduplicates() {
 #[tokio::test]
 async fn bulk_create_reuses_existing_creates_new_once_and_nests_deeply() {
     let _g = lock().lock().await;
+    let _ = boot().await;
 
     let meals_id: i64 = sqlx::query_scalar("SELECT id FROM ngoc_category WHERE slug = 'meals'")
         .fetch_one(&umbral::db::pool())
@@ -335,6 +336,7 @@ async fn bulk_create_reuses_existing_creates_new_once_and_nests_deeply() {
 #[tokio::test]
 async fn bulk_create_rolls_back_all_nested_writes_on_failure() {
     let _g = lock().lock().await;
+    let _ = boot().await;
 
     let (status, err) = send_json(
         "POST",
@@ -364,6 +366,7 @@ async fn bulk_create_rolls_back_all_nested_writes_on_failure() {
 #[tokio::test]
 async fn update_patch_supports_m2m_get_or_create() {
     let _g = lock().lock().await;
+    let _ = boot().await;
 
     let (s, blog) = send_json(
         "POST",
@@ -391,6 +394,7 @@ async fn update_patch_supports_m2m_get_or_create() {
 #[tokio::test]
 async fn undeclared_lookup_by_is_rejected() {
     let _g = lock().lock().await;
+    let _ = boot().await;
 
     let (status, err) = send_json(
         "POST",
@@ -410,6 +414,7 @@ async fn undeclared_lookup_by_is_rejected() {
 #[tokio::test]
 async fn tenant_scope_blocks_probing_or_attaching_other_tenants_row() {
     let _g = lock().lock().await;
+    let _ = boot().await;
 
     // Tenant A creates "Secret" via get-or-create.
     let (sa, a_row) = send_json(

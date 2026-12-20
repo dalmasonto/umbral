@@ -148,25 +148,25 @@ Contents: **1 CRITICAL · 28 HIGH · 61 MEDIUM · 85 LOW** tracked below (entrie
 127. [x] **[LOW] umbral-casing — non-ASCII behaviors and the deliberate from_ident/from_table divergence are untested** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 128. [x] **[LOW] umbral-testing — sqlx default features re-enable `macros`/`migrate` the facade excludes everywhere else** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 129. [x] **[LOW] umbral-testing — `Factory` docstring claims the derive provides `Serialize`/`FromRow`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
-130. [ ] **[LOW] umbral-admin — logout discards the session-destroy result** — a storage error still shows a logged-out redirect. **Fix:** log the error, still redirect. *(src: umbral-admin.md ADMIN-7)*
-131. [ ] **[LOW] umbral-admin — bulk selection `parseInt`s row PKs** — breaks bulk actions/delete for String/Uuid PKs; numeric-leading strings can target the wrong row. **Fix:** send the raw checkbox value. *(src: umbral-admin.md ADMIN-8)*
-132. [ ] **[LOW] umbral-admin — `dashboard_catalog` skips the view-level widget gate its sibling enforces** — view-gated widgets are listed, then 403 on fetch. **Fix:** one shared `can_view_widget` predicate for both sites. *(src: umbral-admin.md ADMIN-9)*
-133. [ ] **[LOW] umbral-rest — under `NoPagination`, `count` means rows-returned and the 1000-row truncation is invisible** — inconsistent with other paginators. **Fix:** add a `truncated`/`has_more` marker; document `count` per style. *(src: umbral-rest.md REST-6)*
-134. [ ] **[LOW] umbral-rest — three comments still call `AllowAny` the default permission** — the code's default is `ReadOnly`. **Fix:** update the comments. *(src: umbral-rest.md REST-7)*
-135. [ ] **[LOW] umbral-auth — login collapses every non-`Overloaded` error into 401 with no log** — a DB outage presents as a wave of 401s with no signal. **Fix:** variant match — log + 500 for the rest. *(src: umbral-auth.md AUTH-4)*
-136. [ ] **[LOW] umbral-auth — `FnAuthentication` Basic-auth doc example can't compile** — `authenticate::<U>` leaves `U` uninferable. **Fix:** pin the type in the example (edit lands in core's `auth_contract.rs`). *(src: umbral-auth.md AUTH-5; also core out-of-scope note)*
-137. [ ] **[LOW] umbral-storage — S3 `exists()` maps 401/403 to `Ok(false)`** — auth/misconfig errors read as "object missing". **Fix:** 404→false; 401/403→`Backend` error. *(src: umbral-storage.md STORAGE-5)*
-138. [ ] **[LOW] umbral-storage — `media_with_storage` rustdoc describes pre-gaps4 #18 behavior** — claims a ServeDir mount for custom backends; the builder mounts none. **Fix:** state proxy-only serving. *(src: umbral-storage.md STORAGE-6)*
-139. [ ] **[LOW] umbral-realtime — worker's reconnect path loses events despite the `Last-Event-ID` comment** — `reconcile()` builds a new `EventSource` (no header sent). **Fix:** remember the last id, append it to the new URL; accept it as a query fallback server-side. *(src: umbral-realtime.md RT-3)*
-140. [ ] **[LOW] umbral-realtime — `viaEventSource` fallback builds the SSE URL without encoding** — group names with `&`/`#` mis-subscribe on fallback browsers only. **Fix:** `encodeURIComponent` + assertion. *(src: umbral-realtime.md RT-4)*
-141. [ ] **[LOW] umbral-realtime — `Target::send` swallows serialization failures into a null payload** — valid-looking events with meaningless data, no log. **Fix:** warn + skip (or return `Result`). *(src: umbral-realtime.md RT-5)*
-142. [ ] **[LOW] umbral-sessions — `Messages::add`/`peek` still `unwrap_or_default()` on store errors** — the pattern `drain` was fixed to stop using. **Fix:** log + skip the write / return empty without writing. *(src: umbral-sessions.md SESS-5)*
-143. [ ] **[LOW] umbral-sessions — `clearsessions` is store-blind** — sweeps the SQL table regardless of the installed store. **Fix:** `SessionStore::purge_expired()` (default no-op) or document DbStore-only. *(src: umbral-sessions.md SESS-6)*
-144. [ ] **[LOW] umbral-sessions — the `Session` docstring describes an `id` that doesn't exist** — it's the SHA-256 of the raw token. **Fix:** rewrite. *(src: umbral-sessions.md SESS-7)*
-145. [ ] **[LOW] umbral-tasks — a doc-comment was split across `Task` and `EnqueueOptions`** — rustdoc reads wrong on both. **Fix:** restore the comment blocks. *(src: umbral-tasks.md TASKS-7)*
-146. [ ] **[LOW] umbral-tasks — cron schedules are evaluated in UTC, undocumented** — neither rustdoc nor `tasks.mdx` says so. **Fix:** one sentence in both. *(src: umbral-tasks.md TASKS-8)*
-147. [ ] **[LOW] umbral-openapi — the spec's `required` omits the `col.default` exemption the server honors** — defaulted columns declared required. **Fix:** add `&& col.default.is_empty()` + a unit test. *(src: umbral-openapi.md OPENAPI-3)*
-148. [ ] **[LOW] umbral-graphql — a transient read error silently drops a subscription event** — `.ok()??` collapses "row gone" and "read failed" into "skip". **Fix:** distinguish + log. *(src: umbral-graphql.md GRAPHQL-6)*
+130. [x] **[LOW] umbral-admin — logout discards the session-destroy result** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+131. [x] **[LOW] umbral-admin — bulk selection `parseInt`s row PKs** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+132. [x] **[LOW] umbral-admin — `dashboard_catalog` skips the view-level widget gate its sibling enforces** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+133. [x] **[LOW] umbral-rest — under `NoPagination`, `count` means rows-returned and the 1000-row truncation is invisible** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+134. [x] **[LOW] umbral-rest — three comments still call `AllowAny` the default permission** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+135. [x] **[LOW] umbral-auth — login collapses every non-`Overloaded` error into 401 with no log** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+136. [x] **[LOW] umbral-auth — `FnAuthentication` Basic-auth doc example can't compile** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+137. [x] **[LOW] umbral-storage — S3 `exists()` maps 401/403 to `Ok(false)`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+138. [x] **[LOW] umbral-storage — `media_with_storage` rustdoc describes pre-gaps4 #18 behavior** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+139. [x] **[LOW] umbral-realtime — worker's reconnect path loses events despite the `Last-Event-ID` comment** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+140. [x] **[LOW] umbral-realtime — `viaEventSource` fallback builds the SSE URL without encoding** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+141. [x] **[LOW] umbral-realtime — `Target::send` swallows serialization failures into a null payload** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+142. [x] **[LOW] umbral-sessions — `Messages::add`/`peek` still `unwrap_or_default()` on store errors** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+143. [x] **[LOW] umbral-sessions — `clearsessions` is store-blind** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+144. [x] **[LOW] umbral-sessions — the `Session` docstring describes an `id` that doesn't exist** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+145. [x] **[LOW] umbral-tasks — a doc-comment was split across `Task` and `EnqueueOptions`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+146. [x] **[LOW] umbral-tasks — cron schedules are evaluated in UTC, undocumented** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+147. [x] **[LOW] umbral-openapi — the spec's `required` omits the `col.default` exemption the server honors** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+148. [x] **[LOW] umbral-graphql — a transient read error silently drops a subscription event** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 149. [ ] **[LOW] umbral-cache — read paths still swallow backend errors silently while writes log** — BROKEN-12's fix covered writes only; the trait doc names `get_bytes` explicitly. **Fix:** warn in both read paths. *(src: umbral-cache.md CACHE-2)*
 150. [ ] **[LOW] umbral-cache — Redis rounds sub-second TTLs up to ≥1s; memory/SQLite are exact** — entries live longer on Redis. **Fix:** `PSETEX`/`SET PX` or document the rounding. *(src: umbral-cache.md CACHE-3)*
 151. [ ] **[LOW] umbral-cache — plain `set` never prunes old tag membership (all backends)** — a later `bust_tag` of an old tag wrongly deletes the newer value (fails safe, never serve-stale). **Fix:** `untag(key)` from plain `set`, or document the constraint. *(src: umbral-cache.md CACHE-4)*

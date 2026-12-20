@@ -853,12 +853,22 @@ async fn login(headers: HeaderMap, JsonOrForm(body): JsonOrForm<LoginIn>) -> Res
                 "the server is busy; please retry shortly",
             );
         }
-        Err(_) => {
+        Err(crate::AuthError::InvalidCredentials) => {
             // The failed attempt is already counted by the check above.
             return err(
                 StatusCode::UNAUTHORIZED,
                 "invalid_credentials",
                 "username or password is incorrect",
+            );
+        }
+        Err(e) => {
+            // gaps7 #135: do not collapse DB/hashing failures into a silent
+            // 401 — log server-side and return an opaque 500.
+            tracing::error!(error = %e, "umbral-auth: login authentication failed");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "auth_failed",
+                "could not complete login",
             );
         }
     };

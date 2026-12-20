@@ -276,7 +276,7 @@ impl Authentication for NoAuthentication {
 /// // HTTP Basic Auth against umbral-auth:
 /// RestPlugin::default().authenticate(FnAuthentication::new(|headers| async move {
 ///     let (user, pass) = umbral::auth::parse_basic_credentials(&headers)?;
-///     let auth_user = umbral_auth::authenticate(&user, &pass).await.ok()?;
+///     let auth_user = umbral_auth::authenticate::<umbral_auth::AuthUser>(&user, &pass).await.ok()?;
 ///     Some(Identity::user(auth_user.id).with_staff(auth_user.is_staff))
 /// }));
 /// ```

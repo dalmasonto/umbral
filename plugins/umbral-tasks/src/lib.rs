@@ -558,7 +558,6 @@ impl From<umbral::orm::write::WriteError> for TaskError {
 // Public helpers.
 // =========================================================================
 
-/// Options for [`enqueue`]. Both fields are optional with sensible
 /// A task, identified by its type rather than by a string (gaps3 #48).
 ///
 /// `#[task]` generates one of these per task — a marker type named after the
@@ -595,6 +594,7 @@ pub async fn enqueue_task<T: Task>(
     enqueue(T::NAME, payload, opts).await
 }
 
+/// Options for [`enqueue`]. All fields are optional with sensible
 /// defaults: 3 attempts and immediate execution.
 #[derive(Debug, Clone, Default)]
 pub struct EnqueueOptions {
@@ -1837,11 +1837,12 @@ pub const AWAIT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// interval. Serializes to a single string column on [`PeriodicTask`] so
 /// the schedule persists alongside the row.
 ///
-/// ## Cron format
+/// ## Cron format (UTC)
 ///
 /// [`Schedule::cron`] accepts a **standard 5-field** expression
 /// (`min hour day-of-month month day-of-week`, e.g. `"0 0 * * *"` for
-/// midnight daily). Internally a leading `0 ` seconds field is prepended
+/// midnight UTC daily). All cron schedules are evaluated in **UTC**
+/// (gaps7 #146). Internally a leading `0 ` seconds field is prepended
 /// for the `cron` crate, which wants a 6-field (`sec min hour dom mon dow`)
 /// expression. A 6-field expression is passed through unchanged, so the
 /// seconds field is available if you need it.

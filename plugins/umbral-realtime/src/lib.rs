@@ -1725,7 +1725,19 @@ impl Target {
         let Some(rt) = REALTIME.get() else {
             return;
         };
-        let data = serde_json::to_value(data).unwrap_or(serde_json::Value::Null);
+        let data = match serde_json::to_value(data) {
+            Ok(v) => v,
+            Err(e) => {
+                // gaps7 #141: never silently replace a serialization failure
+                // with `null` — log and skip the publish.
+                tracing::warn!(
+                    event,
+                    error = %e,
+                    "umbral-realtime: failed to serialize event payload; skipping publish"
+                );
+                return;
+            }
+        };
         rt.broker
             .publish(Envelope {
                 target: self.target,

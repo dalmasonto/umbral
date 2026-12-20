@@ -151,6 +151,29 @@ pub fn builtin_recent_users_widget() -> Widget {
 // API handlers
 // =========================================================================
 
+/// Shared visibility predicate for dashboard widgets: checks BOTH the
+/// view-level permission gate (`state.widget_gates`) and the per-widget
+/// permission (`widget.permission`) so `dashboard_catalog` never advertises
+/// a widget that `dashboard_widget_data` / `dashboard_widget_export` will
+/// reject with 403 (gaps7 #132).
+async fn can_view_widget(
+    state: &AdminState,
+    user: &umbral_auth::AuthUser,
+    widget: &Widget,
+) -> bool {
+    if let Some(code) = state.widget_gates.get(widget.key) {
+        if !crate::permcheck::has_codename(user, code).await {
+            return false;
+        }
+    }
+    if let Some(code) = widget.permission {
+        if !crate::permcheck::has_codename(user, code).await {
+            return false;
+        }
+    }
+    true
+}
+
 /// `GET /admin/api/dashboard/catalog` — list widgets the user may add to
 /// the dashboard.
 pub(crate) async fn dashboard_catalog(
@@ -161,16 +184,10 @@ pub(crate) async fn dashboard_catalog(
         Ok(u) => u,
         Err(r) => return r,
     };
-    // gaps3 #6: omit widgets the user can't load. Otherwise a user without a
-    // widget's codename sees it in the "add widget" catalog, adds it, then
-    // gets a 403 on the data fetch (the data endpoint IS gated). Same
-    // per-widget `permission` check `dashboard_widget_data` enforces.
     let mut entries: Vec<CatalogEntry> = Vec::with_capacity(state.widget_catalog.len());
     for w in state.widget_catalog.iter() {
-        if let Some(code) = w.permission {
-            if !crate::permcheck::has_codename(&user, code).await {
-                continue;
-            }
+        if !can_view_widget(&state, &user, w).await {
+            continue;
         }
         entries.push(CatalogEntry {
             key: w.key,

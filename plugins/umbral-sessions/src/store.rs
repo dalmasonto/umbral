@@ -107,6 +107,15 @@ pub trait SessionStore: Send + Sync + std::fmt::Debug {
         Err(SessionError::RevocationUnsupported)
     }
 
+    /// Delete every expired session owned by this store (`clearsessions`
+    /// management command, gaps7 #143). Server-side stores with a durable
+    /// table (like [`DbStore`] / [`CachedDbStore`]) override this; stateless
+    /// or TTL-managed stores ([`CookieStore`], [`RedisStore`]) inherit the
+    /// default no-op returning `Ok(0)`.
+    async fn purge_expired(&self) -> Result<u64, SessionError> {
+        Ok(0)
+    }
+
     /// Whether this store's security depends on the ambient `secret_key`.
     ///
     /// A stateless store that seals the whole session into the cookie (the
@@ -233,6 +242,16 @@ impl SessionStore for DbStore {
             .delete()
             .await?;
         Ok(removed)
+    }
+
+    async fn purge_expired(&self) -> Result<u64, SessionError> {
+        use crate::{Session, session};
+        let now = Utc::now();
+        let deleted = Session::objects()
+            .filter(session::EXPIRES_AT.lt(now))
+            .delete()
+            .await?;
+        Ok(deleted)
     }
 }
 
@@ -398,6 +417,13 @@ impl SessionStore for CachedDbStore {
         self.lock()
             .retain(|_, e| e.record.user_id.as_deref() != Some(user_id));
         Ok(removed)
+    }
+
+    async fn purge_expired(&self) -> Result<u64, SessionError> {
+        let deleted = self.inner.purge_expired().await?;
+        let now = Utc::now();
+        self.lock().retain(|_, e| e.record.expires_at > now);
+        Ok(deleted)
     }
 
     fn invalidate(&self, stored_id: &str) {

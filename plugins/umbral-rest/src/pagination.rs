@@ -209,20 +209,24 @@ pub trait Pagination: Send + Sync + 'static {
 // Built-in 1: NoPagination — the default.
 // =========================================================================
 
-/// No pagination. Returns every matching row.
+/// No pagination. Returns matching rows up to the server safety cap
+/// (`MAX_LIST_ROWS`, currently 1000).
 ///
 /// Envelope:
 ///
 /// ```json
 /// {
 ///   "results": [ ... ],
-///   "count": 1234
+///   "count": 123
 /// }
 /// ```
 ///
-/// `count` here is `rows.len()` — there's no separate COUNT query.
-/// This is the pre-pagination v1 behaviour, kept as the default so
-/// existing apps don't change envelope on upgrade.
+/// `count` here is `results.len()` (rows returned on this response; there is
+/// no separate `COUNT(*)` query — unlike [`PageNumberPagination`] and
+/// [`LimitOffsetPagination`], where `count` is the total filtered row count
+/// across all pages). When more rows exist beyond `MAX_LIST_ROWS`, the list
+/// handler truncates to `MAX_LIST_ROWS` and adds `"truncated": true` to the
+/// envelope so callers can see the cap was hit (gaps7 #133).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoPagination;
 

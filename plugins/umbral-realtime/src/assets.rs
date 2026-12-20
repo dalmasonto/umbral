@@ -29,6 +29,7 @@ pub const REALTIME_WORKER_JS: &str = r#"// umbral realtime shared worker — ONE
 var ports = [];
 var es = null;        // the single shared EventSource
 var currentUnion = ""; // the sorted-comma key the current es is connected with
+var lastEventId = "";  // last monotonic seq received, forwarded on union reconnects (gaps7 #139)
 
 function splitGroups(groups) {
   return String(groups || "")
@@ -79,9 +80,10 @@ function reconcile() {
   if (es && union === currentUnion) return; // no change — no needless reconnect
   if (es) { try { es.close(); } catch (_) {} es = null; }
   currentUnion = union;
-  es = new EventSource("__UMBRAL_RT_BASE__/sse?groups=" + encodeURIComponent(union));
+  es = new EventSource("__UMBRAL_RT_BASE__/sse?groups=" + encodeURIComponent(union) + (lastEventId ? "&last_event_id=" + encodeURIComponent(lastEventId) : ""));
   // Single enveloped event type: one listener catches everything.
   es.addEventListener("u", function (ev) {
+    if (ev.lastEventId) lastEventId = ev.lastEventId;
     var env;
     try { env = JSON.parse(ev.data); } catch (_) { return; }
     if (!env) return;
@@ -214,7 +216,7 @@ pub const REALTIME_CLIENT_JS: &str = r#"// umbral realtime client — share ONE 
 
   function viaEventSource(groups, handlers) {
     var mine = splitGroups(groups);
-    var es = new EventSource("__UMBRAL_RT_BASE__/sse?groups=" + groups);
+    var es = new EventSource("__UMBRAL_RT_BASE__/sse?groups=" + encodeURIComponent(groups));
     // Single enveloped event type: listen once, unwrap {c,e,d}, route by `c`.
     es.addEventListener("u", function (e) {
       var env;
@@ -353,7 +355,7 @@ mod tests {
         );
         assert!(
             REALTIME_WORKER_JS.contains(
-                "new EventSource(\"__UMBRAL_RT_BASE__/sse?groups=\" + encodeURIComponent(union))"
+                "new EventSource(\"__UMBRAL_RT_BASE__/sse?groups=\" + encodeURIComponent(union)"
             ),
             "the one EventSource is parameterized by the union, not a per-tab key"
         );
@@ -372,6 +374,14 @@ mod tests {
         assert!(
             REALTIME_WORKER_JS.contains("function reconcile"),
             "reconnects the single EventSource when the union changes"
+        );
+        assert!(
+            REALTIME_WORKER_JS.contains("last_event_id="),
+            "forwards lastEventId across union-change reconnects (gaps7 #139)"
+        );
+        assert!(
+            REALTIME_CLIENT_JS.contains("sse?groups=\" + encodeURIComponent(groups)"),
+            "viaEventSource must URL-encode group names (gaps7 #140)"
         );
     }
 
