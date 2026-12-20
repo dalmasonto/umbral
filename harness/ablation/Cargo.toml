@@ -1,0 +1,35 @@
+[package]
+name = "umbral-ablation"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone workspace so `harness/ablation` builds independently of the main
+# framework workspace and carries its own release/allocator feature flags.
+[workspace]
+
+[features]
+default = ["mimalloc-alloc"]
+# Toggleable allocator for R0 (glibc, `--no-default-features`) vs R1+ (mimalloc).
+mimalloc-alloc = ["dep:mimalloc"]
+
+[dependencies]
+umbral = { path = "../../crates/umbral" }
+umbral-auth = { path = "../../plugins/umbral-auth" }
+umbral-sessions = { path = "../../plugins/umbral-sessions" }
+umbral-security = { path = "../../plugins/umbral-security" }
+umbral-rls = { path = "../../plugins/umbral-rls" }
+umbral-rest = { path = "../../plugins/umbral-rest" }
+umbral-graphql = { path = "../../plugins/umbral-graphql" }
+
+axum = "0.8"
+http = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net"] }
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["macros", "runtime-tokio", "sqlite", "postgres"] }
+mimalloc = { version = "0.1", optional = true }
+
+[profile.dev]
+debug = "line-tables-only"

@@ -28,21 +28,4 @@ Conventions (same as gaps8): `[ ]` = open. Numbers are stable identifiers; never
 
 7. [x] **[MEDIUM] umbral-core (orm) — variable-length `IN ($1, ..., $N)` batches churn Postgres prepared-statement caches** — archived in `planning/archive/improvments-done.md` (2026-12-20).
 
-8. [ ] **[MEDIUM] harness / bench — standalone Postgres ablation server for `auth + rls + rest + graphql + pagination + security middleware` (R0–R6)** — current silo measurements exercise the social-feed harness (SQLite + Postgres without the full `rls + rest + graphql + security` composition). Without a dedicated benchmark for this stack, we cannot honestly track progress toward **17.5×** or isolate which layer delivered each multiplier.
-    **Suggestions:**
-    Build a small standalone Postgres server under `harness/` mounting `SecurityPlugin` + `SessionsPlugin` + `AuthPlugin::with_db_session_var` + `RlsPlugin` + `RestPlugin` + `GraphqlPlugin`, with four routes:
-    - `GET /api/ping` (security/middleware floor: headers + CSRF-exempt + rate limit)
-    - `GET /api/items?page=1&limit=25` (auth + RLS + paginated REST, with/without `?include=`)
-    - `GET /api/items?cursor=...&limit=25` (keyset pagination comparison)
-    - `POST /graphql` (auth + RLS + paginated GraphQL query with relation)
-
-    Run one-variable-at-a-time ablations, recording **RPS, p50/p95/p99, DB round-trips/req, SQL bytes, and allocs/req** (`dhat`):
-    - **R0** baseline today (`DbStore`, `db_session_var_layer`, `PageNumberPagination` + `COUNT(*)`, default allocator) — ~6–10 DB round-trips/req
-    - **R1** `mimalloc` + single header/cookie parse + sync middleware fast-path (item #5)
-    - **R2** request-scoped auth memoization + cached `(session, user_active)` projection (item #1)
-    - **R3** request-scoped conn/tx + single `SET LOCAL` / batched `set_config` + lock-free GUC list (item #2)
-    - **R4** `CompiledResource` + `LIMIT + 1` / keyset or `COUNT(*) OVER()` (item #3)
-    - **R5** direct `Row → JSON bytes` / Postgres `json_agg` + `= ANY($1)` (items #4, #7)
-    - **R6** GraphQL persisted-query cache + column projection + `query_with` DataLoaders (item #6)
-    *(Also note deployment lever: pin Postgres and app onto separate cores so PG doesn't compete for 27% of the app's cpuset, and place PgBouncer in transaction mode for multi-process scaling.)*
-    **Acceptance:** Recorded R0 baseline with verified DB round-trips/req, allocs/req, RPS, and p50/p95/p99, followed by per-step ABAB deltas against R0 showing the real multiplier toward 17.5×. *(src: performance review 2026-12-19)*
+8. [x] **[MEDIUM] harness / bench — standalone Postgres ablation server for `auth + rls + rest + graphql + pagination + security middleware` (R0–R6)** — archived in `planning/archive/improvments-done.md` (2026-12-20).
