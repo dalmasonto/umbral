@@ -98,7 +98,7 @@ async fn create_post(
 
 **Edge cases the rule has to survive:**
 
-- **Tests.** `OnceLock` is write-once per process. The override path is a `Manager::on(&pool)` explicit-pool escape hatch plus a `test_with_pool(pool, async { ... })` helper that scopes the override for a test future. Designed concretely in `docs/specs/01-app-and-settings.md`.
+- **Tests.** `OnceLock` is write-once per process. Integration tests isolate via `umbral_testing::TempPool` (fresh in-memory SQLite pool) and `umbral_testing::boot()` (process-wide test app + router bootstrap), or `App::builder().database("default", pool)` per test binary. (The early draft's `test_with_pool(...)` task-local override was superseded by `TempPool` / `umbral-testing` and was never shipped.)
 - **Multi-database routing.** Default pool is ambient; explicit alias via `Post::objects().using("replica")` keeps the rule.
 - **Per-request transactions.** `Db::tx(|tx| async { ... })` passes `tx` into the closure as a request-scoped argument without leaking it through the handler signature.
 

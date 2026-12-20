@@ -125,29 +125,9 @@ At M7, the `router(...)` call is replaced by `.plugin(SomePlugin)` calls; the pl
 
 ### Test override of the ambient pool
 
-`OnceLock` is write-once per process, so tests can't swap the pool by calling `init` twice. Two escape hatches close the gap:
+> **Decision note (gaps7 #173):** The early task-local `test_with_pool` / `umbral::test::with_pool` sketch below was **not shipped** and was superseded by `umbral-testing` (`TempPool` + `boot()` + per-binary isolated `App::builder().database("default", pool)`). Integration test binaries each run in their own process with an isolated in-memory SQLite pool (or `TempPool`), and multi-tenant / multi-database scoping uses `umbral::db::route_context_scope` instead of a test-only pool task-local.
 
-**Explicit pool on the Manager.** Every `QuerySet` constructor has a parallel form that takes an explicit pool. `Post::objects().on(&pool).filter(...)` overrides the ambient. This covers tests that drive the ORM directly.
-
-**Task-local scoping.** For tests that exercise framework code that reads the ambient pool (handlers, plugin internals), `umbral::test::with_pool` sets a `tokio::task_local!` and the ambient accessor checks it first:
-
-```rust
-umbral::test::with_pool(test_pool, async {
-    let response = client.get("/posts").send().await?;
-    assert_eq!(response.status(), 200);
-}).await
-```
-
-The pool accessor falls back to the `OnceLock` if the task-local isn't set:
-
-```rust
-pub fn pool() -> DbPool {
-    TEST_POOL.try_with(|p| p.clone())
-        .unwrap_or_else(|_| POOL.get().expect("umbral: db pool not initialised").clone())
-}
-```
-
-Cost: every pool access does a task-local probe. In release builds this is a TLS-shaped read; tests don't care about it. The accessor stays sync because `DbPool` itself is an `Arc` under the hood.
+`OnceLock` is write-once per process, so tests isolate at the binary / `TempPool` level rather than swapping the process-global default pool in place.
 
 ### Multi-database routing
 

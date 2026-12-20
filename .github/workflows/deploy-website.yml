@@ -53,7 +53,7 @@ jobs:
     container: rust:1-bookworm
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install build deps
         run: |
@@ -77,7 +77,7 @@ jobs:
       # Keyed on Cargo.lock: the 468 registry deps only recompile when a
       # dependency actually changes. 11 first-party crates rebuild every run.
       - name: Cache cargo registry + target
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             /usr/local/cargo/registry
@@ -110,7 +110,7 @@ jobs:
           file dist/umbral_website || true
 
       - name: Upload binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: umbral_website-binary
           path: dist/umbral_website
@@ -122,7 +122,7 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install sops
         run: |
@@ -152,7 +152,7 @@ jobs:
             umbral_website/ payload/
 
       - name: Download the CI-built binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: umbral_website-binary
           path: payload/dist
@@ -191,7 +191,7 @@ jobs:
           echo "Total size: $(du -sh payload/ | cut -f1)"
 
       - name: Transfer to Contabo
-        uses: appleboy/scp-action@v0.1.7
+        uses: appleboy/scp-action@917f8b81dfc1ccd331fef9e2d61bdc6c8be94634 # v0.1.7
         with:
           host: ${{ secrets.CONTABO_HOST }}
           username: ${{ secrets.CONTABO_USER }}
@@ -216,7 +216,7 @@ jobs:
       # which is how a bad migration turns this run red instead of quietly
       # leaving the old container serving.
       - name: Build the image and restart the stack
-        uses: appleboy/ssh-action@v1.0.3
+        uses: appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262 # v1.0.3
         with:
           host: ${{ secrets.CONTABO_HOST }}
           username: ${{ secrets.CONTABO_USER }}

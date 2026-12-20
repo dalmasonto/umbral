@@ -8,8 +8,10 @@ The umbral framework's Cargo workspace.
 |---|---|
 | `umbral-core/` | Internals: ORM, migrations, routing, DB backends, the `Plugin` trait. Don't depend on this crate directly. |
 | `umbral-macros/` | Proc macros: `#[derive(Model)]`, `#[task]`, etc. Don't depend on this crate directly. |
+| `umbral-casing/` | Shared identifier/table casing helpers (`pascal_case_from_ident`, `pascal_case_from_table`, `to_snake_case`) used by core, macros, and `inspectdb`. |
 | `umbral/` | The **facade**. The single stable surface for user code and plugin authors. `use umbral::prelude::*;` brings in everything a typical handler / model / plugin needs. |
 | `umbral-cli/` | The `manage.py` equivalent binary (`migrate`, `makemigrations`, `inspectdb`, `worker`, ...). |
+| `umbral-testing/` | Test harness crate (`TestClient`, `TempPool`, `boot()`, `Factory`, fixtures) for integration-testing umbral apps. |
 
 ## Dependency direction
 
@@ -23,19 +25,19 @@ Arrows point inward. Plugins depend on the facade; the facade depends on the int
 
 ## Build, test, run
 
-All cargo commands run from inside this directory:
+The Cargo workspace is rooted at the repo-root `Cargo.toml`, so run all cargo commands from the repository root:
 
 ```bash
 cargo build                      # build the whole workspace
-cargo test                       # run all tests (~1600, across all crates + plugins)
-cargo test -p umbral-core         # test one crate
+cargo test --workspace           # run all tests across all crates + plugins
+cargo test -p umbral-core        # test one crate
 cargo test -p umbral-core --test fulltext_field   # one test binary
-cargo run -p umbral-cli -- <cmd>  # run the manage.py equivalent
-cargo clippy --all-targets       # lint
-cargo fmt                        # format
+cargo run -p umbral-cli -- <cmd> # run the manage.py equivalent
+cargo clippy --workspace --all-targets -- -D warnings  # lint
+cargo fmt --all                  # format
 ```
 
-Build artefacts land at `crates/target/` and `crates/Cargo.lock` (both inside this directory, gitignored except `Cargo.lock` which is tracked because the workspace contains a binary).
+Build artefacts land at `target/` and `Cargo.lock` at the **repository root** (`target/` is gitignored; `Cargo.lock` is tracked because the workspace contains binaries).
 
 ### Keeping `target/` small (the ~80 GB problem)
 

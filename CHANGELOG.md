@@ -14,6 +14,8 @@ under `crates/*` and `plugins/*`.
 
 ## [Unreleased]
 
+## [0.0.13] - 2026-10-10
+
 ### Added
 
 - **Bring-your-own email sender (`EmailBackend` trait, features #91).** `umbral-email` now exposes a public `EmailBackend` trait (`#[async_trait] async fn deliver(&self, &EmailMessage) -> Result<(), EmailError>`) and `EmailPlugin::with_backend(my_backend)`, so an app can send through its own transport — a provider SDK (Resend/Postmark/SES), an in-house relay, or a test spy — with just a struct, one trait impl, and one builder call, no fork. `deliver` receives the fully-resolved, header-injection-validated `EmailMessage`; report failures with the new `EmailError::Backend(String)`. A registered backend overrides the settings-driven Console/SMTP/API dispatch, but a bare app still gets Console-in-dev / SMTP-in-prod with zero code. `async-trait` is now a normal (no longer `auth`-gated) dependency. See `plugins/email` → "Bring your own sender".
@@ -154,5 +156,6 @@ file per version:
 - **[0.0.2](./changelog/0.0.2.md)** — 2026-06-26 — Packaging & polish
 - **[0.0.1](./changelog/0.0.1.md)** — 2026-06-25 — First public release
 
-[Unreleased]: https://github.com/dalmasonto/umbral/compare/umbral-v0.0.12...HEAD
+[Unreleased]: https://github.com/dalmasonto/umbral/compare/umbral-v0.0.13...HEAD
+[0.0.13]: https://github.com/dalmasonto/umbral/compare/umbral-v0.0.12...umbral-v0.0.13
 [0.0.12]: https://github.com/dalmasonto/umbral/compare/umbral-v0.0.11...umbral-v0.0.12

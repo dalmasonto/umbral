@@ -4,10 +4,10 @@
 # Manual-trigger only (workflow_dispatch), not on push - dispatch it from the
 # Actions tab when you want to ship docs.
 #
-# It builds with yarn (the package manager declared in specra.config.json) and
-# publishes the static output to the `gh-pages` branch via peaceiris. The base
-# path (/umbral) is read automatically from specra.config.json `deployment.basePath`,
-# so the site resolves at https://dalmasonto.github.io/umbral/.
+# It builds with yarn (matching documentation/yarn.lock) and publishes the static
+# output to the `gh-pages` branch via peaceiris. The base path (/umbral) is read
+# automatically from specra.config.json `deployment.basePath`, so the site
+# resolves at https://dalmasonto.github.io/umbral/.
 #
 # ONE-TIME SETUP: enable GitHub Pages for the repo with the source set to the
 # `gh-pages` branch (Settings -> Pages -> Build and deployment -> Deploy from a
@@ -34,10 +34,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "20"
           cache: yarn
@@ -53,7 +53,7 @@ jobs:
         run: touch build/.nojekyll
 
       - name: Deploy to GitHub Pages
-        uses: peaceiris/actions-gh-pages@v4
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./documentation/build # adapter-static output

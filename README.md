@@ -40,10 +40,12 @@ The generated app already wires up, out of the box:
 | `/admin/` | Auto CRUD admin UI |
 | `/openapi/` | Swagger UI |
 
-Add a new plugin (an "app") to your project at any time:
+Add a new local plugin (an "app") or attach an existing plugin to your project at any time:
 
 ```bash
-umbral startapp blog
+umbral startplugin blog
+# or add a built-in / crates.io plugin:
+umbral plugin add auth
 ```
 
 Project commands run through the project binary with `cargo run -- <command>`: `serve`, `migrate`, `makemigrations`, `showmigrations`, `createsuperuser`, `inspectdb`, the task `worker`, and more. Run `cargo run -- --help` to list them all.

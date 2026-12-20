@@ -20,7 +20,6 @@ target/
 *.db-shm
 
 node_modules
-create_db.sh
 
 # Throwaway cot.rs comparison benchmark (not part of umbral; never committed).
 examples/cot-bench/

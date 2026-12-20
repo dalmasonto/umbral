@@ -185,15 +185,15 @@ Contents: **1 CRITICAL · 28 HIGH · 61 MEDIUM · 85 LOW** tracked below (entrie
 164. [x] **[LOW] umbral-analytics — no default exclusion prefixes (unlike umbral-logs)** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 165. [x] **[LOW] umbral-analytics — key/host resolvers re-read `from_env` and `on_ready` ignores `ctx`** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 166. [x] **[LOW] umbral-livereload — the body-read failure arm silently returns an empty body** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
-167. [ ] **[LOW] repo — root `CHANGELOG.md` has no `[0.0.13]` section** — `[Unreleased]` still holds shipped items and its compare link points at v0.0.12. **Fix:** promote, relink, or declare `changelog/` canonical. *(src: review_4/repo-hygiene.md HYGIENE-3)*
-168. [ ] **[LOW] repo — `STABILITY.md` is stale by two releases and claims CI enforcement that doesn't exist** — lines 28/48. **Fix:** bump to 0.0.13; reword to the real mechanism (or land with entry 29). *(src: review_4/repo-hygiene.md HYGIENE-4)*
-169. [ ] **[LOW] repo — `crates/README.md` documents the pre-`ec8dda33` workspace layout** — `crates/target/`, `crates/Cargo.lock`; table omits two crates. **Fix:** three-line edit. *(src: review_4/repo-hygiene.md HYGIENE-5)*
-170. [ ] **[LOW] repo — `scripts/create_db.sh` is gitignored yet referenced by an example README** — a fresh clone can't run the documented helper; the ignore protects no secret. **Fix:** commit the script (or drop the reference). *(src: review_4/repo-hygiene.md HYGIENE-6)*
-171. [ ] **[LOW] repo — `deploy-docs.yml`'s yarn rationale is false and `documentation/` commits two lockfile families** — nothing declares a package manager. **Fix:** delete the pnpm files (or migrate CI), correct the comment. *(src: review_4/repo-hygiene.md HYGIENE-7)*
-172. [ ] **[LOW] repo — `planning/REAL-GAPS.md` carries two contradicted claims** — a per-test DB rollback that doesn't exist (:35) and the dead `umbral-media` name (:27). **Fix:** correct both rows. *(src: review_4/repo-hygiene.md HYGIENE-8)*
-173. [ ] **[LOW] repo — `arch.md:101` promises `test_with_pool(...)`, never shipped** — 0 grep hits. **Fix:** strike it or implement it; record the decision in the spec it cites. *(src: review_4/repo-hygiene.md HYGIENE-9)*
-174. [ ] **[LOW] repo — credential-bearing actions run on floating tags and there is no dependabot config** — deploy SSH key + crates.io token recipients unpinned. **Fix:** pin third-party actions to full SHAs; add `.github/dependabot.yml`. *(src: review_4/repo-hygiene.md HYGIENE-10)*
-175. [ ] **[LOW] repo — the root README advertises `umbral startapp`, removed in 0.0.13** — Replace with the shipped surface (`umbral startplugin` / `umbral plugin add`). *(src: review_4/repo-hygiene.md HYGIENE-11)*
+167. [x] **[LOW] repo — root `CHANGELOG.md` has no `[0.0.13]` section** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+168. [x] **[LOW] repo — `STABILITY.md` is stale by two releases and claims CI enforcement that doesn't exist** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+169. [x] **[LOW] repo — `crates/README.md` documents the pre-`ec8dda33` workspace layout** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+170. [x] **[LOW] repo — `scripts/create_db.sh` is gitignored yet referenced by an example README** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+171. [x] **[LOW] repo — `deploy-docs.yml`'s yarn rationale is false and `documentation/` commits two lockfile families** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+172. [x] **[LOW] repo — `planning/REAL-GAPS.md` carries two contradicted claims** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+173. [x] **[LOW] repo — `arch.md:101` promises `test_with_pool(...)`, never shipped** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+174. [x] **[LOW] repo — credential-bearing actions run on floating tags and there is no dependabot config** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
+175. [x] **[LOW] repo — the root README advertises `umbral startapp`, removed in 0.0.13** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 
 176. [x] **[MEDIUM] umbral-core (migrate) — `unique_together`/index declarations naming nonexistent columns are accepted and mint a corrupt constant-key unique index** — archived in `planning/archive/gaps7-done.md` (2026-12-20).
 
