@@ -488,6 +488,20 @@ where
     emit_post_delete_by_table(M::TABLE, instance_json).await;
 }
 
+/// Fire the ORM `post_delete` signal for a **soft-deleted** model `M`
+/// (gaps8 #26). Emits the same `post_delete:<M::TABLE>` event with
+/// `"soft_delete": true` in the payload so file-cleanup listeners keep
+/// blobs intact until a real hard-delete / purge runs.
+pub async fn emit_post_delete_soft<M>(instance: &M)
+where
+    M: crate::orm::Model + serde::Serialize,
+{
+    let Some(instance_json) = serialize_for_signal(instance, "post_delete") else {
+        return;
+    };
+    emit_post_delete_soft_by_table(M::TABLE, instance_json).await;
+}
+
 // =============================================================================
 // gaps #77 — `DynQuerySet` write paths fire the same signals as the typed
 // `Manager` / `QuerySet` paths. REST endpoints and admin form submits both
@@ -531,6 +545,12 @@ pub async fn emit_pre_delete_by_table(table: &str, instance: serde_json::Value) 
 /// Table-keyed `post_delete` emit. See [`emit_pre_save_by_table`].
 pub async fn emit_post_delete_by_table(table: &str, instance: serde_json::Value) {
     let payload = serde_json::json!({ "instance": instance });
+    emit(&format!("post_delete:{table}"), payload).await;
+}
+
+/// Table-keyed `post_delete` emit for a soft-delete (`"soft_delete": true`).
+pub async fn emit_post_delete_soft_by_table(table: &str, instance: serde_json::Value) {
+    let payload = serde_json::json!({ "instance": instance, "soft_delete": true });
     emit(&format!("post_delete:{table}"), payload).await;
 }
 

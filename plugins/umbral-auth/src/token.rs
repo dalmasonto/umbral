@@ -30,6 +30,14 @@
 //! me my token again" — which is the security boundary working as
 //! intended.
 //!
+//! ## Reserved table name
+//!
+//! `AuthToken` owns the database table **`auth_token`** (and [`AuthUser`] owns
+//! **`auth_user`**). If your application defines its own token model while
+//! `AuthPlugin` is registered, annotate your model with
+//! `#[umbral(table = "my_app_token")]` — `App::build()` rejects table-name
+//! collisions at boot with `BuildError::DuplicateTableName`.
+//!
 //! ## Custom user models
 //!
 //! `AuthToken` FKs against [`crate::AuthUser`]. Apps using a custom

@@ -36,13 +36,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
 4. [x] **[MEDIUM] umbral-core (orm) — SQLite PK clash `1555` not mapped to `UniqueViolation`** — archived (`planning/archive/gaps8-done.md`)
 
-5. [ ] **[LOW] umbral-core (orm) — unbounded `Model::objects().fetch()` is the path of least resistance and nothing flags it** — SISI's admin endpoints loaded whole tables (`Shop::objects().fetch()`, `ShopListing::objects().fetch()`, all vendors and items) on a view polled every 5 s, then filtered and joined in Rust. Ten such sites survived review because they look idiomatic and work on demo-sized data. The app is now adding its own grep-based `cargo test` guard (BE-20c).
-    **Fix (any of):**
-    - (1) A Dev-mode `tracing::warn!` when a `fetch()` with no `WHERE` and no `LIMIT` returns more than N rows (configurable, default 1000), naming the model and call site (`#[track_caller]`).
-    - (2) Rename or document: `fetch()` on an unfiltered queryset is `fetch_all()`, with a doc callout pointing to `Paginator`, `count()`/`aggregate()`, and `ID.in_(ids)` hydration.
-    - (3) A docs page, "Reading at scale": paged lists, aggregates over row loads, batch hydration instead of N+1, and how the REST page hooks (gaps8 #1) do it for you.
-
-    *(src: SISI soko_fomo BE-20c, owner review 2026-12-05)*
+5. [x] **[LOW] umbral-core (orm) — unbounded `Model::objects().fetch()` is the path of least resistance and nothing flags it** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
 6. [x] **[HIGH] umbral-core (db) — session variables not set on new PG connections' first query** — archived (`planning/archive/gaps8-done.md`)
 
@@ -79,22 +73,18 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 20. [ ] **[LOW] umbral-core (orm) — audit log can't record where a change came from** — `actor` in `umbral_audit` is a user or `NULL`, with no field distinguishing web, API token, background job, CLI, or bot edits in admin screens.
     **Suggested fix:** add an optional `source` column set from a session or request value (e.g. `with_audit_source("job")`). *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` C5, 2026-12-19)*
 
-21. [ ] **[LOW] umbral-core (orm) — `Choices` fields can't be optional** — `Option<SomeChoices>` is unsupported, forcing optional choice columns to be stored as plain text and losing enum validation.
-    **Suggested fix:** support nullable `Choices` columns. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` D1, 2026-12-19)*
+21. [x] **[LOW] umbral-core (orm) — `Choices` fields can't be optional** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
-22. [ ] **[LOW] umbral-auth — claims the table name `auth_token`** — `umbral-auth`'s migration creates `auth_token`, causing a late migration-time collision if an app wants its own `auth_token` table.
-    **Suggested fix:** prefix umbral-owned tables (e.g. `umbral_auth_token`) and/or document the reserved table names. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` D2, 2026-12-19)*
+22. [x] **[LOW] umbral-auth — claims the table name `auth_token`** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
-23. [ ] **[LOW] umbral-cli (migrate) — blocked destructive migration stops app startup** — a migration that drops a column halts `migrate` until rerun with `--allow-destructive`. That guard is sensible, but in container deploys that run migrations on start, the service stays down until manual intervention.
-    **Suggested fix:** emit a `makemigrations` warning when a destructive operation is generated, and add a mechanism to approve a specific migration ahead of time. *(src: multi-tenant Postgres + umbral-rls app, `umbral-issues.md` D3, 2026-12-19)*
+23. [x] **[LOW] umbral-cli (migrate) — blocked destructive migration stops app startup** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
 24. [x] **[FEATURE] umbral-core (orm/nested) / umbral-rest — idempotent nested & M2M object writes ("get-or-create by natural key") including inside `bulk_create`** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
 25. [ ] **[FEATURE] umbral-graphql — nested mutation inputs (1:1 object, 1:N array, M2M ID/object array, forward-FK object with `lookup_by`)** — `umbral-rest` + `umbral::orm::nested` now support full 5-level nested graphs including 1:1 single objects, 1:N arrays, M2M object get-or-create, and self-referential reverse-FK trees in one transaction (`gaps8 #24`). `umbral-graphql`'s `create<Model>` / `update<Model>` mutations still expose only flat scalar columns (`plugins/umbral-graphql/src/mutation.rs`).
     **Suggested fix:** allow `GraphqlPlugin` to declare `.nested(...)` / `.lookup_by(...)` (or auto-expose opt-in relation input fields), generate matching nested `InputObject` fields (1:1 object, 1:N list, M2M list/object), and delegate writes to `umbral::orm::nested::write_nested_tree_gated` / `update_nested_tree_gated` on one transaction so GraphQL shares the exact same atomic + scoped behavior as REST. *(src: owner feedback in TaskFlow #170 msg 14802, 2026-12-20)*
 
-26. [ ] **[FEATURE] umbral-storage — cascade-delete attached files when a row is hard-deleted** — deleting a model/table entry that has `FileField` / `ImageField` columns leaves the underlying blobs orphaned in local/S3/R2/whichever storage backend holds them.
-    **Suggested fix:** subscribe `StoragePlugin` to `post_delete:<table>` (or a post-commit hook fired by the ORM, never inside an open tx so a rolled-back delete cannot wipe live files) for models with file/image columns, extract each stored key/handle (including any generated image variants/thumbnails), and delete it through the backend that owns it (logging failures without failing the already-committed DB delete). Leave files intact on soft-delete (`deleted_at` set) so restore still works; only delete on hard delete / purge. Consider also handling file replacement/clearing on update and optional async retry via `umbral-tasks`. *(src: owner request, 2026-12-20)*
+26. [x] **[FEATURE] umbral-storage — cascade-delete attached files when a row is hard-deleted** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
 27. [ ] **[FEATURE] umbral-admin / umbral-macros — declarative semantic colors & Lucide icons for `Choices` enums and boolean/status fields** — allow attaching `tone` (`Primary`/`Success`/`Warning`/`Info`/`Destructive`/`Accent`/`Muted`) and `icon` to `Choices` variants and via `AdminModel::field_badge(...)` so DataTables, detail headers, schema inspector, and `⌘K` previews render WCAG-AA theme-aware semantic badges automatically. Full proposal in `planning/admin-ergonomics-gaps.md` §1. *(src: Designer `#TSK1638`, 2026-12-20)*
 

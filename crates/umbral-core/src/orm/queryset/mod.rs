@@ -2137,12 +2137,42 @@ impl<T: Model> QuerySet<T> {
     /// If `.select_related(name)` was called, a follow-up batch query
     /// populates `ForeignKey<U>.resolved` for each named field before
     /// the rows are returned.
-    pub async fn fetch(mut self) -> Result<Vec<T>, sqlx::Error>
+    ///
+    /// # Reading at scale
+    ///
+    /// Calling `.fetch()` on an unfiltered, un-limited queryset loads the
+    /// entire table into memory. For list views, dashboards, or tables
+    /// that grow over time, prefer:
+    /// - [`crate::pagination::Paginator`] or `.limit(n).offset(m)` for paged lists,
+    /// - [`Self::count`] / [`Self::aggregate`] when you only need totals or sums,
+    /// - [`Self::try_for_each`] for bounded-memory batch processing, and
+    /// - `ID.in_(page_ids)` batch hydration instead of loading related tables whole.
+    ///
+    /// In `Environment::Dev`, an unbounded `.fetch()` (no `WHERE` and no `LIMIT`)
+    /// that returns more than [`unbounded_fetch_warn_threshold`] rows (default
+    /// `1000`) emits a `tracing::warn!` naming the model, table, and call site.
+    #[track_caller]
+    pub fn fetch(self) -> impl std::future::Future<Output = Result<Vec<T>, sqlx::Error>>
     where
         T: for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>
             + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>
             + HydrateRelated,
     {
+        let caller = std::panic::Location::caller();
+        self.fetch_with_caller(caller)
+    }
+
+    async fn fetch_with_caller(
+        mut self,
+        caller: &'static std::panic::Location<'static>,
+    ) -> Result<Vec<T>, sqlx::Error>
+    where
+        T: for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>
+            + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>
+            + HydrateRelated,
+    {
+        let is_unbounded =
+            self.predicates.is_empty() && self.user_limit.is_none() && self.user_offset.is_none();
         // Heavy-relations epic, Task 2b: a to-many relation accessor whose
         // backing `M2M`/`ReverseSet` field was `.prefetch_related(...)`-
         // loaded attaches the row set here (see the `prefetched` field's doc
@@ -2261,6 +2291,9 @@ impl<T: Model> QuerySet<T> {
         if !prefetch_fields.is_empty() {
             let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Read);
             hydrate_prefetch_related::<T>(&mut rows, &prefetch_fields, &pool).await?;
+        }
+        if is_unbounded {
+            maybe_warn_unbounded_fetch::<T>(rows.len(), caller);
         }
         Ok(rows)
     }
@@ -4800,13 +4833,15 @@ impl<T: Model> Manager<T> {
     }
 
     /// See `QuerySet::fetch`.
-    pub async fn fetch(&self) -> Result<Vec<T>, sqlx::Error>
+    #[track_caller]
+    pub fn fetch(&self) -> impl std::future::Future<Output = Result<Vec<T>, sqlx::Error>>
     where
         T: for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>
             + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>
             + HydrateRelated,
     {
-        self.queryset().fetch().await
+        let caller = std::panic::Location::caller();
+        self.queryset().fetch_with_caller(caller)
     }
 
     /// See `QuerySet::first`.
@@ -6682,12 +6717,68 @@ impl<T: Model> Manager<T> {
                 crate::orm::audit::record(&meta, &pk, crate::orm::audit::DELETE, Some(&map), None)
                     .await;
             }
-            // Fire post_delete after the write.
-            crate::signals::emit_post_delete::<T>(instance).await;
+            // Fire post_delete after the write. For soft-delete models, tag the
+            // payload with `"soft_delete": true` so downstream cleanup listeners
+            // (e.g. `umbral-storage`) keep attached files intact until a hard delete.
+            if T::SOFT_DELETE {
+                crate::signals::emit_post_delete_soft::<T>(instance).await;
+            } else {
+                crate::signals::emit_post_delete::<T>(instance).await;
+            }
         }
 
         Ok(affected)
     }
+}
+
+/// Default row threshold above which an unbounded `QuerySet::fetch()` (no
+/// `WHERE` predicates and no `LIMIT`/`OFFSET`) emits a Dev-mode `tracing::warn!`
+/// (gaps8 #5). Override at runtime via [`set_unbounded_fetch_warn_threshold`]
+/// (pass `0` to disable).
+pub const DEFAULT_UNBOUNDED_FETCH_WARN_THRESHOLD: usize = 1000;
+
+static UNBOUNDED_FETCH_WARN_THRESHOLD: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(DEFAULT_UNBOUNDED_FETCH_WARN_THRESHOLD);
+
+/// Current row threshold for the Dev-mode unbounded `QuerySet::fetch()`
+/// warning (`0` disables the warning).
+pub fn unbounded_fetch_warn_threshold() -> usize {
+    UNBOUNDED_FETCH_WARN_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Configure the row threshold above which an unbounded `QuerySet::fetch()`
+/// warns in `Environment::Dev` (`0` disables the warning).
+pub fn set_unbounded_fetch_warn_threshold(threshold: usize) {
+    UNBOUNDED_FETCH_WARN_THRESHOLD.store(threshold, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn maybe_warn_unbounded_fetch<T: Model>(
+    row_count: usize,
+    caller: &'static std::panic::Location<'static>,
+) {
+    let threshold = unbounded_fetch_warn_threshold();
+    if threshold == 0 || row_count <= threshold {
+        return;
+    }
+    let is_dev = crate::settings::get_opt()
+        .is_none_or(|s| matches!(s.environment, crate::settings::Environment::Dev));
+    if !is_dev {
+        return;
+    }
+    tracing::warn!(
+        target: "umbral::orm",
+        model = T::NAME,
+        table = T::TABLE,
+        rows = row_count,
+        threshold = threshold,
+        caller = %caller,
+        "unbounded QuerySet::fetch() on `{}` (table `{}`) returned {} rows with no WHERE and no LIMIT (threshold: {}, called at {}). Use Paginator, .limit(), .count()/.aggregate(), try_for_each(), or ID.in_(ids) batch hydration instead.",
+        T::NAME,
+        T::TABLE,
+        row_count,
+        threshold,
+        caller,
+    );
 }
 
 /// Internal enum used by `Manager::delete_instance` to dispatch on

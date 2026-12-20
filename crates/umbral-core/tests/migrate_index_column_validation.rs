@@ -95,6 +95,7 @@ fn follow_file(id: &str, table: &str, group: Option<&[&str]>) -> MigrationFile {
         operations,
         snapshot_after: snap,
         replaces: Vec::new(),
+        allow_destructive: false,
     }
 }
 
@@ -426,6 +427,7 @@ async fn valid_add_index_still_applies_on_sqlite() {
             snapshot
         },
         replaces: Vec::new(),
+        allow_destructive: false,
     };
     write_migration(dir.path(), &create);
     write_migration(dir.path(), &add);
@@ -457,6 +459,7 @@ async fn invalid_add_index_is_refused_on_sqlite() {
             }],
             snapshot_after: create.snapshot_after.clone(),
             replaces: Vec::new(),
+            allow_destructive: false,
         },
         &["follower_id", "following_id"],
     );
@@ -516,6 +519,7 @@ async fn a_new_grouped_column_alongside_an_alter_still_applies() {
         operations: diff(&Snapshot::default(), &prev).expect("create table"),
         snapshot_after: prev.clone(),
         replaces: Vec::new(),
+        allow_destructive: false,
     };
     let alter = MigrationFile {
         id: "0002_alter_c4_alter_follow_add_slug".to_string(),
@@ -524,6 +528,7 @@ async fn a_new_grouped_column_alongside_an_alter_still_applies() {
         operations: diff(&prev, &curr).expect("the model change must diff cleanly"),
         snapshot_after: curr,
         replaces: Vec::new(),
+        allow_destructive: false,
     };
 
     // The shape under test is really present: an `AlterColumn` on the table…

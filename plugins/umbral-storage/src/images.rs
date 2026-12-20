@@ -75,6 +75,9 @@ pub fn variant_key(original_key: &str, name: &str) -> String {
 /// Non-image uploads pass straight through untouched — a PDF in the same bucket
 /// is not an error, it is just not a thing to thumbnail.
 pub fn thumbnails(specs: &'static [Thumbnail]) -> Processor {
+    // gaps8 #26: register variant suffixes so post-delete and replace cleanup
+    // automatically remove generated thumbnail blobs alongside the original.
+    crate::media::register_thumbnail_variants(specs.iter().map(|s| s.name));
     Arc::new(move |media: MediaFile| {
         Box::pin(async move {
             let Some(format) = format_for(&media.content_type) else {

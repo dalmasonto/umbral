@@ -180,6 +180,7 @@ async fn migrated_dir() -> &'static Path {
                 }],
                 snapshot_after: Snapshot::current(),
                 replaces: Vec::new(),
+                allow_destructive: false,
             };
             write_prior_migration(tmp.path(), &file);
             let applied = run_in(tmp.path())
@@ -307,6 +308,7 @@ async fn migrated_dir() -> &'static Path {
                 }],
                 snapshot_after: Snapshot::current(),
                 replaces: Vec::new(),
+                allow_destructive: false,
             };
             write_prior_migration(tmp.path(), &file);
             let applied = run_in(tmp.path())
@@ -362,6 +364,7 @@ fn migration_with_snapshot(id: &str, snapshot: Snapshot) -> MigrationFile {
         operations: Vec::new(),
         snapshot_after: snapshot,
         replaces: Vec::new(),
+        allow_destructive: false,
     }
 }
 
@@ -1766,6 +1769,7 @@ async fn check_pending_safety_classifies_a_pending_migration_off_disk() {
         ],
         snapshot_after: Snapshot::default(),
         replaces: Vec::new(),
+        allow_destructive: false,
     };
     std::fs::write(
         app_dir.join("0099_safety_fixture.json"),

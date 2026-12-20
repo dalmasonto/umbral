@@ -1606,6 +1606,14 @@ pub struct MigrationFile {
     /// so every pre-squash file on disk deserializes unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replaces: Vec<MigrationRef>,
+    /// gaps8 #23: opt-in ahead-of-time approval for destructive operations
+    /// (`DropModel`, `DropColumn`, etc.) in this specific migration file.
+    /// Auto-generated migrations always write `false` (omitted from JSON);
+    /// a developer reviewing a planned drop sets `"allow_destructive": true`
+    /// in the committed migration file so container deploys running `migrate`
+    /// on boot apply it without stalling for manual `--allow-destructive`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_destructive: bool,
 }
 
 /// A pointer to one (plugin, migration_id) pair.
@@ -2174,6 +2182,7 @@ pub async fn make_in(dir: &Path) -> Result<Vec<PathBuf>, MigrateError> {
             operations,
             snapshot_after: current,
             replaces: Vec::new(),
+            allow_destructive: false,
         };
 
         std::fs::create_dir_all(&plugin_dir)?;
@@ -2240,6 +2249,7 @@ pub async fn make_empty_in(dir: &Path, plugin: &str) -> Result<PathBuf, MigrateE
         operations: Vec::new(),
         snapshot_after: snapshot,
         replaces: Vec::new(),
+        allow_destructive: false,
     };
 
     std::fs::create_dir_all(&plugin_dir)?;
@@ -2351,6 +2361,7 @@ pub fn squash_in(dir: &Path, plugin: &str) -> Result<SquashOutcome, MigrateError
                 migration: mid.clone(),
             })
             .collect(),
+        allow_destructive: false,
     };
 
     let path = plugin_dir.join(format!("{id}.json"));
@@ -3904,6 +3915,11 @@ pub struct ClassifiedOp {
     pub migration: String,
     pub op: Operation,
     pub safety: OpSafety,
+    /// gaps8 #23: true when the owning migration was explicitly pre-approved
+    /// for destructive operations — either via `"allow_destructive": true`
+    /// inside the migration JSON or via the
+    /// `UMBRAL_ALLOW_DESTRUCTIVE_MIGRATIONS` environment variable.
+    pub preapproved: bool,
 }
 
 /// Classify one operation for zero-downtime safety. Pure — no DB access,
@@ -4005,6 +4021,45 @@ pub fn classify_operation(op: &Operation) -> OpSafety {
     }
 }
 
+/// Environment variable naming specific migrations pre-approved for
+/// destructive operations (comma-separated `<plugin>/<migration_id>` entries,
+/// e.g. `app/0004_drop_legacy_col`, or `*` for all). Checked alongside the
+/// per-file `"allow_destructive": true` flag (gaps8 #23).
+pub const ALLOW_DESTRUCTIVE_ENV: &str = "UMBRAL_ALLOW_DESTRUCTIVE_MIGRATIONS";
+
+/// Parse `UMBRAL_ALLOW_DESTRUCTIVE_MIGRATIONS` (or an explicit raw string in
+/// tests) and return true when `(plugin, migration)` is listed.
+pub(crate) fn is_env_preapproved(raw: Option<&str>, plugin: &str, migration: &str) -> bool {
+    let Some(raw) = raw else {
+        return false;
+    };
+    let target = format!("{plugin}/{migration}");
+    raw.split(',')
+        .map(str::trim)
+        .any(|entry| !entry.is_empty() && (entry == "*" || entry == target || entry == migration))
+}
+
+/// Classify every operation inside a single migration JSON file on disk
+/// (gaps8 #23). Used by `makemigrations` right after writing a file so any
+/// newly generated destructive operation surfaces immediately with a warning.
+pub fn classify_file_safety(path: &Path) -> Result<Vec<ClassifiedOp>, MigrateError> {
+    let file = read_migration_file(path)?;
+    let env_raw = std::env::var(ALLOW_DESTRUCTIVE_ENV).ok();
+    let preapproved =
+        file.allow_destructive || is_env_preapproved(env_raw.as_deref(), &file.plugin, &file.id);
+    Ok(file
+        .operations
+        .iter()
+        .map(|op| ClassifiedOp {
+            plugin: file.plugin.clone(),
+            migration: file.id.clone(),
+            op: op.clone(),
+            safety: classify_operation(op),
+            preapproved,
+        })
+        .collect())
+}
+
 /// Classify every operation across all pending migrations against the
 /// ambient pool. Reads the same applied-set + on-disk diff that
 /// `migrate` / `showmigrations` use, then loads each pending migration
@@ -4028,6 +4083,7 @@ pub async fn check_pending_safety_in(dir: &Path) -> Result<Vec<ClassifiedOp>, Mi
     };
 
     let report = detect_all_drift(&applied, dir)?;
+    let env_raw = std::env::var(ALLOW_DESTRUCTIVE_ENV).ok();
 
     let mut out: Vec<ClassifiedOp> = Vec::new();
     for entry in &report.entries {
@@ -4036,12 +4092,15 @@ pub async fn check_pending_safety_in(dir: &Path) -> Result<Vec<ClassifiedOp>, Mi
         }
         let path = dir.join(&entry.plugin).join(format!("{}.json", entry.name));
         let file = read_migration_file(&path)?;
+        let preapproved = file.allow_destructive
+            || is_env_preapproved(env_raw.as_deref(), &entry.plugin, &entry.name);
         for op in &file.operations {
             out.push(ClassifiedOp {
                 plugin: entry.plugin.clone(),
                 migration: entry.name.clone(),
                 op: op.clone(),
                 safety: classify_operation(op),
+                preapproved,
             });
         }
     }
@@ -7065,6 +7124,7 @@ mod tests {
                     migration: m.to_string(),
                 })
                 .collect(),
+            allow_destructive: false,
         }
     }
 

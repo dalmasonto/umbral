@@ -24,6 +24,7 @@ async fn migrate_refuses_a_pending_drop_table_without_allow_destructive() {
         }],
         snapshot_after: Snapshot::default(),
         replaces: Vec::new(),
+        allow_destructive: false,
     };
     std::fs::write(
         app_mig.join("0001_drop_legacy.json"),

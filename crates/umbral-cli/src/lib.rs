@@ -1123,11 +1123,27 @@ async fn serve(
 async fn ensure_no_unsafe_pending(
     context: &str,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let unsafe_ops: Vec<_> = umbral::migrate::check_pending_safety()
+    let all_unsafe: Vec<_> = umbral::migrate::check_pending_safety()
         .await?
         .into_iter()
         .filter(|c| c.safety.is_unsafe())
         .collect();
+    let (preapproved_ops, unsafe_ops): (Vec<_>, Vec<_>) =
+        all_unsafe.into_iter().partition(|c| c.preapproved);
+    if !preapproved_ops.is_empty() {
+        eprintln!(
+            "note: {context}: applying {} pre-approved destructive operation(s):",
+            preapproved_ops.len()
+        );
+        for c in &preapproved_ops {
+            eprintln!(
+                "    [PRE-APPROVED] {}/{}: {}",
+                c.plugin,
+                c.migration,
+                c.safety.reason()
+            );
+        }
+    }
     if unsafe_ops.is_empty() {
         return Ok(());
     }
@@ -1148,11 +1164,15 @@ async fn ensure_no_unsafe_pending(
         "  These usually come from an unregistered model/plugin (a removed \
          `.model::<T>()`, a dropped plugin, a feature flag off, or a teammate's \
          uncommitted migration on disk).\n  \
-         If the drop is intended, re-run: `umbral migrate --allow-destructive`.\n  \
-         If NOT, restore the model registration and re-run `makemigrations`."
+         If the drop is intended, you can either:\n    \
+         - re-run interactively with `umbral migrate --allow-destructive`,\n    \
+         - pre-approve the migration in git by adding `\"allow_destructive\": true` to its JSON file, or\n    \
+         - set `{}=<plugin>/<migration_id>` in your deploy environment.\n  \
+         If NOT intended, restore the model registration and re-run `makemigrations`.",
+        umbral::migrate::ALLOW_DESTRUCTIVE_ENV
     );
     Err(format!(
-        "refusing to apply {} destructive migration operation(s) without --allow-destructive",
+        "refusing to apply {} destructive migration operation(s) without --allow-destructive or pre-approval",
         unsafe_ops.len()
     )
     .into())
@@ -1178,6 +1198,38 @@ async fn makemigrations(
         Ok(paths) => {
             for path in paths {
                 println!("Wrote {}", path.display());
+                // gaps8 #23: surface destructive operations immediately when
+                // `makemigrations` generates them, so an operator doesn't only
+                // discover the block when a container boot fails in production.
+                if let Ok(ops) = umbral::migrate::classify_file_safety(&path) {
+                    let unsafe_ops: Vec<_> =
+                        ops.into_iter().filter(|c| c.safety.is_unsafe()).collect();
+                    if !unsafe_ops.is_empty() {
+                        eprintln!(
+                            "warning: {} contains {} destructive operation(s):",
+                            path.display(),
+                            unsafe_ops.len()
+                        );
+                        for c in &unsafe_ops {
+                            eprintln!(
+                                "    [UNSAFE] {}/{}: {}",
+                                c.plugin,
+                                c.migration,
+                                c.safety.reason()
+                            );
+                        }
+                        eprintln!(
+                            "  `umbral migrate` blocks destructive migrations by default. \
+                             For automated/container deploys, review the file and either add \
+                             `\"allow_destructive\": true` to {} or set \
+                             `{}={}/{}` in your deploy environment.",
+                            path.display(),
+                            umbral::migrate::ALLOW_DESTRUCTIVE_ENV,
+                            unsafe_ops[0].plugin,
+                            unsafe_ops[0].migration,
+                        );
+                    }
+                }
             }
             Ok(())
         }

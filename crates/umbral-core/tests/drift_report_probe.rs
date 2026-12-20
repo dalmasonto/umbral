@@ -61,6 +61,7 @@ fn write_migration(dir: &Path, plugin: &str, id: &str, table: &str) {
         }],
         snapshot_after: Snapshot::default(),
         replaces: Vec::new(),
+        allow_destructive: false,
     };
     std::fs::write(
         plugin_dir.join(format!("{id}.json")),

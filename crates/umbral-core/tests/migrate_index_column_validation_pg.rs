@@ -102,6 +102,7 @@ fn follow_file(id: &str, table: &str, group: Option<&[&str]>) -> MigrationFile {
         operations,
         snapshot_after: snap,
         replaces: Vec::new(),
+        allow_destructive: false,
     }
 }
 
@@ -287,6 +288,7 @@ async fn valid_add_index_applies(pool: &PgPool) {
         }],
         snapshot_after: snapshot,
         replaces: Vec::new(),
+        allow_destructive: false,
     };
     write_migration(dir.path(), &create);
     write_migration(dir.path(), &add);
@@ -386,6 +388,7 @@ async fn invalid_add_index_is_refused(pool: &PgPool) {
             }],
             snapshot_after: create.snapshot_after.clone(),
             replaces: Vec::new(),
+            allow_destructive: false,
         },
         &["follower_id", "following_id"],
     );
@@ -440,6 +443,7 @@ async fn grouped_new_column_alongside_an_alter_applies(pool: &PgPool) {
         operations: diff(&Snapshot::default(), &prev).expect("create table"),
         snapshot_after: prev.clone(),
         replaces: Vec::new(),
+        allow_destructive: false,
     };
     let alter = MigrationFile {
         id: "0002_alter_pg_grp_follow_add_slug".to_string(),
@@ -448,6 +452,7 @@ async fn grouped_new_column_alongside_an_alter_applies(pool: &PgPool) {
         operations: diff(&prev, &curr).expect("the model change must diff cleanly"),
         snapshot_after: curr,
         replaces: Vec::new(),
+        allow_destructive: false,
     };
 
     // The shape is really present, and the alter does not carry the group.

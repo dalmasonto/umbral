@@ -58,6 +58,10 @@ use std::marker::PhantomData;
 use std::ops::{BitAnd, BitOr};
 
 pub use aggregate::{Aggregate, AggregateKind};
+pub use queryset::{
+    DEFAULT_UNBOUNDED_FETCH_WARN_THRESHOLD, set_unbounded_fetch_warn_threshold,
+    unbounded_fetch_warn_threshold,
+};
 
 /// Canonical string key for a primary-key (or FK) value, for bucketing
 /// relation children by their parent's PK in a `HashMap` / `HashSet`.

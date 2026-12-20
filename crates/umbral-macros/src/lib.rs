@@ -2211,25 +2211,15 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
         // by the user's `#[derive(Choices)]` (which emits sqlx::Type +
         // Encode + Decode treating the enum as a TEXT value).
         let (sql_ty_tokens, nullable_lit) = if is_choices_field {
-            // A choices field of type `T` or `Option<T>`. We don't
-            // unwrap the Option here — the existing classifier already
-            // walks `Option<T>` for primitive types; for choices we
-            // tell the user "non-nullable only at v1" via a hard
-            // error if they wrap in `Option`. Detecting that means
-            // peeking at the Rust type.
-            if is_option_type(&field.ty) {
-                let err = syn::Error::new_spanned(
-                    &field.ty,
-                    "umbral: `#[umbral(choices)]` on `Option<T>` is deferred. \
-                     For a nullable choices column, declare a `None` variant on the enum \
-                     and use a non-Option field.",
-                )
-                .to_compile_error();
-                field_specs.push(err.clone());
-                column_consts.push(err);
-                continue;
+            // gaps8 #21: both `T` and `Option<T>` are supported for
+            // `#[umbral(choices)]`. `sqlx` provides blanket `Type`/`Encode`/
+            // `Decode` impls for `Option<T>`, SQL `CHECK (col IN (...))`
+            // permits NULL, and `validate_choices` skips null values.
+            if option_inner_type(&field.ty).is_some() {
+                (quote!(::umbral::orm::SqlType::Text), quote!(true))
+            } else {
+                (quote!(::umbral::orm::SqlType::Text), quote!(false))
             }
-            (quote!(::umbral::orm::SqlType::Text), quote!(false))
         } else {
             match kind.sql_type_tokens() {
                 Some((ty, nullable)) => (ty, nullable),
@@ -2270,7 +2260,7 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
         // user's enum type is passed verbatim into the trait
         // disambiguation so user crate paths round-trip.
         let (choices_tokens, choice_labels_tokens) = if is_choices_field {
-            let ty = &field.ty;
+            let ty = option_inner_type(&field.ty).unwrap_or(&field.ty);
             (
                 quote! { <#ty as ::umbral::orm::ChoiceField>::VALUES },
                 quote! { <#ty as ::umbral::orm::ChoiceField>::LABELS },
@@ -2511,23 +2501,26 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
 
         if is_choices_field || is_multichoice_field {
             // Closed-set TEXT fields (single- or multi-valued) get a
-            // `StrCol` predicate constant so filter chains stay
-            // ergonomic: `article::STATUS.eq("draft")` or
-            // `article::TAGS.contains("design")`. The exact set of
-            // operations expressible on multichoice is narrower than
-            // on a true relational M2M, but the predicate constant
-            // form is the same.
+            // `StrCol` (or `NullableStrCol` for `Option<Choices>`) predicate
+            // constant so filter chains stay ergonomic:
+            // `article::STATUS.eq("draft")`, `ticket::PRIORITY.is_null()`,
+            // or `article::TAGS.contains("design")`.
             let const_ident = format_ident!(
                 "{}",
                 to_screaming_snake_case(strip_raw_ident(&field_name_str))
             );
             let span = field.ty.span();
+            let col_ty = if is_choices_field && option_inner_type(&field.ty).is_some() {
+                quote!(::umbral::orm::column::NullableStrCol)
+            } else {
+                quote!(::umbral::orm::column::StrCol)
+            };
             column_consts.push(quote_spanned! { span =>
-                pub const #const_ident: ::umbral::orm::column::StrCol<super::#struct_name> =
-                    ::umbral::orm::column::StrCol::new(#column_name_str);
+                pub const #const_ident: #col_ty<super::#struct_name> =
+                    #col_ty::new(#column_name_str);
             });
             assoc_consts.push(quote_spanned! { span =>
-                pub const #const_ident: ::umbral::orm::column::StrCol<Self> =
+                pub const #const_ident: #col_ty<Self> =
                     #module_name::#const_ident;
             });
         } else {

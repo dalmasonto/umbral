@@ -138,6 +138,7 @@ async fn renaming_a_model_renames_its_m2m_junction_and_keeps_the_rows() {
         operations: ops,
         snapshot_after: target,
         replaces: Vec::new(),
+        allow_destructive: false,
     };
     std::fs::write(
         dir.join("app").join("0002_rename_article_to_post.json"),

@@ -26,7 +26,24 @@ let app = App::builder()
     .build()?;
 ```
 
-Running `migrate` after registration creates the `auth_user` table.
+Running `migrate` after registration creates the `auth_user` and `auth_token` tables.
+
+## Reserved table names
+
+Built-in Umbral plugins claim a small set of table names when registered:
+
+| Plugin | Reserved tables |
+|---|---|
+| `umbral-auth` | `auth_user`, `auth_token` |
+| `umbral-sessions` | `session` |
+| `umbral-permissions` | `permissions_group`, `permissions_permission`, `permissions_user_group`, `permissions_group_permission`, `permissions_user_permission` |
+| `umbral-storage` | `media_file` |
+| `umbral-logs` | `logs_requestlog` |
+| `umbral-tenants` | `tenant` |
+| `umbral-tasks` | `umbral_tasks_job`, `umbral_tasks_cron` |
+| `umbral-core` (audited models) | `umbral_audit` |
+
+If an application model would generate the same snake-case table name (for example a custom `struct AuthToken`), override its table name with `#[umbral(table = "app_auth_token")]`. `App::build()` catches table collisions immediately at startup with `BuildError::DuplicateTableName` instead of failing later during `migrate`.
 
 ## The AuthUser model
 

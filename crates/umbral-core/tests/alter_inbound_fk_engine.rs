@@ -195,6 +195,7 @@ async fn alter_column_on_hub_table_with_inbound_fks_and_data_applies() {
         operations: vec![opponent_flip, status_to_choices],
         snapshot_after: Snapshot::default(),
         replaces: Vec::new(),
+        allow_destructive: false,
     };
     std::fs::write(
         plugin_dir.join("0001_fixture_alters.json"),

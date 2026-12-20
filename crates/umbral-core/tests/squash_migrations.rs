@@ -80,6 +80,7 @@ fn write_two_migration_history(dir: &std::path::Path) {
         operations: diff(&empty, &snap1).expect("diff empty→snap1"),
         snapshot_after: snap1.clone(),
         replaces: Vec::new(),
+        allow_destructive: false,
     };
     let file_0002 = MigrationFile {
         id: "0002_create_widget".to_string(),
@@ -88,6 +89,7 @@ fn write_two_migration_history(dir: &std::path::Path) {
         operations: diff(&snap1, &snap2).expect("diff snap1→snap2"),
         snapshot_after: snap2,
         replaces: Vec::new(),
+        allow_destructive: false,
     };
 
     let plugin_dir = dir.join("app");
@@ -230,6 +232,7 @@ async fn squash_refuses_a_single_migration_history() {
         operations: diff(&Snapshot::default(), &snap1).expect("diff"),
         snapshot_after: snap1,
         replaces: Vec::new(),
+        allow_destructive: false,
     };
     let plugin_dir = dir.join("app");
     std::fs::create_dir_all(&plugin_dir).expect("create app dir");

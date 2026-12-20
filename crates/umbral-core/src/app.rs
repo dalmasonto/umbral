@@ -1355,6 +1355,40 @@ impl AppBuilder {
             self.models.push(crate::orm::audit::audit_meta());
         }
 
+        // gaps8 #22: catch table-name collisions at boot (e.g. an app model
+        // claiming `auth_token` while `AuthPlugin` is registered) instead of
+        // letting them fail late during `migrate`. Re-registering the exact
+        // same model (matching name and columns) is ignored so explicit
+        // `.model::<AuthUser>()` alongside `AuthPlugin` remains harmless.
+        {
+            let mut seen_tables: HashMap<String, (String, ModelMeta)> = HashMap::new();
+            let owned_models = sorted_plugins
+                .iter()
+                .flat_map(|p| {
+                    let owner = format!("plugin `{}`", p.name());
+                    p.models().into_iter().map(move |m| (owner.clone(), m))
+                })
+                .chain(
+                    self.models
+                        .iter()
+                        .cloned()
+                        .map(|m| ("app (.model::<T>())".to_string(), m)),
+                );
+            for (owner, meta) in owned_models {
+                if let Some((first_owner, first_meta)) = seen_tables.get(&meta.table) {
+                    if first_meta.name != meta.name || first_meta.fields != meta.fields {
+                        return Err(BuildError::DuplicateTableName {
+                            table: meta.table,
+                            first_owner: format!("{first_owner} (model `{}`)", first_meta.name),
+                            second_owner: format!("{owner} (model `{}`)", meta.name),
+                        });
+                    }
+                } else {
+                    seen_tables.insert(meta.table.clone(), (owner, meta));
+                }
+            }
+        }
+
         // Materialize the models into a Vec so we can both build a
         // table→meta lookup AND iterate them.
         let all_models: Vec<ModelMeta> = sorted_plugins
@@ -2413,6 +2447,15 @@ pub enum BuildError {
     /// in the migration tracking table and the dependency graph; a
     /// collision would break both.
     DuplicatePluginName { name: &'static str },
+    /// Two distinct models claim the same database table name (gaps8 #22) —
+    /// e.g. an app model named `AuthToken` colliding with `umbral-auth`'s
+    /// reserved `auth_token` table. Caught at boot instead of failing late
+    /// during `migrate`.
+    DuplicateTableName {
+        table: String,
+        first_owner: String,
+        second_owner: String,
+    },
     /// A plugin claimed the reserved `"app"` name (used by the
     /// implicit plugin that owns `.model::<T>()` registrations).
     ReservedPluginName,
@@ -2537,6 +2580,17 @@ impl std::fmt::Display for BuildError {
                 f,
                 "umbral: two plugins both report name `{name}`; plugin names are unique keys \
                  (migration tracking, dependency graph)"
+            ),
+            BuildError::DuplicateTableName {
+                table,
+                first_owner,
+                second_owner,
+            } => write!(
+                f,
+                "umbral: table `{table}` is claimed by both {first_owner} and {second_owner}. \
+                 Built-in plugins reserve tables such as `auth_user`, `auth_token`, `session`, \
+                 `media_file`, and `umbral_audit`; rename your model's table with \
+                 `#[umbral(table = \"...\")]` to avoid the collision."
             ),
             BuildError::SettingsDatabasePool { alias, error } => write!(
                 f,

@@ -2210,6 +2210,7 @@ pub fn render_initial_migration(schema: &IntrospectedSchema) -> MigrationFile {
         operations,
         snapshot_after: Snapshot { models },
         replaces: Vec::new(),
+        allow_destructive: false,
     }
 }
 

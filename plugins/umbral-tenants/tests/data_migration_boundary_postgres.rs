@@ -101,6 +101,7 @@ fn write_boundary_data_migration(dir: &Path, snapshot: umbral::migrate::Snapshot
         }],
         snapshot_after: snapshot,
         replaces: Vec::new(),
+        allow_destructive: false,
     };
     let plugin_dir = dir.join("app");
     std::fs::create_dir_all(&plugin_dir).expect("create app dir");

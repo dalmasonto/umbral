@@ -208,6 +208,14 @@ struct MediaSide {
     /// save path, sniffing the bytes rather than trusting the declared type.
     accept: Option<Vec<String>>,
     cleanup: Vec<CleanupSpec>,
+    /// gaps8 #26: when true (the default), `on_ready` automatically discovers
+    /// every registered model with `FileField` / `ImageField` columns and
+    /// subscribes post-delete / post-update blob cleanup for them. Opt out
+    /// via [`StoragePlugin::without_auto_cleanup`].
+    auto_cleanup: bool,
+    /// Extra image/file variant suffixes (e.g. `"thumb"`, `"medium"`) to
+    /// remove alongside each primary blob on delete / replace.
+    cleanup_variants: Vec<String>,
 }
 
 /// The media backend with the upload type allow-list applied when one is
@@ -672,6 +680,8 @@ impl StoragePlugin {
             max_size: Some(DEFAULT_MAX_UPLOAD_SIZE),
             accept: None,
             cleanup: Vec::new(),
+            auto_cleanup: true,
+            cleanup_variants: Vec::new(),
         });
         self
     }
@@ -694,6 +704,8 @@ impl StoragePlugin {
             max_size: Some(DEFAULT_MAX_UPLOAD_SIZE),
             accept: None,
             cleanup: Vec::new(),
+            auto_cleanup: true,
+            cleanup_variants: Vec::new(),
         });
         self
     }
@@ -711,6 +723,8 @@ impl StoragePlugin {
             max_size: Some(DEFAULT_MAX_UPLOAD_SIZE),
             accept: None,
             cleanup: Vec::new(),
+            auto_cleanup: true,
+            cleanup_variants: Vec::new(),
         });
         self
     }
@@ -837,6 +851,7 @@ impl StoragePlugin {
             media.cleanup.push(CleanupSpec {
                 table: M::TABLE.to_string(),
                 columns,
+                variants: Vec::new(),
             });
         }
         self
@@ -856,7 +871,34 @@ impl StoragePlugin {
         media.cleanup.push(CleanupSpec {
             table: M::TABLE.to_string(),
             columns: fields.iter().map(|s| s.to_string()).collect(),
+            variants: Vec::new(),
         });
+        self
+    }
+
+    /// Disable automatic cascade-delete discovery for registered models with
+    /// `FileField` / `ImageField` columns (gaps8 #26). Models explicitly
+    /// registered via [`Self::cleanup_on_delete`] / [`Self::cleanup_files`]
+    /// are still cleaned up.
+    pub fn without_auto_cleanup(mut self) -> Self {
+        if let Some(media) = self.media.as_mut() {
+            media.auto_cleanup = false;
+        }
+        self
+    }
+
+    /// Declare additional derived variant suffixes (e.g. `&["thumb", "card"]`)
+    /// to delete alongside the primary blob whenever a file-bearing row is
+    /// hard-deleted or its file column is replaced (gaps8 #26). Variants
+    /// produced by `images::thumbnails(...)` are registered automatically.
+    pub fn cleanup_variants(mut self, variants: &[&str]) -> Self {
+        if let Some(media) = self.media.as_mut() {
+            for v in variants {
+                if !v.is_empty() && !media.cleanup_variants.iter().any(|x| x == v) {
+                    media.cleanup_variants.push((*v).to_string());
+                }
+            }
+        }
         self
     }
 
@@ -1282,13 +1324,44 @@ impl Plugin for StoragePlugin {
             }
             umbral::storage::set_storage_named(DEFAULT, Arc::new(MediaTracking::new(storage)));
 
+            // gaps8 #26: merge explicit `.cleanup_on_delete::<M>()` /
+            // `.cleanup_files::<M>(...)` registrations with auto-discovered
+            // registered models that carry `FileField` / `ImageField` columns
+            // (unless `.without_auto_cleanup()` was set). Deduplicate per table
+            // so explicit calls never double-subscribe a handler.
+            let mut merged: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
+                std::collections::BTreeMap::new();
             for spec in &media.cleanup {
+                let entry = merged.entry(spec.table.clone()).or_default();
+                for col in &spec.columns {
+                    entry.insert(col.clone());
+                }
+            }
+            if media.auto_cleanup
+                && let Some(models) = umbral::migrate::registered_models_opt()
+            {
+                for meta in models {
+                    let cols = media::file_columns_of_meta(&meta);
+                    if !cols.is_empty() {
+                        let entry = merged.entry(meta.table).or_default();
+                        for col in cols {
+                            entry.insert(col);
+                        }
+                    }
+                }
+            }
+            for (table, cols) in merged {
+                let columns: Vec<String> = cols.into_iter().collect();
                 tracing::debug!(
-                    table = %spec.table,
-                    columns = ?spec.columns,
-                    "umbral-storage: registering file-lifecycle cleanup on delete"
+                    table = %table,
+                    columns = ?columns,
+                    "umbral-storage: registering post-commit file-lifecycle cleanup"
                 );
-                media::register_cleanup(spec);
+                media::register_cleanup(&CleanupSpec {
+                    table,
+                    columns,
+                    variants: media.cleanup_variants.clone(),
+                });
             }
         }
 

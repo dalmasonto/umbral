@@ -317,6 +317,65 @@ pub(crate) fn file_columns_of<M: Model>() -> Vec<String> {
         .collect()
 }
 
+/// File-key column names on a dynamically-inspected `ModelMeta` — used by
+/// `StoragePlugin::on_ready` to auto-discover every registered model with
+/// `FileField` / `ImageField` columns (gaps8 #26).
+pub(crate) fn file_columns_of_meta(meta: &umbral::migrate::ModelMeta) -> Vec<String> {
+    meta.fields
+        .iter()
+        .filter(|f| {
+            f.widget
+                .as_deref()
+                .is_some_and(|w| FILE_WIDGETS.contains(&w))
+        })
+        .map(|f| f.name.clone())
+        .collect()
+}
+
+/// Pure derived-key calculation matching `images::variant_key` (available
+/// regardless of whether the `images` feature is enabled).
+pub(crate) fn variant_key_for(original_key: &str, name: &str) -> String {
+    match original_key.rsplit_once('.') {
+        Some((stem, ext)) => format!("{stem}__{name}.{ext}"),
+        None => format!("{original_key}__{name}"),
+    }
+}
+
+/// Process-wide set of thumbnail variant names registered by
+/// `images::thumbnails(...)` so row-delete and replace cleanup automatically
+/// remove generated thumbnail blobs alongside the original (gaps8 #26).
+fn thumbnail_variant_registry() -> &'static std::sync::Mutex<std::collections::BTreeSet<String>> {
+    static REG: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeSet<String>>> =
+        std::sync::OnceLock::new();
+    REG.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeSet::new()))
+}
+
+/// Record thumbnail variant names so delete/replace cleanup removes them too.
+#[cfg_attr(not(feature = "images"), allow(dead_code))]
+pub(crate) fn register_thumbnail_variants<'a>(names: impl IntoIterator<Item = &'a str>) {
+    let mut set = thumbnail_variant_registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    for name in names {
+        if !name.is_empty() {
+            set.insert(name.to_string());
+        }
+    }
+}
+
+fn collect_all_variants(extra: &[String]) -> Vec<String> {
+    let mut set: std::collections::BTreeSet<String> = thumbnail_variant_registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    for v in extra {
+        if !v.is_empty() {
+            set.insert(v.clone());
+        }
+    }
+    set.into_iter().collect()
+}
+
 /// Best-effort blob delete for one storage key. A missing blob
 /// ([`StorageError::NotFound`]) is success. Any other backend error is
 /// `tracing::warn!`-logged and swallowed: file cleanup must never fail the
@@ -346,27 +405,34 @@ async fn delete_blob_best_effort(storage: &Arc<dyn Storage>, key: &str) {
 /// that table to read the keys from.
 #[derive(Clone, Debug)]
 pub(crate) struct CleanupSpec {
-    /// `Model::TABLE` — used to subscribe to `pre_delete:<table>`.
+    /// `Model::TABLE` — used to subscribe to `post_delete:<table>`.
     pub(crate) table: String,
     /// File-key column names (`FileField` / `ImageField`) on the table.
     pub(crate) columns: Vec<String>,
+    /// Extra thumbnail/variant suffixes to remove alongside each primary key.
+    pub(crate) variants: Vec<String>,
 }
 
 /// Register the file-lifecycle cleanup signal handlers for one model:
 ///
-/// 1. **`pre_delete:<table>`** — deletes the blobs behind `columns` on the
-///    row about to be deleted (file cleanup on row delete).
+/// 1. **`post_delete:<table>`** — post-commit cascade-delete (gaps8 #26):
+///    deletes the blobs (and any generated image variants) behind `columns`
+///    after a hard-delete commits. Soft-deletes (`"soft_delete": true`) are
+///    skipped so `.restore()` keeps its files intact, and rolled-back
+///    transactions never fire `post_delete`.
 /// 2. **`post_update:<table>`** — replace-cleanup (gaps2 #92): when a file
-///    column changes from an old key to a new one, the OLD blob is deleted
-///    so the backend doesn't accumulate orphans on file replace.
+///    column changes from an old key to a new one (or is cleared), the OLD
+///    blob (and its variants) is deleted so the backend doesn't accumulate
+///    orphans on file replace.
 pub(crate) fn register_cleanup(spec: &CleanupSpec) {
     register_delete_cleanup(spec);
     register_replace_cleanup(spec);
 }
 
-/// Resolve the ambient storage backend and delete every key in `keys`
-/// (best-effort). Shared by the delete and replace cleanup handlers.
-async fn delete_keys_best_effort(keys: Vec<String>, context: &str) {
+/// Resolve the ambient storage backend and delete every key in `keys` plus
+/// any registered/configured variant keys (best-effort). Shared by the
+/// delete and replace cleanup handlers.
+async fn delete_keys_best_effort(keys: Vec<String>, extra_variants: Vec<String>, context: &str) {
     if keys.is_empty() {
         return;
     }
@@ -377,33 +443,51 @@ async fn delete_keys_best_effort(keys: Vec<String>, context: &str) {
         );
         return;
     };
+    let variants = collect_all_variants(&extra_variants);
     for key in keys {
         delete_blob_best_effort(&storage, &key).await;
+        for variant in &variants {
+            let vkey = variant_key_for(&key, variant);
+            delete_blob_best_effort(&storage, &vkey).await;
+        }
     }
 }
 
-/// `pre_delete:<table>` handler — deletes the blobs behind `columns` on the
-/// row about to be deleted. Reads keys from the payload's `"instance"` JSON.
+/// `post_delete:<table>` handler — deletes the blobs behind `columns` AFTER
+/// a hard-delete commits (gaps8 #26). Reads keys from the payload's
+/// `"instance"` JSON. Skips soft-deletes (`"soft_delete": true`) so files
+/// survive until a hard delete / purge.
 fn register_delete_cleanup(spec: &CleanupSpec) {
     let columns = spec.columns.clone();
-    let signal = format!("pre_delete:{}", spec.table);
+    let variants = spec.variants.clone();
+    let signal = format!("post_delete:{}", spec.table);
     umbral::signals::subscribe_async(&signal, move |payload| {
-        let instance = &payload["instance"];
-        let keys: Vec<String> = columns
-            .iter()
-            .filter_map(|col| instance.get(col).and_then(|v| v.as_str()))
-            .filter(|k| !k.is_empty())
-            .map(|k| k.to_string())
-            .collect();
-        async move { delete_keys_best_effort(keys, "row delete").await }
+        let is_soft = payload
+            .get("soft_delete")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let keys: Vec<String> = if is_soft {
+            Vec::new()
+        } else {
+            let instance = &payload["instance"];
+            columns
+                .iter()
+                .filter_map(|col| instance.get(col).and_then(|v| v.as_str()))
+                .filter(|k| !k.is_empty())
+                .map(|k| k.to_string())
+                .collect()
+        };
+        let variants = variants.clone();
+        async move { delete_keys_best_effort(keys, variants, "row delete").await }
     });
 }
 
 /// `post_update:<table>` handler — replace-cleanup (gaps2 #92). For each
 /// file column, compares `previous[col]` vs `instance[col]`; when they
-/// differ and the OLD key is non-empty, deletes the old blob.
+/// differ and the OLD key is non-empty, deletes the old blob (and variants).
 fn register_replace_cleanup(spec: &CleanupSpec) {
     let columns = spec.columns.clone();
+    let variants = spec.variants.clone();
     let signal = format!("post_update:{}", spec.table);
     umbral::signals::subscribe_async(&signal, move |payload| {
         let previous = &payload["previous"];
@@ -420,7 +504,8 @@ fn register_replace_cleanup(spec: &CleanupSpec) {
                 }
             })
             .collect();
-        async move { delete_keys_best_effort(keys, "file replace").await }
+        let variants = variants.clone();
+        async move { delete_keys_best_effort(keys, variants, "file replace").await }
     });
 }
 
