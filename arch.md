@@ -62,8 +62,8 @@ Two rules apply across every subsystem and shape umbral's *feel*. They sit here,
 
 | Crate | Visibility | Notes |
 |---|---|---|
-| **axum** | **Hidden** by default. `umbral::web::{Router, Request, Response, Json, Path, Query, Form}`. Escape hatch: `umbral::axum::*`. | Day-to-day umbral looks declarative and framework-native. |
-| **sqlx** | **Hidden** behind `QuerySet` / `Manager`. Escape hatch: `umbral::db::query!` is `sqlx::query!`. | Compile-time-checked SQL remains available. |
+| **axum** | **Hidden** by default behind `umbral::web::{Router, Request, Response, Json, Path, Query, Form, ...}`. Escape hatch: `umbral::web::*` (re-exports axum routing/extractors/response types). | Day-to-day umbral looks declarative and framework-native. |
+| **sqlx** | **Hidden** behind `QuerySet` / `Manager`. Escape hatches: `QuerySet::raw` / `Manager::raw` and `umbral::sqlx` + `umbral::db::pool()`. | Raw SQL and driver-level escape hatches remain available. |
 | **sea-query** | **Fully hidden.** | Pure implementation detail. |
 | **tower / tower-http** | **Mixed.** Middleware is configured through umbral's chain, but the underlying type is a tower service so standard layers compose. | Contract reads as umbral; ecosystem still works. |
 | **serde** | **Visible.** Users `#[derive(Serialize, Deserialize)]` on their own types. | Ecosystem fluency, not infrastructure. |

@@ -408,26 +408,30 @@ impl From<umbral::orm::write::WriteError> for FactoryError {
 /// this trait are foreign, so `impl Factory for Plugin` wouldn't compile —
 /// but `impl Factory for PluginFactory` (a local marker) does.
 ///
-/// ```ignore
-/// use umbral_testing::{Factory, fake::{Fake, faker::{lorem::en::*, company::en::*}}, seq};
+/// ```no_run
+/// # use serde::{Deserialize, Serialize};
+/// # #[derive(Debug, Default, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+/// # struct DemoItem { pub id: i64, pub name: String, pub slug: String }
+/// use umbral_testing::{Factory, seq};
 ///
-/// struct PluginFactory;
-/// impl Factory for PluginFactory {
-///     type Model = Plugin;
-///     fn build() -> Plugin {
-///         let mut p = Plugin::default();
-///         p.name = CompanyName().fake();
-///         p.slug = format!("plugin-{}", seq());          // unique per call
-///         p.short_description = Sentence(4..8).fake();
-///         p
+/// struct DemoItemFactory;
+/// impl Factory for DemoItemFactory {
+///     type Model = DemoItem;
+///     fn build() -> DemoItem {
+///         let mut item = DemoItem::default();
+///         item.name = format!("Item {}", seq());
+///         item.slug = format!("item-{}", seq());
+///         item
 ///     }
 /// }
 ///
-/// // In a test, after `App::builder()...build()` has set the ambient pool
-/// // and the tables exist:
-/// let one      = PluginFactory::create().await?;                    // one row
-/// let many     = PluginFactory::create_batch(5).await?;             // five rows
-/// let featured = PluginFactory::create_with(|p| p.featured = true).await?;
+/// # async fn example() -> Result<(), umbral_testing::FactoryError> {
+/// let _one   = DemoItemFactory::create().await?;
+/// let _many  = DemoItemFactory::create_batch(5).await?;
+/// let _named = DemoItemFactory::create_with(|p| p.name = "Custom".into()).await?;
+/// # Ok(())
+/// # }
+/// # fn main() {}
 /// ```
 ///
 /// [`build`](Factory::build) is pure (no I/O); the `create*` methods
@@ -438,10 +442,11 @@ impl From<umbral::orm::write::WriteError> for FactoryError {
 /// [`Model`]: umbral::orm::Model
 #[async_trait::async_trait]
 pub trait Factory {
-    /// The model this factory produces. The bound set is exactly what
-    /// `#[derive(Model)]` already provides on every model (the ORM's
-    /// `create` path needs `Serialize` + `FromRow` + `HydrateRelated`), so
-    /// in practice you only ever write `type Model = YourModel;`.
+    /// The model this factory produces. The bound set matches the standard
+    /// model derive stack (`#[derive(Model, sqlx::FromRow, Serialize)]`, where
+    /// `Model` supplies `Model + HydrateRelated` and the sibling derives supply
+    /// `FromRow` and `Serialize`), so in practice you only write
+    /// `type Model = YourModel;`.
     type Model: umbral::orm::Model
         + serde::Serialize
         + for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>

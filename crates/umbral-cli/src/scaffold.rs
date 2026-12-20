@@ -396,9 +396,12 @@ const DOCS_URL: &str = "https://dalmasonto.github.io/umbral/docs/v0.0.1";
 /// ├── plugins/
 /// │   ├── .gitkeep          # local app plugins land here (umbral startplugin)
 /// │   └── README.md
+/// ├── static/               # served at /static (including compiled Tailwind CSS)
+/// ├── styles/               # Tailwind input CSS + config
 /// └── templates/
 ///     ├── base.html
 ///     ├── home.html
+///     ├── login.html
 ///     ├── dashboard.html
 ///     ├── 404.html
 ///     └── 500.html
@@ -486,7 +489,6 @@ pub fn scaffold_project(
     fs::create_dir_all(root.join("plugins"))?;
     fs::create_dir_all(root.join("templates"))?;
 
-    let crate_name = rust_ident(name);
     let mut files = Vec::new();
 
     // ------------------------------------------------------------------ //
@@ -606,7 +608,7 @@ sqlx.workspace = true
 
 # Once you `umbral startplugin <plugin>`, the crate is appended to `[workspace].members`
 # above and registered here as a path dep:
-# {crate_name}-posts = {{ path = "plugins/posts" }}
+# posts = {{ path = "plugins/posts" }}
 "#
     );
     // BUG-17 fix: when `--local <PATH>` is set, rewrite every umbral
@@ -811,13 +813,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {{
 //! lines: one submodule per resource grouping.
 //!
 //! Submodules:
-//!   - `public` — pages anyone can hit (home, JSON listings).
+//!   - `public` — pages and handlers mounted by `main.rs` (home, dashboard, JSON).
 //!
-//! Add `pub mod account;` here when auth-gated views land (dashboard,
-//! /me, staff-only pages), then re-export it below so `main.rs` keeps
-//! referencing handlers as `views::public::home` without caring which
-//! file owns each one. This is a recommended convention, not a rule —
-//! the router reads handlers directly, so you're free to restructure.
+//! Split out additional submodules (e.g. `pub mod billing;`) as the app grows
+//! and re-export them here so `main.rs` keeps a clean, flat view namespace.
+//! This is a recommended convention, not a rule — the router reads handlers
+//! directly, so you're free to restructure.
 
 pub mod public;
 
@@ -1121,7 +1122,7 @@ RUST_LOG=info,umbral=debug
     // ------------------------------------------------------------------ //
     // .gitignore                                                           //
     // ------------------------------------------------------------------ //
-    let gitignore = format!("/target\n/{name}.db*\n.env\nCargo.lock\n");
+    let gitignore = format!("/target\n/{name}.db*\n.env\n");
     write_file(&root, ".gitignore", &gitignore, &mut files)?;
 
     // ------------------------------------------------------------------ //

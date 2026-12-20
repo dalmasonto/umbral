@@ -27,7 +27,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use umbral_casing::{pascal_case_from_ident, to_snake_case};
+pub use umbral_casing::{pascal_case_from_ident, pascal_case_from_table, to_snake_case};
 
 /// Where generated code lands: the project's own crate, or one of its
 /// plugins.

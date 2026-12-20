@@ -9,8 +9,8 @@
 //! The internal crate split (`umbral-core`, `umbral-macros`, …) can be
 //! refactored freely as long as the names exposed here keep their shape.
 //!
-//! Status: M0. Surfaces `Settings`, the db pool accessors, the web
-//! re-exports, and the `App` builder.
+//! Surfaces `App`, `Settings`, the ORM & migration engine, the web
+//! re-exports, forms, validation, signals, codegen, and `Plugin` traits.
 
 pub mod prelude {
     //! Common imports for handlers, models, and plugin authors.
@@ -668,8 +668,8 @@ pub mod codegen {
     pub use umbral_core::codegen::{
         CodegenError, ResolvedTarget, Scaffolded, Target, declare_module, discover_plugins,
         ensure_dependency, insert_before_marker, insert_before_marker_once, insert_line_after,
-        insert_line_before, pascal_case_from_ident, prompt, resolve_target, to_snake_case,
-        validate_ident, write_new_file,
+        insert_line_before, pascal_case_from_ident, pascal_case_from_table, prompt, resolve_target,
+        to_snake_case, validate_ident, write_new_file,
     };
 }
 

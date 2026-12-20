@@ -95,20 +95,27 @@ use umbral_casing::to_snake_case;
 /// `impl Model for Post` in `umbral-core::orm::post`, but uses `::umbral`
 /// facade paths so the derive works from any user crate.
 ///
-/// M3 constraints (relaxed at later milestones):
+/// Key rules:
 ///
-/// - The struct must have a field named `id`. The primary key type may
-///   be `i32`, `i64`, or `uuid::Uuid`; spec 04 §4.2.
-/// - The supported field types follow the M3 catalogue: signed and small
-///   unsigned ints, `f32` / `f64`, `bool`, `String`, `chrono::NaiveDate`,
-///   `chrono::NaiveTime`, `chrono::DateTime<chrono::Utc>`, `uuid::Uuid`,
-///   plus the `Option<T>` of each.
-/// - One struct-level `#[umbral(table = "...")]` attribute is
-///   accepted at M3.1, used to override the default snake_case-of-
-///   struct-name table name. Other attributes (per-field
-///   `max_length`, `db_index`, `default`, `choices`, `on_delete`)
-///   land as plugin authors need each. Foreign derive attributes
-///   (`#[serde(...)]`, `#[sqlx(...)]`, …) are ignored.
+/// - The struct must declare a primary-key field — either named `id`,
+///   explicitly marked `#[umbral(primary_key)]` (supporting `i32`, `i64`,
+///   `String`, `uuid::Uuid`, or a custom `PrimaryKey`), or inherited via
+///   a `#[derive(ModelBase)]` base.
+/// - Supported field types include signed/small unsigned ints, `f32`/`f64`,
+///   `bool`, `String`, `chrono` date/time types, `uuid::Uuid`, `Vec<u8>`,
+///   `serde_json::Value`, Postgres-only types (`Vec<T>`, `IpNetwork`,
+///   `MacAddress`, `Decimal`, `BigDecimal`, PostGIS `Geometry`), `Option<T>`,
+///   and relation wrappers (`ForeignKey<T>`, `OneToOne<T>`, `M2M<T>`,
+///   `ReverseSet<T>`).
+/// - Struct-level `#[umbral(...)]` attributes include `table`, `plugin`,
+///   `display`, `str`, `icon`, `database`, `singleton`, `soft_delete`,
+///   `audited`, `view`, `materialized_view`, `unique_together`, `indexes`,
+///   and `ordering`. Field-level attributes cover `primary_key`, `max_length`,
+///   `index`, `unique`, `default`, `choices`, `on_delete`, `on_update`,
+///   `noform`, `noedit`, `privileged`, `private`, `secret`, `signal_skip`,
+///   `auto_now`, `auto_now_add`, `auto_uuid`, `auto_user`, `auto_user_add`,
+///   and more. Foreign derive attributes (`#[serde(...)]`, `#[sqlx(...)]`, …)
+///   are ignored.
 #[proc_macro_derive(Model, attributes(umbral))]
 pub fn derive_model(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -640,7 +647,8 @@ struct UmbralFieldAttr {
     /// `#[umbral(privileged)]` — server-managed/privileged field: the untrusted
     /// JSON write path strips it unless the caller authorizes it via
     /// `DynQuerySet::allow_privileged`. Default-deny mass-assignment guard for
-    /// `is_superuser`/ownership FKs (audit_2 H3). Still shown on forms.
+    /// `is_superuser`/ownership FKs (audit_2 H3). Still shown on admin forms
+    /// (skipped by `#[derive(Form)]`).
     privileged: bool,
 
     /// `#[umbral(private)]` — confidential, but legitimately viewable by SOME callers.
@@ -1246,6 +1254,8 @@ fn parse_umbral_field_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralFieldA
                 Err(meta.error(format!(
                     "unknown field-level umbral attribute `{path}` — known keys are \
                      `cidr`, `macaddr`, `xml`, `ltree`, `bit`, \
+                     `geometry = \"...\"`, `geography = \"...\"`, `srid = N`, \
+                     `precision = N`, `scale = M`, `flatten`, \
                      `noform`, `signal_skip`, `privileged`, `private`, `secret`, \
                      `db_constraint = false`, `noedit`, \
                      `primary_key`, `no_reverse`, \
@@ -1513,10 +1523,8 @@ fn parse_umbral_struct_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralStruc
                     "umbral::Model derive accepts struct-level `table = \"...\"`, `plugin = \"...\"`, \
                      `display = \"...\"`, `str = \"{field} …\"`, `icon = \"...\"`, `database = \"...\"`, `singleton`, `soft_delete`, `audited`, \
                      `view = \"SELECT ...\"`, `materialized_view = \"SELECT ...\"`, \
-                     `unique_together = [[...]]`, `indexes = [[...]]`, `ordering = [\"-col\", \"col\"]`; \
-                     and field-level `noform` and `noedit`. \
-                     Other attributes (max_length, db_index, default, choices, on_delete) land as \
-                     plugin authors need them",
+                     `unique_together = [[...]]`, `indexes = [[...]]`, `ordering = [\"-col\", \"col\"]` \
+                     (field-level attributes such as `max_length`, `index`, `default`, `choices`, `on_delete`, `noform`, `noedit` belong on individual fields)",
                 ))
             }
         })?;
@@ -2127,11 +2135,15 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
                 geography,
             };
             kind = match kind {
+                FieldKind::Geometry(_) => FieldKind::Geometry(spec),
                 FieldKind::NullableGeometry(_) => FieldKind::NullableGeometry(spec),
-                // A bare (non-Option) gis::Geometry, or any other kind the
-                // attribute is (mis)placed on — the attribute is authoritative
-                // for the spatial classification.
-                _ => FieldKind::Geometry(spec),
+                _ => {
+                    return Err(syn::Error::new_spanned(
+                        field,
+                        "#[umbral(geometry/geography = \"...\")] is only valid on a \
+                         `umbral::orm::gis::Geometry` or `Option<Geometry>` field",
+                    ));
+                }
             };
         }
         // `#[umbral(precision = N, scale = M)]` — refine a Decimal field to
@@ -5101,12 +5113,11 @@ fn is_qualified_leaf(ty: &Type, qualifier: &str, leaf: &str) -> bool {
 }
 
 /// True when `ty` is `serde_json::Value` (regardless of the path
-/// prefix). The Phase 4 Json field type opts in via this type — bare
-/// `Value` is too ambiguous to pick up automatically, so the leaf
-/// segment has to be `Value` AND the segment before it (if any) has
-/// to be `serde_json` or `json`. Conservatively false on a bare
-/// `Value` ident with no qualifier; users opt in by writing
-/// `serde_json::Value` in the struct definition.
+/// True when `ty` is `serde_json::Value` (with an optional leading
+/// crate/path prefix). Bare `Value` is too ambiguous to pick up
+/// automatically, so the path must have at least two segments ending
+/// with `serde_json::Value`. Conservatively false on a bare `Value`
+/// ident; users opt in by writing `serde_json::Value` in the struct.
 fn is_serde_json_value(ty: &Type) -> bool {
     let Type::Path(TypePath { qself: None, path }) = ty else {
         return false;
@@ -5838,17 +5849,9 @@ fn expand_task(args: TokenStream2, input: TokenStream2) -> syn::Result<TokenStre
 
     // The wrapper closes over nothing — it just deserialises and calls
     // the original function. The handler registry stores `&'static str`
-    // keys so we need a `&'static str` literal. Since `task_name` may
-    // come from the attribute it could be a runtime String; we use a
-    // string literal OR `Box::leak` for the override case.
-    //
-    // For the default (fn ident) case we emit a literal. For the
-    // override case we need to produce a `'static str` at registration
-    // time; `Box::leak(task_name.into_boxed_str())` does it cleanly and
-    // the task name is a one-time-registration so the leak is
-    // acceptable (same cost as a static).
+    // keys, so both the default (fn ident) and `#[task(name = "...")]`
+    // override paths emit a `&'static str` string literal directly.
     let task_name_tokens: TokenStream2 = {
-        // Both branches emit a `&'static str` expression.
         let s = task_name;
         quote! { #s }
     };
@@ -7384,6 +7387,7 @@ fn dto_rename_all(attrs: &[syn::Attribute]) -> syn::Result<Option<String>> {
             | "snake_case"
             | "SCREAMING_SNAKE_CASE"
             | "kebab-case"
+            | "SCREAMING-KEBAB-CASE"
             | "lowercase"
             | "UPPERCASE"
             | "PascalCase" => Ok(Some(style)),
@@ -7394,8 +7398,8 @@ fn dto_rename_all(attrs: &[syn::Attribute]) -> syn::Result<Option<String>> {
                      into TypeScript field names. Emitting the Rust names anyway would produce \
                      a generated client that compiles and is WRONG against the server that \
                      produced it, so this is an error rather than a silent guess. Use a \
-                     supported style (camelCase, snake_case, kebab-case, PascalCase, \
-                     lowercase, UPPERCASE, SCREAMING_SNAKE_CASE), or rename fields \
+                     supported style (camelCase, snake_case, kebab-case, SCREAMING-KEBAB-CASE, \
+                     PascalCase, lowercase, UPPERCASE, SCREAMING_SNAKE_CASE), or rename fields \
                      individually with #[serde(rename = \"...\")]."
                 ),
             )),

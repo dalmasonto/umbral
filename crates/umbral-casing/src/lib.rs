@@ -156,9 +156,10 @@ pub fn sanitize_pascal_ident(name: &str) -> String {
 /// `PascalCase` for use as a Rust type name or plugin struct name.
 ///
 /// Splits on `-` and `_`.  The **first** character of each segment is
-/// uppercased; the remaining characters are passed through **unchanged**.
-/// This preserves digits and already-correct casing in subsequent positions
-/// (`api2` → `Api2`, not `Api2` which lowercasing would give).
+/// ASCII-uppercased; the remaining characters (including non-ASCII letters)
+/// are passed through **unchanged**. This preserves digits and already-correct
+/// inner casing (`aPI2` → `API2`, whereas `pascal_case_from_table` lowercases
+/// subsequent chars to `Api2`).
 ///
 /// Used by `umbral-cli/scaffold.rs` (to produce `{Name}Plugin`) and
 /// `umbral-openapi` (to produce OpenAPI schema names from model names that
@@ -297,6 +298,20 @@ mod tests {
     #[test]
     fn ident_digits_preserved() {
         assert_eq!(pascal_case_from_ident("api2"), "Api2");
+        assert_eq!(pascal_case_from_ident("aPI2"), "API2");
+    }
+
+    #[test]
+    fn ident_vs_table_divergence_and_non_ascii_passthrough() {
+        // gaps7 #127: pin the deliberate divergence between `from_ident`
+        // (preserves inner casing) and `from_table` (lowercases inner chars),
+        // plus ASCII-only uppercasing on non-ASCII inputs.
+        assert_eq!(pascal_case_from_ident("aPI2"), "API2");
+        assert_eq!(pascal_case_from_table("aPI2"), "Api2");
+        // `from_ident` uses ASCII-only uppercasing; `from_table` uses Unicode
+        // `to_uppercase()` / `to_lowercase()`.
+        assert_eq!(pascal_case_from_ident("über_café"), "überCafé");
+        assert_eq!(pascal_case_from_table("über_café"), "ÜberCafé");
     }
 
     #[test]
