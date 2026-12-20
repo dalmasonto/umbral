@@ -95,6 +95,19 @@ async fn gen_client_writes_typed_files_and_respects_hide() {
         create.contains("name: string;"),
         "a visible writable column stays in the create DTO; got:\n{create}",
     );
+    let update = dts
+        .split("export interface GcWidgetUpdate {")
+        .nth(1)
+        .and_then(|s| s.split("}\n").next())
+        .expect("GcWidgetUpdate block");
+    assert!(
+        !update.contains("secret_token"),
+        "a hidden (write-denied) column must be omitted from the update DTO; got:\n{update}",
+    );
+    assert!(
+        update.contains("name?: string;"),
+        "a visible writable column stays optional in the update DTO; got:\n{update}",
+    );
     assert!(
         dts.contains(r#"  "gc_widget": { row: GcWidget;"#),
         "the client must map the exposed table; got:\n{dts}",

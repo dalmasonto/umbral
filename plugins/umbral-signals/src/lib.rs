@@ -114,6 +114,7 @@ pub use umbral::signals::{clear_for_tests, emit, subscribe, subscribe_async};
 ///         umbral_tasks::enqueue(
 ///             "send_welcome_email",
 ///             &WelcomeEmailPayload { user_id: user.id },
+///             umbral_tasks::EnqueueOptions::default(),
 ///         ).await.ok();
 ///     }
 /// });

@@ -130,6 +130,21 @@ pub(crate) struct JoinReq {
     pub(crate) kind: Option<JoinKind>,
 }
 
+/// An explicit model-to-model JOIN installed via [`QuerySet::join_model`]
+/// (gaps6 #28). Applied inside `build_query_for` so `filter`, `aggregate`,
+/// `annotate`, `group_count_by`, `group_count_where_by`, and `to_sql` all
+/// share the same joined statement.
+#[derive(Clone)]
+pub(crate) struct ModelJoin {
+    pub(crate) kind: JoinKind,
+    pub(crate) base_table: &'static str,
+    pub(crate) target_table: &'static str,
+    pub(crate) local_col: String,
+    pub(crate) foreign_col: String,
+    pub(crate) extra_on: Option<sea_query::SimpleExpr>,
+    pub(crate) extra_on_sqlite: Option<sea_query::SimpleExpr>,
+}
+
 /// A lazy, chainable SQL query.
 ///
 /// Carries a sea-query `SelectStatement` plus pool-resolution state.
@@ -220,6 +235,8 @@ pub struct QuerySet<T> {
     /// shape — both are valid; this one wins when round-trip count
     /// matters more than the per-row column overhead.
     pub(crate) join_related: Vec<JoinReq>,
+    /// Explicit model-to-model JOINs added via [`Self::join_model`] (gaps6 #28).
+    pub(crate) extra_joins: Vec<ModelJoin>,
     /// Related-aggregate annotations added via
     /// [`Self::annotate_related`] / [`Self::annotate_count`]. Applied
     /// inside `build_query_for`, so EVERY terminal and introspection
@@ -358,6 +375,7 @@ impl<T> Clone for QuerySet<T> {
             hard_delete: self.hard_delete,
             only_cols: self.only_cols.clone(),
             join_related: self.join_related.clone(),
+            extra_joins: self.extra_joins.clone(),
             annotations: self.annotations.clone(),
             annotation_order: self.annotation_order.clone(),
             annotation_filters: self.annotation_filters.clone(),
@@ -580,6 +598,7 @@ impl<T> QuerySet<T> {
             hard_delete: false,
             only_cols: None,
             join_related: Vec::new(),
+            extra_joins: Vec::new(),
             annotations: Vec::new(),
             annotation_order: Vec::new(),
             annotation_filters: Vec::new(),
@@ -795,8 +814,45 @@ impl<T> QuerySet<T> {
     /// default).
     pub(crate) fn build_query_for(&self, backend_name: &str) -> sea_query::SelectStatement {
         let mut q = self.query.clone();
+        let qualify_base = self.extra_joins.first().map(|j| j.base_table);
+        for join in &self.extra_joins {
+            let join_type = match join.kind {
+                JoinKind::Inner => sea_query::JoinType::InnerJoin,
+                JoinKind::Left => sea_query::JoinType::LeftJoin,
+                JoinKind::Right => sea_query::JoinType::RightJoin,
+            };
+            let eq_on = sea_query::Expr::col((
+                Alias::new(join.base_table),
+                Alias::new(join.local_col.as_str()),
+            ))
+            .equals((
+                Alias::new(join.target_table),
+                Alias::new(join.foreign_col.as_str()),
+            ));
+            let on_cond = if let Some(extra) = if backend_name == "sqlite" {
+                join.extra_on_sqlite.as_ref().or(join.extra_on.as_ref())
+            } else {
+                join.extra_on.as_ref()
+            } {
+                let qualified_extra =
+                    crate::orm::expr::qualify_unqualified_columns(extra.clone(), join.target_table);
+                sea_query::Condition::all().add(eq_on).add(qualified_extra)
+            } else {
+                sea_query::Condition::all().add(eq_on)
+            };
+            q.join(
+                join_type,
+                crate::db::router::schema_qualified_table(join.target_table),
+                on_cond,
+            );
+        }
         for p in &self.predicates {
-            q.and_where(p.cond_for(backend_name));
+            let cond = p.cond_for(backend_name);
+            let cond = match qualify_base {
+                Some(tbl) => crate::orm::expr::qualify_unqualified_columns(cond, tbl),
+                None => cond,
+            };
+            q.and_where(cond);
         }
         // Feature #72 — soft-delete auto-filter. When the model
         // opted in via `#[umbral(soft_delete)]` AND the caller
@@ -805,6 +861,10 @@ impl<T> QuerySet<T> {
         // `.with_deleted()` shows everything; `.only_deleted()`
         // shows just the soft-deleted rows.
         for implicit in self.implicit_predicates() {
+            let implicit = match qualify_base {
+                Some(tbl) => crate::orm::expr::qualify_unqualified_columns(implicit, tbl),
+                None => implicit,
+            };
             q.and_where(implicit);
         }
         // Related-aggregate annotations: one correlated scalar
@@ -933,7 +993,11 @@ impl<T> QuerySet<T> {
                         Order::Asc
                     };
                     if ord.hops.is_empty() {
-                        q.order_by(Alias::new(ord.column), order);
+                        if let Some(tbl) = qualify_base {
+                            q.order_by((Alias::new(tbl), Alias::new(ord.column)), order);
+                        } else {
+                            q.order_by(Alias::new(ord.column), order);
+                        }
                     } else {
                         q.order_by_expr(ord.to_sea_expr(None), order);
                     }
@@ -941,7 +1005,11 @@ impl<T> QuerySet<T> {
             } else {
                 for (col, desc) in &self.default_ordering {
                     let order = if *desc { Order::Desc } else { Order::Asc };
-                    q.order_by(Alias::new(*col), order);
+                    if let Some(tbl) = qualify_base {
+                        q.order_by((Alias::new(tbl), Alias::new(*col)), order);
+                    } else {
+                        q.order_by(Alias::new(*col), order);
+                    }
                 }
             }
         }
@@ -3152,12 +3220,16 @@ impl<T: Model> QuerySet<T> {
         }
         let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Read);
         let backend = pool.backend_name();
+        let qualify_base = self.extra_joins.first().map(|j| j.base_table);
         let mut q = self.build_query_for(backend);
         q.clear_selects();
         q.reset_limit();
         q.reset_offset();
         for (name, agg) in aggs {
-            q.expr_as(agg.to_simple_expr(), Alias::new(*name));
+            q.expr_as(
+                agg.to_simple_expr_for(backend, qualify_base),
+                Alias::new(*name),
+            );
         }
         match pool {
             DbPool::Sqlite(pool) => {
@@ -3241,11 +3313,112 @@ impl<T: Model> QuerySet<T> {
             .collect()
     }
 
+    /// Join another model `J` onto this `QuerySet` on `T.<local_col> = J.<foreign_col>`
+    /// with an optional extra `ON` predicate scoped to `J` (gaps6 #28).
+    ///
+    /// Designed for grouped conditional counts and per-group threshold queries
+    /// where each group compares against a column on a joined table (e.g.
+    /// `message.id > COALESCE(read_cursor.last_read_message, 0)`):
+    ///
+    /// ```rust,ignore
+    /// use umbral::orm::{F, FColExt, JoinKind};
+    ///
+    /// let unread: Vec<(i64, i64)> = Message::objects()
+    ///     .join_model::<ReadCursor>(
+    ///         JoinKind::Left,
+    ///         "channel_id",
+    ///         "channel_id",
+    ///         Some(read_cursor::USER_ID.eq(alice_id)),
+    ///     )
+    ///     .group_count_where_by(
+    ///         "channel_id",
+    ///         message::ID.gt_f(F::outer("read_cursor.last_read_message").coalesce(0i64)),
+    ///     )
+    ///     .await?;
+    /// ```
+    ///
+    /// Unknown `local_col` or `foreign_col` names poison the `QuerySet` so
+    /// every fallible terminal reports a clear error before executing any SQL.
+    pub fn join_model<J: Model>(
+        mut self,
+        kind: JoinKind,
+        local_col: &str,
+        foreign_col: &str,
+        on_extra: Option<Predicate<J>>,
+    ) -> Self {
+        if !T::FIELDS.iter().any(|f| f.name == local_col) {
+            return self.poisoned(format!(
+                "umbral::orm::join_model: unknown local column `{local_col}` on model `{}`",
+                T::NAME
+            ));
+        }
+        if !J::FIELDS.iter().any(|f| f.name == foreign_col) {
+            return self.poisoned(format!(
+                "umbral::orm::join_model: unknown foreign column `{foreign_col}` on model `{}`",
+                J::NAME
+            ));
+        }
+        let (extra_on, extra_on_sqlite) = match on_extra {
+            Some(p) => (Some(p.cond), p.cond_sqlite),
+            None => (None, None),
+        };
+        self.extra_joins.push(ModelJoin {
+            kind,
+            base_table: T::TABLE,
+            target_table: J::TABLE,
+            local_col: local_col.to_string(),
+            foreign_col: foreign_col.to_string(),
+            extra_on,
+            extra_on_sqlite,
+        });
+        self.prefetched = None;
+        self
+    }
+
+    /// Grouped count on a single column: runs `SELECT <group_col>, COUNT(*)
+    /// ... GROUP BY <group_col>` and returns typed `(key, count)` pairs
+    /// (gaps6 #28). Combine with `.filter(...)`, `.join_model(...)`, and
+    /// `F::outer(...)` / `F::subquery(...)` for per-group threshold queries.
+    pub async fn group_count_by<K>(self, group_col: &str) -> Result<Vec<(K, i64)>, sqlx::Error>
+    where
+        K: serde::de::DeserializeOwned,
+    {
+        let rows = self
+            .annotate(&[group_col], &[("__count", crate::orm::Aggregate::count())])
+            .await?;
+        decode_group_counts(rows, group_col)
+    }
+
+    /// Grouped conditional count on a single column: runs
+    /// `SELECT <group_col>, COUNT(CASE WHEN <pred> THEN 1 END) ... GROUP BY
+    /// <group_col>` and returns typed `(key, count)` pairs (gaps6 #28).
+    ///
+    /// Unlike `.filter(pred).group_count_by(col)` (which drops groups with
+    /// zero matching rows), this preserves every group present in the `FROM`/
+    /// `JOIN` set with count `0` when none of its rows satisfy `pred`.
+    pub async fn group_count_where_by<K>(
+        self,
+        group_col: &str,
+        pred: Predicate<T>,
+    ) -> Result<Vec<(K, i64)>, sqlx::Error>
+    where
+        K: serde::de::DeserializeOwned,
+    {
+        let rows = self
+            .annotate(
+                &[group_col],
+                &[("__count", crate::orm::Aggregate::count_where(pred))],
+            )
+            .await?;
+        decode_group_counts(rows, group_col)
+    }
+
     pub async fn annotate(
         self,
         group_cols: &[&str],
         aggs: &[(&str, crate::orm::Aggregate)],
     ) -> Result<Vec<JsonValue>, sqlx::Error> {
+        self.check_annotations()?;
         let meta = crate::migrate::ModelMeta::for_::<T>();
         // Resolve group columns up front so unknown names fail
         // before any SQL runs.
@@ -3279,18 +3452,32 @@ impl<T: Model> QuerySet<T> {
         }
         let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Read);
         let backend = pool.backend_name();
+        let qualify_base = self.extra_joins.first().map(|j| j.base_table);
         let mut q = self.build_query_for(backend);
         q.clear_selects();
         // GROUP BY columns appear in the SELECT list AND the GROUP BY
         // clause. Aggregates only in the SELECT.
         for col in &chosen_groups {
-            q.column(Alias::new(col.name.as_str()));
-            q.add_group_by([sea_query::SimpleExpr::Column(sea_query::ColumnRef::Column(
-                Alias::new(col.name.as_str()).into_iden(),
-            ))]);
+            if let Some(tbl) = qualify_base {
+                q.column((Alias::new(tbl), Alias::new(col.name.as_str())));
+                q.add_group_by([sea_query::SimpleExpr::Column(
+                    sea_query::ColumnRef::TableColumn(
+                        Alias::new(tbl).into_iden(),
+                        Alias::new(col.name.as_str()).into_iden(),
+                    ),
+                )]);
+            } else {
+                q.column(Alias::new(col.name.as_str()));
+                q.add_group_by([sea_query::SimpleExpr::Column(sea_query::ColumnRef::Column(
+                    Alias::new(col.name.as_str()).into_iden(),
+                ))]);
+            }
         }
         for (name, agg) in aggs {
-            q.expr_as(agg.to_simple_expr(), Alias::new(*name));
+            q.expr_as(
+                agg.to_simple_expr_for(backend, qualify_base),
+                Alias::new(*name),
+            );
         }
         match pool {
             DbPool::Sqlite(pool) => {
@@ -4894,6 +5081,38 @@ impl<T: Model> Manager<T> {
         aggs: &[(&str, crate::orm::Aggregate)],
     ) -> Result<Vec<JsonValue>, sqlx::Error> {
         self.queryset().annotate(group_cols, aggs).await
+    }
+
+    /// See [`QuerySet::join_model`] (gaps6 #28).
+    pub fn join_model<J: Model>(
+        &self,
+        kind: JoinKind,
+        local_col: &str,
+        foreign_col: &str,
+        on_extra: Option<Predicate<J>>,
+    ) -> QuerySet<T> {
+        self.queryset()
+            .join_model(kind, local_col, foreign_col, on_extra)
+    }
+
+    /// See [`QuerySet::group_count_by`] (gaps6 #28).
+    pub async fn group_count_by<K>(&self, group_col: &str) -> Result<Vec<(K, i64)>, sqlx::Error>
+    where
+        K: serde::de::DeserializeOwned,
+    {
+        self.queryset().group_count_by(group_col).await
+    }
+
+    /// See [`QuerySet::group_count_where_by`] (gaps6 #28).
+    pub async fn group_count_where_by<K>(
+        &self,
+        group_col: &str,
+        pred: Predicate<T>,
+    ) -> Result<Vec<(K, i64)>, sqlx::Error>
+    where
+        K: serde::de::DeserializeOwned,
+    {
+        self.queryset().group_count_where_by(group_col, pred).await
     }
 
     /// Feature #72 — see `QuerySet::with_deleted`.
@@ -7154,4 +7373,39 @@ where
         }
     }
     Ok(typed)
+}
+
+/// Decode `QuerySet::annotate(&[group_col], &[("__count", ...)])` rows into
+/// typed `(K, i64)` pairs for [`QuerySet::group_count_by`] and
+/// [`QuerySet::group_count_where_by`] (gaps6 #28).
+fn decode_group_counts<K>(
+    rows: Vec<JsonValue>,
+    group_col: &str,
+) -> Result<Vec<(K, i64)>, sqlx::Error>
+where
+    K: serde::de::DeserializeOwned,
+{
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(obj) = row.as_object() else {
+            return Err(sqlx::Error::Protocol(
+                "umbral::orm::group_count: expected object row".into(),
+            ));
+        };
+        let key_val = obj.get(group_col).cloned().ok_or_else(|| {
+            sqlx::Error::Protocol(format!(
+                "umbral::orm::group_count: missing group column `{group_col}`"
+            ))
+        })?;
+        let key: K = serde_json::from_value(key_val).map_err(|e| {
+            sqlx::Error::Protocol(format!(
+                "umbral::orm::group_count: failed to decode `{group_col}`: {e}"
+            ))
+        })?;
+        let count = obj.get("__count").and_then(|v| v.as_i64()).ok_or_else(|| {
+            sqlx::Error::Protocol("umbral::orm::group_count: missing `__count`".into())
+        })?;
+        out.push((key, count));
+    }
+    Ok(out)
 }

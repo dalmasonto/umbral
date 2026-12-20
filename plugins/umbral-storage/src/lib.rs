@@ -439,7 +439,7 @@ impl StoragePlugin {
     ///
     /// ```ignore
     /// App::builder()
-    ///     .plugin(CachePlugin::new()) // installs the ambient TaggedCache
+    ///     .plugin(CachePlugin::new(cache)) // installs the ambient TaggedCache
     ///     .plugin(
     ///         StoragePlugin::new().media("/media", "./media").media_access_cached(
     ///             |caller: MediaCaller, key: &str| async move {

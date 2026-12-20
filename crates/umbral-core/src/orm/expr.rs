@@ -47,9 +47,9 @@
 //!     .await?;
 //! ```
 
-use sea_query::{Alias, Expr as SqExpr};
+use sea_query::{Alias, ColumnRef, Expr as SqExpr, Func, IntoIden, SimpleExpr};
 
-use super::Predicate;
+use super::{Predicate, Subquery};
 
 // ===========================================================================
 // F-expressions
@@ -87,6 +87,47 @@ impl F {
             inner: FExprInner::Column(name.into()),
         }
     }
+
+    /// Reference a table-qualified column (`"table"."col"`). Use this when
+    /// referencing a joined table (via [`QuerySet::join_model`]) or an outer
+    /// query table from inside a correlated [`Subquery`] (gaps6 #28).
+    pub fn qualified(table: impl Into<String>, col: impl Into<String>) -> FExpr {
+        FExpr {
+            inner: FExprInner::Qualified(table.into(), col.into()),
+        }
+    }
+
+    /// Reference an outer or joined table's column using `"table.col"` dot
+    /// notation (gaps6 #28).
+    ///
+    /// ```rust,ignore
+    /// // Inside a joined query or correlated subquery:
+    /// message::ID.gt_f(F::outer("read_cursor.last_read_message").coalesce(0i64))
+    /// ```
+    ///
+    /// If `table_dot_col` has no `.`, falls back to an unqualified column
+    /// reference [`F::col`].
+    pub fn outer(table_dot_col: impl Into<String>) -> FExpr {
+        let raw = table_dot_col.into();
+        if let Some((table, col)) = raw.split_once('.') {
+            FExpr {
+                inner: FExprInner::Qualified(table.to_string(), col.to_string()),
+            }
+        } else {
+            FExpr {
+                inner: FExprInner::Column(raw),
+            }
+        }
+    }
+
+    /// Wrap a scalar [`Subquery`] (`(SELECT ...)`) as an [`FExpr`] so it can
+    /// serve as a per-row / per-group threshold in comparisons (gaps6 #28),
+    /// optionally chained with [`.coalesce(...)`](FExpr::coalesce).
+    pub fn subquery(sub: Subquery) -> FExpr {
+        FExpr {
+            inner: FExprInner::Subquery(Box::new(sub.into_statement())),
+        }
+    }
 }
 
 /// The internal representation of an F-expression tree.
@@ -94,6 +135,12 @@ impl F {
 enum FExprInner {
     /// A bare column reference: `col_name`.
     Column(String),
+    /// A table-qualified column reference: `table.col_name`.
+    Qualified(String, String),
+    /// A scalar subquery `(SELECT ...)`.
+    Subquery(Box<sea_query::SelectStatement>),
+    /// `COALESCE(expr, fallback)`.
+    Coalesce(Box<FExpr>, sea_query::Value),
     /// `lhs + rhs`.
     Add(Box<FExpr>, Box<FExpr>),
     /// `lhs - rhs`.
@@ -106,10 +153,11 @@ enum FExprInner {
     LitI64(i64),
 }
 
-/// An expression that can appear in a `SET col = <expr>` clause.
+/// An expression that can appear in a `SET col = <expr>` clause or the RHS of
+/// a column comparison ([`FColExt`]).
 ///
-/// Built via [`F::col`] and the arithmetic methods on this type. Passed to
-/// [`QuerySet::update_expr`] to perform atomic column updates.
+/// Built via [`F::col`], [`F::outer`], [`F::qualified`], or [`F::subquery`]
+/// and the combinators on this type.
 #[derive(Clone, Debug)]
 pub struct FExpr {
     inner: FExprInner,
@@ -118,9 +166,21 @@ pub struct FExpr {
 impl FExpr {
     /// Render this expression as a `sea_query::SimpleExpr` for use in an
     /// UPDATE's SET clause or a WHERE condition.
-    pub(crate) fn to_simple_expr(&self) -> sea_query::SimpleExpr {
+    pub(crate) fn to_simple_expr(&self) -> SimpleExpr {
         match &self.inner {
             FExprInner::Column(name) => SqExpr::col(Alias::new(name.as_str())).into(),
+            FExprInner::Qualified(table, col) => {
+                SqExpr::col((Alias::new(table.as_str()), Alias::new(col.as_str()))).into()
+            }
+            FExprInner::Subquery(stmt) => SimpleExpr::SubQuery(
+                None,
+                Box::new(sea_query::SubQueryStatement::SelectStatement(
+                    (**stmt).clone(),
+                )),
+            ),
+            FExprInner::Coalesce(inner, fallback) => {
+                Func::coalesce([inner.to_simple_expr(), SimpleExpr::Value(fallback.clone())]).into()
+            }
             FExprInner::Add(lhs, rhs) => {
                 let l = lhs.to_simple_expr();
                 let r = rhs.to_simple_expr();
@@ -141,9 +201,16 @@ impl FExpr {
                 let r = rhs.to_simple_expr();
                 l.div(r)
             }
-            FExprInner::LitI64(n) => {
-                sea_query::SimpleExpr::Value(sea_query::Value::BigInt(Some(*n)))
-            }
+            FExprInner::LitI64(n) => SimpleExpr::Value(sea_query::Value::BigInt(Some(*n))),
+        }
+    }
+
+    /// `COALESCE(self, fallback)` — substitutes `fallback` when `self`
+    /// evaluates to `NULL` (e.g. a `LEFT JOIN` cursor row or empty scalar
+    /// subquery).
+    pub fn coalesce(self, fallback: impl Into<sea_query::Value>) -> FExpr {
+        FExpr {
+            inner: FExprInner::Coalesce(Box::new(self), fallback.into()),
         }
     }
 
@@ -196,44 +263,99 @@ impl FExpr {
 // depend on FExpr and the dependency graph stays clean.
 // ===========================================================================
 
-/// Extension trait that adds `eq_f` / `ne_f` to column handles so a column
-/// can be compared against an F-expression (another column or arithmetic).
-///
-/// Implemented for the integer and foreign-key column types. String and
-/// datetime columns gain this too when a consumer surfaces the need.
+/// Qualify bare `ColumnRef::Column(col)` references in `expr` with `table`,
+/// leaving already-qualified `TableColumn` references and inner `SubQuery`
+/// statements untouched. Used when a `QuerySet` carries an explicit
+/// `join_model` so base-table filters like `id > COALESCE(cursor.last, 0)`
+/// never collide with identically-named columns on the joined table.
+pub(crate) fn qualify_unqualified_columns(expr: SimpleExpr, table: &str) -> SimpleExpr {
+    match expr {
+        SimpleExpr::Column(ColumnRef::Column(col)) => {
+            SimpleExpr::Column(ColumnRef::TableColumn(Alias::new(table).into_iden(), col))
+        }
+        SimpleExpr::Unary(op, inner) => {
+            SimpleExpr::Unary(op, Box::new(qualify_unqualified_columns(*inner, table)))
+        }
+        SimpleExpr::Binary(lhs, op, rhs) => SimpleExpr::Binary(
+            Box::new(qualify_unqualified_columns(*lhs, table)),
+            op,
+            Box::new(qualify_unqualified_columns(*rhs, table)),
+        ),
+        SimpleExpr::Tuple(items) => SimpleExpr::Tuple(
+            items
+                .into_iter()
+                .map(|e| qualify_unqualified_columns(e, table))
+                .collect(),
+        ),
+        SimpleExpr::AsEnum(ty, inner) => {
+            SimpleExpr::AsEnum(ty, Box::new(qualify_unqualified_columns(*inner, table)))
+        }
+        other => other,
+    }
+}
+
+/// Extension trait that adds `eq_f` / `ne_f` / `gt_f` / `gte_f` / `lt_f` /
+/// `lte_f` to column handles so a column can be compared against an
+/// [`FExpr`] (another column, a joined/outer column, a scalar subquery, or
+/// arithmetic).
 pub trait FColExt<T> {
     /// `WHERE <col> = <expr>`.
     fn eq_f(&self, expr: FExpr) -> Predicate<T>;
     /// `WHERE <col> <> <expr>`.
     fn ne_f(&self, expr: FExpr) -> Predicate<T>;
+    /// `WHERE <col> > <expr>`.
+    fn gt_f(&self, expr: FExpr) -> Predicate<T>;
+    /// `WHERE <col> >= <expr>`.
+    fn gte_f(&self, expr: FExpr) -> Predicate<T>;
+    /// `WHERE <col> < <expr>`.
+    fn lt_f(&self, expr: FExpr) -> Predicate<T>;
+    /// `WHERE <col> <= <expr>`.
+    fn lte_f(&self, expr: FExpr) -> Predicate<T>;
 }
 
-impl<T> FColExt<T> for crate::orm::column::IntCol<T> {
-    fn eq_f(&self, expr: FExpr) -> Predicate<T> {
-        Predicate::new(SqExpr::col(Alias::new(self.name)).eq(expr.to_simple_expr()))
-    }
-    fn ne_f(&self, expr: FExpr) -> Predicate<T> {
-        Predicate::new(SqExpr::col(Alias::new(self.name)).ne(expr.to_simple_expr()))
-    }
+macro_rules! impl_f_col_ext {
+    ($($ty:path),+ $(,)?) => {
+        $(
+            impl<T> FColExt<T> for $ty {
+                fn eq_f(&self, expr: FExpr) -> Predicate<T> {
+                    Predicate::new(SqExpr::col(Alias::new(self.name)).eq(expr.to_simple_expr()))
+                }
+                fn ne_f(&self, expr: FExpr) -> Predicate<T> {
+                    Predicate::new(SqExpr::col(Alias::new(self.name)).ne(expr.to_simple_expr()))
+                }
+                fn gt_f(&self, expr: FExpr) -> Predicate<T> {
+                    Predicate::new(SqExpr::col(Alias::new(self.name)).gt(expr.to_simple_expr()))
+                }
+                fn gte_f(&self, expr: FExpr) -> Predicate<T> {
+                    Predicate::new(SqExpr::col(Alias::new(self.name)).gte(expr.to_simple_expr()))
+                }
+                fn lt_f(&self, expr: FExpr) -> Predicate<T> {
+                    Predicate::new(SqExpr::col(Alias::new(self.name)).lt(expr.to_simple_expr()))
+                }
+                fn lte_f(&self, expr: FExpr) -> Predicate<T> {
+                    Predicate::new(SqExpr::col(Alias::new(self.name)).lte(expr.to_simple_expr()))
+                }
+            }
+        )+
+    };
 }
 
-impl<T> FColExt<T> for crate::orm::column::ForeignKeyCol<T> {
-    fn eq_f(&self, expr: FExpr) -> Predicate<T> {
-        Predicate::new(SqExpr::col(Alias::new(self.name)).eq(expr.to_simple_expr()))
-    }
-    fn ne_f(&self, expr: FExpr) -> Predicate<T> {
-        Predicate::new(SqExpr::col(Alias::new(self.name)).ne(expr.to_simple_expr()))
-    }
-}
-
-impl<T> FColExt<T> for crate::orm::column::StrCol<T> {
-    fn eq_f(&self, expr: FExpr) -> Predicate<T> {
-        Predicate::new(SqExpr::col(Alias::new(self.name)).eq(expr.to_simple_expr()))
-    }
-    fn ne_f(&self, expr: FExpr) -> Predicate<T> {
-        Predicate::new(SqExpr::col(Alias::new(self.name)).ne(expr.to_simple_expr()))
-    }
-}
+impl_f_col_ext!(
+    crate::orm::column::IntCol<T>,
+    crate::orm::column::NullableIntCol<T>,
+    crate::orm::column::ForeignKeyCol<T>,
+    crate::orm::column::NullableForeignKeyCol<T>,
+    crate::orm::column::StrCol<T>,
+    crate::orm::column::NullableStrCol<T>,
+    crate::orm::column::F64Col<T>,
+    crate::orm::column::NullableF64Col<T>,
+    crate::orm::column::DateTimeCol<T>,
+    crate::orm::column::NullableDateTimeCol<T>,
+    crate::orm::column::NaiveDateTimeCol<T>,
+    crate::orm::column::NullableNaiveDateTimeCol<T>,
+    crate::orm::column::DateCol<T>,
+    crate::orm::column::NullableDateCol<T>,
+);
 
 // ===========================================================================
 // Q-objects

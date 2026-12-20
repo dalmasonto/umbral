@@ -1188,8 +1188,9 @@ pub async fn run_worker_once_with(policy: RetryPolicy) -> Result<bool, TaskError
 /// blocks on the first's row lock, then re-evaluates the predicate
 /// against the committed `running` row, matches nothing, and reports zero
 /// affected rows — so it loses the race cleanly and we return `None`.
-/// (A future `SELECT ... FOR UPDATE SKIP LOCKED` — MISS-1 — would avoid
-/// the wasted SELECT, but this is already correct on both backends.)
+/// On Postgres the candidate SELECT also applies `FOR UPDATE SKIP LOCKED`
+/// (`.for_update_skip_locked()`) so concurrent workers skip already-locked
+/// rows without contending on the same candidate.
 async fn claim_one() -> Result<Option<TaskRow>, TaskError> {
     let now = Utc::now();
     umbral::transaction(|tx| {

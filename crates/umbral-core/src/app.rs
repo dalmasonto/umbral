@@ -527,10 +527,12 @@ impl AppBuilder {
     /// painted on it").
     ///
     /// ```ignore
+    /// use std::sync::Arc;
+    ///
     /// App::builder()
     ///     .authentication(ChainAuthentication::new(vec![
-    ///         Box::new(SessionAuthentication::<AuthUser>::default()),
-    ///         Box::new(BearerAuthentication::default()),
+    ///         Arc::new(SessionAuthentication::default()),
+    ///         Arc::new(BearerAuthentication::default()),
     ///     ]))
     ///     .plugin(RestPlugin::default())      // inherits it
     ///     .plugin(GraphqlPlugin::new())       // inherits it

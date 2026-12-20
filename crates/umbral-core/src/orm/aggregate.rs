@@ -39,6 +39,13 @@ pub enum Aggregate {
     /// `COUNT(*)` when `column` is `None`, `COUNT(col)` when set
     /// (which skips NULLs in the named column).
     Count(Option<String>),
+    /// `COUNT(CASE WHEN <cond> THEN 1 END)` — portable conditional count
+    /// across SQLite and Postgres (gaps6 #28). Returns `0` (never `NULL`)
+    /// when a group has rows none of which satisfy `<cond>`.
+    CountWhere {
+        cond: SimpleExpr,
+        cond_sqlite: Option<SimpleExpr>,
+    },
     /// `SUM(col)` — NULL when no rows match.
     Sum(String),
     /// `AVG(col)` — always renders to a floating-point result type.
@@ -58,6 +65,16 @@ impl Aggregate {
     /// `COUNT(col)` — skips rows where `col` is NULL.
     pub fn count_col(name: impl Into<String>) -> Self {
         Aggregate::Count(Some(name.into()))
+    }
+
+    /// `COUNT(CASE WHEN <pred> THEN 1 END)` — counts only rows satisfying
+    /// `pred` inside an aggregate or `GROUP BY` query, preserving groups whose
+    /// conditional count is `0` (gaps6 #28).
+    pub fn count_where<T>(pred: crate::orm::Predicate<T>) -> Self {
+        Aggregate::CountWhere {
+            cond: pred.cond,
+            cond_sqlite: pred.cond_sqlite,
+        }
     }
 
     /// `SUM(col)`.
@@ -80,12 +97,13 @@ impl Aggregate {
         Aggregate::Min(name.into())
     }
 
-    /// Source column for this aggregate, or `None` for `COUNT(*)`.
-    /// Used by the QuerySet terminals to validate against
-    /// `Model::FIELDS` before running any SQL.
+    /// Source column for this aggregate, or `None` for `COUNT(*)` /
+    /// `COUNT(CASE WHEN ...)`. Used by the QuerySet terminals to validate
+    /// against `Model::FIELDS` before running any SQL.
     pub fn source_column(&self) -> Option<&str> {
         match self {
             Aggregate::Count(c) => c.as_deref(),
+            Aggregate::CountWhere { .. } => None,
             Aggregate::Sum(c) | Aggregate::Avg(c) | Aggregate::Max(c) | Aggregate::Min(c) => {
                 Some(c.as_str())
             }
@@ -95,13 +113,44 @@ impl Aggregate {
     /// Render to a `sea_query::SimpleExpr` for the SELECT list. Both
     /// backends accept the same function names for the supported set.
     pub fn to_simple_expr(&self) -> SimpleExpr {
+        self.to_simple_expr_for("postgres", None)
+    }
+
+    /// Backend- and join-aware rendering of the aggregate expression. When
+    /// `qualify_table` is `Some(table)`, bare column references are qualified
+    /// with `table` so joined queries never fail with ambiguous column errors.
+    pub(crate) fn to_simple_expr_for(
+        &self,
+        backend_name: &str,
+        qualify_table: Option<&str>,
+    ) -> SimpleExpr {
+        let col_expr = |col: &str| match qualify_table {
+            Some(tbl) => Expr::col((Alias::new(tbl), Alias::new(col))),
+            None => Expr::col(Alias::new(col)),
+        };
         match self {
             Aggregate::Count(None) => Func::count(Expr::col(sea_query::Asterisk)).into(),
-            Aggregate::Count(Some(col)) => Func::count(Expr::col(Alias::new(col.as_str()))).into(),
-            Aggregate::Sum(col) => Func::sum(Expr::col(Alias::new(col.as_str()))).into(),
-            Aggregate::Avg(col) => Func::avg(Expr::col(Alias::new(col.as_str()))).into(),
-            Aggregate::Max(col) => Func::max(Expr::col(Alias::new(col.as_str()))).into(),
-            Aggregate::Min(col) => Func::min(Expr::col(Alias::new(col.as_str()))).into(),
+            Aggregate::Count(Some(col)) => Func::count(col_expr(col)).into(),
+            Aggregate::CountWhere { cond, cond_sqlite } => {
+                let raw = if backend_name == "sqlite" {
+                    cond_sqlite.clone().unwrap_or_else(|| cond.clone())
+                } else {
+                    cond.clone()
+                };
+                let expr = match qualify_table {
+                    Some(tbl) => crate::orm::expr::qualify_unqualified_columns(raw, tbl),
+                    None => raw,
+                };
+                Func::count(Expr::case(
+                    expr,
+                    SimpleExpr::Value(sea_query::Value::Int(Some(1))),
+                ))
+                .into()
+            }
+            Aggregate::Sum(col) => Func::sum(col_expr(col)).into(),
+            Aggregate::Avg(col) => Func::avg(col_expr(col)).into(),
+            Aggregate::Max(col) => Func::max(col_expr(col)).into(),
+            Aggregate::Min(col) => Func::min(col_expr(col)).into(),
         }
     }
 
@@ -111,7 +160,7 @@ impl Aggregate {
     /// column's type).
     pub fn kind(&self) -> AggregateKind {
         match self {
-            Aggregate::Count(_) => AggregateKind::Count,
+            Aggregate::Count(_) | Aggregate::CountWhere { .. } => AggregateKind::Count,
             Aggregate::Sum(_) => AggregateKind::Sum,
             Aggregate::Avg(_) => AggregateKind::Avg,
             Aggregate::Max(_) => AggregateKind::Max,

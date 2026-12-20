@@ -1819,6 +1819,35 @@ impl Realtime {
         }
     }
 
+    /// Target every live connection authenticated as `user_id` (alias of
+    /// [`Self::to_user`], gaps6 #29).
+    ///
+    /// Useful when a server needs to deliver an ephemeral event (such as a DM
+    /// or private-room typing indicator) directly to a specific authenticated
+    /// identity without encoding room rosters into public group names.
+    pub fn to_identity(user_id: impl Into<String>) -> Target {
+        Self::to_user(user_id)
+    }
+
+    /// Target every live connection belonging to any of the given authenticated
+    /// identities (gaps6 #29). Duplicate IDs are deduplicated and the payload
+    /// is serialized once before fan-out.
+    pub fn to_identities<I, S>(user_ids: I) -> IdentityTargets
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut seen = HashSet::new();
+        let mut ids = Vec::new();
+        for uid in user_ids {
+            let s = uid.into();
+            if seen.insert(s.clone()) {
+                ids.push(s);
+            }
+        }
+        IdentityTargets { user_ids: ids }
+    }
+
     /// Target every connection in a group/room.
     pub fn to_group(group: impl Into<String>) -> Target {
         Target {
@@ -1830,6 +1859,46 @@ impl Realtime {
     pub fn broadcast() -> Target {
         Target {
             target: TargetKind::Broadcast,
+        }
+    }
+}
+
+/// A pending fan-out send to a set of authenticated identities (gaps6 #29).
+/// Built via [`Realtime::to_identities`]; call [`send`](Self::send).
+pub struct IdentityTargets {
+    user_ids: Vec<String>,
+}
+
+impl IdentityTargets {
+    /// Serialize `data` once and push `event` to every live connection of each
+    /// targeted identity. No-op when `RealtimePlugin` isn't installed or the
+    /// recipient list is empty.
+    pub async fn send<T: Serialize>(self, event: &str, data: &T) {
+        let Some(rt) = REALTIME.get() else {
+            return;
+        };
+        if self.user_ids.is_empty() {
+            return;
+        }
+        let data = match serde_json::to_value(data) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!(
+                    event,
+                    error = %e,
+                    "umbral-realtime: failed to serialize event payload; skipping publish"
+                );
+                return;
+            }
+        };
+        for uid in self.user_ids {
+            rt.broker
+                .publish(Envelope {
+                    target: TargetKind::User(uid),
+                    event: event.to_string(),
+                    data: data.clone(),
+                })
+                .await;
         }
     }
 }
@@ -2121,9 +2190,11 @@ impl RealtimePlugin {
 
     /// Cap the **aggregate** number of live connections across SSE *and*
     /// WebSocket. Once reached, a new handshake is refused with
-    /// `503 Service Unavailable` instead of opening the stream. `None` (the
-    /// default) is unlimited. A freed slot (a disconnect) immediately admits
-    /// the next connection.
+    /// `503 Service Unavailable` instead of opening the stream. Defaults to
+    /// `Some(DEFAULT_MAX_CONNECTIONS)` (10 000); call
+    /// [`unlimited_connections`](Self::unlimited_connections) to remove the
+    /// cap. A freed slot (a disconnect) immediately admits the next
+    /// connection.
     pub fn max_connections(mut self, n: usize) -> Self {
         self.max_connections = Some(n);
         self
