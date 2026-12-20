@@ -615,6 +615,84 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         Ok(count)
     }
 
+    /// Guarded column update inside the transaction that returns every matched
+    /// fresh row and buffers per-row `post_save` (`created = false`) +
+    /// `bulk_post_save` signals to fire after commit (gaps6 #27).
+    pub async fn update_values_and_emit(
+        mut self,
+        values: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Vec<T>, crate::orm::write::WriteError>
+    where
+        T: for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>
+            + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>
+            + serde::Serialize,
+    {
+        let backend = self.tx.backend_name();
+        let audit_before = self.audit_pre_in_tx(backend).await;
+        let mut stmt = self.qs.build_update_for(backend, &values, true)?;
+        let input_values = values;
+        stmt.returning_all();
+
+        let rows: Vec<T> = match self.tx.backend_name() {
+            "sqlite" => {
+                let tx = self.tx.as_sqlite_mut().unwrap();
+                let (sql, vals) = stmt.build_sqlx(SqliteQueryBuilder);
+                sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, vals)
+                    .fetch_all(&mut **tx)
+                    .await
+                    .map_err(|e| {
+                        crate::orm::validation::classify_sql_error(&e, &input_values)
+                            .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e))
+                    })?
+            }
+            _ => {
+                let tx = self.tx.as_pg_mut().unwrap();
+                let (sql, vals) = stmt.build_sqlx(PostgresQueryBuilder);
+                sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, vals)
+                    .fetch_all(&mut **tx)
+                    .await
+                    .map_err(|e| {
+                        crate::orm::validation::classify_sql_error(&e, &input_values)
+                            .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e))
+                    })?
+            }
+        };
+
+        if !rows.is_empty() {
+            let pk_name = pk_field::<T>().map(|f| f.name);
+            let ids: Vec<serde_json::Value> = pk_name
+                .map(|pk_col| {
+                    rows.iter()
+                        .filter_map(|r| serde_json::to_value(r).ok()?.get(pk_col).cloned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !ids.is_empty() {
+                self.audit_post_in_tx(audit_before, &ids, crate::orm::audit::UPDATE)
+                    .await;
+                let table = T::TABLE;
+                self.tx.push_pending_signal(Box::new(move || {
+                    Box::pin(async move {
+                        crate::signals::emit_bulk_post_save_by_table(table, ids, false).await;
+                    })
+                }));
+            }
+            let payloads: Vec<serde_json::Value> = rows
+                .iter()
+                .filter_map(|r| crate::signals::serialize_for_signal::<T>(r, "post_save"))
+                .collect();
+            let table = T::TABLE;
+            self.tx.push_pending_signal(Box::new(move || {
+                Box::pin(async move {
+                    for payload in payloads {
+                        crate::signals::emit_post_save_by_table(table, payload, false).await;
+                    }
+                })
+            }));
+        }
+        Ok(rows)
+    }
+
     /// INSERT one row and return the populated row, inside the transaction.
     ///
     /// This is the `Manager::create_in_tx` equivalent called through the

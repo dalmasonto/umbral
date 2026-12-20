@@ -2005,6 +2005,17 @@ pub enum MigrateError {
         missing: Vec<String>,
         available: Vec<String>,
     },
+    /// gaps6 #31 — a migration file contains an `AddColumn` or `CreateTable`
+    /// with a foreign key targeting a table that is created LATER in the same
+    /// migration file. SQLite silently tolerates altering with a missing FK
+    /// target, whereas Postgres fails with `relation "<target>" does not exist`.
+    /// Caught up front when reading/validating migration files on BOTH backends.
+    InvalidFkOrder {
+        file: String,
+        table: String,
+        column: String,
+        target: String,
+    },
 }
 
 impl std::fmt::Display for MigrateError {
@@ -2133,6 +2144,18 @@ impl std::fmt::Display for MigrateError {
                 group = group.join(", "),
                 missing = missing.join(", "),
                 available = available.join(", "),
+            ),
+            MigrateError::InvalidFkOrder {
+                file,
+                table,
+                column,
+                target,
+            } => write!(
+                f,
+                "umbral migrate: invalid FK operation order in `{file}`: `{table}.{column}` \
+                 references `{target}`, which is created LATER in the same migration. \
+                 Postgres rejects this with `relation \"{target}\" does not exist`. \
+                 Move `CreateTable {{ table: \"{target}\" }}` before `{table}.{column}`."
             ),
         }
     }
@@ -4183,7 +4206,72 @@ fn read_migration_file(path: &Path) -> Result<MigrationFile, MigrateError> {
     let text = std::fs::read_to_string(path)?;
     let file: MigrationFile = serde_json::from_str(&text)?;
     validate_migration_indexes(&file, path)?;
+    validate_migration_fk_order(&file, path)?;
     Ok(file)
+}
+
+/// Refuse a migration file whose operations reference a foreign-key target
+/// table that is created LATER in the SAME file (gaps6 #31).
+///
+/// Enforced on the read path so SQLite and Postgres reject the reversed file
+/// identically before a single statement executes.
+pub fn validate_migration_fk_order(file: &MigrationFile, path: &Path) -> Result<(), MigrateError> {
+    use std::collections::HashSet;
+    let created_in_file: HashSet<&str> = file
+        .operations
+        .iter()
+        .filter_map(|op| match op {
+            Operation::CreateTable { table, .. } => Some(table.as_str()),
+            Operation::RenameTable { to, .. } => Some(to.as_str()),
+            _ => None,
+        })
+        .collect();
+    if created_in_file.is_empty() {
+        return Ok(());
+    }
+    let mut available: HashSet<&str> = HashSet::new();
+    for op in &file.operations {
+        match op {
+            Operation::CreateTable { table, columns, .. } => {
+                for col in columns {
+                    if let Some(target) = col.fk_target.as_deref()
+                        && col.db_constraint
+                        && target != table.as_str()
+                        && created_in_file.contains(target)
+                        && !available.contains(target)
+                    {
+                        return Err(MigrateError::InvalidFkOrder {
+                            file: path.display().to_string(),
+                            table: table.clone(),
+                            column: col.name.clone(),
+                            target: target.to_string(),
+                        });
+                    }
+                }
+                available.insert(table.as_str());
+            }
+            Operation::AddColumn { table, column } => {
+                if let Some(target) = column.fk_target.as_deref()
+                    && column.db_constraint
+                    && target != table.as_str()
+                    && created_in_file.contains(target)
+                    && !available.contains(target)
+                {
+                    return Err(MigrateError::InvalidFkOrder {
+                        file: path.display().to_string(),
+                        table: table.clone(),
+                        column: column.name.clone(),
+                        target: target.to_string(),
+                    });
+                }
+            }
+            Operation::RenameTable { to, .. } => {
+                available.insert(to.as_str());
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// The composite index groups an operation CREATES, as `(kind, columns)` pairs.
@@ -4569,6 +4657,11 @@ pub fn diff(previous: &Snapshot, current: &Snapshot) -> Result<Vec<Operation>, M
         .collect();
 
     let mut ops: Vec<Operation> = Vec::new();
+    // gaps6 #31: hold column/index alterations on existing tables until AFTER
+    // Pass 2 emits newly created tables (`CreateTable`), so an `AddColumn` FK
+    // targeting a table introduced in the SAME migration always runs after that
+    // target table exists (Postgres rejects the reversed order).
+    let mut existing_table_alters: Vec<Operation> = Vec::new();
 
     // gaps.md #93: every table rename `diff` decides on (old_table → new_table),
     // recorded so Pass 4 can rename the parent's M2M junctions instead of
@@ -4604,16 +4697,16 @@ pub fn diff(previous: &Snapshot, current: &Snapshot) -> Result<Vec<Operation>, M
                 renamed_tables.insert(prev.table.clone(), curr.table.clone());
                 // After the rename the columns might also have changed; diff them.
                 let col_ops = diff_columns(name, prev, curr)?;
-                ops.extend(col_ops);
+                existing_table_alters.extend(col_ops);
                 // ...and the table-level constraints (unique_together/indexes).
-                ops.extend(diff_indexes(prev, curr));
+                existing_table_alters.extend(diff_indexes(prev, curr));
             }
             Some(prev) if prev == curr => {}
             Some(prev) => {
-                ops.extend(diff_columns(name, prev, curr)?);
+                existing_table_alters.extend(diff_columns(name, prev, curr)?);
                 // Constraint-only deltas (a new/removed unique_together or
                 // composite index with no column change) — otherwise silent.
-                ops.extend(diff_indexes(prev, curr));
+                existing_table_alters.extend(diff_indexes(prev, curr));
             }
         }
     }
@@ -4766,6 +4859,11 @@ pub fn diff(previous: &Snapshot, current: &Snapshot) -> Result<Vec<Operation>, M
             indexes: create.indexes.clone(),
         });
     }
+
+    // Emit column/index alterations on existing tables AFTER new tables exist
+    // (gaps6 #31), so an `AddColumn` FK to a newly created table always succeeds
+    // on Postgres as well as SQLite.
+    ops.extend(existing_table_alters);
 
     // ---- Pass 3: Emit plain DropTable for unpaired drops. ----
     for drop in &drop_candidates {

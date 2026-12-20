@@ -833,7 +833,8 @@ pub mod signals {
     //! directly only for application-defined (non-model-tied) signals.
 
     pub use umbral_core::signals::{
-        clear_for_tests, current_actor, emit, emit_txn, has_txn_subscribers, subscribe,
+        clear_for_tests, current_actor, emit, emit_post_delete, emit_post_delete_by_table,
+        emit_post_save, emit_post_save_by_table, emit_txn, has_txn_subscribers, subscribe,
         subscribe_async, subscribe_txn, with_actor,
     };
 }

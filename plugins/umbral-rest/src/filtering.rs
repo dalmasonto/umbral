@@ -685,6 +685,7 @@ fn is_numeric_or_temporal(ty: SqlType) -> bool {
             | SqlType::Double
             | SqlType::Date
             | SqlType::Timestamptz
+            | SqlType::Timestamp
             | SqlType::Time
     )
 }
@@ -882,6 +883,10 @@ fn build_predicate(col: &Column, lookup: &str, value: &str) -> Result<SimpleExpr
 }
 
 /// Build an `IN (?, ?, ...)` predicate from a comma-separated value.
+/// Coerces every element through [`coerce_value`] so `Timestamptz`,
+/// `Timestamp`, `Date`, `Time`, `Uuid`, integer, float, boolean, and
+/// text columns all bind typed `sea_query::Value`s on Postgres & SQLite
+/// (gaps6 #32).
 fn build_in_predicate(col: &Column, value: &str) -> Result<SimpleExpr, ApiError> {
     let parts: Vec<&str> = value.split(',').map(|s| s.trim()).collect();
     if parts.is_empty() || (parts.len() == 1 && parts[0].is_empty()) {
@@ -892,28 +897,11 @@ fn build_in_predicate(col: &Column, value: &str) -> Result<SimpleExpr, ApiError>
     }
 
     let expr = Expr::col(Alias::new(&col.name));
-    // FK columns to a String/Uuid-PK target store TEXT/uuid, not BIGINT —
-    // build the IN-list against the target PK type (review #4), so codename
-    // or uuid FK values aren't rejected as "not an integer".
-    match umbral::migrate::fk_effective_type(col) {
-        SqlType::SmallInt | SqlType::Integer | SqlType::BigInt | SqlType::ForeignKey => {
-            let mut ints: Vec<i64> = Vec::with_capacity(parts.len());
-            for p in &parts {
-                let n = p.parse::<i64>().map_err(|_| {
-                    ApiError::BadInput(format!(
-                        "field `{}`: cannot parse `{p}` as integer for `in` lookup",
-                        col.name
-                    ))
-                })?;
-                ints.push(n);
-            }
-            Ok(expr.is_in(ints))
-        }
-        _ => {
-            let texts: Vec<String> = parts.iter().map(|s| s.to_string()).collect();
-            Ok(expr.is_in(texts))
-        }
+    let mut vals: Vec<sea_query::Value> = Vec::with_capacity(parts.len());
+    for p in &parts {
+        vals.push(coerce_value(col, p)?);
     }
+    Ok(expr.is_in(vals))
 }
 
 /// Coerce a query-string value to the typed `sea_query::Value` the
@@ -946,60 +934,58 @@ fn coerce_value(col: &Column, value: &str) -> Result<sea_query::Value, ApiError>
         }
         SqlType::Boolean => sea_query::Value::Bool(Some(parse_bool(value, &col.name)?)),
         SqlType::Date => {
-            // Validate the shape, then store as ISO-8601 text. Both
-            // backends accept the text form for ordering / equality on
-            // date columns (sea_query also accepts NaiveDate directly,
-            // but routing through text keeps the parse error close to
-            // the user input).
-            value.parse::<chrono::NaiveDate>().map_err(|_| {
+            let d = value.parse::<chrono::NaiveDate>().map_err(|_| {
                 ApiError::BadInput(format!(
                     "field `{}`: cannot parse `{value}` as ISO-8601 date (YYYY-MM-DD)",
                     col.name
                 ))
             })?;
-            sea_query::Value::String(Some(Box::new(value.to_string())))
+            sea_query::Value::ChronoDate(Some(Box::new(d)))
         }
         SqlType::Timestamptz => {
-            chrono::DateTime::parse_from_rfc3339(value).map_err(|_| {
-                ApiError::BadInput(format!(
-                    "field `{}`: cannot parse `{value}` as RFC-3339 datetime",
-                    col.name
-                ))
-            })?;
-            sea_query::Value::String(Some(Box::new(value.to_string())))
+            let dt = chrono::DateTime::parse_from_rfc3339(value)
+                .map_err(|_| {
+                    ApiError::BadInput(format!(
+                        "field `{}`: cannot parse `{value}` as RFC-3339 datetime",
+                        col.name
+                    ))
+                })?
+                .with_timezone(&chrono::Utc);
+            sea_query::Value::ChronoDateTimeUtc(Some(Box::new(dt)))
         }
-        // Naive TIMESTAMP (no time zone): validate a naive datetime shape, then
-        // compare as text. Accepts the `T`-separated and space-separated forms.
+        // Naive TIMESTAMP (no time zone): bind as ChronoDateTime so Postgres
+        // compares `timestamp without time zone` directly (gaps6 #32).
         SqlType::Timestamp => {
-            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f")
+            let ndt = chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f")
                 .or_else(|_| chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S"))
                 .or_else(|_| chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M"))
                 .or_else(|_| chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f"))
+                .or_else(|_| chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S"))
                 .map_err(|_| {
                     ApiError::BadInput(format!(
                         "field `{}`: cannot parse `{value}` as a naive datetime",
                         col.name
                     ))
                 })?;
-            sea_query::Value::String(Some(Box::new(value.to_string())))
+            sea_query::Value::ChronoDateTime(Some(Box::new(ndt)))
         }
         SqlType::Time => {
-            value.parse::<chrono::NaiveTime>().map_err(|_| {
+            let t = value.parse::<chrono::NaiveTime>().map_err(|_| {
                 ApiError::BadInput(format!(
                     "field `{}`: cannot parse `{value}` as HH:MM:SS time",
                     col.name
                 ))
             })?;
-            sea_query::Value::String(Some(Box::new(value.to_string())))
+            sea_query::Value::ChronoTime(Some(Box::new(t)))
         }
         SqlType::Uuid => {
-            uuid::Uuid::parse_str(value).map_err(|_| {
+            let u = uuid::Uuid::parse_str(value).map_err(|_| {
                 ApiError::BadInput(format!(
                     "field `{}`: cannot parse `{value}` as UUID",
                     col.name
                 ))
             })?;
-            sea_query::Value::String(Some(Box::new(value.to_string())))
+            sea_query::Value::Uuid(Some(Box::new(u)))
         }
         SqlType::Text => sea_query::Value::String(Some(Box::new(value.to_string()))),
         SqlType::Json => sea_query::Value::String(Some(Box::new(value.to_string()))),
@@ -1364,5 +1350,74 @@ mod choice_validation {
         // The spatial lookups themselves are accepted on a geometry column.
         assert!(validate_lookup("dwithin", &geom_col()).is_ok());
         assert!(validate_lookup("bbox", &geom_col()).is_ok());
+    }
+
+    #[test]
+    fn temporal_and_uuid_filters_bind_typed_sea_query_values_not_strings() {
+        use sea_query::{PostgresQueryBuilder, Query};
+
+        let cases = [
+            (
+                typed_col("created_at", SqlType::Timestamptz),
+                "gte",
+                "2026-03-01T00:00:00Z",
+                "ChronoDateTimeUtc",
+            ),
+            (
+                typed_col("created_at", SqlType::Timestamptz),
+                "in",
+                "2026-01-10T08:00:00Z,2026-06-20T18:00:00Z",
+                "ChronoDateTimeUtc",
+            ),
+            (
+                typed_col("due_date", SqlType::Date),
+                "gte",
+                "2026-03-01",
+                "ChronoDate",
+            ),
+            (
+                typed_col("alarm_time", SqlType::Time),
+                "gt",
+                "12:00:00",
+                "ChronoTime",
+            ),
+            (
+                typed_col("local_ts", SqlType::Timestamp),
+                "lte",
+                "2026-06-20T18:00:00",
+                "ChronoDateTime",
+            ),
+            (
+                typed_col("token_id", SqlType::Uuid),
+                "eq",
+                "11111111-1111-4111-8111-111111111111",
+                "Uuid",
+            ),
+            (
+                typed_col("token_id", SqlType::Uuid),
+                "in",
+                "11111111-1111-4111-8111-111111111111,22222222-2222-4222-8222-222222222222",
+                "Uuid",
+            ),
+        ];
+
+        for (col, lookup, raw, expected_variant) in cases {
+            let pred = build_predicate(&col, lookup, raw)
+                .unwrap_or_else(|e| panic!("build_predicate failed for {lookup}={raw}: {e:?}"));
+            let mut sel = Query::select();
+            sel.from(Alias::new("g6_event"))
+                .column(Alias::new("id"))
+                .and_where(pred);
+            let (_sql, vals) = sel.build(PostgresQueryBuilder);
+            assert!(!vals.0.is_empty(), "expected bound values for {lookup}");
+            for bound in &vals.0 {
+                let dbg = format!("{bound:?}");
+                assert!(
+                    dbg.starts_with(expected_variant),
+                    "filter `{}__{lookup}` bound `{dbg}` instead of `{expected_variant}`",
+                    col.name
+                );
+            }
+        }
     }
 }

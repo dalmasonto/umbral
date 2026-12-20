@@ -741,10 +741,10 @@ pub struct FieldSpec {
     /// columns; on non-string columns the admin falls back to the PK.
     pub is_string_repr: bool,
 
-    /// Soft length cap for display. The admin truncates the value at
-    /// this many characters when rendering it in `list_display` so a
-    /// long body doesn't blow out a column. `0` means no truncation.
-    /// Set via `#[umbral(max_length = N)]`.
+    /// Maximum character length for `Text` columns (`#[umbral(max_length = N)]`,
+    /// `0` = uncapped). Emits `VARCHAR(N)` in migrations, is enforced pre-DB on
+    /// every ORM write path (counting Unicode characters after `trim`/`lowercase`,
+    /// gaps6 #22), and truncates cell display in admin `list_display`.
     pub max_length: u32,
 
     /// Closed-set values for a choices column, in declaration order.

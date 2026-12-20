@@ -1834,6 +1834,7 @@ pub(super) async fn validate_typed_create_map_in_tx<T: Model>(
 /// with refreshed `auto_now`/`auto_user` stamps, or normalized (and optionally
 /// sealed) caller values converted to `sea_query::Value`.
 fn prepare_update_field_value(
+    table: &str,
     field: &crate::orm::FieldSpec,
     val: &serde_json::Value,
     seal_masked: bool,
@@ -1850,6 +1851,28 @@ fn prepare_update_field_value(
     }
     let normalized = crate::orm::write::normalize_json(field.trim, field.lowercase, val);
     let val = normalized.as_ref().unwrap_or(val);
+    // gaps6 #23: run app-registered field cleaners on the typed update path too
+    // (same post-normalization seam as typed create, bulk_create, and dynamic writes).
+    let cleaned = crate::orm::cleaners::apply(table, field.name, val)?;
+    let val = cleaned.as_ref().unwrap_or(val);
+    // gaps6 #22: enforce declared `max_length` pre-DB on the post-normalized,
+    // pre-sealed string so typed `update_values` / `bulk_update` / `save` reject
+    // over-long values with a structured Validator error instead of a Postgres 500.
+    if field.max_length > 0
+        && field.ty == crate::orm::SqlType::Text
+        && let Some(s) = val.as_str()
+    {
+        let len = s.chars().count();
+        if len > field.max_length as usize {
+            return Err(WriteError::Validator {
+                field: field.name.to_string(),
+                message: format!(
+                    "Must be at most {} characters (got {len}).",
+                    field.max_length
+                ),
+            });
+        }
+    }
     let sealed = if seal_masked
         && field.ty == crate::orm::SqlType::Text
         && field.widget == Some("masked")
@@ -4255,6 +4278,132 @@ impl<T: Model> QuerySet<T> {
         self.update_values_inner(values, true).await
     }
 
+    /// Guarded column update like [`Self::update_values`] that also returns
+    /// every matched fresh row and emits per-row `post_save:<table>`
+    /// (`created = false`, with `SIGNAL_SKIP_FIELDS` stripped) in addition to
+    /// `bulk_post_save` (gaps6 #27).
+    ///
+    /// Use this when you want a lost-update-safe `filter(id & status = expected)`
+    /// update whose changes still reach `umbral-realtime` `expose` subscribers
+    /// and per-row `post_save` listeners without a whole-row `save()`.
+    pub async fn update_values_and_emit(
+        self,
+        values: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Vec<T>, crate::orm::write::WriteError>
+    where
+        T: for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>
+            + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>
+            + serde::Serialize,
+    {
+        self.check_annotations()?;
+        if T::VIEW.is_some() {
+            return Err(crate::orm::write::WriteError::ReadOnlyView {
+                table: T::TABLE.to_string(),
+            });
+        }
+        let atomic = self.should_atomic_wrap();
+        let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Write);
+        let backend = pool.backend_name();
+        let audit_before = self.audit_pre(backend).await;
+        let mut stmt = self.build_update_for(backend, &values, true)?;
+        let input_values = values;
+        stmt.returning_all();
+
+        let rows: Vec<T> = match pool {
+            DbPool::Sqlite(pool) => {
+                let (sql, vals) = stmt.build_sqlx(SqliteQueryBuilder);
+                if atomic {
+                    let mut tx = pool
+                        .begin()
+                        .await
+                        .map_err(crate::orm::write::WriteError::Sqlx)?;
+                    let res = sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, vals)
+                        .fetch_all(&mut *tx)
+                        .await;
+                    match res {
+                        Ok(rows) => {
+                            tx.commit()
+                                .await
+                                .map_err(crate::orm::write::WriteError::Sqlx)?;
+                            rows
+                        }
+                        Err(e) => {
+                            let _ = tx.rollback().await;
+                            return Err(crate::orm::validation::classify_sql_error(
+                                &e,
+                                &input_values,
+                            )
+                            .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e)));
+                        }
+                    }
+                } else {
+                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, vals)
+                        .fetch_all(&pool)
+                        .await
+                        .map_err(|e| {
+                            crate::orm::validation::classify_sql_error(&e, &input_values)
+                                .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e))
+                        })?
+                }
+            }
+            DbPool::Postgres(pool) => {
+                let (sql, vals) = stmt.build_sqlx(PostgresQueryBuilder);
+                if atomic {
+                    let mut tx = pool
+                        .begin()
+                        .await
+                        .map_err(crate::orm::write::WriteError::Sqlx)?;
+                    let res = sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, vals)
+                        .fetch_all(&mut *tx)
+                        .await;
+                    match res {
+                        Ok(rows) => {
+                            tx.commit()
+                                .await
+                                .map_err(crate::orm::write::WriteError::Sqlx)?;
+                            rows
+                        }
+                        Err(e) => {
+                            let _ = tx.rollback().await;
+                            return Err(crate::orm::validation::classify_sql_error(
+                                &e,
+                                &input_values,
+                            )
+                            .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e)));
+                        }
+                    }
+                } else {
+                    sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, vals)
+                        .fetch_all(&pool)
+                        .await
+                        .map_err(|e| {
+                            crate::orm::validation::classify_sql_error(&e, &input_values)
+                                .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e))
+                        })?
+                }
+            }
+        };
+
+        if !rows.is_empty() {
+            let pk_name = pk_field::<T>().map(|f| f.name);
+            let ids: Vec<JsonValue> = pk_name
+                .map(|pk_col| {
+                    rows.iter()
+                        .filter_map(|r| serde_json::to_value(r).ok()?.get(pk_col).cloned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !ids.is_empty() {
+                Self::audit_post(audit_before, &ids, crate::orm::audit::UPDATE).await;
+                crate::signals::emit_bulk_post_save::<T>(ids, false).await;
+            }
+            for row in &rows {
+                crate::signals::emit_post_save::<T>(row, false).await;
+            }
+        }
+        Ok(rows)
+    }
+
     /// Internal `update_values` that lets `update_or_create` pass an already
     /// serde-serialized model map (where `Masked<T>` was already sealed by
     /// `Masked::serialize`) without double-sealing.
@@ -4522,7 +4671,8 @@ impl<T: Model> QuerySet<T> {
             if field.auto_now || field.auto_user {
                 continue;
             }
-            if let Some(sea_value) = prepare_update_field_value(field, val, seal_masked)? {
+            if let Some(sea_value) = prepare_update_field_value(T::TABLE, field, val, seal_masked)?
+            {
                 stmt.value(Alias::new(field.name), sea_value);
             }
         }
@@ -6088,7 +6238,7 @@ impl<T: Model> Manager<T> {
                     .get(field.name)
                     .cloned()
                     .unwrap_or(serde_json::Value::Null);
-                let Some(cell) = prepare_update_field_value(field, &val, false)? else {
+                let Some(cell) = prepare_update_field_value(T::TABLE, field, &val, false)? else {
                     continue;
                 };
                 let pk_sea = json_to_sea_value(pk_ty, pk_val, false, pk_name, None)?;
@@ -6532,8 +6682,8 @@ impl<T: Model> Manager<T> {
                 // gaps7 #40: share one UPDATE cell builder with `build_update_for`
                 // and `bulk_update` so normalization, `auto_now`/`auto_user`
                 // refresh, and `auto_now_add`/`auto_user_add` freezing never drift.
-                if let Some(sea_val) =
-                    prepare_update_field_value(field, &val, false).map_err(SaveError::Write)?
+                if let Some(sea_val) = prepare_update_field_value(T::TABLE, field, &val, false)
+                    .map_err(SaveError::Write)?
                 {
                     stmt.value(Alias::new(field.name), sea_val);
                 }

@@ -3276,6 +3276,15 @@ impl From<sqlx::Error> for ApiError {
             tracing::warn!(error = %e, "REST: sqlx protocol error mapped to a generic 400");
             return Self::BadInput("malformed request".to_string());
         }
+        // gaps6 #32: Postgres `42883` (undefined_function / operator type
+        // mismatch) on a filter or query expression is a client-shape error,
+        // not a 500. Log full DB error server-side; return opaque 400.
+        if let sqlx::Error::Database(ref db_err) = e
+            && db_err.code().as_deref() == Some("42883")
+        {
+            tracing::warn!(error = %e, "REST: Postgres 42883 operator mismatch mapped to 400");
+            return Self::BadInput("invalid filter or operator for column type".to_string());
+        }
         Self::Sqlx(e)
     }
 }

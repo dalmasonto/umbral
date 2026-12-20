@@ -47,6 +47,7 @@ use crate::orm::write::WriteError;
 pub async fn validate_on_create(meta: &ModelMeta, body: &Map<String, Value>) -> Vec<WriteError> {
     let mut errors = validate_required_create(meta, body);
     errors.extend(validate_choices(meta, body));
+    errors.extend(validate_text_lengths(meta, body));
     errors.extend(validate_m2m_relations(meta, body).await);
     let mut fk_errors = validate_fk_references(meta, body).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
@@ -82,6 +83,7 @@ pub async fn validate_on_create_in_tx(
 ) -> Vec<WriteError> {
     let mut errors = validate_required_create(meta, body);
     errors.extend(validate_choices(meta, body));
+    errors.extend(validate_text_lengths(meta, body));
     errors.extend(validate_m2m_relations_in_tx(meta, body, tx).await);
     let mut fk_errors = validate_fk_references_in_tx(meta, body, tx).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
@@ -114,6 +116,7 @@ pub async fn validate_on_typed_create(
 ) -> Vec<WriteError> {
     let mut errors = Vec::new();
     errors.extend(validate_choices(meta, body));
+    errors.extend(validate_text_lengths(meta, body));
     errors.extend(validate_m2m_relations(meta, body).await);
     let mut fk_errors = validate_fk_references(meta, body).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
@@ -141,6 +144,7 @@ pub async fn validate_on_typed_create_in_tx(
 ) -> Vec<WriteError> {
     let mut errors = Vec::new();
     errors.extend(validate_choices(meta, body));
+    errors.extend(validate_text_lengths(meta, body));
     errors.extend(validate_m2m_relations_in_tx(meta, body, tx).await);
     let mut fk_errors = validate_fk_references_in_tx(meta, body, tx).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
@@ -161,6 +165,7 @@ pub async fn validate_on_typed_create_in_tx(
 pub async fn validate_on_update(meta: &ModelMeta, body: &Map<String, Value>) -> Vec<WriteError> {
     let mut errors = validate_required_update(meta, body);
     errors.extend(validate_choices(meta, body));
+    errors.extend(validate_text_lengths(meta, body));
     errors.extend(validate_m2m_relations(meta, body).await);
     let mut fk_errors = validate_fk_references(meta, body).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
@@ -191,6 +196,7 @@ pub async fn validate_on_update_in_tx(
 ) -> Vec<WriteError> {
     let mut errors = validate_required_update(meta, body);
     errors.extend(validate_choices(meta, body));
+    errors.extend(validate_text_lengths(meta, body));
     errors.extend(validate_m2m_relations_in_tx(meta, body, tx).await);
     let mut fk_errors = validate_fk_references_in_tx(meta, body, tx).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
@@ -455,6 +461,41 @@ pub fn validate_numeric_bounds(meta: &ModelMeta, body: &Map<String, Value>) -> V
                     message: format!("must be <= {max} (got {n})."),
                 });
             }
+        }
+    }
+    out
+}
+
+/// Reject string body values that exceed a column's declared
+/// `max_length` (`#[umbral(max_length = N)]`, `0` = uncapped, gaps6 #22).
+///
+/// Counts Unicode scalar values (`chars().count()`, matching Postgres
+/// `VARCHAR(N)` and `umbral_core::validate::check_max_length`) on the
+/// post-normalization (`trim`/`lowercase`) value so an over-long string
+/// surfaces as a structured 400 `WriteError::Validator` on every backend
+/// instead of hitting Postgres `22001` as a 500.
+pub fn validate_text_lengths(meta: &ModelMeta, body: &Map<String, Value>) -> Vec<WriteError> {
+    let mut out = Vec::new();
+    for col in &meta.fields {
+        if col.max_length == 0 || !matches!(col.ty, SqlType::Text) {
+            continue;
+        }
+        let Some(value) = body.get(&col.name) else {
+            continue;
+        };
+        if !value.is_string() {
+            continue;
+        }
+        let normalized = crate::orm::write::normalize_json(col.trim, col.lowercase, value);
+        let Some(s) = normalized.as_ref().unwrap_or(value).as_str() else {
+            continue;
+        };
+        let len = s.chars().count();
+        if len > col.max_length as usize {
+            out.push(WriteError::Validator {
+                field: col.name.clone(),
+                message: format!("Must be at most {} characters (got {len}).", col.max_length),
+            });
         }
     }
     out

@@ -20,7 +20,7 @@ sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio", "chrono", "uuid
 # already builds on sea-query under the hood; we use the same
 # primitives (Condition / SimpleExpr) to construct filter-
 # style WHERE clauses that DynQuerySet::filter_condition splices in.
-sea-query = "0.32"
+sea-query = { version = "0.32", features = ["with-chrono", "with-uuid"] }
 uuid = { version = "1", features = ["serde", "v7"] }
 # async-trait makes the Authentication trait object-safe (`dyn
 # Authentication`). Rust's native async fn in traits doesn't yet
