@@ -51,6 +51,31 @@ cargo add umbral-realtime
 - **One connection per browser** - a `SharedWorker` shares a single SSE stream across all tabs and subscriptions, so opening many tabs never exhausts the browser's HTTP/1.1 connection limit.
 - **Fire-and-forget sends** - `Realtime::to_user / to_group / broadcast` publish without blocking on socket I/O and no-op when the plugin isn't installed, so a handler can call them unconditionally (`Realtime::is_installed()` if you need to check).
 
+## Bearer-token apps (SPA / mobile PWA)
+
+Browsers cannot attach an `Authorization: Bearer ...` header to `new EventSource(...)` or `new WebSocket(...)`. Alongside the cookie-session default, `umbral-realtime` ships two first-class bearer-token flows:
+
+1. **Single-use handshake tickets (works for both SSE and WebSocket):** enable `.tickets()` (default 60 s TTL, or `.tickets_with_ttl(Duration)`) on `RealtimePlugin` to mount `POST /realtime/ticket`. The client exchanges its bearer token for a single-use ticket and connects with `?ticket=<token>` (atomically consumed; expired or replayed tickets return `401`):
+
+```rust
+RealtimePlugin::new()
+    .tickets()
+    .group_policy_fn(|user, group| user.is_some() || group.starts_with("public:"))
+```
+
+```js
+const { ticket } = await umbral.realtime.fetchTicket({ token: myBearerToken });
+umbral.realtime.subscribe("shop:42", { sale: onSale }, { ticket });
+// or WebSocket:
+const ws = umbral.realtime.connectWs("shop:42", { ticket });
+```
+
+2. **WebSocket subprotocol (`Sec-WebSocket-Protocol: bearer.<token>`):** WebSocket clients can also pass the bearer token via subprotocol — `umbral-realtime` authenticates it through your normal `Authentication` / `IdentityResolver` and echoes the chosen subprotocol per RFC 6455:
+
+```js
+const ws = umbral.realtime.connectWs("shop:42", { bearerToken: myBearerToken });
+```
+
 ## See also
 
 - The full **[Realtime section](/docs/v0.0.1/realtime/getting-started)** for setup, gating, model subscriptions, presence, transports, and scaling.

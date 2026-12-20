@@ -214,9 +214,9 @@ pub const REALTIME_CLIENT_JS: &str = r#"// umbral realtime client — share ONE 
     return { unsubscribe: unsubscribe };
   }
 
-  function viaEventSource(groups, handlers) {
+  function viaEventSource(groups, handlers, ticket) {
     var mine = splitGroups(groups);
-    var es = new EventSource("__UMBRAL_RT_BASE__/sse?groups=" + encodeURIComponent(groups));
+    var es = new EventSource("__UMBRAL_RT_BASE__/sse?groups=" + encodeURIComponent(groups) + (ticket ? "&ticket=" + encodeURIComponent(ticket) : ""));
     // Single enveloped event type: listen once, unwrap {c,e,d}, route by `c`.
     es.addEventListener("u", function (e) {
       var env;
@@ -238,11 +238,54 @@ pub const REALTIME_CLIENT_JS: &str = r#"// umbral realtime client — share ONE 
   }
 
   window.umbral.realtime = {
-    // subscribe(groups, { eventName: function (data, rawEvent) { ... }, ... })
+    // Mint a single-use handshake ticket via `POST __UMBRAL_RT_BASE__/ticket`
+    // using an app bearer token (gaps8 #2). Resolves to `{ ticket, expires_in }`.
+    fetchTicket: function (opts) {
+      opts = opts || {};
+      var headers = Object.assign({}, opts.headers || {});
+      if (opts.token) headers["Authorization"] = "Bearer " + opts.token;
+      return fetch("__UMBRAL_RT_BASE__/ticket", {
+        method: "POST",
+        headers: headers,
+        credentials: opts.credentials || "same-origin"
+      }).then(function (res) {
+        if (!res.ok) throw new Error("realtime ticket request failed: " + res.status);
+        return res.json();
+      });
+    },
+
+    // Open a WebSocket to `__UMBRAL_RT_BASE__/ws` with optional single-use
+    // `opts.ticket`, `opts.bearerToken` (`Sec-WebSocket-Protocol: bearer.<token>`),
+    // or explicit `opts.protocols` array (gaps8 #2).
+    connectWs: function (groups, opts) {
+      opts = opts || {};
+      var proto = (window.location && window.location.protocol === "https:") ? "wss:" : "ws:";
+      var host = (window.location && window.location.host) ? window.location.host : "";
+      var url = proto + "//" + host + "__UMBRAL_RT_BASE__/ws?groups=" + encodeURIComponent(groups || "");
+      if (opts.ticket) url += "&ticket=" + encodeURIComponent(opts.ticket);
+      var protocols = Array.isArray(opts.protocols) ? opts.protocols.slice() : [];
+      if (opts.bearerToken && !opts.ticket) {
+        protocols.unshift("bearer." + opts.bearerToken);
+      }
+      return protocols.length ? new WebSocket(url, protocols) : new WebSocket(url);
+    },
+
+    // subscribe(groups, { eventName: function (data, rawEvent) { ... }, ... }, opts?)
     // → { unsubscribe: fn }
-    subscribe: function (groups, handlers) {
+    // Pass `opts.ticket` (from `fetchTicket`) for bearer-token SSE auth (gaps8 #2).
+    subscribe: function (groups, handlers, opts) {
       handlers = handlers || {};
+      opts = opts || {};
       var names = Object.keys(handlers);
+      // Single-use ticket: connect directly via EventSource so the SharedWorker
+      // doesn't replay an already-consumed ticket on a union reconnect.
+      if (opts.ticket) {
+        if ("EventSource" in window) {
+          try { return viaEventSource(groups, handlers, opts.ticket); }
+          catch (_) { return noSub(); }
+        }
+        return noSub();
+      }
       // Preferred: ONE shared connection over the union of all tabs' groups.
       if ("SharedWorker" in window) {
         try { return viaWorker(groups, handlers, names); }
@@ -250,7 +293,7 @@ pub const REALTIME_CLIENT_JS: &str = r#"// umbral realtime client — share ONE 
       }
       // Fallback: a per-tab EventSource (no SharedWorker, or it threw).
       if ("EventSource" in window) {
-        try { return viaEventSource(groups, handlers); }
+        try { return viaEventSource(groups, handlers, null); }
         catch (_) { return noSub(); }
       }
       // Degrade silently — same as the legacy raw-EventSource consumer did.

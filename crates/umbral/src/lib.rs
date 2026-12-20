@@ -233,6 +233,7 @@ pub use sqlx as _sqlx;
 pub use sqlx;
 
 pub use umbral_core::app::{App, AppBuilder, BuildError, FkEdge};
+pub use umbral_core::random_token_hex;
 pub use umbral_core::settings::{Environment, Settings};
 
 /// A boxed-error `Result` alias short enough to write as a `main` return

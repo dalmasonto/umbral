@@ -18,10 +18,33 @@ use tokio::sync::mpsc;
 
 use crate::{ConnId, Handshake, MessageContext, MessageHandler, Realtime, Registry};
 
-/// `?groups=chat:123,presence` — the rooms a client joins at handshake.
+/// `?groups=chat:123,presence&ticket=...` — the rooms a client joins at
+/// handshake, plus an optional single-use ticket (gaps8 #2).
 #[derive(Deserialize)]
 pub(crate) struct WsQuery {
     groups: Option<String>,
+    ticket: Option<String>,
+}
+
+/// Extract a `bearer.<token>` subprotocol offered in `Sec-WebSocket-Protocol`
+/// (gaps8 #2). Returns `(full_protocol_string, raw_token)` so the handler can
+/// both pass `Authorization: Bearer <token>` to the identity resolver AND echo
+/// the exact offered subprotocol in the 101 Switching Protocols response.
+pub(crate) fn extract_bearer_subprotocol(headers: &HeaderMap) -> Option<(String, String)> {
+    for val in headers.get_all(http::header::SEC_WEBSOCKET_PROTOCOL) {
+        let Ok(s) = val.to_str() else {
+            continue;
+        };
+        for item in s.split(',') {
+            let trimmed = item.trim();
+            if let Some(tok) = trimmed.strip_prefix("bearer.")
+                && !tok.is_empty()
+            {
+                return Some((trimmed.to_string(), tok.to_string()));
+            }
+        }
+    }
+    None
 }
 
 /// Whether the running app is in [`Environment::Dev`](umbral::Environment::Dev).
@@ -141,6 +164,23 @@ pub(crate) async fn ws_handler(
         return (StatusCode::FORBIDDEN, "cross-origin WebSocket rejected").into_response();
     }
 
+    // gaps8 #2: accept `Sec-WebSocket-Protocol: bearer.<token>` when no
+    // `?ticket=` or `Authorization` header was sent, bridging it into
+    // `Authorization: Bearer <token>` for the app's IdentityResolver and
+    // echoing the matched subprotocol per RFC 6455.
+    let (effective_headers, ws) = if q.ticket.is_none()
+        && !headers.contains_key(http::header::AUTHORIZATION)
+        && let Some((proto, token)) = extract_bearer_subprotocol(&headers)
+    {
+        let mut cloned = headers.clone();
+        if let Ok(hv) = http::HeaderValue::from_str(&format!("Bearer {token}")) {
+            cloned.insert(http::header::AUTHORIZATION, hv);
+        }
+        (cloned, ws.protocols([proto]))
+    } else {
+        (headers, ws)
+    };
+
     // Identity → group policy → register (aggregate cap enforced *before*
     // upgrading, so a refusal returns 503 rather than a half-open socket) →
     // presence. Shared verbatim with the SSE handshake so the join-
@@ -153,7 +193,13 @@ pub(crate) async fn ws_handler(
         user_id,
         registry,
         ..
-    } = match crate::authorize_handshake(&headers, q.groups.as_deref()).await {
+    } = match crate::authorize_handshake(
+        &effective_headers,
+        q.groups.as_deref(),
+        q.ticket.as_deref(),
+    )
+    .await
+    {
         Ok(h) => h,
         Err(resp) => return resp,
     };

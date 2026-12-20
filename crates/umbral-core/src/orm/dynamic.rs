@@ -179,6 +179,11 @@ pub struct DynQuerySet<'a> {
     /// leaving every other hidden column stripped. See
     /// [`DynQuerySet::reveal`].
     reveal_cols: Vec<String>,
+    /// Extra computed SELECT expressions projected alongside the model's
+    /// columns as `<expr> AS "<alias>"` (gaps8 #1 — REST aggregate annotations).
+    /// Also valid targets for `order_by_col` so `?ordering=-sold_today` sorts
+    /// in SQL before `LIMIT`/`OFFSET`.
+    extra_selects: Vec<(String, sea_query::SimpleExpr)>,
 }
 
 /// Turn a string that arrived from a URL, a form or an identity into a correctly-TYPED
@@ -392,6 +397,7 @@ impl<'a> DynQuerySet<'a> {
             trusted: false,
             revealed: false,
             reveal_cols: Vec::new(),
+            extra_selects: Vec::new(),
         }
     }
 
@@ -1027,10 +1033,22 @@ impl<'a> DynQuerySet<'a> {
         self
     }
 
-    /// Add `ORDER BY <col> ASC|DESC`. Unknown columns are silently
-    /// dropped. Multiple calls append (sea-query semantics).
+    /// Project an extra computed SQL expression as `<expr> AS "<alias>"`
+    /// (gaps8 #1 — e.g. correlated aggregate subqueries for REST annotations).
+    /// The alias is decoded into each row's JSON map by `fetch_as_json` and
+    /// is also accepted by [`Self::order_by_col`].
+    pub fn annotate_expr(mut self, alias: impl Into<String>, expr: sea_query::SimpleExpr) -> Self {
+        self.extra_selects.push((alias.into(), expr));
+        self
+    }
+
+    /// Add `ORDER BY <col> ASC|DESC`. Unknown columns (not on the model and
+    /// not declared via [`Self::annotate_expr`]) are silently dropped.
+    /// Multiple calls append (sea-query semantics).
     pub fn order_by_col(mut self, col: &str, descending: bool) -> Self {
-        if self.meta.fields.iter().any(|c| c.name == col) {
+        if self.meta.fields.iter().any(|c| c.name == col)
+            || self.extra_selects.iter().any(|(a, _)| a == col)
+        {
             self.order.push((col.to_string(), descending));
         }
         self
@@ -1936,6 +1954,9 @@ impl<'a> DynQuerySet<'a> {
         for c in &select_cols {
             q.column(Alias::new(c));
         }
+        for (alias, expr) in &self.extra_selects {
+            q.expr_as(expr.clone(), Alias::new(alias));
+        }
         let where_clauses = self.effective_where_clauses();
         for cond in &where_clauses {
             q.cond_where(cond.clone());
@@ -2012,6 +2033,9 @@ impl<'a> DynQuerySet<'a> {
         for c in &select_cols {
             q.column(Alias::new(c));
         }
+        for (alias, expr) in &self.extra_selects {
+            q.expr_as(expr.clone(), Alias::new(alias));
+        }
         let where_clauses = self.effective_where_clauses();
         for cond in &where_clauses {
             q.cond_where(cond.clone());
@@ -2059,6 +2083,9 @@ impl<'a> DynQuerySet<'a> {
                             let v = self.reveal_value(col_meta, decode_to_json(&row, col_meta)?);
                             entry.insert((*col_name).clone(), v);
                         }
+                        for (alias, _) in &self.extra_selects {
+                            entry.insert(alias.clone(), decode_sqlite_dynamic_expr(&row, alias));
+                        }
                         out.push(entry);
                     }
                     out
@@ -2073,6 +2100,9 @@ impl<'a> DynQuerySet<'a> {
                         for (col_name, col_meta) in &selected_cols {
                             let v = self.reveal_value(col_meta, decode_pg_to_json(&row, col_meta)?);
                             entry.insert((*col_name).clone(), v);
+                        }
+                        for (alias, _) in &self.extra_selects {
+                            entry.insert(alias.clone(), decode_pg_dynamic_expr(&row, alias));
                         }
                         out.push(entry);
                     }
@@ -2106,7 +2136,95 @@ impl<'a> DynQuerySet<'a> {
         }
         Ok(out)
     }
+}
 
+/// Best-effort dynamic JSON decode for an `annotate_expr` alias on SQLite
+/// (gaps8 #1). Handles integers, floats, strings, booleans, and NULL.
+fn decode_sqlite_dynamic_expr(row: &sqlx::sqlite::SqliteRow, alias: &str) -> serde_json::Value {
+    use sqlx::Row;
+    if let Ok(v) = row.try_get::<Option<i64>, _>(alias) {
+        return match v {
+            Some(n) => serde_json::Value::from(n),
+            None => serde_json::Value::Null,
+        };
+    }
+    if let Ok(v) = row.try_get::<Option<f64>, _>(alias) {
+        return match v {
+            Some(n) => serde_json::Value::from(n),
+            None => serde_json::Value::Null,
+        };
+    }
+    if let Ok(v) = row.try_get::<Option<String>, _>(alias) {
+        return match v {
+            Some(s) => serde_json::Value::String(s),
+            None => serde_json::Value::Null,
+        };
+    }
+    if let Ok(v) = row.try_get::<Option<bool>, _>(alias) {
+        return match v {
+            Some(b) => serde_json::Value::Bool(b),
+            None => serde_json::Value::Null,
+        };
+    }
+    serde_json::Value::Null
+}
+
+/// Best-effort dynamic JSON decode for an `annotate_expr` alias on Postgres
+/// (gaps8 #1). Also decodes `NUMERIC` (which Postgres returns for `SUM(int)` /
+/// `AVG(int)`) via `rust_decimal::Decimal` so integer sums stay JSON numbers.
+fn decode_pg_dynamic_expr(row: &sqlx::postgres::PgRow, alias: &str) -> serde_json::Value {
+    use rust_decimal::prelude::ToPrimitive;
+    use sqlx::Row;
+    if let Ok(v) = row.try_get::<Option<i64>, _>(alias) {
+        return match v {
+            Some(n) => serde_json::Value::from(n),
+            None => serde_json::Value::Null,
+        };
+    }
+    if let Ok(v) = row.try_get::<Option<i32>, _>(alias) {
+        return match v {
+            Some(n) => serde_json::Value::from(n),
+            None => serde_json::Value::Null,
+        };
+    }
+    if let Ok(v) = row.try_get::<Option<rust_decimal::Decimal>, _>(alias) {
+        return match v {
+            Some(d) => {
+                if d.is_integer()
+                    && let Some(n) = d.to_i64()
+                {
+                    serde_json::Value::from(n)
+                } else if let Some(f) = d.to_f64() {
+                    serde_json::Value::from(f)
+                } else {
+                    serde_json::Value::String(d.to_string())
+                }
+            }
+            None => serde_json::Value::Null,
+        };
+    }
+    if let Ok(v) = row.try_get::<Option<f64>, _>(alias) {
+        return match v {
+            Some(n) => serde_json::Value::from(n),
+            None => serde_json::Value::Null,
+        };
+    }
+    if let Ok(v) = row.try_get::<Option<String>, _>(alias) {
+        return match v {
+            Some(s) => serde_json::Value::String(s),
+            None => serde_json::Value::Null,
+        };
+    }
+    if let Ok(v) = row.try_get::<Option<bool>, _>(alias) {
+        return match v {
+            Some(b) => serde_json::Value::Bool(b),
+            None => serde_json::Value::Null,
+        };
+    }
+    serde_json::Value::Null
+}
+
+impl<'a> DynQuerySet<'a> {
     /// Terminal: fetch the first row (LIMIT 1) as a JSON object.
     /// Returns `None` when the filter matches zero rows.
     pub async fn first_as_json(

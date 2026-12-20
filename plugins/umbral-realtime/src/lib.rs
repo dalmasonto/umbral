@@ -105,6 +105,90 @@ pub const DEFAULT_MAX_CONNECTIONS: usize = 10_000;
 /// with [`RealtimePlugin::ws_max_messages_per_sec`].
 pub const DEFAULT_WS_MAX_MESSAGES_PER_SEC: u32 = 100;
 
+/// Default TTL for single-use realtime handshake tickets minted by
+/// `POST {base}/ticket` (`RealtimePlugin::tickets()`, gaps8 #2).
+pub const DEFAULT_TICKET_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+const MAX_PENDING_TICKETS: usize = 100_000;
+
+/// In-memory store of short-lived, single-use handshake tickets (gaps8 #2).
+/// Allows browser `EventSource` and `WebSocket` clients in bearer-token apps
+/// to exchange an authenticated `POST {base}/ticket` for a `?ticket=...`
+/// query token without placing long-lived bearer secrets in URLs.
+pub(crate) struct TicketStore {
+    ttl: std::time::Duration,
+    entries: Mutex<HashMap<String, (String, std::time::Instant)>>,
+}
+
+impl TicketStore {
+    fn new(ttl: std::time::Duration) -> Self {
+        Self {
+            ttl,
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn mint(&self, user_id: String) -> (String, u64) {
+        let now = std::time::Instant::now();
+        let expires_at = now + self.ttl;
+        let token = umbral::random_token_hex(32);
+        let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= MAX_PENDING_TICKETS {
+            map.retain(|_, (_, exp)| *exp > now);
+            // If still at capacity (flood of fresh tickets), evict the oldest
+            // entries so memory stays bounded.
+            if map.len() >= MAX_PENDING_TICKETS
+                && let Some(oldest_key) = map
+                    .iter()
+                    .min_by_key(|(_, (_, exp))| *exp)
+                    .map(|(k, _)| k.clone())
+            {
+                map.remove(&oldest_key);
+            }
+        }
+        map.insert(token.clone(), (user_id, expires_at));
+        (token, self.ttl.as_secs().max(1))
+    }
+
+    /// Atomically consume a ticket. Returns `Some(user_id)` iff the ticket
+    /// existed and had not expired; removes it either way so replay always fails.
+    fn consume(&self, token: &str) -> Option<String> {
+        let now = std::time::Instant::now();
+        let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let (user_id, exp) = map.remove(token)?;
+        if exp > now { Some(user_id) } else { None }
+    }
+}
+
+/// `POST {base}/ticket` — authenticates the caller with the configured
+/// `IdentityResolver` (or app-wide `Authentication`), mints a short-lived
+/// single-use ticket, and returns `{"ticket": "...", "expires_in": N}` with
+/// `Cache-Control: no-store` (gaps8 #2).
+async fn ticket_handler(headers: HeaderMap) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let Some(store) = Realtime::ticket_store() else {
+        return (http::StatusCode::NOT_FOUND, "realtime tickets not enabled").into_response();
+    };
+    let Some(user_id) = Realtime::resolver()(headers).await else {
+        return (
+            http::StatusCode::UNAUTHORIZED,
+            [(http::header::CACHE_CONTROL, "no-store")],
+            axum::Json(serde_json::json!({ "detail": "authentication required" })),
+        )
+            .into_response();
+    };
+    let (ticket, expires_in) = store.mint(user_id);
+    (
+        http::StatusCode::OK,
+        [(http::header::CACHE_CONTROL, "no-store")],
+        axum::Json(serde_json::json!({
+            "ticket": ticket,
+            "expires_in": expires_in,
+        })),
+    )
+        .into_response()
+}
+
 static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(1);
 
 /// One server→client event: a named event plus a JSON payload. The SSE
@@ -1512,10 +1596,25 @@ pub(crate) struct Handshake {
 pub(crate) async fn authorize_handshake(
     headers: &HeaderMap,
     groups_param: Option<&str>,
+    ticket_param: Option<&str>,
 ) -> Result<Handshake, axum::response::Response> {
     use axum::response::IntoResponse;
 
-    let user_id = Realtime::resolver()(headers.clone()).await;
+    // gaps8 #2: when `?ticket=` is present, consume it atomically (single-use
+    // + TTL). Never log the raw ticket value, and never silently downgrade an
+    // invalid/expired/replayed ticket to an anonymous connection.
+    let user_id = if let Some(raw_ticket) = ticket_param {
+        let Some(uid) = Realtime::consume_ticket(raw_ticket) else {
+            return Err((
+                http::StatusCode::UNAUTHORIZED,
+                "invalid or expired realtime ticket",
+            )
+                .into_response());
+        };
+        Some(uid)
+    } else {
+        Realtime::resolver()(headers.clone()).await
+    };
 
     let requested: Vec<String> = groups_param
         .unwrap_or("")
@@ -1598,6 +1697,10 @@ pub struct Realtime {
     /// Per-connection inbound message-rate cap, messages/sec (`0` = disabled).
     /// Default [`DEFAULT_WS_MAX_MESSAGES_PER_SEC`].
     ws_max_messages_per_sec: u32,
+    /// Optional single-use handshake ticket store (gaps8 #2). `Some` when
+    /// [`RealtimePlugin::tickets`] or [`RealtimePlugin::tickets_with_ttl`] was
+    /// enabled.
+    tickets: Option<Arc<TicketStore>>,
 }
 
 impl Realtime {
@@ -1679,6 +1782,30 @@ impl Realtime {
     /// Set via [`RealtimePlugin::ws_max_messages_per_sec`] (audit_2 realtime #4).
     pub fn ws_max_messages_per_sec() -> u32 {
         Self::get().ws_max_messages_per_sec
+    }
+
+    pub(crate) fn ticket_store() -> Option<Arc<TicketStore>> {
+        Self::get().tickets.clone()
+    }
+
+    /// True when single-use handshake tickets (`POST {base}/ticket` + `?ticket=`)
+    /// are enabled (gaps8 #2).
+    pub fn tickets_enabled() -> bool {
+        Self::get().tickets.is_some()
+    }
+
+    /// Programmatically mint a single-use handshake ticket for `user_id` (e.g.
+    /// from an existing auth endpoint). Returns `None` if `.tickets()` was not
+    /// enabled on [`RealtimePlugin`].
+    pub fn mint_ticket(user_id: impl Into<String>) -> Option<(String, u64)> {
+        Self::get().tickets.as_ref().map(|s| s.mint(user_id.into()))
+    }
+
+    /// Atomically consume a single-use handshake ticket. Returns `Some(user_id)`
+    /// once before expiry, and `None` on replay, expiry, unknown token, or when
+    /// tickets are disabled.
+    pub fn consume_ticket(ticket: &str) -> Option<String> {
+        Self::get().tickets.as_ref().and_then(|s| s.consume(ticket))
     }
 
     /// Target a single user's every live connection. `user_id` is the user's
@@ -1806,6 +1933,9 @@ pub struct RealtimePlugin {
     /// `AppBuilder::authentication` default only fills the gap — a resolver
     /// this plugin configured always wins.
     resolver_overridden: bool,
+    /// When `Some(ttl)`, mounts `POST {base}/ticket` and accepts `?ticket=` on
+    /// SSE and WebSocket handshakes (gaps8 #2).
+    tickets_ttl: Option<std::time::Duration>,
 }
 
 /// The no-op identity resolver: every connection is anonymous (`None`).
@@ -1857,6 +1987,7 @@ impl Default for RealtimePlugin {
             ws_max_message_bytes: DEFAULT_WS_MAX_MESSAGE_BYTES,
             ws_max_messages_per_sec: DEFAULT_WS_MAX_MESSAGES_PER_SEC,
             resolver_overridden: false,
+            tickets_ttl: None,
         }
     }
 }
@@ -2226,6 +2357,23 @@ impl RealtimePlugin {
         })
     }
 
+    /// Enable first-class single-use handshake tickets (`POST {base}/ticket` +
+    /// `?ticket=<token>` on SSE/WS) with the default 60-second TTL (gaps8 #2).
+    ///
+    /// Lets browser `EventSource` and `WebSocket` clients in bearer-token apps
+    /// (SPAs, mobile PWAs, `AuthToken`) authenticate without sending long-lived
+    /// bearer secrets in URLs or hand-rolling ticket cookies.
+    pub fn tickets(mut self) -> Self {
+        self.tickets_ttl = Some(DEFAULT_TICKET_TTL);
+        self
+    }
+
+    /// Enable single-use handshake tickets with a custom TTL (gaps8 #2).
+    pub fn tickets_with_ttl(mut self, ttl: std::time::Duration) -> Self {
+        self.tickets_ttl = Some(ttl);
+        self
+    }
+
     /// Pick the broker at boot: a [`RedisBroker`] when a URL is configured
     /// and the `redis` feature is on, else the single-instance
     /// [`InProcessBroker`]. A URL set without the feature warns and falls
@@ -2261,7 +2409,7 @@ impl Plugin for RealtimePlugin {
 
     fn routes(&self) -> umbral::web::Router {
         let base = &self.base_path;
-        umbral::web::Router::new()
+        let mut router = umbral::web::Router::new()
             .route(&format!("{base}/sse"), umbral::web::get(sse::sse_handler))
             .route(&format!("{base}/ws"), umbral::web::get(ws::ws_handler))
             .route(
@@ -2271,7 +2419,11 @@ impl Plugin for RealtimePlugin {
             .route(
                 &format!("{base}/client.js"),
                 umbral::web::get(assets::client_js_handler),
-            )
+            );
+        if self.tickets_ttl.is_some() {
+            router = router.route(&format!("{base}/ticket"), umbral::web::post(ticket_handler));
+        }
+        router
     }
 
     fn on_ready(&self, _ctx: &AppContext) -> Result<(), PluginError> {
@@ -2303,6 +2455,7 @@ impl Plugin for RealtimePlugin {
             base_path: Arc::from(self.base_path.as_str()),
             ws_max_message_bytes: self.ws_max_message_bytes,
             ws_max_messages_per_sec: self.ws_max_messages_per_sec,
+            tickets: self.tickets_ttl.map(|ttl| Arc::new(TicketStore::new(ttl))),
         });
         // Register the model-change subscriptions now that the ambient
         // handle exists (a fired handler calls Realtime::to_group, etc.).

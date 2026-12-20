@@ -64,3 +64,19 @@ pub use db::{transaction, transaction_pg, transaction_sqlite};
 /// direct `sea-query` dep for the generated code to compile.
 #[doc(hidden)]
 pub use sea_query as _sea_query;
+
+/// Generate a cryptographically random hex token of `num_bytes` bytes (output
+/// length `2 * num_bytes`) using the OS CSPRNG (`rand_core::OsRng`). Shared by
+/// plugins that mint short-lived opaque tokens (e.g. `umbral-realtime` tickets)
+/// without pulling duplicate RNG crates.
+pub fn random_token_hex(num_bytes: usize) -> String {
+    use rand_core::{OsRng, RngCore};
+    use std::fmt::Write as _;
+    let mut buf = vec![0u8; num_bytes];
+    OsRng.fill_bytes(&mut buf);
+    let mut out = String::with_capacity(num_bytes * 2);
+    for b in buf {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}

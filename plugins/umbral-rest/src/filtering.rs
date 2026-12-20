@@ -132,7 +132,18 @@ impl FilterClause {
 /// Returns a `Vec<(column_name, descending)>` in declaration order.
 /// An empty `raw` string or a spec made entirely of unknown fields
 /// returns an empty vec (no ORDER BY applied).
+#[allow(dead_code)] // exercised by filtering unit tests; handlers call parse_ordering_with_annotations
 pub(crate) fn parse_ordering(raw: &str, columns: &[Column]) -> Vec<(String, bool)> {
+    parse_ordering_with_annotations(raw, columns, &[])
+}
+
+/// Like [`parse_ordering`], but also permits ordering by declared
+/// [`crate::Annotation`] aliases (e.g. `?ordering=-sold_today,name`, gaps8 #1).
+pub(crate) fn parse_ordering_with_annotations(
+    raw: &str,
+    columns: &[Column],
+    annotation_names: &[String],
+) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     for token in raw.split(',') {
         let token = token.trim();
@@ -144,10 +155,12 @@ pub(crate) fn parse_ordering(raw: &str, columns: &[Column]) -> Vec<(String, bool
         } else {
             (token, false)
         };
-        // Validate against the model's actual columns; drop unknown fields
-        // rather than interpolating raw input into ORDER BY (SQL-injection
-        // guard, and consistent with DynQuerySet::order_by_col semantics).
-        if columns.iter().any(|c| c.name == col_name) {
+        // Validate against the model's actual columns or declared annotation
+        // aliases; drop unknown names rather than interpolating raw input into
+        // ORDER BY (SQL-injection guard).
+        if columns.iter().any(|c| c.name == col_name)
+            || annotation_names.iter().any(|a| a == col_name)
+        {
             out.push((col_name.to_string(), desc));
         }
     }
@@ -167,10 +180,42 @@ pub(crate) fn parse_ordering(raw: &str, columns: &[Column]) -> Vec<(String, bool
 ///
 /// Pagination keys (`page`, `page_size`, `limit`, `offset`) are
 /// silently skipped so the caller doesn't have to pre-filter the map.
+#[allow(dead_code)] // exercised by filtering unit tests; handlers call parse_filters_extended
 pub(crate) fn parse_filters(
     params: &std::collections::HashMap<String, String>,
     columns: &[Column],
     filters_enabled: bool,
+) -> Result<FilterClause, ApiError> {
+    parse_filters_extended(
+        params,
+        columns,
+        filters_enabled,
+        &std::collections::HashSet::new(),
+        &[],
+        &[],
+        "",
+        "id",
+    )
+}
+
+/// Extended filter parser (gaps8 #1) supporting:
+/// 1. Standard `<column>` / `<column>__<lookup>` predicates,
+/// 2. Skipping `custom_filter_keys` (handled by `ResourceConfig::custom_filter`),
+/// 3. Filtering on declared `annotations` (`?sold_today__gte=100`, `?sold_today=0`),
+/// 4. Correlated reverse-FK `EXISTS (...)` filters on declared `.embed(field, child_table)`
+///    relations (`?listings__market=kilifi&listings__active=true` combines all
+///    `listings__*` params into ONE `EXISTS` so one child row must satisfy all
+///    predicates simultaneously).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn parse_filters_extended(
+    params: &std::collections::HashMap<String, String>,
+    columns: &[Column],
+    filters_enabled: bool,
+    custom_filter_keys: &std::collections::HashSet<String>,
+    annotations: &[(String, SimpleExpr)],
+    reverse_relations: &[(String, String)],
+    parent_table: &str,
+    parent_pk: &str,
 ) -> Result<FilterClause, ApiError> {
     if !filters_enabled {
         return Ok(FilterClause::default());
@@ -182,15 +227,45 @@ pub(crate) fn parse_filters(
 
     let mut cond = Condition::all();
     let mut any = false;
+    // Group reverse-FK filters by embed field name so multiple params on the
+    // same relation (`?listings__market=kilifi&listings__active=true`) share
+    // ONE `EXISTS (SELECT 1 FROM child WHERE fk = parent.pk AND ...)`.
+    let mut reverse_groups: std::collections::BTreeMap<String, Vec<(String, String)>> =
+        std::collections::BTreeMap::new();
 
     for key in keys {
-        if RESERVED_KEYS.contains(&key) {
+        if RESERVED_KEYS.contains(&key) || custom_filter_keys.contains(key) {
             continue;
         }
         let value = params[key].as_str();
 
+        // Check declared reverse-FK embed prefixes (`<rel>__<child_key>`).
+        if let Some((prefix, rest)) = key.split_once("__")
+            && reverse_relations.iter().any(|(r, _)| r == prefix)
+            && !rest.is_empty()
+        {
+            reverse_groups
+                .entry(prefix.to_string())
+                .or_default()
+                .push((rest.to_string(), value.to_string()));
+            continue;
+        }
+
         // Split on `__<known_lookup>`. `title__icontains` → (title, icontains).
         let (field_name, lookup) = split_key(key);
+
+        // Check declared annotations (`?sold_today__gte=100`, `?sold_today=0`).
+        if let Some((_, ann_expr)) = annotations.iter().find(|(a, _)| a == field_name) {
+            if value.is_empty() {
+                return Err(ApiError::BadInput(format!(
+                    "missing value for filter `{key}`"
+                )));
+            }
+            let pred = build_annotation_predicate(field_name, ann_expr.clone(), lookup, value)?;
+            cond = cond.add(pred);
+            any = true;
+            continue;
+        }
 
         // Validate field exists on this model.
         let col = columns
@@ -221,9 +296,162 @@ pub(crate) fn parse_filters(
         any = true;
     }
 
+    // Emit one correlated `EXISTS (SELECT 1 FROM <child> WHERE <child>.<fk> =
+    // <parent>.<pk> AND ...)` per referenced reverse-FK embed relation.
+    for (rel_field, child_params) in reverse_groups {
+        let Some((_, child_table)) = reverse_relations.iter().find(|(r, _)| r == &rel_field) else {
+            continue;
+        };
+        let Some(child_meta) = umbral::migrate::model_meta_for_table(child_table) else {
+            return Err(ApiError::BadInput(format!(
+                "reverse relation `{rel_field}` targets unregistered table `{child_table}`"
+            )));
+        };
+        let Some(fk_col) = child_meta
+            .fields
+            .iter()
+            .find(|f| f.fk_target.as_deref() == Some(parent_table))
+        else {
+            return Err(ApiError::BadInput(format!(
+                "table `{child_table}` has no foreign key pointing to `{parent_table}`"
+            )));
+        };
+        let child_visible: Vec<Column> = child_meta
+            .fields
+            .iter()
+            .filter(|c| !c.secret && !c.private)
+            .cloned()
+            .collect();
+        let mut sub = sea_query::Query::select();
+        sub.expr(Expr::val(1))
+            .from(Alias::new(child_table))
+            .and_where(
+                Expr::col((Alias::new(child_table), Alias::new(&fk_col.name)))
+                    .equals((Alias::new(parent_table), Alias::new(parent_pk))),
+            );
+        for (child_key, child_val) in child_params {
+            let (cfield, clookup) = split_key(&child_key);
+            let col = child_visible
+                .iter()
+                .find(|c| c.name == cfield)
+                .ok_or_else(|| {
+                    ApiError::BadInput(format!(
+                        "unknown field `{cfield}` on related table `{child_table}`"
+                    ))
+                })?;
+            if child_val.is_empty() && clookup != "isnull" {
+                return Err(ApiError::BadInput(format!(
+                    "missing value for filter `{rel_field}__{child_key}`"
+                )));
+            }
+            validate_lookup(clookup, col)?;
+            validate_choices(col, clookup, &child_val)?;
+            let pred = build_predicate_for_table(Some(child_table), col, clookup, &child_val)?;
+            sub.and_where(pred);
+        }
+        cond = cond.add(Expr::exists(sub));
+        any = true;
+    }
+
     Ok(FilterClause {
         condition: if any { Some(cond) } else { None },
     })
+}
+
+fn build_annotation_predicate(
+    alias: &str,
+    expr: SimpleExpr,
+    lookup: &str,
+    value: &str,
+) -> Result<SimpleExpr, ApiError> {
+    let sea_val: sea_query::Value = if let Ok(i) = value.parse::<i64>() {
+        sea_query::Value::from(i)
+    } else if let Ok(f) = value.parse::<f64>() {
+        sea_query::Value::from(f)
+    } else {
+        return Err(ApiError::BadInput(format!(
+            "annotation filter `{alias}` expects a numeric value, got `{value}`"
+        )));
+    };
+    let e = Expr::expr(expr);
+    match lookup {
+        "eq" | "exact" => Ok(e.eq(sea_val)),
+        "ne" => Ok(e.ne(sea_val)),
+        "gt" => Ok(e.gt(sea_val)),
+        "gte" => Ok(e.gte(sea_val)),
+        "lt" => Ok(e.lt(sea_val)),
+        "lte" => Ok(e.lte(sea_val)),
+        other => Err(ApiError::BadInput(format!(
+            "unsupported lookup `{other}` on annotation `{alias}` (supported: exact, ne, gt, gte, lt, lte)"
+        ))),
+    }
+}
+
+/// Like `build_predicate`, optionally qualifying column references with
+/// `table` (used inside correlated `EXISTS` subqueries so column names shared
+/// with the outer table — e.g. `active`, `id`, `status` — never become
+/// ambiguous).
+fn build_predicate_for_table(
+    table: Option<&str>,
+    col: &Column,
+    lookup: &str,
+    value: &str,
+) -> Result<SimpleExpr, ApiError> {
+    let Some(tbl) = table else {
+        return build_predicate(col, lookup, value);
+    };
+    let col_expr = || Expr::col((Alias::new(tbl), Alias::new(&col.name)));
+    match lookup {
+        "isnull" => match value.to_ascii_lowercase().as_str() {
+            "true" | "1" => Ok(col_expr().is_null()),
+            "false" | "0" => Ok(col_expr().is_not_null()),
+            _ => Err(ApiError::BadInput(format!(
+                "invalid boolean `{value}` for `{}__isnull`",
+                col.name
+            ))),
+        },
+        "in" => {
+            let mut vals = Vec::new();
+            for part in value.split(',') {
+                let p = part.trim();
+                if p.is_empty() {
+                    continue;
+                }
+                vals.push(coerce_value(col, p)?);
+            }
+            if vals.is_empty() {
+                return Err(ApiError::BadInput(format!(
+                    "empty `__in` list for `{}`",
+                    col.name
+                )));
+            }
+            Ok(col_expr().is_in(vals))
+        }
+        "contains" => {
+            let escaped = umbral::orm::escape_like_literal(value);
+            Ok(col_expr().like(format!("%{escaped}%")))
+        }
+        "startswith" => {
+            let escaped = umbral::orm::escape_like_literal(value);
+            Ok(col_expr().like(format!("{escaped}%")))
+        }
+        "icontains" => {
+            let escaped = umbral::orm::escape_like_literal(&value.to_uppercase());
+            Ok(Expr::expr(Func::upper(col_expr())).like(format!("%{escaped}%")))
+        }
+        other => {
+            let v = coerce_value(col, value)?;
+            match other {
+                "eq" | "exact" => Ok(col_expr().eq(v)),
+                "ne" => Ok(col_expr().ne(v)),
+                "gt" => Ok(col_expr().gt(v)),
+                "gte" => Ok(col_expr().gte(v)),
+                "lt" => Ok(col_expr().lt(v)),
+                "lte" => Ok(col_expr().lte(v)),
+                _ => Err(ApiError::BadInput(format!("unsupported lookup `{other}`"))),
+            }
+        }
+    }
 }
 
 /// Build the OR-condition for a `?search=<term>` query string against

@@ -307,6 +307,260 @@ pub(crate) type ObjectScopeFn = Arc<
 /// `ComputedFn` / `TransformFn` types are internal implementation
 /// detail.
 /// Decides whether THIS caller may see a `#[umbral(private)]` column.
+/// Aggregate operation for a declarative [`Annotation`] on a REST resource
+/// (gaps8 #1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AggregateOp {
+    Sum,
+    Count,
+    Avg,
+    Min,
+    Max,
+}
+
+type AnnotationFilterFn = Arc<
+    dyn Fn(
+            &std::collections::HashMap<String, String>,
+            &RequestContext,
+        ) -> Option<sea_query::Condition>
+        + Send
+        + Sync
+        + 'static,
+>;
+
+/// A declarative correlated-subquery aggregate annotation attached to a REST
+/// resource via [`ResourceConfig::annotate`] (gaps8 #1).
+///
+/// Rendered directly into the list/retrieve `SELECT` as
+/// `(SELECT COALESCE(SUM(__umbral_ann.<value_col>), 0) FROM <child_table> AS
+/// __umbral_ann WHERE __umbral_ann.<fk_col> = <parent_table>.<parent_pk> [AND
+/// ...]) AS "<alias>"`, so it is **filterable** (`?sold_today__gte=500`) and
+/// **sortable** (`?ordering=-sold_today`) in SQL before `LIMIT`/`OFFSET`, with
+/// zero extra round-trips.
+#[derive(Clone)]
+pub struct Annotation {
+    pub(crate) op: AggregateOp,
+    pub(crate) child_table: String,
+    pub(crate) fk_column: String,
+    pub(crate) value_column: Option<String>,
+    pub(crate) coalesce_zero: bool,
+    pub(crate) static_filter: Option<sea_query::Condition>,
+    pub(crate) dynamic_filter: Option<AnnotationFilterFn>,
+}
+
+impl std::fmt::Debug for Annotation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Annotation")
+            .field("op", &self.op)
+            .field("child_table", &self.child_table)
+            .field("fk_column", &self.fk_column)
+            .field("value_column", &self.value_column)
+            .field("coalesce_zero", &self.coalesce_zero)
+            .finish()
+    }
+}
+
+impl Annotation {
+    /// `COALESCE(SUM(child.<value_column>), 0)` over rows in `child_table`
+    /// where `child.<fk_column> = parent.<pk>`.
+    pub fn sum(
+        child_table: impl Into<String>,
+        fk_column: impl Into<String>,
+        value_column: impl Into<String>,
+    ) -> Self {
+        Self {
+            op: AggregateOp::Sum,
+            child_table: child_table.into(),
+            fk_column: fk_column.into(),
+            value_column: Some(value_column.into()),
+            coalesce_zero: true,
+            static_filter: None,
+            dynamic_filter: None,
+        }
+    }
+
+    /// `COUNT(*)` over rows in `child_table` where `child.<fk_column> = parent.<pk>`.
+    pub fn count(child_table: impl Into<String>, fk_column: impl Into<String>) -> Self {
+        Self {
+            op: AggregateOp::Count,
+            child_table: child_table.into(),
+            fk_column: fk_column.into(),
+            value_column: None,
+            coalesce_zero: true,
+            static_filter: None,
+            dynamic_filter: None,
+        }
+    }
+
+    /// `AVG(child.<value_column>)` over matching child rows.
+    pub fn avg(
+        child_table: impl Into<String>,
+        fk_column: impl Into<String>,
+        value_column: impl Into<String>,
+    ) -> Self {
+        Self {
+            op: AggregateOp::Avg,
+            child_table: child_table.into(),
+            fk_column: fk_column.into(),
+            value_column: Some(value_column.into()),
+            coalesce_zero: false,
+            static_filter: None,
+            dynamic_filter: None,
+        }
+    }
+
+    /// `MIN(child.<value_column>)` over matching child rows.
+    pub fn min(
+        child_table: impl Into<String>,
+        fk_column: impl Into<String>,
+        value_column: impl Into<String>,
+    ) -> Self {
+        Self {
+            op: AggregateOp::Min,
+            child_table: child_table.into(),
+            fk_column: fk_column.into(),
+            value_column: Some(value_column.into()),
+            coalesce_zero: false,
+            static_filter: None,
+            dynamic_filter: None,
+        }
+    }
+
+    /// `MAX(child.<value_column>)` over matching child rows.
+    pub fn max(
+        child_table: impl Into<String>,
+        fk_column: impl Into<String>,
+        value_column: impl Into<String>,
+    ) -> Self {
+        Self {
+            op: AggregateOp::Max,
+            child_table: child_table.into(),
+            fk_column: fk_column.into(),
+            value_column: Some(value_column.into()),
+            coalesce_zero: false,
+            static_filter: None,
+            dynamic_filter: None,
+        }
+    }
+
+    /// Control whether `NULL` (no matching child rows) is wrapped in
+    /// `COALESCE(..., 0)`. Defaults to `true` for `sum`/`count`, `false` for
+    /// `avg`/`min`/`max`.
+    pub fn coalesce_zero(mut self, enabled: bool) -> Self {
+        self.coalesce_zero = enabled;
+        self
+    }
+
+    /// Attach a static `sea_query::Condition` evaluated inside the correlated
+    /// subquery (columns resolve against the child table).
+    pub fn filter(mut self, cond: sea_query::Condition) -> Self {
+        self.static_filter = Some(match self.static_filter.take() {
+            Some(prev) => prev.add(cond),
+            None => sea_query::Condition::all().add(cond),
+        });
+        self
+    }
+
+    /// Attach a per-request filter builder evaluated inside the correlated
+    /// subquery — e.g. computing `created_at >= today_start` freshly on every
+    /// request for a `sold_today` annotation.
+    pub fn filter_fn<F>(mut self, f: F) -> Self
+    where
+        F: Fn(
+                &std::collections::HashMap<String, String>,
+                &RequestContext,
+            ) -> Option<sea_query::Condition>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.dynamic_filter = Some(Arc::new(f));
+        self
+    }
+
+    /// Build the correlated scalar subquery `SimpleExpr` against
+    /// `parent_table.parent_pk`.
+    pub(crate) fn to_sea_expr(
+        &self,
+        parent_table: &str,
+        parent_pk: &str,
+        params: &std::collections::HashMap<String, String>,
+        ctx: &RequestContext,
+    ) -> sea_query::SimpleExpr {
+        use sea_query::{Alias, Expr, Func, Query, SimpleExpr, SubQueryStatement};
+        let child_alias = Alias::new("__umbral_ann");
+        let agg_expr: SimpleExpr = match self.op {
+            AggregateOp::Count => match &self.value_column {
+                Some(col) => Func::count(Expr::col((child_alias.clone(), Alias::new(col)))).into(),
+                None => Func::count(Expr::col(sea_query::Asterisk)).into(),
+            },
+            AggregateOp::Sum => {
+                let col = self.value_column.as_deref().unwrap_or("id");
+                Func::sum(Expr::col((child_alias.clone(), Alias::new(col)))).into()
+            }
+            AggregateOp::Avg => {
+                let col = self.value_column.as_deref().unwrap_or("id");
+                Func::avg(Expr::col((child_alias.clone(), Alias::new(col)))).into()
+            }
+            AggregateOp::Min => {
+                let col = self.value_column.as_deref().unwrap_or("id");
+                Func::min(Expr::col((child_alias.clone(), Alias::new(col)))).into()
+            }
+            AggregateOp::Max => {
+                let col = self.value_column.as_deref().unwrap_or("id");
+                Func::max(Expr::col((child_alias.clone(), Alias::new(col)))).into()
+            }
+        };
+        let projected: SimpleExpr = if self.coalesce_zero {
+            Func::coalesce([agg_expr, Expr::val(0).into()]).into()
+        } else {
+            agg_expr
+        };
+        let mut sub = Query::select();
+        sub.expr(projected)
+            .from_as(Alias::new(&self.child_table), child_alias.clone())
+            .and_where(
+                Expr::col((child_alias, Alias::new(&self.fk_column)))
+                    .equals((Alias::new(parent_table), Alias::new(parent_pk))),
+            );
+        if let Some(cond) = &self.static_filter {
+            sub.cond_where(cond.clone());
+        }
+        if let Some(f) = &self.dynamic_filter
+            && let Some(cond) = f(params, ctx)
+        {
+            sub.cond_where(cond);
+        }
+        SimpleExpr::SubQuery(None, Box::new(SubQueryStatement::SelectStatement(sub)))
+    }
+}
+
+/// Async page-hydration callback attached via [`ResourceConfig::hydrate_page`]
+/// (gaps8 #1). Receives the current page's rows (after `LIMIT`/`OFFSET` and
+/// `?expand=`) and the [`RequestContext`], runs batched `IN (...)` queries to
+/// enrich every row in one pass (avoiding N+1), and returns the hydrated rows.
+pub(crate) type PageHydrateFn = Arc<
+    dyn Fn(
+            Vec<Map<String, Value>>,
+            RequestContext,
+        )
+            -> Pin<Box<dyn Future<Output = Result<Vec<Map<String, Value>>, ActionError>> + Send>>
+        + Send
+        + Sync
+        + 'static,
+>;
+
+/// Custom query-parameter filter hook attached via
+/// [`ResourceConfig::custom_filter`] (gaps8 #1). Maps one named query param's
+/// string value (and the [`RequestContext`]) into an optional SQL
+/// `sea_query::Condition` ANDed into the list query.
+pub(crate) type CustomFilterFn = Arc<
+    dyn Fn(&str, &RequestContext) -> Result<Option<sea_query::Condition>, ActionError>
+        + Send
+        + Sync
+        + 'static,
+>;
+
 pub(crate) type PrivateFn =
     Arc<dyn Fn(Option<&umbral::auth::Identity>) -> bool + Send + Sync + 'static>;
 
@@ -422,6 +676,16 @@ pub struct ResourceConfig {
     /// is a declared, greppable record of the decision; it silences the warning
     /// for exactly this resource without disabling the check.
     pub(crate) unscoped_ok: Option<String>,
+    /// Async page-hydration hook (gaps8 #1): runs ONCE per page on list (after
+    /// LIMIT/OFFSET) and once on retrieve (1-element vec) so batched `IN (...)`
+    /// queries can attach joined or aggregate fields with zero N+1.
+    pub(crate) hydrate_page: Option<PageHydrateFn>,
+    /// Declarative correlated-subquery aggregate annotations (gaps8 #1):
+    /// `(alias, Annotation)`. Filterable (`?alias__gte=…`) and sortable
+    /// (`?ordering=-alias`) directly in SQL.
+    pub(crate) annotations: Vec<(String, Annotation)>,
+    /// Custom query-parameter filters (gaps8 #1): `(param_name, fn)`.
+    pub(crate) custom_filters: Vec<(String, CustomFilterFn)>,
 }
 
 impl std::fmt::Debug for ResourceConfig {
@@ -464,7 +728,52 @@ impl ResourceConfig {
             owner_field: None,
             under: None,
             unscoped_ok: None,
+            hydrate_page: None,
+            annotations: Vec::new(),
+            custom_filters: Vec::new(),
         }
+    }
+
+    /// Attach an async page-hydration hook (gaps8 #1).
+    ///
+    /// Runs **once per page** after `LIMIT`/`OFFSET` on `GET /api/<table>/`
+    /// (and once with a 1-element vec on `GET /api/<table>/<id>`), letting you
+    /// collect the page's PKs and run batched `ID.in_(page_ids)` queries to
+    /// attach joined relations, stall maps, or derived stats with a bounded
+    /// number of queries per page (zero N+1).
+    pub fn hydrate_page<F, Fut>(mut self, f: F) -> Self
+    where
+        F: Fn(Vec<Map<String, Value>>, RequestContext) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Vec<Map<String, Value>>, ActionError>> + Send + 'static,
+    {
+        self.hydrate_page = Some(Arc::new(move |rows, ctx| Box::pin(f(rows, ctx))));
+        self
+    }
+
+    /// Attach a declarative correlated-subquery aggregate annotation (gaps8 #1)
+    /// under `alias` — e.g. `.annotate("sold_today", Annotation::sum("sale", "shop_id", "total"))`.
+    ///
+    /// The annotation is projected into every list & retrieve response,
+    /// filterable (`?sold_today__gte=100`, `?sold_today=0`), and sortable
+    /// (`?ordering=-sold_today`) in SQL before `LIMIT`/`OFFSET`.
+    pub fn annotate(mut self, alias: impl Into<String>, annotation: Annotation) -> Self {
+        self.annotations.push((alias.into(), annotation));
+        self
+    }
+
+    /// Register a custom query-string filter handler for `param_name`
+    /// (gaps8 #1) — e.g. `?market=kilifi` or `?q=coffee`. The parameter is
+    /// accepted alongside built-in column filters and its returned
+    /// `sea_query::Condition` is ANDed into the list query's `WHERE` clause.
+    pub fn custom_filter<F>(mut self, param_name: impl Into<String>, f: F) -> Self
+    where
+        F: Fn(&str, &RequestContext) -> Result<Option<sea_query::Condition>, ActionError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.custom_filters.push((param_name.into(), Arc::new(f)));
+        self
     }
 
     /// Restrict every built-in CRUD action (list / retrieve / update /

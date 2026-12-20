@@ -1064,6 +1064,48 @@ impl FieldSpec {
 /// `#[umbral(flatten)]` splice the base's columns into its own `FIELDS`
 /// const — `FieldSpec` is `Copy`, so the whole thing evaluates in a
 /// `const` context without allocation.
+const fn copy_field_spec(f: &FieldSpec) -> FieldSpec {
+    FieldSpec {
+        name: f.name,
+        ty: f.ty,
+        primary_key: f.primary_key,
+        nullable: f.nullable,
+        supported_backends: f.supported_backends,
+        fk_target: f.fk_target,
+        noform: f.noform,
+        privileged: f.privileged,
+        private: f.private,
+        secret: f.secret,
+        db_constraint: f.db_constraint,
+        noedit: f.noedit,
+        is_string_repr: f.is_string_repr,
+        max_length: f.max_length,
+        choices: f.choices,
+        choice_labels: f.choice_labels,
+        default: f.default,
+        is_multichoice: f.is_multichoice,
+        unique: f.unique,
+        on_delete: f.on_delete,
+        on_update: f.on_update,
+        index: f.index,
+        auto_now_add: f.auto_now_add,
+        auto_user_add: f.auto_user_add,
+        auto_user: f.auto_user,
+        auto_now: f.auto_now,
+        auto_uuid: f.auto_uuid,
+        trim: f.trim,
+        lowercase: f.lowercase,
+        case_insensitive: f.case_insensitive,
+        help: f.help,
+        widget: f.widget,
+        example: f.example,
+        min: f.min,
+        max: f.max,
+        text_format: f.text_format,
+        slug_from: f.slug_from,
+    }
+}
+
 pub const fn concat_field_specs<const N: usize>(parts: &[&[FieldSpec]]) -> [FieldSpec; N] {
     let mut out = [FieldSpec::PLACEHOLDER; N];
     let mut oi = 0;
@@ -1072,7 +1114,7 @@ pub const fn concat_field_specs<const N: usize>(parts: &[&[FieldSpec]]) -> [Fiel
         let part = parts[pi];
         let mut i = 0;
         while i < part.len() {
-            out[oi] = part[i];
+            out[oi] = copy_field_spec(&part[i]);
             oi += 1;
             i += 1;
         }

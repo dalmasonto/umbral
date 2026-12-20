@@ -55,7 +55,9 @@ use umbral::prelude::*;
 use umbral::web::{IntoResponse, Json, Path, Query, Response, StatusCode};
 
 pub mod filtering;
-pub(crate) use filtering::{FilterClause, parse_filters, parse_ordering, parse_search};
+pub(crate) use filtering::{
+    FilterClause, parse_filters_extended, parse_ordering_with_annotations, parse_search,
+};
 
 pub mod pagination;
 pub use pagination::{
@@ -65,8 +67,28 @@ pub use pagination::{
 
 pub mod resource;
 pub use resource::{
-    ActionContext, ActionError, ActionScope, RequestContext, ResourceConfig, ScopeDecision,
+    ActionContext, ActionError, ActionScope, AggregateOp, Annotation, RequestContext,
+    ResourceConfig, ScopeDecision,
 };
+
+/// Structured REST error handed to a custom [`RestPlugin::error_renderer`]
+/// callback (gaps8 #1), allowing apps to keep one uniform error envelope (e.g.
+/// `{"error":{"code":…,"fields":…,"message":…}}`) across built-in REST routes
+/// and custom handlers.
+#[derive(Debug, Clone)]
+pub struct RestError {
+    pub status: StatusCode,
+    pub code: &'static str,
+    pub message: String,
+    pub field_errors: BTreeMap<String, Vec<String>>,
+    pub non_field_errors: Vec<String>,
+    pub retry_after: Option<u64>,
+    pub allow: Option<String>,
+}
+
+/// Pluggable error response renderer installed via [`RestPlugin::error_renderer`]
+/// (gaps8 #1).
+pub type ErrorRenderer = Arc<dyn Fn(RestError) -> Response + Send + Sync + 'static>;
 
 pub mod versioning;
 pub use versioning::{VersioningConfig, VersioningScheme, version_from_headers};
@@ -444,6 +466,14 @@ pub struct RestPlugin {
     /// `RequestContext::version` is always `None`. `Some(cfg)` selects a
     /// scheme (URL-path or accept-header) — see [`RestPlugin::versioning`].
     versioning: Option<VersioningConfig>,
+    /// Async page-hydration hooks per table (gaps8 #1).
+    page_hydrators: HashMap<String, crate::resource::PageHydrateFn>,
+    /// Declarative correlated-subquery aggregate annotations per table (gaps8 #1).
+    annotations: HashMap<String, Vec<(String, Annotation)>>,
+    /// Custom query-parameter filter hooks per table (gaps8 #1).
+    custom_filters: HashMap<String, Vec<(String, crate::resource::CustomFilterFn)>>,
+    /// Optional custom error envelope renderer (gaps8 #1).
+    error_renderer: Option<ErrorRenderer>,
 }
 
 impl std::fmt::Debug for RestPlugin {
@@ -1093,7 +1123,34 @@ impl RestPlugin {
             unscoped_acks: HashMap::new(),
             base_path: "/api".to_string(),
             versioning: None,
+            page_hydrators: HashMap::new(),
+            annotations: HashMap::new(),
+            custom_filters: HashMap::new(),
+            error_renderer: None,
         }
+    }
+
+    /// Install a custom error renderer so every built-in REST error (400
+    /// validation, 401, 403, 404, 405, 406, 429, 500) renders into your app's
+    /// own JSON contract (gaps8 #1).
+    ///
+    /// ```ignore
+    /// RestPlugin::new().error_renderer(|err| {
+    ///     (err.status, Json(serde_json::json!({
+    ///         "error": {
+    ///             "code": err.code,
+    ///             "message": err.message,
+    ///             "fields": err.field_errors,
+    ///         }
+    ///     }))).into_response()
+    /// })
+    /// ```
+    pub fn error_renderer<F>(mut self, f: F) -> Self
+    where
+        F: Fn(RestError) -> Response + Send + Sync + 'static,
+    {
+        self.error_renderer = Some(Arc::new(f));
+        self
     }
 
     /// Opt into API versioning (gaps2 #82). **Off by default** —
@@ -1465,6 +1522,9 @@ impl RestPlugin {
             private_unlocks,
             reveal_unlocks,
             unscoped_ok,
+            hydrate_page,
+            annotations,
+            custom_filters,
         } = config;
         // Record that this table had an explicit ResourceConfig — the
         // `security.object_scope` check walks exactly these.
@@ -1562,6 +1622,21 @@ impl RestPlugin {
         if let Some(parent) = under {
             // gaps3 #29 item 2. Last `.resource(...)` wins, as everywhere else here.
             self.unders.insert(table.clone(), parent);
+        }
+        if let Some(hydrator) = hydrate_page {
+            self.page_hydrators.insert(table.clone(), hydrator);
+        }
+        if !annotations.is_empty() {
+            self.annotations
+                .entry(table.clone())
+                .or_default()
+                .extend(annotations);
+        }
+        if !custom_filters.is_empty() {
+            self.custom_filters
+                .entry(table.clone())
+                .or_default()
+                .extend(custom_filters);
         }
         self
     }
@@ -3270,8 +3345,167 @@ fn sqlx_err_clone(e: &sqlx::Error) -> sqlx::Error {
     sqlx::Error::Protocol(e.to_string())
 }
 
+impl From<ActionError> for ApiError {
+    fn from(e: ActionError) -> Self {
+        match e {
+            ActionError::BadInput(m) => Self::BadInput(m),
+            ActionError::NotFound(m) => Self::NotFound(m),
+            ActionError::Unauthenticated => Self::Unauthenticated,
+            ActionError::Forbidden => Self::Forbidden,
+            ActionError::Internal(m) => Self::Internal(m),
+        }
+    }
+}
+
 impl umbral::web::IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        // gaps8 #1: delegate to the pluggable error renderer when installed,
+        // preserving HTTP status, `Retry-After`, and `Allow` headers.
+        if let Some(renderer) = CONFIG.get().and_then(|c| c.error_renderer.as_ref()) {
+            let rest_err = match self {
+                ApiError::Validation {
+                    code,
+                    field_errors,
+                    non_field_errors,
+                } => RestError {
+                    status: StatusCode::BAD_REQUEST,
+                    code,
+                    message: "validation failed".to_string(),
+                    field_errors,
+                    non_field_errors,
+                    retry_after: None,
+                    allow: None,
+                },
+                ApiError::Throttled { retry_after } => {
+                    let secs = retry_after
+                        .map(|d| {
+                            let whole = d.as_secs();
+                            if d.subsec_nanos() > 0 {
+                                whole + 1
+                            } else {
+                                whole
+                            }
+                        })
+                        .unwrap_or(0);
+                    RestError {
+                        status: StatusCode::TOO_MANY_REQUESTS,
+                        code: "throttled",
+                        message: "Request was throttled.".to_string(),
+                        field_errors: BTreeMap::new(),
+                        non_field_errors: Vec::new(),
+                        retry_after: Some(secs),
+                        allow: None,
+                    }
+                }
+                ApiError::MethodNotAllowed { allow } => RestError {
+                    status: StatusCode::METHOD_NOT_ALLOWED,
+                    code: "method_not_allowed",
+                    message: "method not allowed".to_string(),
+                    field_errors: BTreeMap::new(),
+                    non_field_errors: Vec::new(),
+                    retry_after: None,
+                    allow: Some(allow),
+                },
+                ApiError::NotFound(m) => RestError {
+                    status: StatusCode::NOT_FOUND,
+                    code: "not_found",
+                    message: m,
+                    field_errors: BTreeMap::new(),
+                    non_field_errors: Vec::new(),
+                    retry_after: None,
+                    allow: None,
+                },
+                ApiError::BadInput(m) => RestError {
+                    status: StatusCode::BAD_REQUEST,
+                    code: "bad_input",
+                    message: m,
+                    field_errors: BTreeMap::new(),
+                    non_field_errors: Vec::new(),
+                    retry_after: None,
+                    allow: None,
+                },
+                ApiError::Sqlx(e) => {
+                    tracing::error!(error = %e, "REST handler hit an unhandled database error");
+                    RestError {
+                        status: StatusCode::INTERNAL_SERVER_ERROR,
+                        code: "database_error",
+                        message: "internal server error".to_string(),
+                        field_errors: BTreeMap::new(),
+                        non_field_errors: Vec::new(),
+                        retry_after: None,
+                        allow: None,
+                    }
+                }
+                ApiError::Json(e) => {
+                    tracing::warn!(error = %e, "REST: request-body JSON parse error");
+                    RestError {
+                        status: StatusCode::BAD_REQUEST,
+                        code: "invalid_json",
+                        message: "request body is not valid JSON".to_string(),
+                        field_errors: BTreeMap::new(),
+                        non_field_errors: Vec::new(),
+                        retry_after: None,
+                        allow: None,
+                    }
+                }
+                ApiError::Unauthenticated => RestError {
+                    status: StatusCode::UNAUTHORIZED,
+                    code: "unauthenticated",
+                    message: "authentication required".to_string(),
+                    field_errors: BTreeMap::new(),
+                    non_field_errors: Vec::new(),
+                    retry_after: None,
+                    allow: None,
+                },
+                ApiError::Forbidden => RestError {
+                    status: StatusCode::FORBIDDEN,
+                    code: "forbidden",
+                    message: "forbidden".to_string(),
+                    field_errors: BTreeMap::new(),
+                    non_field_errors: Vec::new(),
+                    retry_after: None,
+                    allow: None,
+                },
+                ApiError::NotAcceptable(m) => RestError {
+                    status: StatusCode::NOT_ACCEPTABLE,
+                    code: "not_acceptable",
+                    message: m,
+                    field_errors: BTreeMap::new(),
+                    non_field_errors: Vec::new(),
+                    retry_after: None,
+                    allow: None,
+                },
+                ApiError::Internal(m) => {
+                    tracing::error!(error = %m, "REST handler hit an internal error");
+                    RestError {
+                        status: StatusCode::INTERNAL_SERVER_ERROR,
+                        code: "internal_error",
+                        message: "internal server error".to_string(),
+                        field_errors: BTreeMap::new(),
+                        non_field_errors: Vec::new(),
+                        retry_after: None,
+                        allow: None,
+                    }
+                }
+            };
+            let retry_after = rest_err.retry_after;
+            let allow = rest_err.allow.clone();
+            let mut resp = renderer(rest_err);
+            if let Some(secs) = retry_after
+                && !resp.headers().contains_key(http::header::RETRY_AFTER)
+                && let Ok(val) = http::HeaderValue::from_str(&secs.to_string())
+            {
+                resp.headers_mut().insert(http::header::RETRY_AFTER, val);
+            }
+            if let Some(allow_val) = allow
+                && !resp.headers().contains_key(http::header::ALLOW)
+                && let Ok(val) = http::HeaderValue::from_str(&allow_val)
+            {
+                resp.headers_mut().insert(http::header::ALLOW, val);
+            }
+            return resp;
+        }
+
         // Validation errors take the flat field-error shape; the
         // catch-all path below covers the single-message envelope.
         if let ApiError::Validation {
@@ -3715,7 +3949,7 @@ async fn list_impl(
     let identity = cfg.authentication.authenticate(&headers).await;
     // Resolve + validate the API version (opt-in; `None` when off). For
     // accept-header versioning an unsupported version is a 406 here.
-    let _ctx = RequestContext {
+    let ctx = RequestContext {
         table: table.clone(),
         identity: identity.clone(),
         version: cfg.resolve_version(uri.path(), &headers)?,
@@ -3748,10 +3982,59 @@ async fn list_impl(
         .cloned()
         .collect();
 
+    // Build declared aggregate annotations for this request (gaps8 #1).
+    let pk_name = model.pk_column().map(|c| c.name.as_str()).unwrap_or("id");
+    let annotation_exprs: Vec<(String, sea_query::SimpleExpr)> = cfg
+        .annotations
+        .get(&table)
+        .map(|defs| {
+            defs.iter()
+                .map(|(alias, ann)| {
+                    (
+                        alias.clone(),
+                        ann.to_sea_expr(&model.table, pk_name, &params, &ctx),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let annotation_names: Vec<String> = annotation_exprs.iter().map(|(a, _)| a.clone()).collect();
+    let custom_filter_defs = cfg
+        .custom_filters
+        .get(&table)
+        .map(|v| v.as_slice())
+        .unwrap_or(&[]);
+    let custom_filter_keys: std::collections::HashSet<String> =
+        custom_filter_defs.iter().map(|(k, _)| k.clone()).collect();
+    let reverse_relations = cfg
+        .expand_reverse
+        .get(&table)
+        .map(|v| v.as_slice())
+        .unwrap_or(&[]);
+
     // Parse query-string filters when this resource has opted in.
     // Filters are ON by default; `filters_disabled` is the opt-out set.
     let filters_on = !cfg.filters_disabled.contains(&table);
-    let mut filter = parse_filters(&params, &queryable_fields, filters_on)?;
+    let mut filter = parse_filters_extended(
+        &params,
+        &queryable_fields,
+        filters_on,
+        &custom_filter_keys,
+        &annotation_exprs,
+        reverse_relations,
+        &model.table,
+        pk_name,
+    )?;
+
+    // Run custom query-param filters (gaps8 #1).
+    for (param_name, filter_fn) in custom_filter_defs {
+        if let Some(raw_val) = params.get(param_name)
+            && !raw_val.is_empty()
+            && let Some(extra_cond) = filter_fn(raw_val, &ctx)?
+        {
+            filter = filter.and(extra_cond);
+        }
+    }
 
     // Free-text search: `?search=<term>` ORs predicates across every
     // searchable column. Default-on, opt-out via
@@ -3800,14 +4083,13 @@ async fn list_impl(
         }
     }
 
-    // `?ordering=-created_at,name` — comma-separated
-    // field names, leading `-` for DESC. Unknown fields are silently
-    // dropped (same as DynQuerySet::order_by_col does internally).
+    // `?ordering=-created_at,name` (and declared annotations like `-sold_today`) —
+    // comma-separated field/annotation names, leading `-` for DESC.
     let ordering: Vec<(String, bool)> = params
         .get("ordering")
-        // gaps4 #4: order only over returnable columns — ordering by a hidden
-        // column is the same extraction oracle as filtering by one.
-        .map(|s| parse_ordering(s, &queryable_fields))
+        // gaps4 #4: order only over returnable columns & declared annotations —
+        // ordering by a hidden column is the same extraction oracle as filtering.
+        .map(|s| parse_ordering_with_annotations(s, &queryable_fields, &annotation_names))
         .unwrap_or_default();
 
     // `?include=fk1,fk2` — expand the named FK columns into their
@@ -3877,7 +4159,7 @@ async fn list_impl(
     } else {
         page_req
     };
-    let mut rows = fetch_rows(
+    let mut rows = fetch_rows_annotated(
         &model,
         None,
         Some(fetch_page),
@@ -3886,6 +4168,7 @@ async fn list_impl(
         &ordering,
         &cfg.unlocked_private(&model.table, identity.as_ref()),
         &cfg.revealed_cols(&model.table, identity.as_ref()),
+        &annotation_exprs,
     )
     .await?;
     let truncated = if probe_unpaginated && rows.len() > MAX_LIST_ROWS as usize {
@@ -3900,6 +4183,13 @@ async fn list_impl(
     // `apply_overrides_depth`) scrubs the embedded children same as it already
     // does for `?include=`.
     apply_expand(cfg, &model, &expand, &mut rows).await?;
+    // gaps8 #1: async per-page hydration runs ONCE per page after LIMIT/OFFSET
+    // & expand so batched `ID.in_(page_ids)` queries enrich every row with zero
+    // N+1. Runs before `apply_overrides` + sparse fields so hydrated keys can
+    // also participate in `?fields=`, while hard-denied fields stay stripped.
+    if let Some(hydrator) = cfg.page_hydrators.get(&table) {
+        rows = hydrator(rows, ctx.clone()).await?;
+    }
     for row in &mut rows {
         if let Some(ref meta) = list_meta {
             cfg.apply_overrides_with_meta(&table, meta, row);
@@ -4044,7 +4334,7 @@ async fn retrieve_impl(
 ) -> Result<Json<Map<String, Value>>, ApiError> {
     let cfg = CONFIG.get().expect("RestPlugin::routes was called");
     let identity = cfg.authentication.authenticate(&headers).await;
-    let _ctx = RequestContext {
+    let ctx = RequestContext {
         table: table.clone(),
         identity: identity.clone(),
         version: cfg.resolve_version(uri.path(), &headers)?,
@@ -4097,7 +4387,21 @@ async fn retrieve_impl(
     // /api/developer/7?expand=projects,favorite_software` returns the
     // developer with its declared reverse-FK / M2M relations embedded.
     let expand = parse_expand(params.get("expand").map(|s| s.as_str()), cfg, &table)?;
-    let mut rows = fetch_rows(
+    let annotation_exprs: Vec<(String, sea_query::SimpleExpr)> = cfg
+        .annotations
+        .get(&table)
+        .map(|defs| {
+            defs.iter()
+                .map(|(alias, ann)| {
+                    (
+                        alias.clone(),
+                        ann.to_sea_expr(&model.table, &pk.name, &params, &ctx),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut rows = fetch_rows_annotated(
         &model,
         Some((&pk.name, &id)),
         None,
@@ -4106,15 +4410,25 @@ async fn retrieve_impl(
         &[],
         &cfg.unlocked_private(&model.table, identity.as_ref()),
         &cfg.revealed_cols(&model.table, identity.as_ref()),
+        &annotation_exprs,
     )
     .await?;
+    if rows.is_empty() {
+        return Err(ApiError::NotFound(format!(
+            "no row with {} = {} in {}",
+            pk.name, id, table
+        )));
+    }
+    apply_expand(cfg, &model, &expand, &mut rows).await?;
+    if let Some(hydrator) = cfg.page_hydrators.get(&table) {
+        rows = hydrator(rows, ctx.clone()).await?;
+    }
     let Some(mut row) = rows.pop() else {
         return Err(ApiError::NotFound(format!(
             "no row with {} = {} in {}",
             pk.name, id, table
         )));
     };
-    apply_expand(cfg, &model, &expand, std::slice::from_mut(&mut row)).await?;
     let cfg = CONFIG.get().expect("RestPlugin::routes was called");
     cfg.apply_overrides(&table, &mut row);
     RestPlugin::apply_sparse_fields(&mut row, params.get("fields").map(|s| s.as_str()));
@@ -5598,6 +5912,31 @@ async fn fetch_rows(
     filter: &FilterClause,
     include: &[String],
     ordering: &[(String, bool)],
+    unlocked_private: &[String],
+    revealed: &[String],
+) -> Result<Vec<Map<String, Value>>, ApiError> {
+    fetch_rows_annotated(
+        model,
+        where_clause,
+        page,
+        filter,
+        include,
+        ordering,
+        unlocked_private,
+        revealed,
+        &[],
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn fetch_rows_annotated(
+    model: &ModelMeta,
+    where_clause: Option<(&str, &str)>,
+    page: Option<PageRequest>,
+    filter: &FilterClause,
+    include: &[String],
+    ordering: &[(String, bool)],
     // `#[umbral(private)]` columns THIS caller has unlocked (`ResourceConfig::allow_private_if`).
     // Empty for everyone else, which is the default and the safe direction: the ORM does not
     // even SELECT a private column it was not told to, so the value never leaves the database.
@@ -5605,8 +5944,13 @@ async fn fetch_rows(
     // Hidden columns THIS caller may reveal (incl. `secret`/`Masked` decrypted),
     // from `ResourceConfig::reveal_if`. Empty for everyone else.
     revealed: &[String],
+    // Declarative correlated-subquery aggregate annotations (gaps8 #1).
+    annotations: &[(String, sea_query::SimpleExpr)],
 ) -> Result<Vec<Map<String, Value>>, ApiError> {
     let mut qs = umbral::orm::DynQuerySet::for_meta(model);
+    for (alias, expr) in annotations {
+        qs = qs.annotate_expr(alias.clone(), expr.clone());
+    }
     if !unlocked_private.is_empty() {
         let refs: Vec<&str> = unlocked_private.iter().map(String::as_str).collect();
         qs = qs.allow_private(&refs);

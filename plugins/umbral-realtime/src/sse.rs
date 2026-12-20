@@ -49,6 +49,9 @@ pub(crate) struct SseQuery {
     /// Query-param fallback for `Last-Event-ID` used when the SharedWorker
     /// opens a fresh `EventSource` over an updated group union (gaps7 #139).
     last_event_id: Option<String>,
+    /// Optional single-use handshake ticket minted by `POST {base}/ticket`
+    /// (gaps8 #2). Consumed atomically before joining any group.
+    ticket: Option<String>,
 }
 
 /// The SSE endpoint handler. Identity → group policy → register → stream.
@@ -62,7 +65,7 @@ pub(crate) async fn sse_handler(headers: HeaderMap, Query(q): Query<SseQuery>) -
         user_id,
         groups,
         registry,
-    } = match crate::authorize_handshake(&headers, q.groups.as_deref()).await {
+    } = match crate::authorize_handshake(&headers, q.groups.as_deref(), q.ticket.as_deref()).await {
         Ok(h) => h,
         Err(resp) => return resp,
     };

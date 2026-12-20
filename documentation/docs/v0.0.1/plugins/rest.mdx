@@ -5,8 +5,16 @@ sidebar_position: 8
 icon: api
 ---
 
-`umbral-rest` walks the model registry and mounts a JSON CRUD surface for every model you've registered. Add the plugin, get `/api/<table>/` on List + Retrieve + Create + Update + Delete, plus filtering, free-text search, FK expansion (`?include=`), sparse fieldsets (`?fields=`), pagination, and an OpenAPI spec everything else (the playground UI, code generators, third-party clients) reads from.
+`umbral-rest` mounts a safe-by-default JSON CRUD API over your registered models — with filtering, free-text search, FK expansion (`?include=`), reverse-FK/M2M embedding (`?expand=`), correlated aggregate annotations (`.annotate()`), batched async page hydration (`.hydrate_page()`), pagination, pluggable error envelopes, and OpenAPI generation.
 
+## Safe by default
+
+Before mounting a single route, `umbral-rest` enforces four security defaults out of the box:
+
+- **Blocked internal tables (`DEFAULT_BLOCKED_TABLES`):** `auth_user`, `auth_token`, `session`, `permissions_*`, `umbral_migrations`, `admin_audit_log`, `umbral_tasks_*`, and other framework tables are **never** exposed unless explicitly opted in.
+- **Un-overridable field denylist (`HARD_DENIED_FIELDS`):** `password_hash` and `#[umbral(secret)]` / `#[umbral(private)]` columns are stripped from responses and blocked from `?filter=`, `?search=`, and `?ordering=` (no blind extraction oracle).
+- **`ReadOnly` default permission:** writes (`POST`/`PUT`/`PATCH`/`DELETE`) return `403` until you attach an authentication backend and permission class.
+- **Allowlist mode:** whenever your app holds sensitive domain tables (PIN hashes, sync ledgers, internal tokens), use `.include_only(["shop", "order"])` so **only** the tables you name are ever mounted.
 
 ## Install
 
@@ -19,9 +27,65 @@ use umbral::prelude::*;
 
 App::builder()
     .model::<Article>()
-    .plugin(umbral_rest::RestPlugin::default())
+    .plugin(umbral_rest::RestPlugin::default().include_only(["article"]))
     .build()?;
 // → GET/POST/PATCH/PUT/DELETE under /api/article/
+```
+
+## Recipe: Admin-only list API on an allowlist under `/api/admin/rest`
+
+Build rich admin list endpoints (filtered by reverse-FK relations, sorted by live aggregates, hydrated in one batched pass with zero N+1, and formatted in your app's own error envelope) on a single `RestPlugin` resource:
+
+```rust
+use sea_query::{Alias, Condition, Expr};
+use umbral_rest::{
+    Action, Annotation, PageNumberPagination, ResourceConfig, RestPlugin,
+    permission::IsStaff,
+};
+
+let shops = ResourceConfig::new("shop")
+    .permission(IsStaff)
+    .views([Action::List, Action::Retrieve])
+    .embed("listings", "shop_listing") // enables ?listings__market=kilifi&listings__active=true
+    .annotate(
+        "sold_today",
+        Annotation::sum("sale", "shop_id", "total").filter_fn(|_params, _ctx| {
+            let today_start = chrono::Utc::now().date_naive().and_hms_opt(0, 0, 0)?;
+            Some(Condition::all().add(
+                Expr::col((Alias::new("__umbral_ann"), Alias::new("created_at")))
+                    .gte(today_start.and_utc()),
+            ))
+        }),
+    )
+    .custom_filter("q", |term, _ctx| {
+        let pat = format!("%{}%", umbral::orm::escape_like_literal(term));
+        Ok(Some(Condition::any().add(Expr::col(Alias::new("name")).like(pat))))
+    })
+    .hydrate_page(|mut rows, _ctx| async move {
+        // Batch-load vendor phones / stalls for the current page's PKs in 1 query (no N+1).
+        Ok(rows)
+    });
+
+let rest = RestPlugin::new()
+    .at("/api/admin/rest")
+    .include_only(["shop"])
+    .authenticate(my_bearer_auth)
+    .default_permission(IsStaff)
+    .paginate(PageNumberPagination::new(20).with_max_page_size(100))
+    .error_renderer(|err| {
+        (
+            err.status,
+            umbral::web::Json(serde_json::json!({
+                "error": {
+                    "code": err.code,
+                    "message": err.message,
+                    "fields": err.field_errors,
+                }
+            })),
+        )
+            .into_response()
+    })
+    .resource(shops);
 ```
 
 The full surface lives in the [**REST**](/docs/v0.0.1/rest) section:

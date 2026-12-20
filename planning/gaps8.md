@@ -6,28 +6,9 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
 ---
 
-1. [ ] **[MEDIUM] umbral-rest — admin-style list endpoints can't be built on `RestPlugin` (no batched per-page hydration / aggregate annotations), and the docs read as "exposes everything"** — found building SISI (soko_fomo) admin v2: the team hand-wrote `GET /api/admin/shops|vendors|sales` instead of using `RestPlugin`. Two causes:
-    - **(a) Perception (docs).** `plugins/rest.mdx` opens with "walks the model registry and mounts a JSON CRUD surface for every model you've registered". The lead read that as opt-out exposure of PIN hashes, tokens, sessions and sync ledgers, and ruled the plugin out. The safe defaults (`DEFAULT_BLOCKED_TABLES`, the `HARD_DENIED_FIELDS` denylist, the `ReadOnly` default permission, `include_only`/`exclude`) are real but not visible up front.
-    - **(b) A real capability gap.** A typical admin row is not one table: shop + vendor phone (reverse/forward hop) + active market listings (reverse FK, filtered `active`) + per-market stall + `sold_today` (SUM over `sale` GROUP BY shop, today's window). `ResourceConfig::computed` is a **sync, per-row closure with no DB access** (`Fn(&Map) -> Value`), so none of these can be computed without an N+1 or a second endpoint. Relation filters can't express "shops with an *active* listing in market X" (reverse-FK + predicate), and `sort=sold_today` (order by an aggregate) has no seam. The error envelope is fixed (`{"detail": …}`); apps with an existing contract (`{error:{code,fields,message}}`) need an adapter. The list envelope and page-size policy *are* already pluggable via `Pagination` (good).
+1. [x] **[MEDIUM] umbral-rest — admin-style list endpoints can't be built on `RestPlugin` (no batched per-page hydration / aggregate annotations), and the docs read as "exposes everything"** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
-    **Suggestions:**
-    1. **An async page-hydration hook.** `ResourceConfig::hydrate_page(|rows: &mut [Map], ctx| async { … })` runs once per page after the LIMIT/OFFSET fetch, with the page's PKs, so `ID.in(page_ids)` batch queries can attach joined and aggregate fields (one query per relation per page). Same for retrieve.
-    2. **Declarative aggregate annotations.** `.annotate("sold_today", Sum::over("sale", "total").filter(created_at.gte(today_start)))`, rendered as a correlated subquery or a GROUP BY join so it is filterable and **sortable** (`?ordering=-sold_today`).
-    3. **Reverse-FK exists filters.** `?listings__market=kilifi&listings__active=true` → `EXISTS (…)`, or a `custom_filter("market", |value| FilterClause)` hook mapping a query param to SQL.
-    4. **A pluggable error renderer.** `RestPlugin::error_renderer(Fn(RestError) -> Response)`, so apps keep one error contract.
-    5. **Docs.**
-        - Lead `plugins/rest.mdx` with the safe-by-default facts: blocked tables, the field denylist, the ReadOnly default, and "use `include_only` when your app has sensitive tables".
-        - Add a recipe: "admin-only list API on an allowlist under `/api/admin/rest`" (`include_only` + custom `Authentication` for an app token + `IsStaff` + `PageNumberPagination::with_max_page_size` + custom envelope).
-
-    **Acceptance:** SISI's admin shops list (filters `q`/`status`/`category`/`market`, `sort=name|newest|sold_today`, rows with vendor phone, markets, per-market stall, `sold_today`) is expressible as one `RestPlugin` resource with a bounded number of queries per page (no N+1). *(src: SISI soko_fomo admin v2 / BE-20, owner discussion 2026-12-05)*
-
-2. [ ] **[MEDIUM] umbral-realtime — identity resolution only sees handshake headers, so bearer-token apps can't authenticate browser WebSocket/SSE clients** — found building SISI (soko_fomo) live updates: `IdentityResolver` is `Fn(HeaderMap) -> Future<Option<String>>`, and browsers cannot set `Authorization` on `new WebSocket(...)` or `EventSource`. An app whose auth is bearer tokens (SPA, mobile PWA, umbral `AuthToken`) has to invent a side channel: SISI mints a short-lived single-use HttpOnly `sisi_live` ticket cookie via an authed `POST`, then reads `Cookie` in the resolver. That works only when the API and page share a site, and it's easy to get wrong (replay, expiry, cookie scope).
-    **Fix (any of):**
-    - (1) A first-class **ticket flow**: `RealtimePlugin::tickets()` mounts `POST {base}/ticket`, which authenticates with the app's normal auth and returns a 30–60 s single-use token; the client connects with `?ticket=`, which the plugin consumes and strips from logs.
-    - (2) A resolver that receives the full request parts (URI + headers), so apps can read a query ticket.
-    - (3) Accept a token via `Sec-WebSocket-Protocol` (e.g. `bearer.<token>`) and echo the chosen subprotocol.
-
-    Ship the served JS client with matching `ticket`/`protocols` options, and document the "bearer-token app" recipe next to the cookie-session default. *(src: SISI soko_fomo BE-25, 2026-12-05)*
+2. [x] **[MEDIUM] umbral-realtime — identity resolution only sees handshake headers, so bearer-token apps can't authenticate browser WebSocket/SSE clients** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
 3. [x] **[HIGH] umbral-cli (serve, Dev) — auto-migrate writes AND applies destructive migrations from whatever is on disk** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
     - (4) Docs: never point a Dev-mode server at a shared DB or tree; run deployed and demo binaries from a clean checkout with `Environment::Prod` semantics.
