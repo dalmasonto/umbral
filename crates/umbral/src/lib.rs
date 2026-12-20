@@ -279,7 +279,7 @@ pub mod __rt {
 pub mod auth {
     pub use umbral_core::auth_contract::{
         Authentication, ChainAuthentication, FnAuthentication, Identity, IdentityPkError,
-        NoAuthentication, default_authentication, parse_basic_credentials,
+        NoAuthentication, default_authentication, parse_basic_credentials, request_memo,
         set_default_authentication,
     };
 }

@@ -83,33 +83,66 @@ pub fn parse_bearer_header(headers: &HeaderMap) -> Option<&str> {
 #[async_trait]
 impl Authentication for BearerAuthentication {
     async fn authenticate(&self, headers: &HeaderMap) -> Option<Identity> {
-        let plaintext = parse_bearer_header(headers)?;
-        let token = AuthToken::lookup(plaintext).await.ok().flatten()?;
-        let user: AuthUser = AuthUser::objects()
-            .filter(auth_user::ID.eq(token.user_id.id()) & auth_user::IS_ACTIVE.eq(true))
-            .first()
-            .await
-            .ok()
-            .flatten()?;
-        // Best-effort stat update. `touch_last_used` swallows its
-        // own errors, so awaiting inline can't downgrade the user
-        // to anonymous on a transient DB hiccup. Per-request cost
-        // is three indexed queries (token lookup, user select,
-        // last_used_at update). If profiling later shows the
-        // UPDATE on the hot path, this moves into a background
-        // task — for now we keep umbral-auth tokio-free.
-        token.touch_last_used().await;
-        // `id_string()` so the polymorphic-PK refactor flows
-        // through cleanly even if AuthUser is later swapped for
-        // a custom user model (the trait method's default does
-        // `Display`).
-        Some(
-            Identity::user(crate::UserModel::id_string(&user))
-                .with_staff(user.is_staff)
-                .with_superuser(user.is_superuser)
-                .with_extra("auth", serde_json::json!("bearer"))
-                .with_extra("token_id", serde_json::json!(token.id)),
-        )
+        if let Some(cached) = umbral::auth::request_memo::get_bearer_identity(headers) {
+            return cached;
+        }
+        let Some(plaintext) = parse_bearer_header(headers) else {
+            umbral::auth::request_memo::set_bearer_identity(headers, None);
+            return None;
+        };
+        let Some(token) = AuthToken::lookup(plaintext).await.ok().flatten() else {
+            umbral::auth::request_memo::set_bearer_identity(headers, None);
+            return None;
+        };
+        let uid_str = token.user_id.id().to_string();
+        let identity = if let Some(proj) =
+            crate::user_cache::get(<AuthUser as umbral::orm::Model>::TABLE, &uid_str)
+        {
+            if proj.is_active {
+                token.touch_last_used().await;
+                Some(
+                    Identity::user(proj.id)
+                        .with_staff(proj.is_staff)
+                        .with_superuser(proj.is_superuser)
+                        .with_extra("auth", serde_json::json!("bearer"))
+                        .with_extra("token_id", serde_json::json!(token.id)),
+                )
+            } else {
+                None
+            }
+        } else {
+            match AuthUser::objects()
+                .filter(auth_user::ID.eq(token.user_id.id()) & auth_user::IS_ACTIVE.eq(true))
+                .first()
+                .await
+                .ok()
+                .flatten()
+            {
+                Some(user) => {
+                    let id_str = crate::UserModel::id_string(&user);
+                    crate::user_cache::insert(
+                        <AuthUser as umbral::orm::Model>::TABLE,
+                        crate::user_cache::CachedUserProjection {
+                            id: id_str.clone(),
+                            is_active: true,
+                            is_staff: user.is_staff,
+                            is_superuser: user.is_superuser,
+                        },
+                    );
+                    token.touch_last_used().await;
+                    Some(
+                        Identity::user(id_str)
+                            .with_staff(user.is_staff)
+                            .with_superuser(user.is_superuser)
+                            .with_extra("auth", serde_json::json!("bearer"))
+                            .with_extra("token_id", serde_json::json!(token.id)),
+                    )
+                }
+                None => None,
+            }
+        };
+        umbral::auth::request_memo::set_bearer_identity(headers, identity.clone());
+        identity
     }
 
     fn security_scheme(&self) -> Option<(String, serde_json::Value)> {

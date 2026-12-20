@@ -22,7 +22,7 @@ static BOOT: OnceCell<()> = OnceCell::const_new();
 async fn boot() {
     BOOT.get_or_init(|| async {
         let settings = umbral::Settings::from_env().expect("settings from env");
-        let pool = sqlx::SqlitePool::connect(":memory:")
+        let pool = umbral::db::connect_sqlite("sqlite::memory:")
             .await
             .expect("in-memory pool");
         umbral::App::builder()

@@ -101,6 +101,7 @@ pub mod password_validation;
 pub mod session_user;
 pub mod throttle;
 pub mod token;
+pub mod user_cache;
 
 pub use mailer::{AuthMailError, AuthMailer, ConsoleMailer, MailKind, OutgoingMail};
 pub use password_validation::{
@@ -124,7 +125,7 @@ pub use login_required::{
 };
 pub use session_user::{
     OptionalUser, SessionAuthentication, User, current_user, db_session_var_layer, login,
-    login_with_request, user_context_layer,
+    login_with_request, resolve_session_identity, user_context_layer,
 };
 pub use throttle::{
     Throttle, ThrottleConfig, email_action_throttle_check, login_throttle_check,
@@ -135,6 +136,7 @@ pub use token::{
     AuthToken, PlaintextToken, TOKEN_PREFIX, configured_token_idle_timeout, configured_token_ttl,
     digest_token, set_token_idle_timeout,
 };
+pub use user_cache::{CachedUserProjection, UserIdentityCacheConfig};
 
 /// Default username validation pattern (`^[A-Za-z0-9_.-]{2,40}$`, gaps6 #25).
 pub const DEFAULT_USERNAME_PATTERN: &str = r"^[A-Za-z0-9_.-]{2,40}$";
@@ -586,6 +588,9 @@ pub struct AuthPlugin<U: UserModel = AuthUser> {
     /// Optional custom username regex for `POST /register` & form signup
     /// (gaps6 #25).
     username_pattern: Option<String>,
+    /// Optional signal-invalidated slim user-identity projection cache
+    /// (improvments #1).
+    user_identity_cache: Option<UserIdentityCacheConfig>,
     _u: PhantomData<U>,
 }
 
@@ -614,6 +619,7 @@ impl<U: UserModel> Default for AuthPlugin<U> {
             token_idle_timeout: None,
             revoke_other_sessions_on_password_change: true,
             username_pattern: None,
+            user_identity_cache: None,
             _u: PhantomData,
         }
     }
@@ -624,6 +630,24 @@ impl<U: UserModel> AuthPlugin<U> {
     /// Fluent builder method; the return type is `Self` so it chains.
     pub fn user_model_name(mut self, name: impl Into<String>) -> Self {
         self.user_model_name = Some(name.into());
+        self
+    }
+
+    /// Enable the signal-invalidated slim user-identity projection cache with
+    /// default settings (60 s TTL, 10 000 entries, improvments #1). Combined
+    /// with `umbral_sessions::CachedDbStore`, authenticated requests behind
+    /// `db_session_var_layer` + `RestPlugin` perform **0 DB queries for auth**
+    /// on cache hit while still invalidating immediately on ORM-mediated
+    /// logout, deactivation, role changes, or deletion.
+    pub fn with_user_identity_cache(mut self) -> Self {
+        self.user_identity_cache = Some(UserIdentityCacheConfig::default());
+        self
+    }
+
+    /// Enable the slim user-identity projection cache with a custom
+    /// [`UserIdentityCacheConfig`] (TTL and capacity).
+    pub fn user_identity_cache(mut self, config: UserIdentityCacheConfig) -> Self {
+        self.user_identity_cache = Some(config);
         self
     }
 
@@ -1297,6 +1321,9 @@ where
             set_username_pattern(pat).map_err(|e| -> umbral::plugin::PluginError {
                 format!("umbral-auth: invalid username_pattern `{pat}`: {e}").into()
             })?;
+        }
+        if let Some(cache_cfg) = self.user_identity_cache {
+            user_cache::install(cache_cfg, U::TABLE);
         }
         Ok(())
     }

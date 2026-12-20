@@ -14,31 +14,11 @@ Conventions (same as gaps8): `[ ]` = open. Numbers are stable identifiers; never
 
 ---
 
-1. [ ] **[HIGH] umbral-auth — duplicate session + user DB lookups per request across `db_session_var_layer`, `RestPlugin`, and extractors** — `db_session_var_layer` (`plugins/umbral-auth/src/session_user.rs:316-337`) calls `resolve_user::<U>(headers)` (`plugins/umbral-auth/src/login_required.rs:265-285`), which reads the session and runs `SELECT * FROM auth_user WHERE id = $1 AND is_active = true`, then **discards the entire `U`** and keeps only `user_id: String`. Next, `RestPlugin::list_impl` (`plugins/umbral-rest/src/lib.rs:3672-3685`) calls `cfg.authentication.authenticate(&headers).await` **again**, repeating the session + user lookup (and extractors / `user_context_layer` can trigger a third).
-    **Suggestions:**
-    1. **Request-scoped memoized identity.** Authenticate once per request, store `Arc<ResolvedUser<U>>` in `req.extensions()` (or a task-local), and have `db_session_var_layer`, `RestPlugin`, GraphQL, and extractors read it with zero extra DB work.
-    2. **Slim cached auth projection.** Extend Cycle F's signal-invalidated `CachedDbStore` to cache `(user_id, is_active, is_staff, ...)` alongside the session key, invalidated on `post_save`/`post_delete` of both `session` and `auth_user` (TTL remains the cross-process bound).
-    **Acceptance:** An authenticated `RestPlugin` list request behind `db_session_var_layer` performs **0 DB queries for auth on cache hit** (down from 2–4 round-trips) and still returns `401`/empty RLS scope immediately after logout, deactivation, or revocation (verified with wire-level tests matching Cycle F). *(src: codebase audit 2026-12-19)*
+1. [x] **[HIGH] umbral-auth — duplicate session + user DB lookups per request across `db_session_var_layer`, `RestPlugin`, and extractors** — archived in `planning/archive/improvments-done.md` (2026-12-20).
 
-2. [ ] **[HIGH] umbral-core (db) — Postgres RLS `before_acquire` runs sequential `set_config` + global mutex on every pool checkout instead of once per request** — `crates/umbral-core/src/db.rs:607-656` runs `before_acquire` on **every** connection checkout, not once per request:
-    - Locks the global `UMBRAL_GUC_NAMES` `Mutex<Option<HashSet<String>>>` and allocates a fresh `HashSet<&str>` + `Vec<String>` on every checkout.
-    - Sequentially `await`s `SELECT set_config($1, $2, false)` once per GUC variable (and `RESET {name}` once per stale variable).
-    - Because each ORM call in a handler acquires from the pool independently (`resolve_user`, `fetch_rows`, `?include`, `COUNT(*)`), a single RLS-protected REST list request pays the `set_config` round-trip **3–4× per request**.
-    **Suggestions:**
-    1. **Request-scoped Postgres connection / transaction pinning.** When `RouteContext::session_vars()` is non-empty, check out **one** connection (or begin one transaction) per request and apply all GUCs in a single pipelined query using `SET LOCAL` / `set_config(..., true)`. Postgres discards transaction-local GUCs automatically on `COMMIT`/`ROLLBACK` — eliminating stale-GUC leak risk and `RESET` round-trips.
-    2. **Batch multiple GUCs into one round-trip.** Replace the sequential `for (name, value) in vars` loop with a single statement (`SELECT set_config($1, $2, true), set_config($3, $4, true)` or `unnest` arrays) when multiple GUCs are set.
-    3. **Lock-free GUC name tracking.** Replace the per-acquire `Mutex` + `HashSet` allocation with a static/`OnceLock` / `ArcSwap` snapshot since framework GUC names are stable after boot.
-    **Acceptance:** An RLS-enforced REST list request pays at most **1 GUC setup round-trip per request** (0 on non-RLS routes), with a regression test proving zero cross-request/cross-tenant GUC leakage across sequential pooled requests (including anonymous requests after authenticated ones). *(src: codebase audit 2026-12-19)*
+2. [x] **[HIGH] umbral-core (db) — Postgres RLS `before_acquire` runs sequential `set_config` + global mutex on every pool checkout instead of once per request** — archived in `planning/archive/improvments-done.md` (2026-12-20).
 
-3. [ ] **[HIGH] umbral-rest — `list_impl` clones `ModelMeta`/`Column`s per request and pays an extra `COUNT(*)` round-trip for pagination** — in `plugins/umbral-rest/src/lib.rs`:
-    - `allowed_model` (`:3619-3632`) walks `registered_plugins()` → `models_for_plugin(&plugin)` and **clones `ModelMeta`** on every request.
-    - `list_impl` (`:3672-3865`) **clones every `Column`** into a new `Vec<Column>` (`queryable_fields`) and calls `model_meta_for_table(&table)` to **clone `ModelMeta` a second time** inside the same handler.
-    - Pagination runs `fetch_rows` **and** a separate `count_rows_filtered` (`COUNT(*)`) — doubling DB round-trips and RLS pool checkouts (and making offset pagination O(N) on large tables).
-    **Suggestions:**
-    1. **Precompile `CompiledResource` at `App::build()`.** Store an immutable `Arc` / `&'static` struct per table with pre-filtered `queryable_fields`, hidden-column bitset, `ModelMeta` ref, prebuilt `SELECT` column list, and permission/scope flags. Zero `ModelMeta` or `Vec<Column>` clones on the hot path.
-    2. **Avoid the separate `COUNT(*)` round-trip.** Offer/default keyset (cursor) pagination or `LIMIT + 1` (`has_next`) where exact totals aren't required, and use a single `COUNT(*) OVER()` window statement when an exact total is required.
-    3. **Zero-copy query param parsing.** Avoid allocating fresh `HashMap<String, String>` / intermediate `Vec`s when parsing standard `page`, `limit`, `ordering`, and `fields` params.
-    **Acceptance:** Zero `ModelMeta` and `Column` clones per `list_impl` call; paginated list executes **1 DB query** for the page fetch (no separate `COUNT(*)`), with cursor/keyset mode keeping p95 flat at high page depths. *(src: codebase audit 2026-12-19)*
+3. [x] **[HIGH] umbral-rest — `list_impl` clones `ModelMeta`/`Column`s per request and pays an extra `COUNT(*)` round-trip for pagination** — archived in `planning/archive/improvments-done.md` (2026-12-20).
 
 4. [ ] **[HIGH] umbral-rest / umbral-core (orm) — `serde_json::Value` DOM double-materialization on hot JSON read paths** — `fetch_rows` (`plugins/umbral-rest/src/lib.rs:5438-5510`) builds a dynamic `serde_json::Map<String, Value>` per row, re-walks every row for `apply_overrides_with_meta` and `apply_sparse_fields`, wraps the rows in another `Value` envelope, and then serializes the whole tree to bytes. The silo CPU profile flagged allocator churn as ≥17.3% of all four cores (pre-mimalloc) and `serialize` as the single largest non-DB line on `/api/feed` (86.4 µs). Meanwhile `reports/2026-10-21-typed-prefetch-fix.md` already measured typed `FromRow` decoding at **8.6 µs** vs metadata row→JSON at **28.3 µs** (**3.3× faster**).
     **Suggestions:**

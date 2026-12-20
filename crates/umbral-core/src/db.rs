@@ -529,16 +529,142 @@ impl PoolConfig {
 static SESSION_VARS_IN_USE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// gaps4 #16: every GUC name umbra has ever set via a `RouteContext` session
-/// var. On connection checkout we reset only THESE (the ones the current
-/// request isn't re-setting), instead of `RESET ALL`. `RESET ALL` also wiped
-/// app- and operator-managed GUCs (`ALTER ROLE/DATABASE SET`, anything the app
-/// set at connect time) on every acquire — collateral damage. Scoping the reset
-/// to umbra's own names keeps tenant/RLS isolation intact (a stale
-/// `app.tenant` from a prior request on the pooled connection is still cleared)
-/// while leaving everything else alone.
-static UMBRAL_GUC_NAMES: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
-    std::sync::Mutex::new(None);
+/// gaps4 #16 + improvments #2: every GUC name umbra has ever set via a
+/// `RouteContext` session var, stored as a copy-on-write `Arc<[String]>` behind
+/// a `RwLock`. On the steady-state hot path (once the app's 1–3 GUC names like
+/// `app.user_id` / `app.tenant_id` are registered), every connection acquire
+/// takes a shared read lock with ZERO heap allocations and ZERO write
+/// contention — avoiding the per-acquire global `Mutex` + `HashSet` churn.
+static UMBRAL_GUC_NAMES: std::sync::LazyLock<std::sync::RwLock<std::sync::Arc<[String]>>> =
+    std::sync::LazyLock::new(|| std::sync::RwLock::new(std::sync::Arc::from(Vec::new())));
+
+/// Compute the subset of tracked umbral GUCs that are stale for this request
+/// (`vars` does not re-set them), registering any previously unseen GUC names
+/// on the cold path. Steady state allocates NOTHING when no GUC is stale.
+fn stale_and_register_gucs(vars: &[(String, String)]) -> Vec<String> {
+    // Fast path: shared read lock, linear scan over the small slice (typically
+    // 1–3 entries). Zero allocations when every var is already registered and
+    // no tracked GUC is stale.
+    {
+        let guard = UMBRAL_GUC_NAMES.read().unwrap_or_else(|p| p.into_inner());
+        let all_known = vars
+            .iter()
+            .all(|(name, _)| guard.iter().any(|seen| seen == name));
+        if all_known {
+            let mut stale = Vec::new();
+            for seen in guard.iter() {
+                if !vars.iter().any(|(n, _)| n == seen) {
+                    stale.push(seen.clone());
+                }
+            }
+            return stale;
+        }
+    }
+
+    // Cold path: a new GUC name appeared for the first time in this process.
+    let mut guard = UMBRAL_GUC_NAMES.write().unwrap_or_else(|p| p.into_inner());
+    let mut stale = Vec::new();
+    for seen in guard.iter() {
+        if !vars.iter().any(|(n, _)| n == seen) {
+            stale.push(seen.clone());
+        }
+    }
+    let mut updated = guard.to_vec();
+    let mut changed = false;
+    for (name, _) in vars {
+        if !updated.iter().any(|seen| seen == name) {
+            updated.push(name.clone());
+            changed = true;
+        }
+    }
+    if changed {
+        *guard = std::sync::Arc::from(updated);
+    }
+    stale
+}
+
+/// Apply all `(name, value)` Postgres session variables in ONE single SQL
+/// round-trip (`is_local = false` for session scope, `is_local = true` for
+/// transaction-local `SET LOCAL` scope).
+///
+/// - 0 vars → 0 round-trips.
+/// - 1 var → `SELECT set_config($1, $2, $3)` (single cached statement).
+/// - N > 1 vars → `SELECT set_config(u.k, u.v, $3) FROM unnest($1::text[], $2::text[]) AS u(k, v)`
+///   (one single round-trip AND one single prepared statement regardless of N).
+async fn exec_batched_set_config(
+    conn: &mut sqlx::PgConnection,
+    vars: &[(String, String)],
+    is_local: bool,
+) -> Result<(), sqlx::Error> {
+    match vars {
+        [] => Ok(()),
+        [(name, value)] => {
+            sqlx::query("SELECT set_config($1, $2, $3)")
+                .bind(name)
+                .bind(value)
+                .bind(is_local)
+                .execute(&mut *conn)
+                .await?;
+            Ok(())
+        }
+        many => {
+            let mut names: Vec<&str> = Vec::with_capacity(many.len());
+            let mut values: Vec<&str> = Vec::with_capacity(many.len());
+            for (k, v) in many {
+                names.push(k.as_str());
+                values.push(v.as_str());
+            }
+            sqlx::query(
+                "SELECT set_config(u.k, u.v, $3) \
+                 FROM unnest($1::text[], $2::text[]) AS u(k, v)",
+            )
+            .bind(&names)
+            .bind(&values)
+            .bind(is_local)
+            .execute(&mut *conn)
+            .await?;
+            Ok(())
+        }
+    }
+}
+
+/// Apply Postgres session variables with transaction-local scope
+/// (`set_config(..., true)`, equivalent to `SET LOCAL`) in ONE round-trip
+/// (improvments #2). Postgres automatically discards transaction-local GUCs on
+/// `COMMIT` / `ROLLBACK`, eliminating stale-GUC leak risk and `RESET`
+/// round-trips on pooled connections.
+pub async fn apply_session_vars_local(
+    conn: &mut sqlx::PgConnection,
+    vars: &[(String, String)],
+) -> Result<(), sqlx::Error> {
+    exec_batched_set_config(conn, vars, true).await
+}
+
+tokio::task_local! {
+    /// Set by `begin_pg_with_session_vars` so `before_acquire` clears any
+    /// stale session-scoped GUCs from prior non-tx requests without issuing
+    /// a redundant session-level `set_config` right before `BEGIN` + `SET LOCAL`.
+    static RESET_ONLY_IN_BEFORE_ACQUIRE: bool;
+}
+
+/// Begin a Postgres transaction on `pool` with the current task's
+/// `RouteContext` session variables applied transaction-locally in ONE single
+/// round-trip (improvments #2). Use this when a handler issues multiple
+/// RLS-protected queries on the same request and wants to pin them to a single
+/// pooled connection without repeated `before_acquire` round-trips.
+pub async fn begin_pg_with_session_vars(
+    pool: &PgPool,
+) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, sqlx::Error> {
+    let mut tx = RESET_ONLY_IN_BEFORE_ACQUIRE
+        .scope(true, pool.begin())
+        .await?;
+    let ctx = route_context::current();
+    let vars = ctx.session_vars();
+    if !vars.is_empty() {
+        apply_session_vars_local(&mut tx, vars).await?;
+    }
+    Ok(tx)
+}
 
 /// A GUC name is safe to interpolate into `RESET <name>` (sqlx can't bind an
 /// identifier). Names come from framework code, never user input, but validate
@@ -607,25 +733,11 @@ async fn apply_session_vars(conn: &mut sqlx::PgConnection) -> Result<(), sqlx::E
     // the `true` a prior request stored is always observed by the next
     // acquisition on a weakly-ordered CPU.
     if SESSION_VARS_IN_USE.load(std::sync::atomic::Ordering::Acquire) {
-        // gaps4 #16: clear only umbra's OWN stale GUCs — the names a PRIOR
-        // request set on this pooled connection that THIS request isn't
-        // re-setting — instead of `RESET ALL` (which also wiped
-        // app/operator-managed GUCs).
-        let current: std::collections::HashSet<&str> =
-            vars.iter().map(|(n, _)| n.as_str()).collect();
-        let stale: Vec<String> = {
-            let mut guard = UMBRAL_GUC_NAMES.lock().unwrap();
-            let seen = guard.get_or_insert_with(std::collections::HashSet::new);
-            let stale = seen
-                .iter()
-                .filter(|n| !current.contains(n.as_str()))
-                .cloned()
-                .collect::<Vec<_>>();
-            for (name, _) in vars {
-                seen.insert(name.clone());
-            }
-            stale
-        };
+        // gaps4 #16 + improvments #2: clear only umbra's OWN stale GUCs
+        // (tracked in a read-mostly Arc slice, zero Mutex/HashSet churn on
+        // steady-state acquires), then apply all active GUCs in ONE batched
+        // round-trip via `set_config` + `unnest`.
+        let stale = stale_and_register_gucs(vars);
         for name in stale {
             if is_valid_guc_name(&name) {
                 sqlx::query(&format!("RESET {name}"))
@@ -633,12 +745,11 @@ async fn apply_session_vars(conn: &mut sqlx::PgConnection) -> Result<(), sqlx::E
                     .await?;
             }
         }
-        for (name, value) in vars {
-            sqlx::query("SELECT set_config($1, $2, false)")
-                .bind(name)
-                .bind(value)
-                .execute(&mut *conn)
-                .await?;
+        let skip_set = RESET_ONLY_IN_BEFORE_ACQUIRE
+            .try_with(|v| *v)
+            .unwrap_or(false);
+        if !skip_set {
+            exec_batched_set_config(conn, vars, false).await?;
         }
     }
     Ok(())
@@ -1301,5 +1412,32 @@ mod tests {
         assert_eq!(dp.backend_name(), "sqlite");
         assert!(dp.as_sqlite().is_some());
         assert!(dp.as_postgres().is_none());
+    }
+
+    #[test]
+    fn stale_guc_tracking_detects_cross_request_and_anonymous_stale_vars() {
+        // Use unique test-local GUC names so parallel tests don't collide.
+        let guc_a = "umbral_test.guc_a".to_string();
+        let guc_b = "umbral_test.guc_b".to_string();
+
+        // Request 1 sets guc_a and guc_b.
+        let _ =
+            stale_and_register_gucs(&[(guc_a.clone(), "t1".into()), (guc_b.clone(), "u1".into())]);
+
+        // Steady state: Request 2 sets the exact same pair -> neither is stale.
+        let stale2 =
+            stale_and_register_gucs(&[(guc_a.clone(), "t2".into()), (guc_b.clone(), "u2".into())]);
+        assert!(!stale2.contains(&guc_a));
+        assert!(!stale2.contains(&guc_b));
+
+        // Request 3 sets only guc_a -> guc_b must be marked stale for RESET.
+        let stale3 = stale_and_register_gucs(&[(guc_a.clone(), "t3".into())]);
+        assert!(!stale3.contains(&guc_a));
+        assert!(stale3.contains(&guc_b));
+
+        // Request 4 is anonymous (empty vars) -> both guc_a and guc_b are stale.
+        let stale4 = stale_and_register_gucs(&[]);
+        assert!(stale4.contains(&guc_a));
+        assert!(stale4.contains(&guc_b));
     }
 }

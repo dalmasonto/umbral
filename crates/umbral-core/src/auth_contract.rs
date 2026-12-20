@@ -389,6 +389,136 @@ impl Authentication for ChainAuthentication {
 }
 
 // =========================================================================
+// Request-scoped auth memoization (improvments #1)
+// =========================================================================
+
+/// Request-scoped memoization for resolved [`Identity`] values (improvments #1).
+///
+/// An authenticated request behind `db_session_var_layer` + `RestPlugin` (or
+/// `GraphqlPlugin`, `OptionalIdentity`, etc.) otherwise runs the same
+/// session-cookie or bearer-token DB lookup 2–4× per request. This module
+/// keeps a tiny task-local memo scoped to one HTTP request (installed by
+/// `App::build()` and also lazily entered by `db_session_var_layer`).
+///
+/// Entries are keyed by a 64-bit hash of the relevant credential header
+/// (`Cookie` for session auth, `Authorization` for bearer auth), so a caller
+/// or test passing different headers inside the same task never gets a stale
+/// hit, and the memo drops automatically when the request future ends.
+pub mod request_memo {
+    use std::hash::{Hash, Hasher};
+    use std::sync::Mutex;
+
+    use http::HeaderMap;
+    use http::header::{AUTHORIZATION, COOKIE};
+
+    use super::Identity;
+
+    #[derive(Default)]
+    struct MemoState {
+        session: Option<(u64, Option<Identity>)>,
+        bearer: Option<(u64, Option<Identity>)>,
+    }
+
+    tokio::task_local! {
+        static REQUEST_AUTH_MEMO: Mutex<MemoState>;
+    }
+
+    fn header_hash(headers: &HeaderMap, name: http::header::HeaderName) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for val in headers.get_all(&name) {
+            val.as_bytes().hash(&mut h);
+            0xffu8.hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// True if the current task is already executing inside a [`scope`].
+    pub fn is_active() -> bool {
+        REQUEST_AUTH_MEMO.try_with(|_| ()).is_ok()
+    }
+
+    /// Run `fut` inside a fresh per-request auth memo scope.
+    pub async fn scope<F: std::future::Future>(fut: F) -> F::Output {
+        REQUEST_AUTH_MEMO
+            .scope(Mutex::new(MemoState::default()), fut)
+            .await
+    }
+
+    /// Axum middleware that wraps every HTTP request in a fresh [`scope`].
+    pub async fn middleware(
+        req: axum::extract::Request,
+        next: axum::middleware::Next,
+    ) -> axum::response::Response {
+        scope(next.run(req)).await
+    }
+
+    /// Look up a previously memoized session-cookie [`Identity`] for the exact
+    /// `Cookie` header set on `headers`. Returns `Some(cached)` on hit (where
+    /// `cached` itself may be `None` for an already-verified anonymous caller),
+    /// or `None` on miss / outside a request scope.
+    pub fn get_session_identity(headers: &HeaderMap) -> Option<Option<Identity>> {
+        let key = header_hash(headers, COOKIE);
+        REQUEST_AUTH_MEMO
+            .try_with(|m| {
+                let guard = m.lock().unwrap_or_else(|p| p.into_inner());
+                guard
+                    .session
+                    .as_ref()
+                    .and_then(|(k, v)| (*k == key).then(|| v.clone()))
+            })
+            .ok()
+            .flatten()
+    }
+
+    /// Record the resolved session-cookie [`Identity`] (or `None` for
+    /// anonymous) for `headers` in the current request scope. No-op outside a
+    /// scope.
+    pub fn set_session_identity(headers: &HeaderMap, identity: Option<Identity>) {
+        let key = header_hash(headers, COOKIE);
+        let _ = REQUEST_AUTH_MEMO.try_with(|m| {
+            let mut guard = m.lock().unwrap_or_else(|p| p.into_inner());
+            guard.session = Some((key, identity));
+        });
+    }
+
+    /// Look up a previously memoized bearer-token [`Identity`] for the exact
+    /// `Authorization` header set on `headers`.
+    pub fn get_bearer_identity(headers: &HeaderMap) -> Option<Option<Identity>> {
+        let key = header_hash(headers, AUTHORIZATION);
+        REQUEST_AUTH_MEMO
+            .try_with(|m| {
+                let guard = m.lock().unwrap_or_else(|p| p.into_inner());
+                guard
+                    .bearer
+                    .as_ref()
+                    .and_then(|(k, v)| (*k == key).then(|| v.clone()))
+            })
+            .ok()
+            .flatten()
+    }
+
+    /// Record the resolved bearer-token [`Identity`] (or `None`) for `headers`
+    /// in the current request scope. No-op outside a scope.
+    pub fn set_bearer_identity(headers: &HeaderMap, identity: Option<Identity>) {
+        let key = header_hash(headers, AUTHORIZATION);
+        let _ = REQUEST_AUTH_MEMO.try_with(|m| {
+            let mut guard = m.lock().unwrap_or_else(|p| p.into_inner());
+            guard.bearer = Some((key, identity));
+        });
+    }
+
+    /// Clear any memoized identities in the current request scope (e.g. after
+    /// an in-handler login/logout mutates the caller's session).
+    pub fn clear() {
+        let _ = REQUEST_AUTH_MEMO.try_with(|m| {
+            let mut guard = m.lock().unwrap_or_else(|p| p.into_inner());
+            guard.session = None;
+            guard.bearer = None;
+        });
+    }
+}
+
+// =========================================================================
 // The app-wide default authentication backend (gaps4 #42).
 // =========================================================================
 

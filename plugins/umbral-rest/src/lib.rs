@@ -61,8 +61,8 @@ pub(crate) use filtering::{
 
 pub mod pagination;
 pub use pagination::{
-    LimitOffsetPagination, NoPagination, PageNumberPagination, PageRequest, Pagination,
-    PaginationField, PaginationScalar, PaginationSchema, PaginationStyle,
+    CursorPagination, LimitOffsetPagination, NoPagination, PageNumberPagination, PageRequest,
+    Pagination, PaginationField, PaginationScalar, PaginationSchema, PaginationStyle,
 };
 
 pub mod resource;
@@ -3894,19 +3894,83 @@ fn model_meta(table: &str) -> Option<ModelMeta> {
     None
 }
 
-fn allowed_model(table: &str) -> Result<ModelMeta, ApiError> {
-    let config = CONFIG.get().expect("RestPlugin::routes was called");
-    if !config.allow(table) {
+/// Precompiled per-table metadata for REST hot paths (improvments #3).
+///
+/// Built once per allowed table and shared across requests via `Arc`, avoiding
+/// per-request `registered_plugins()` scans, repeated `ModelMeta` clones,
+/// `Vec<Column>` clones, and `HashSet<String>` allocations inside `list_impl`.
+struct CompiledResource {
+    model: ModelMeta,
+    pk_name: String,
+    queryable_fields: Vec<umbral::migrate::Column>,
+    custom_filter_keys: std::collections::HashSet<String>,
+    filters_on: bool,
+    search_on: bool,
+}
+
+static COMPILED_RESOURCES: std::sync::LazyLock<
+    std::sync::RwLock<HashMap<String, Arc<CompiledResource>>>,
+> = std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
+
+fn compiled_resource(cfg: &RestPlugin, table: &str) -> Result<Arc<CompiledResource>, ApiError> {
+    if !cfg.allow(table) {
         return Err(ApiError::NotFound(format!("no resource at /api/{table}")));
     }
+    if let Some(hit) = COMPILED_RESOURCES
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(table)
+        .cloned()
+    {
+        return Ok(hit);
+    }
+
+    let mut found: Option<ModelMeta> = None;
     for plugin in umbral::migrate::registered_plugins() {
         for m in umbral::migrate::models_for_plugin(&plugin) {
             if m.table == table {
-                return Ok(m);
+                found = Some(m);
+                break;
             }
         }
+        if found.is_some() {
+            break;
+        }
     }
-    Err(ApiError::NotFound(format!("no resource at /api/{table}")))
+    let model = found.ok_or_else(|| ApiError::NotFound(format!("no resource at /api/{table}")))?;
+    let pk_name = model
+        .pk_column()
+        .map(|c| c.name.clone())
+        .unwrap_or_else(|| "id".to_string());
+    let queryable_fields: Vec<umbral::migrate::Column> = model
+        .fields
+        .iter()
+        .filter(|c| !cfg.is_field_hidden(table, &c.name))
+        .cloned()
+        .collect();
+    let custom_filter_keys: std::collections::HashSet<String> = cfg
+        .custom_filters
+        .get(table)
+        .map(|defs| defs.iter().map(|(k, _)| k.clone()).collect())
+        .unwrap_or_default();
+    let compiled = Arc::new(CompiledResource {
+        model,
+        pk_name,
+        queryable_fields,
+        custom_filter_keys,
+        filters_on: !cfg.filters_disabled.contains(table),
+        search_on: !cfg.search_disabled.contains(table),
+    });
+    COMPILED_RESOURCES
+        .write()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(table.to_string(), compiled.clone());
+    Ok(compiled)
+}
+
+fn allowed_model(table: &str) -> Result<ModelMeta, ApiError> {
+    let config = CONFIG.get().expect("RestPlugin::routes was called");
+    compiled_resource(config, table).map(|c| c.model.clone())
 }
 
 fn pk_column(model: &ModelMeta) -> Result<&umbral::migrate::Column, ApiError> {
@@ -3963,7 +4027,8 @@ async fn list_impl(
         identity: identity.clone(),
         version: cfg.resolve_version(uri.path(), &headers)?,
     };
-    let model = allowed_model(&table)?;
+    let compiled = compiled_resource(cfg, &table)?;
+    let model = &compiled.model;
     cfg.gate(
         &table,
         &Action::List,
@@ -3977,23 +4042,12 @@ async fn list_impl(
         throttle_client_ip(&headers).as_deref(),
     )?;
 
-    // gaps4 #4: filter / search / order over the columns this resource may
-    // actually RETURN, not the full model. A column stripped from every
-    // response (secret, hard-denied like `password_hash`, `private` with no
-    // unlock, or `.hide()`d) must not be filterable, searchable, or orderable
-    // either — otherwise `?password_hash__startswith=…` is a blind extraction
-    // oracle: the value leaks through the row count even though it never
-    // appears in a body. Same predicate the response serializer uses.
-    let queryable_fields: Vec<umbral::migrate::Column> = model
-        .fields
-        .iter()
-        .filter(|c| !cfg.is_field_hidden(&table, &c.name))
-        .cloned()
-        .collect();
-
-    // Build declared aggregate annotations for this request (gaps8 #1).
-    let pk_name = model.pk_column().map(|c| c.name.as_str()).unwrap_or("id");
-    let annotation_exprs: Vec<(String, sea_query::SimpleExpr)> = cfg
+    // gaps4 #4 + improvments #3: borrow precompiled queryable_fields,
+    // pk_name, and custom_filter_keys from `CompiledResource` with zero
+    // per-request `ModelMeta` / `Column` / `HashSet` clones.
+    let queryable_fields = &compiled.queryable_fields;
+    let pk_name = compiled.pk_name.as_str();
+    let mut annotation_exprs: Vec<(String, sea_query::SimpleExpr)> = cfg
         .annotations
         .get(&table)
         .map(|defs| {
@@ -4013,8 +4067,7 @@ async fn list_impl(
         .get(&table)
         .map(|v| v.as_slice())
         .unwrap_or(&[]);
-    let custom_filter_keys: std::collections::HashSet<String> =
-        custom_filter_defs.iter().map(|(k, _)| k.clone()).collect();
+    let custom_filter_keys = &compiled.custom_filter_keys;
     let reverse_relations = cfg
         .expand_reverse
         .get(&table)
@@ -4023,12 +4076,11 @@ async fn list_impl(
 
     // Parse query-string filters when this resource has opted in.
     // Filters are ON by default; `filters_disabled` is the opt-out set.
-    let filters_on = !cfg.filters_disabled.contains(&table);
     let mut filter = parse_filters_extended(
         &params,
-        &queryable_fields,
-        filters_on,
-        &custom_filter_keys,
+        queryable_fields,
+        compiled.filters_on,
+        custom_filter_keys,
         &annotation_exprs,
         reverse_relations,
         &model.table,
@@ -4049,7 +4101,7 @@ async fn list_impl(
     // searchable column. Default-on, opt-out via
     // `ResourceConfig::disable_search()`. When restricted via
     // `search_fields`, only the named subset participates.
-    if !cfg.search_disabled.contains(&table) {
+    if compiled.search_on {
         if let Some(term) = params.get("search") {
             // gaps4 #95: the ResourceConfig's explicit search_fields win; else
             // inherit the model's own declared SEARCH_FIELDS
@@ -4062,7 +4114,7 @@ async fn list_impl(
                 None if !model.search_fields.is_empty() => Some(model.search_fields.as_slice()),
                 None => None,
             };
-            if let Some(search_cond) = parse_search(term, &queryable_fields, restrict) {
+            if let Some(search_cond) = parse_search(term, queryable_fields, restrict) {
                 filter = filter.and(search_cond);
             }
         }
@@ -4094,11 +4146,11 @@ async fn list_impl(
 
     // `?ordering=-created_at,name` (and declared annotations like `-sold_today`) —
     // comma-separated field/annotation names, leading `-` for DESC.
-    let ordering: Vec<(String, bool)> = params
+    let mut ordering: Vec<(String, bool)> = params
         .get("ordering")
         // gaps4 #4: order only over returnable columns & declared annotations —
         // ordering by a hidden column is the same extraction oracle as filtering.
-        .map(|s| parse_ordering_with_annotations(s, &queryable_fields, &annotation_names))
+        .map(|s| parse_ordering_with_annotations(s, queryable_fields, &annotation_names))
         .unwrap_or_default();
 
     // `?include=fk1,fk2` — expand the named FK columns into their
@@ -4106,7 +4158,7 @@ async fn list_impl(
     // parser rejects unknown / non-FK names with a 400 so clients
     // get loud feedback on typos instead of a silently-unexpanded
     // response that looks fine until they check it.
-    let include = parse_include(params.get("include").map(|s| s.as_str()), &model)?;
+    let include = parse_include(params.get("include").map(|s| s.as_str()), model)?;
     // `?expand=projects,favorite_software` — gaps4 #72. Only relations the
     // resource explicitly declared via `ResourceConfig::embed` (reverse-FK)
     // or `.expand_m2m` (M2M) are honored; see `parse_expand`. Not wired into
@@ -4115,12 +4167,6 @@ async fn list_impl(
     // is validated (a typo still 400s) but has no effect on the CSV output.
     let expand = parse_expand(params.get("expand").map(|s| s.as_str()), cfg, &table)?;
     let fields_param = params.get("fields").map(|s| s.as_str());
-
-    // Resolve the ModelMeta once for the whole response — shared by both
-    // the CSV and JSON paths below.  `apply_overrides_with_meta` accepts a
-    // `&ModelMeta` reference so the per-row loop pays only one clone for
-    // the entire list instead of one clone per row (gaps2 #72).
-    let list_meta = umbral::migrate::model_meta_for_table(&table);
 
     // `?format=csv` — export the filtered set with the same hard ceiling
     // as JSON list responses. This endpoint buffers rows before writing
@@ -4132,7 +4178,7 @@ async fn list_impl(
             page: None,
         };
         let mut rows = fetch_rows(
-            &model,
+            model,
             None,
             Some(csv_page),
             &filter,
@@ -4143,23 +4189,49 @@ async fn list_impl(
         )
         .await?;
         for row in &mut rows {
-            if let Some(ref meta) = list_meta {
-                cfg.apply_overrides_with_meta(&table, meta, row);
-            } else {
-                cfg.apply_overrides(&table, row);
-            }
+            cfg.apply_overrides_with_meta(&table, model, row);
             RestPlugin::apply_sparse_fields(row, fields_param);
         }
-        return csv_response(&table, &model, &rows);
+        return csv_response(&table, model, &rows);
     }
 
     let page_req = cfg.pagination.extract_request(&params);
+    // Keyset (cursor) pagination (improvments #3): `WHERE pk > cursor` (or `<`
+    // for `-pk`) + `LIMIT + 1` in ONE query, zero OFFSET scan, zero COUNT(*).
+    let is_keyset = cfg.pagination.is_keyset();
+    if is_keyset {
+        let _ = pk_column(model)?;
+        let pk_desc = ordering
+            .first()
+            .map(|(col, desc)| col == pk_name && *desc)
+            .unwrap_or(false);
+        if !ordering.iter().any(|(c, _)| c == pk_name) {
+            ordering.push((pk_name.to_string(), pk_desc));
+        }
+        if let Some(raw_cursor) = params.get("cursor").filter(|s| !s.is_empty()) {
+            let cmp = if pk_desc {
+                umbral::orm::Cmp::Lt
+            } else {
+                umbral::orm::Cmp::Gt
+            };
+            let cond = umbral::orm::typed_cmp_condition(model, pk_name, raw_cursor, cmp)
+                .ok_or_else(|| ApiError::BadInput(format!("invalid cursor `{raw_cursor}`")))?;
+            filter = filter.and(cond);
+        }
+    }
+
     // gaps7 #133: under NoPagination (`limit == u64::MAX`), fetch `MAX_LIST_ROWS + 1`
     // so we can detect when the 1000-row safety ceiling actually truncated rows
     // and surface `"truncated": true` on the envelope.
     let probe_unpaginated =
         cfg.pagination.style() == PaginationStyle::None && page_req.limit >= MAX_LIST_ROWS;
-    let fetch_page = if probe_unpaginated {
+    let fetch_page = if is_keyset {
+        PageRequest {
+            limit: page_req.limit.min(MAX_LIST_ROWS).saturating_add(1),
+            offset: 0,
+            page: None,
+        }
+    } else if probe_unpaginated {
         PageRequest {
             limit: MAX_LIST_ROWS + 1,
             offset: page_req.offset,
@@ -4168,8 +4240,22 @@ async fn list_impl(
     } else {
         page_req
     };
+
+    // improvments #3: for `needs_total()` paginators (`PageNumberPagination`,
+    // `LimitOffsetPagination`), fold `COUNT(*) OVER()` into the single page
+    // SELECT so we eliminate the separate `SELECT COUNT(*)` round-trip on
+    // every non-empty page (and on empty page 1 / offset 0).
+    const WINDOW_TOTAL_ALIAS: &str = "__umbral_window_total__";
+    let use_window_total = !is_keyset && cfg.pagination.needs_total();
+    if use_window_total {
+        annotation_exprs.push((
+            WINDOW_TOTAL_ALIAS.to_string(),
+            sea_query::Expr::cust("COUNT(*) OVER()"),
+        ));
+    }
+
     let mut rows = fetch_rows_annotated(
-        &model,
+        model,
         None,
         Some(fetch_page),
         &filter,
@@ -4180,18 +4266,47 @@ async fn list_impl(
         &annotation_exprs,
     )
     .await?;
-    let truncated = if probe_unpaginated && rows.len() > MAX_LIST_ROWS as usize {
-        rows.truncate(MAX_LIST_ROWS as usize);
-        true
+
+    let window_total = if use_window_total {
+        let total = rows
+            .first()
+            .and_then(|r| r.get(WINDOW_TOTAL_ALIAS))
+            .and_then(|v| v.as_i64());
+        for row in &mut rows {
+            row.remove(WINDOW_TOTAL_ALIAS);
+        }
+        total
     } else {
-        false
+        None
+    };
+
+    let (truncated, keyset_has_next, keyset_next_cursor) = if is_keyset {
+        let limit = page_req.limit.min(MAX_LIST_ROWS) as usize;
+        let has_next = rows.len() > limit;
+        if has_next {
+            rows.truncate(limit);
+        }
+        let next_cursor = if has_next {
+            rows.last().and_then(|r| r.get(pk_name)).map(|v| match v {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            })
+        } else {
+            None
+        };
+        (false, has_next, next_cursor)
+    } else if probe_unpaginated && rows.len() > MAX_LIST_ROWS as usize {
+        rows.truncate(MAX_LIST_ROWS as usize);
+        (true, false, None)
+    } else {
+        (false, false, None)
     };
     // gaps4 #72: embed every `?expand=`'d relation ACROSS THE WHOLE PAGE in one
     // shot — one `IN (...)` query per relation, not one per row — before the
     // per-row override loop below, so the loop's hidden-column recursion (see
     // `apply_overrides_depth`) scrubs the embedded children same as it already
     // does for `?include=`.
-    apply_expand(cfg, &model, &expand, &mut rows).await?;
+    apply_expand(cfg, model, &expand, &mut rows).await?;
     // gaps8 #1: async per-page hydration runs ONCE per page after LIMIT/OFFSET
     // & expand so batched `ID.in_(page_ids)` queries enrich every row with zero
     // N+1. Runs before `apply_overrides` + sparse fields so hydrated keys can
@@ -4200,18 +4315,29 @@ async fn list_impl(
         rows = hydrator(rows, ctx.clone()).await?;
     }
     for row in &mut rows {
-        if let Some(ref meta) = list_meta {
-            cfg.apply_overrides_with_meta(&table, meta, row);
-        } else {
-            cfg.apply_overrides(&table, row);
-        }
+        cfg.apply_overrides_with_meta(&table, model, row);
         RestPlugin::apply_sparse_fields(row, fields_param);
     }
-    // Skip the extra COUNT round-trip for NoPagination — it would
-    // throw away the result anyway. Other paginators read the total
-    // for their envelope.
+
+    if is_keyset {
+        let envelope = serde_json::json!({
+            "results": rows,
+            "next_cursor": keyset_next_cursor,
+            "has_next": keyset_has_next,
+            "limit": page_req.limit.min(MAX_LIST_ROWS),
+        });
+        return Ok(Json(envelope).into_response());
+    }
+
+    // Use the `COUNT(*) OVER()` total from the page query directly. Only when
+    // the caller paged past the end (`rows.is_empty() && offset > 0`) do we
+    // fall back to `count_rows_filtered` to report the exact total count.
     let total = if cfg.pagination.needs_total() {
-        count_rows_filtered(&model, &filter).await?
+        match window_total {
+            Some(n) => n,
+            None if page_req.offset == 0 => 0,
+            None => count_rows_filtered(model, &filter).await?,
+        }
     } else {
         rows.len() as i64
     };

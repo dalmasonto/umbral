@@ -161,18 +161,7 @@ impl SessionAuthentication {
 #[async_trait]
 impl Authentication for SessionAuthentication {
     async fn authenticate(&self, headers: &HeaderMap) -> Option<Identity> {
-        let user = current_user(headers).await.ok().flatten()?;
-        // `user.id_string()` is the UserModel-level stringifier —
-        // it stays correct when an app swaps AuthUser for a custom
-        // user model with a non-i64 PK. `Identity::user_id` is
-        // String regardless because Identity must be uniform across
-        // user models.
-        Some(
-            Identity::user(crate::UserModel::id_string(&user))
-                .with_staff(user.is_staff)
-                .with_superuser(user.is_superuser)
-                .with_extra("auth", serde_json::json!("session")),
-        )
+        resolve_session_identity::<AuthUser>(headers).await
     }
 
     fn security_scheme(&self) -> Option<(String, serde_json::Value)> {
@@ -313,6 +302,98 @@ pub async fn user_context_layer(
 /// deactivated account publishes no identity.
 ///
 /// Opt in via [`crate::AuthPlugin::with_db_session_var`].
+/// Resolve a session cookie in `headers` to a slim [`Identity`] for user model
+/// `U`, checking:
+/// 1. the per-request [`umbral::auth::request_memo`] cache (0 DB queries when
+///    already resolved on this request by `db_session_var_layer` or an earlier
+///    extractor/authenticator),
+/// 2. the opt-in signal-invalidated [`crate::user_cache`] (0 DB queries on
+///    cache hit when combined with `umbral_sessions::CachedDbStore`),
+/// 3. finally falling back to one indexed DB lookup on `U` (`id = $1 AND
+///    is_active = true`).
+///
+/// Populates both the per-request memo and (when enabled) the user-identity
+/// cache so subsequent layers on the same request pay 0 DB round-trips.
+pub async fn resolve_session_identity<U>(headers: &HeaderMap) -> Option<Identity>
+where
+    U: crate::UserModel
+        + for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>
+        + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>
+        + umbral::orm::HydrateRelated
+        + Unpin
+        + Send,
+    <U as umbral::orm::Model>::PrimaryKey: std::str::FromStr,
+{
+    if let Some(cached) = umbral::auth::request_memo::get_session_identity(headers) {
+        return cached;
+    }
+
+    let Some(user_id_str) = umbral_sessions::current_user_id_str(headers)
+        .await
+        .ok()
+        .flatten()
+    else {
+        umbral::auth::request_memo::set_session_identity(headers, None);
+        return None;
+    };
+
+    let identity = if let Some(proj) = crate::user_cache::get(U::TABLE, &user_id_str) {
+        if proj.is_active {
+            Some(
+                Identity::user(proj.id)
+                    .with_staff(proj.is_staff)
+                    .with_superuser(proj.is_superuser)
+                    .with_extra("auth", serde_json::json!("session")),
+            )
+        } else {
+            None
+        }
+    } else {
+        let maybe_pred = user_id_str
+            .parse::<<U as umbral::orm::Model>::PrimaryKey>()
+            .ok()
+            .map(|pk| {
+                umbral::orm::Predicate::<U>::col_eq("id", pk)
+                    & umbral::orm::Predicate::<U>::col_eq("is_active", true)
+            });
+        let user: Option<U> = match maybe_pred {
+            Some(pred) => umbral::orm::Manager::<U>::default()
+                .filter(pred)
+                .first()
+                .await
+                .ok()
+                .flatten(),
+            None => None,
+        };
+        match user {
+            Some(u) => {
+                let id_str = u.id_string();
+                let is_staff = u.is_staff();
+                let is_superuser = u.is_superuser();
+                crate::user_cache::insert(
+                    U::TABLE,
+                    crate::user_cache::CachedUserProjection {
+                        id: id_str.clone(),
+                        is_active: true,
+                        is_staff,
+                        is_superuser,
+                    },
+                );
+                Some(
+                    Identity::user(id_str)
+                        .with_staff(is_staff)
+                        .with_superuser(is_superuser)
+                        .with_extra("auth", serde_json::json!("session")),
+                )
+            }
+            None => None,
+        }
+    };
+
+    umbral::auth::request_memo::set_session_identity(headers, identity.clone());
+    identity
+}
+
 pub async fn db_session_var_layer<U>(
     axum::extract::State(var_name): axum::extract::State<std::sync::Arc<str>>,
     req: axum::extract::Request,
@@ -327,14 +408,20 @@ where
         + Send,
     <U as umbral::orm::Model>::PrimaryKey: std::str::FromStr,
 {
-    let user_id = crate::login_required::resolve_user::<U>(req.headers())
-        .await
-        .map(|u| u.id_string())
-        .unwrap_or_default();
+    let run = async move {
+        let identity = resolve_session_identity::<U>(req.headers()).await;
+        let user_id = identity.map(|id| id.user_id).unwrap_or_default();
 
-    let mut ctx = (*umbral::db::route_context::current()).clone();
-    ctx.add_session_var(var_name.as_ref(), user_id);
-    umbral::db::route_context_scope(ctx, next.run(req)).await
+        let mut ctx = (*umbral::db::route_context::current()).clone();
+        ctx.add_session_var(var_name.as_ref(), user_id);
+        umbral::db::route_context_scope(ctx, next.run(req)).await
+    };
+
+    if umbral::auth::request_memo::is_active() {
+        run.await
+    } else {
+        umbral::auth::request_memo::scope(run).await
+    }
 }
 
 /// Depth cap for the recursive relation expansion in

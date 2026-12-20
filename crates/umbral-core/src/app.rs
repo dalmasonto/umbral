@@ -1973,6 +1973,13 @@ impl AppBuilder {
             ));
         }
 
+        // improvments #1 — per-request auth memo scope so `db_session_var_layer`,
+        // `RestPlugin`, `GraphqlPlugin`, and extractors share a single resolved
+        // `Identity` instead of re-querying sessions/users on the same request.
+        router = router.layer(axum::middleware::from_fn(
+            crate::auth_contract::request_memo::middleware,
+        ));
+
         // audit_2 H10 — minimal hardening response headers from core, so a
         // default app that forgot SecurityPlugin is still not clickjackable /
         // MIME-sniffable. Set ONLY if absent (SecurityPlugin's configured

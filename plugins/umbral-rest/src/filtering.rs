@@ -62,6 +62,7 @@ const RESERVED_KEYS: &[&str] = &[
     "page_size",
     "limit",
     "offset",
+    "cursor",
     "search",
     "fields",
     "ordering",

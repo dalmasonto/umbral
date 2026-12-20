@@ -177,6 +177,13 @@ pub trait Pagination: Send + Sync + 'static {
         true
     }
 
+    /// True when this paginator uses keyset (cursor) pagination (`WHERE pk >
+    /// cursor ORDER BY pk LIMIT N + 1`) instead of `OFFSET` + `COUNT(*)`
+    /// (improvments #3). Built-in [`CursorPagination`] returns `true`.
+    fn is_keyset(&self) -> bool {
+        false
+    }
+
     /// Identifies which query parameters this backend reads so that
     /// `umbral-openapi` can emit the correct `parameters` entries on list
     /// endpoints. Override in custom implementations to advertise the
@@ -481,6 +488,116 @@ impl Pagination for LimitOffsetPagination {
 
     fn style(&self) -> PaginationStyle {
         PaginationStyle::LimitOffset
+    }
+}
+
+// =========================================================================
+// Built-in 4: CursorPagination — keyset pagination (O(1) at any page depth,
+// 1 DB query via LIMIT + 1, zero OFFSET scan, zero COUNT(*), improvments #3).
+// =========================================================================
+
+/// Keyset (cursor) pagination over the resource's primary key (`?cursor=<pk>&limit=N`).
+///
+/// Fetches `limit + 1` rows in a single indexed query (`WHERE pk > cursor`
+/// when ascending, `WHERE pk < cursor` when `?ordering=-<pk>`), eliminating
+/// both `OFFSET` scans and separate `COUNT(*)` round-trips so p95 latency
+/// stays flat at high page depths (improvments #3).
+///
+/// Envelope:
+///
+/// ```json
+/// {
+///   "results": [ ... ],
+///   "next_cursor": "42",
+///   "has_next": true,
+///   "limit": 25
+/// }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct CursorPagination {
+    /// Default `limit` when the client omits `?limit=...`.
+    pub default_limit: u64,
+    /// Hard ceiling on client-requested `?limit=...`.
+    pub max_limit: u64,
+}
+
+impl CursorPagination {
+    /// New cursor paginator with the given default limit (`max_limit = 4 × default_limit`).
+    pub fn new(default_limit: u64) -> Self {
+        let default_limit = default_limit.max(1);
+        Self {
+            default_limit,
+            max_limit: default_limit.saturating_mul(4),
+        }
+    }
+
+    /// Override the hard ceiling on `?limit=...`.
+    pub fn with_max_limit(mut self, max: u64) -> Self {
+        self.max_limit = max.max(self.default_limit);
+        self
+    }
+}
+
+impl Default for CursorPagination {
+    fn default() -> Self {
+        Self::new(50)
+    }
+}
+
+impl Pagination for CursorPagination {
+    fn extract_request(&self, params: &HashMap<String, String>) -> PageRequest {
+        let limit = params
+            .get("limit")
+            .or_else(|| params.get("page_size"))
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|&n| n > 0)
+            .map(|n| n.min(self.max_limit))
+            .unwrap_or(self.default_limit);
+        PageRequest {
+            limit,
+            offset: 0,
+            page: None,
+        }
+    }
+
+    fn paginate(
+        &self,
+        rows: Vec<Map<String, Value>>,
+        _total_rows: i64,
+        req: &PageRequest,
+    ) -> Value {
+        json!({
+            "results": rows,
+            "next_cursor": Value::Null,
+            "has_next": false,
+            "limit": req.limit,
+        })
+    }
+
+    fn needs_total(&self) -> bool {
+        false
+    }
+
+    fn is_keyset(&self) -> bool {
+        true
+    }
+
+    fn style(&self) -> PaginationStyle {
+        PaginationStyle::Custom
+    }
+
+    fn schema(&self) -> Option<PaginationSchema> {
+        Some(PaginationSchema {
+            envelope: vec![
+                PaginationField::nullable("next_cursor", PaginationScalar::String),
+                PaginationField::new("has_next", PaginationScalar::Boolean),
+                PaginationField::new("limit", PaginationScalar::Number),
+            ],
+            params: vec![
+                PaginationField::new("cursor", PaginationScalar::String),
+                PaginationField::new("limit", PaginationScalar::Number),
+            ],
+        })
     }
 }
 
