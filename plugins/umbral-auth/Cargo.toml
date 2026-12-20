@@ -60,6 +60,7 @@ tower = "0.5"
 # token hashing helper) and is re-used to hash the bearer key.
 rand = "0.8"
 base64 = "0.22"
+regex = "1"
 # tracing::warn! on best-effort failures (last_login bump, etc.).
 tracing = "0.1"
 # umbral-sessions provides the session-table + cookie primitives.

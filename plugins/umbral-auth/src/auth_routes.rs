@@ -153,6 +153,8 @@ struct LoginOut {
 struct ErrorOut {
     error: &'static str,
     detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    field: Option<&'static str>,
 }
 
 /// Success envelope for the accepted-but-async endpoints (`password-forgot`,
@@ -209,6 +211,24 @@ fn err(status: StatusCode, error: &'static str, detail: impl Into<String>) -> Re
         Json(ErrorOut {
             error,
             detail: detail.into(),
+            field: None,
+        }),
+    )
+        .into_response()
+}
+
+fn err_field(
+    status: StatusCode,
+    error: &'static str,
+    field: &'static str,
+    detail: impl Into<String>,
+) -> Response {
+    (
+        status,
+        Json(ErrorOut {
+            error,
+            detail: detail.into(),
+            field: Some(field),
         }),
     )
         .into_response()
@@ -347,10 +367,14 @@ struct ChangePasswordIn {
 
 /// `POST {prefix}/change-password` — `{current_password, new_password}` for the
 /// authenticated caller (session OR bearer). Verifies the current password,
-/// enforces the strength policy on the new one, rotates the hash. `204` on
-/// success; `401` unauthenticated; `400 invalid_credentials` (wrong current) /
-/// `400 weak_password` (policy).
+/// enforces the strength policy on the new one, rotates the hash, and revokes
+/// every OTHER token/session belonging to the user (gaps6 #26). Rate-limited
+/// per user on failed current-password attempts via
+/// [`crate::password_attempts`] (gaps6 #30): 5 failures / 15 min → `429
+/// too_many_attempts`. `204` on success; `401` unauthenticated; `400
+/// invalid_credentials` (wrong current) / `400 weak_password` (policy).
 async fn change_password_h(
+    headers: HeaderMap,
     OptionalIdentity(id): OptionalIdentity,
     JsonOrForm(body): JsonOrForm<ChangePasswordIn>,
 ) -> Response {
@@ -368,6 +392,14 @@ async fn change_password_h(
             "session user id does not match the AuthUser PK shape",
         );
     };
+    // gaps6 #30: per-user failure budget BEFORE touching argon2 or the DB.
+    if !crate::password_attempts::allowed(&id.user_id) {
+        return err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_attempts",
+            "too many failed password attempts; try again later",
+        );
+    }
     let user: AuthUser = match AuthUser::objects()
         .filter(auth_user::ID.eq(uid) & auth_user::IS_ACTIVE.eq(true))
         .first()
@@ -390,13 +422,37 @@ async fn change_password_h(
             );
         }
     };
-    match crate::change_password(&user, &body.current_password, &body.new_password).await {
+    let keep_token_id = match id.extras.get("token_id").and_then(|v| v.as_i64()) {
+        Some(tid) => Some(tid),
+        None => match crate::parse_bearer_header(&headers) {
+            Some(pt) => crate::AuthToken::lookup(pt)
+                .await
+                .ok()
+                .flatten()
+                .filter(|t| t.user_id.id() == user.id)
+                .map(|t| t.id),
+            None => None,
+        },
+    };
+    let keep_session_token = umbral_sessions::cookie_from_headers(&headers);
+    match crate::change_password_keeping(
+        &user,
+        &body.current_password,
+        &body.new_password,
+        keep_token_id,
+        keep_session_token.as_deref(),
+    )
+    .await
+    {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(crate::AuthError::InvalidCredentials) => err(
-            StatusCode::BAD_REQUEST,
-            "invalid_credentials",
-            "current password is incorrect",
-        ),
+        Err(crate::AuthError::InvalidCredentials) => {
+            crate::password_attempts::fail(&id.user_id);
+            err(
+                StatusCode::BAD_REQUEST,
+                "invalid_credentials",
+                "current password is incorrect",
+            )
+        }
         Err(crate::AuthError::WeakPassword(reasons)) => {
             err(StatusCode::BAD_REQUEST, "weak_password", reasons.join(" "))
         }
@@ -745,15 +801,14 @@ async fn register(headers: HeaderMap, JsonOrForm(body): JsonOrForm<RegisterIn>) 
             "username, email and password are required",
         );
     }
-    // gaps4 #35 (same class): the register boundary validates the email
-    // format with the ORM's single-source validator — `create_user` is
-    // intentionally non-validating, so the untrusted surface checks here.
-    if umbral::orm::validate_text_format("email", body.email.trim()).is_err() {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "invalid_input",
-            format!("`{}` is not a valid email address", body.email),
-        );
+    // gaps6 #25: validate username against the configurable pattern
+    // (default `^[A-Za-z0-9_.-]{2,40}$`) and email format, returning specific
+    // 400 codes with `field` so clients know which input to fix.
+    if let Err(msg) = crate::validate_username(&body.username) {
+        return err_field(StatusCode::BAD_REQUEST, "invalid_username", "username", msg);
+    }
+    if let Err(msg) = crate::validate_email(&body.email) {
+        return err_field(StatusCode::BAD_REQUEST, "invalid_email", "email", msg);
     }
     // Enforce the password-strength policy HERE, at the registration boundary —
     // this is the untrusted surface (a client submitting a password) and the
@@ -770,6 +825,37 @@ async fn register(headers: HeaderMap, JsonOrForm(body): JsonOrForm<RegisterIn>) 
         // A weak password is a client error, not a server error: 400 with the
         // full list of reasons so a form can render each one.
         return err(StatusCode::BAD_REQUEST, "weak_password", reasons.join(" "));
+    }
+    // gaps6 #25: case-insensitive uniqueness check inside the throttled region
+    // so callers get a specific `username_taken` or `email_taken` 409 naming
+    // the conflicting field without leaking raw DB constraint messages.
+    let norm_username = crate::normalize_username(&body.username);
+    if AuthUser::objects()
+        .filter(auth_user::USERNAME.eq(&norm_username))
+        .exists()
+        .await
+        .unwrap_or(false)
+    {
+        return err_field(
+            StatusCode::CONFLICT,
+            "username_taken",
+            "username",
+            "that username is already taken",
+        );
+    }
+    let norm_email = crate::normalize_email(&body.email);
+    if AuthUser::objects()
+        .filter(auth_user::EMAIL.eq(&norm_email))
+        .exists()
+        .await
+        .unwrap_or(false)
+    {
+        return err_field(
+            StatusCode::CONFLICT,
+            "email_taken",
+            "email",
+            "that email address is already registered",
+        );
     }
     match crate::create_user(&body.username, &body.email, &body.password).await {
         Ok(user) => {
@@ -798,13 +884,36 @@ async fn register(headers: HeaderMap, JsonOrForm(body): JsonOrForm<RegisterIn>) 
             // raw `AuthError`/sqlx Display leaks DB driver / schema / column
             // details to an unauthenticated caller (audit plugin-auth #5).
             tracing::error!(error = %e, "umbral-auth: register create_user failed");
-            let msg = format!("{e}");
-            let status = if msg.to_lowercase().contains("unique") {
-                StatusCode::CONFLICT
+            let lower = format!("{e}").to_lowercase();
+            if lower.contains("unique") {
+                if lower.contains("email") {
+                    err_field(
+                        StatusCode::CONFLICT,
+                        "email_taken",
+                        "email",
+                        "that email address is already registered",
+                    )
+                } else if lower.contains("username") {
+                    err_field(
+                        StatusCode::CONFLICT,
+                        "username_taken",
+                        "username",
+                        "that username is already taken",
+                    )
+                } else {
+                    err(
+                        StatusCode::CONFLICT,
+                        "create_failed",
+                        "could not create account",
+                    )
+                }
             } else {
-                StatusCode::BAD_REQUEST
-            };
-            err(status, "create_failed", "could not create account")
+                err(
+                    StatusCode::BAD_REQUEST,
+                    "create_failed",
+                    "could not create account",
+                )
+            }
         }
     }
 }

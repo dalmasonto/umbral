@@ -45,6 +45,7 @@ pub mod slash;
 pub mod static_files;
 pub mod storage;
 pub mod templates;
+pub mod timeout;
 pub mod timezone;
 pub mod transfer;
 pub mod typegen;

@@ -111,8 +111,9 @@ pub use password_validation::{
 pub use auth_routes::client_ip;
 pub use bearer_auth::{BearerAuthentication, parse_bearer_header};
 pub use challenge::{
-    AuthChallenge, change_password, reset_password, start_email_verification, start_password_reset,
-    verify_email,
+    AuthChallenge, change_password, change_password_keeping, reset_password,
+    revoke_on_password_change_enabled, set_revoke_on_password_change, start_email_verification,
+    start_password_reset, verify_email,
 };
 pub use extractors::{
     CurrentIdentity, OptionalIdentity, RequireAuth, RequireStaff, resolve_identity,
@@ -127,9 +128,65 @@ pub use session_user::{
 };
 pub use throttle::{
     Throttle, ThrottleConfig, email_action_throttle_check, login_throttle_check,
-    login_throttle_check_decision, login_throttle_clear, register_throttle_check,
+    login_throttle_check_decision, login_throttle_clear, password_attempts,
+    register_throttle_check,
 };
-pub use token::{AuthToken, PlaintextToken, TOKEN_PREFIX, digest_token};
+pub use token::{
+    AuthToken, PlaintextToken, TOKEN_PREFIX, configured_token_idle_timeout, configured_token_ttl,
+    digest_token, set_token_idle_timeout,
+};
+
+/// Default username validation pattern (`^[A-Za-z0-9_.-]{2,40}$`, gaps6 #25).
+pub const DEFAULT_USERNAME_PATTERN: &str = r"^[A-Za-z0-9_.-]{2,40}$";
+
+static USERNAME_REGEX: std::sync::RwLock<Option<regex::Regex>> = std::sync::RwLock::new(None);
+
+fn active_username_regex() -> regex::Regex {
+    if let Ok(g) = USERNAME_REGEX.read()
+        && let Some(re) = g.as_ref()
+    {
+        return re.clone();
+    }
+    static DEFAULT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    DEFAULT
+        .get_or_init(|| {
+            regex::Regex::new(DEFAULT_USERNAME_PATTERN).expect("default username regex")
+        })
+        .clone()
+}
+
+/// Override the ambient username validation regex (gaps6 #25).
+pub fn set_username_pattern(pattern: &str) -> Result<(), regex::Error> {
+    let re = regex::Regex::new(pattern)?;
+    if let Ok(mut g) = USERNAME_REGEX.write() {
+        *g = Some(re);
+    }
+    Ok(())
+}
+
+/// Validate a username against the configured pattern (default
+/// `^[A-Za-z0-9_.-]{2,40}$`, gaps6 #25). Public so apps can reuse the same
+/// check on profile edits.
+pub fn validate_username(username: &str) -> Result<(), String> {
+    if active_username_regex().is_match(username) {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{username}` is not a valid username (must be 2-40 characters of letters, digits, `_`, `.`, or `-`)"
+        ))
+    }
+}
+
+/// Validate an email address shape using the ORM's single-source validator
+/// (gaps6 #25). Public so apps can reuse it on profile edits.
+pub fn validate_email(email: &str) -> Result<(), String> {
+    let trimmed = email.trim();
+    if umbral::orm::validate_text_format("email", trimmed).is_ok() {
+        Ok(())
+    } else {
+        Err(format!("`{email}` is not a valid email address"))
+    }
+}
 
 /// Test shim: thin wrapper over `auth_routes::openapi_paths` so test binaries
 /// (which can't reach into `pub(crate)`) can assert the full path list.
@@ -521,6 +578,14 @@ pub struct AuthPlugin<U: UserModel = AuthUser> {
     /// Outer `None` keeps the 30-day default; `Some(None)` mints non-expiring
     /// tokens; `Some(Some(d))` sets `expires_at = now + d`.
     token_ttl: Option<Option<chrono::Duration>>,
+    /// Optional idle timeout for bearer tokens (gaps6 #26).
+    token_idle_timeout: Option<Option<chrono::Duration>>,
+    /// Whether `change-password` revokes other tokens and sessions (default
+    /// `true`, gaps6 #26).
+    revoke_other_sessions_on_password_change: bool,
+    /// Optional custom username regex for `POST /register` & form signup
+    /// (gaps6 #25).
+    username_pattern: Option<String>,
     _u: PhantomData<U>,
 }
 
@@ -546,6 +611,9 @@ impl<U: UserModel> Default for AuthPlugin<U> {
             hash_concurrency: None,
             reset_path: None,
             token_ttl: None,
+            token_idle_timeout: None,
+            revoke_other_sessions_on_password_change: true,
+            username_pattern: None,
             _u: PhantomData,
         }
     }
@@ -794,6 +862,43 @@ impl<U: UserModel> AuthPlugin<U> {
     /// for non-expiring tokens. Defaults to 30 days.
     pub fn token_ttl(mut self, ttl: Option<chrono::Duration>) -> Self {
         self.token_ttl = Some(ttl);
+        self
+    }
+
+    /// Configure both the idle timeout and absolute max-age lifetime for
+    /// bearer tokens (gaps6 #26). Checked at lookup time in
+    /// [`BearerAuthentication`] / [`AuthToken::lookup`] with zero sweep lag,
+    /// and honored by [`AuthToken::prune_expired`] / `prune-tokens`.
+    pub fn token_lifetime(
+        mut self,
+        idle: Option<std::time::Duration>,
+        max_age: Option<std::time::Duration>,
+    ) -> Self {
+        self.token_idle_timeout = Some(idle.and_then(|d| chrono::Duration::from_std(d).ok()));
+        self.token_ttl = Some(max_age.and_then(|d| chrono::Duration::from_std(d).ok()));
+        self
+    }
+
+    /// Control whether `POST /change-password` revokes the user's OTHER bearer
+    /// tokens and sessions while keeping the caller's own credential alive
+    /// (default `true`, gaps6 #26).
+    pub fn revoke_other_sessions_on_password_change(mut self, enabled: bool) -> Self {
+        self.revoke_other_sessions_on_password_change = enabled;
+        self
+    }
+
+    /// Tune the per-user failure budget for `POST /change-password` and
+    /// [`password_attempts`] (gaps6 #30). Default: 5 failures / 15 minutes.
+    pub fn password_attempt_throttle(mut self, max: usize, window: std::time::Duration) -> Self {
+        self.throttle_config.password_attempt_max = max;
+        self.throttle_config.password_attempt_window = window;
+        self
+    }
+
+    /// Override the username validation regex enforced on `POST /register` and
+    /// form signup (gaps6 #25). Defaults to [`DEFAULT_USERNAME_PATTERN`].
+    pub fn username_pattern(mut self, pattern: impl Into<String>) -> Self {
+        self.username_pattern = Some(pattern.into());
         self
     }
 
@@ -1055,6 +1160,7 @@ where
             // Generic over the plugin's own user model `U`, so an
             // `AuthPlugin<MyUser>` neutralizes *its* users, not `AuthUser`.
             Box::new(ResetForeignPasswordsCommand::<U>::default()),
+            Box::new(PruneTokensCommand),
         ]
     }
 
@@ -1183,6 +1289,35 @@ where
         if let Some(ttl) = self.token_ttl {
             token::set_token_ttl(ttl);
         }
+        if let Some(idle) = self.token_idle_timeout {
+            token::set_token_idle_timeout(idle);
+        }
+        challenge::set_revoke_on_password_change(self.revoke_other_sessions_on_password_change);
+        if let Some(ref pat) = self.username_pattern {
+            set_username_pattern(pat).map_err(|e| -> umbral::plugin::PluginError {
+                format!("umbral-auth: invalid username_pattern `{pat}`: {e}").into()
+            })?;
+        }
+        Ok(())
+    }
+}
+
+/// Built-in management command `prune-tokens` (gaps6 #26): deletes all
+/// expired and idle-timed-out [`AuthToken`] rows.
+struct PruneTokensCommand;
+
+#[async_trait::async_trait]
+impl umbral::cli::PluginCommand for PruneTokensCommand {
+    fn command(&self) -> clap::Command {
+        clap::Command::new("prune-tokens")
+            .about("Delete expired and idle-timed-out bearer tokens from auth_token")
+    }
+
+    async fn run(&self, _matches: &clap::ArgMatches) -> Result<(), umbral::cli::CliError> {
+        let deleted = AuthToken::prune_expired()
+            .await
+            .map_err(|e| -> umbral::cli::CliError { e.to_string().into() })?;
+        println!("Pruned {deleted} expired bearer token(s).");
         Ok(())
     }
 }

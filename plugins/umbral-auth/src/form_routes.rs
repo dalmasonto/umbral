@@ -282,11 +282,42 @@ async fn do_signup(
         return Redirect::to(&error_target(&headers, q.redirect.as_deref())).into_response();
     }
 
+    if let Err(msg) = crate::validate_username(&f.username) {
+        msgs.error(msg).await;
+        return Redirect::to(&error_target(&headers, q.redirect.as_deref())).into_response();
+    }
+    if let Err(msg) = crate::validate_email(&f.email) {
+        msgs.error(msg).await;
+        return Redirect::to(&error_target(&headers, q.redirect.as_deref())).into_response();
+    }
+
     if let Err(reasons) = crate::validate_password(
         &f.password,
         &crate::PasswordContext::new(Some(&f.username), Some(&f.email)),
     ) {
         msgs.error(reasons.join(" ")).await;
+        return Redirect::to(&error_target(&headers, q.redirect.as_deref())).into_response();
+    }
+
+    let norm_username = crate::normalize_username(&f.username);
+    if crate::AuthUser::objects()
+        .filter(crate::auth_user::USERNAME.eq(&norm_username))
+        .exists()
+        .await
+        .unwrap_or(false)
+    {
+        msgs.error("That username is already taken.").await;
+        return Redirect::to(&error_target(&headers, q.redirect.as_deref())).into_response();
+    }
+    let norm_email = crate::normalize_email(&f.email);
+    if crate::AuthUser::objects()
+        .filter(crate::auth_user::EMAIL.eq(&norm_email))
+        .exists()
+        .await
+        .unwrap_or(false)
+    {
+        msgs.error("That email address is already registered.")
+            .await;
         return Redirect::to(&error_target(&headers, q.redirect.as_deref())).into_response();
     }
 

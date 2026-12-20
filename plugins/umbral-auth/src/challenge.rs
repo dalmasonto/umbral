@@ -407,17 +407,46 @@ pub async fn start_password_reset(
 /// that involve the token (not found, expired, already used, no user) —
 /// the same opaque error prevents oracle attacks.
 /// Change an authenticated user's password: verify `current`, enforce the
-/// strength policy on `new`, then rotate the hash. Backs the
-/// `POST {prefix}/change-password` route (gaps3 #20).
+static REVOKE_ON_PASSWORD_CHANGE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+/// Control whether [`change_password`] / [`change_password_keeping`] revoke the
+/// user's other bearer tokens and sessions (default `true`, gaps6 #26).
+pub fn set_revoke_on_password_change(enabled: bool) {
+    REVOKE_ON_PASSWORD_CHANGE.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// True when password changes revoke the user's other tokens and sessions.
+pub fn revoke_on_password_change_enabled() -> bool {
+    REVOKE_ON_PASSWORD_CHANGE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Verify `current` against `user.password_hash`, enforce the strength policy
+/// on `new`, rotate the hash, and (unless disabled via
+/// [`crate::AuthPlugin::revoke_other_sessions_on_password_change`]) revoke all
+/// bearer tokens and sessions for `user` (gaps6 #26).
 ///
-/// Returns [`crate::AuthError::InvalidCredentials`] when `current` doesn't
-/// match, and [`crate::AuthError::WeakPassword`] when `new` fails the policy.
-/// Unlike [`reset_password`], this does NOT revoke sessions/tokens — the user
-/// proved knowledge of the current password, so no compromise is implied.
+/// When changing a password from an authenticated HTTP request, call
+/// [`change_password_keeping`] instead so the caller's current token or session
+/// stays alive while every other device is logged out.
 pub async fn change_password(
     user: &crate::AuthUser,
     current: &str,
     new: &str,
+) -> Result<(), crate::AuthError> {
+    change_password_keeping(user, current, new, None, None).await
+}
+
+/// Like [`change_password`], keeping `keep_token_id` (if authenticated via
+/// bearer token) and/or `keep_session_token` (if authenticated via session
+/// cookie) alive while revoking every OTHER token and session belonging to
+/// `user` (gaps6 #26).
+pub async fn change_password_keeping(
+    user: &crate::AuthUser,
+    current: &str,
+    new: &str,
+    keep_token_id: Option<i64>,
+    keep_session_token: Option<&str>,
 ) -> Result<(), crate::AuthError> {
     // 1. The caller must know the current password.
     if !crate::verify_password_async(current, &user.password_hash).await? {
@@ -438,6 +467,30 @@ pub async fn change_password(
         .filter(crate::auth_user::ID.eq(user.id))
         .update_values(delta)
         .await?;
+    // 4. Best-effort revocation of every OTHER bearer token and session so a
+    //    stolen credential cannot survive a password change (gaps6 #26).
+    if revoke_on_password_change_enabled() {
+        if let Err(e) = crate::token::AuthToken::revoke_other_for_user(user.id, keep_token_id).await
+        {
+            tracing::error!(
+                user_id = user.id,
+                error = %e,
+                "change-password: failed to revoke other bearer tokens"
+            );
+        }
+        if let Err(e) =
+            umbral_sessions::revoke_user_sessions_except(&user.id.to_string(), keep_session_token)
+                .await
+        {
+            if !matches!(e, umbral_sessions::SessionError::RevocationUnsupported) {
+                tracing::error!(
+                    user_id = user.id,
+                    error = %e,
+                    "change-password: failed to revoke other sessions"
+                );
+            }
+        }
+    }
     Ok(())
 }
 

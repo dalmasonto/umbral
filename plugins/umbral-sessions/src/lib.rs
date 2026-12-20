@@ -663,6 +663,18 @@ pub async fn revoke_user_sessions(user_id_str: &str) -> Result<u64, SessionError
     active_store().destroy_user(user_id_str).await
 }
 
+/// Delete every session owned by `user_id_str` EXCEPT `keep_token` (if `Some`),
+/// keeping the caller's own session alive while invalidating every other device
+/// on password change (gaps6 #26).
+pub async fn revoke_user_sessions_except(
+    user_id_str: &str,
+    keep_token: Option<&str>,
+) -> Result<u64, SessionError> {
+    active_store()
+        .destroy_user_except(user_id_str, keep_token)
+        .await
+}
+
 /// Delete a session row by its raw token. Used by logout. Idempotent:
 /// a non-existent token is treated as success. The token is hashed
 /// before the DELETE so the same hash-on-write/hash-on-read invariant

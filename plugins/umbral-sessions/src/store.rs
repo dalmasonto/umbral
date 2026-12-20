@@ -107,6 +107,21 @@ pub trait SessionStore: Send + Sync + std::fmt::Debug {
         Err(SessionError::RevocationUnsupported)
     }
 
+    /// Delete every session owned by `user_id` EXCEPT `keep_token` (if `Some`),
+    /// used by password-change revocation so the caller stays signed in while
+    /// every other session is logged out (gaps6 #26). Defaults to calling
+    /// [`Self::destroy_user`] when `keep_token` is `None`.
+    async fn destroy_user_except(
+        &self,
+        user_id: &str,
+        keep_token: Option<&str>,
+    ) -> Result<u64, SessionError> {
+        match keep_token {
+            None => self.destroy_user(user_id).await,
+            Some(_) => Err(SessionError::RevocationUnsupported),
+        }
+    }
+
     /// Delete every expired session owned by this store (`clearsessions`
     /// management command, gaps7 #143). Server-side stores with a durable
     /// table (like [`DbStore`] / [`CachedDbStore`]) override this; stateless
@@ -242,6 +257,25 @@ impl SessionStore for DbStore {
             .delete()
             .await?;
         Ok(removed)
+    }
+
+    async fn destroy_user_except(
+        &self,
+        user_id: &str,
+        keep_token: Option<&str>,
+    ) -> Result<u64, SessionError> {
+        use crate::{Session, session};
+        match keep_token {
+            Some(tok) => {
+                let keep_id = hash_token(tok);
+                let removed = Session::objects()
+                    .filter(session::USER_ID.eq(user_id) & session::ID.ne(&keep_id))
+                    .delete()
+                    .await?;
+                Ok(removed)
+            }
+            None => self.destroy_user(user_id).await,
+        }
     }
 
     async fn purge_expired(&self) -> Result<u64, SessionError> {
@@ -416,6 +450,19 @@ impl SessionStore for CachedDbStore {
         // serving revoked sessions.
         self.lock()
             .retain(|_, e| e.record.user_id.as_deref() != Some(user_id));
+        Ok(removed)
+    }
+
+    async fn destroy_user_except(
+        &self,
+        user_id: &str,
+        keep_token: Option<&str>,
+    ) -> Result<u64, SessionError> {
+        let removed = self.inner.destroy_user_except(user_id, keep_token).await?;
+        let keep_hash = keep_token.map(hash_token);
+        self.lock().retain(|k, e| {
+            e.record.user_id.as_deref() != Some(user_id) || keep_hash.as_deref() == Some(k.as_str())
+        });
         Ok(removed)
     }
 

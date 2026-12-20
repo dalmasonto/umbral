@@ -5295,6 +5295,7 @@ dependencies = [
  "http",
  "http-body-util",
  "rand 0.8.8",
+ "regex",
  "rpassword",
  "serde",
  "serde_json",

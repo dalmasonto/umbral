@@ -7,6 +7,9 @@
 pub mod multipart;
 pub mod streaming;
 
+pub use crate::timeout::{
+    MethodRouterTimeoutExt, RouteTimeoutLayer, RouterTimeoutExt, route_timeout,
+};
 pub use axum::Router;
 pub use axum::extract::{Form, Json, Path, Query, Request};
 pub use axum::http::{HeaderMap, StatusCode, header};

@@ -107,18 +107,40 @@ pub struct AuthToken {
 /// overridden (30 days, gaps7 #32).
 pub const DEFAULT_TOKEN_TTL_DAYS: i64 = 30;
 
-static TOKEN_TTL_OVERRIDE: std::sync::OnceLock<Option<chrono::Duration>> =
-    std::sync::OnceLock::new();
+static TOKEN_TTL_OVERRIDE: std::sync::RwLock<Option<Option<chrono::Duration>>> =
+    std::sync::RwLock::new(None);
+static TOKEN_IDLE_OVERRIDE: std::sync::RwLock<Option<chrono::Duration>> =
+    std::sync::RwLock::new(None);
 
 pub(crate) fn set_token_ttl(ttl: Option<chrono::Duration>) {
-    let _ = TOKEN_TTL_OVERRIDE.set(ttl);
+    if let Ok(mut g) = TOKEN_TTL_OVERRIDE.write() {
+        *g = Some(ttl);
+    }
+}
+
+/// Configure the optional idle timeout for bearer tokens (gaps6 #26).
+/// A token whose `last_used_at.unwrap_or(created_at)` is older than `idle` is
+/// rejected at [`AuthToken::lookup`] time and lazily deleted.
+pub fn set_token_idle_timeout(idle: Option<chrono::Duration>) {
+    if let Ok(mut g) = TOKEN_IDLE_OVERRIDE.write() {
+        *g = idle;
+    }
+}
+
+/// Configured idle timeout for bearer tokens (`None` = no idle limit).
+pub fn configured_token_idle_timeout() -> Option<chrono::Duration> {
+    TOKEN_IDLE_OVERRIDE.read().ok().and_then(|g| *g)
 }
 
 /// Configured default lifetime for newly minted [`AuthToken`] rows.
 /// Defaults to [`DEFAULT_TOKEN_TTL_DAYS`] days unless overridden via
-/// [`crate::AuthPlugin::token_ttl`].
+/// [`crate::AuthPlugin::token_ttl`] or [`crate::AuthPlugin::token_lifetime`].
 pub fn configured_token_ttl() -> Option<chrono::Duration> {
-    *TOKEN_TTL_OVERRIDE.get_or_init(|| Some(chrono::Duration::days(DEFAULT_TOKEN_TTL_DAYS)))
+    TOKEN_TTL_OVERRIDE
+        .read()
+        .ok()
+        .and_then(|g| *g)
+        .unwrap_or(Some(chrono::Duration::days(DEFAULT_TOKEN_TTL_DAYS)))
 }
 
 /// The plaintext key returned at creation time. Wraps the raw
@@ -205,9 +227,71 @@ impl AuthToken {
         Ok(deleted)
     }
 
+    /// Delete every expired or idle-timed-out bearer token across all users
+    /// (gaps6 #26). Used by the built-in `prune-tokens` management command and
+    /// periodic cleanup tasks.
+    pub async fn prune_expired() -> Result<u64, crate::AuthError> {
+        let now = Utc::now();
+        let mut deleted = AuthToken::objects()
+            .filter(auth_token::EXPIRES_AT.le(now))
+            .delete()
+            .await?;
+        if let Some(idle) = configured_token_idle_timeout() {
+            let cutoff = now - idle;
+            let idle_used = AuthToken::objects()
+                .filter(auth_token::LAST_USED_AT.le(cutoff))
+                .delete()
+                .await?;
+            let idle_unused = AuthToken::objects()
+                .filter(auth_token::LAST_USED_AT.is_null() & auth_token::CREATED_AT.le(cutoff))
+                .delete()
+                .await?;
+            deleted += idle_used + idle_unused;
+        }
+        Ok(deleted)
+    }
+
+    /// Delete every bearer token owned by `user_id` EXCEPT `keep_token_id`
+    /// (if `Some`), used when a user changes their password (gaps6 #26).
+    pub async fn revoke_other_for_user(
+        user_id: i64,
+        keep_token_id: Option<i64>,
+    ) -> Result<u64, crate::AuthError> {
+        let deleted = match keep_token_id {
+            Some(keep_id) => {
+                AuthToken::objects()
+                    .filter(auth_token::USER_ID.eq(user_id) & auth_token::ID.ne(keep_id))
+                    .delete()
+                    .await?
+            }
+            None => {
+                AuthToken::objects()
+                    .filter(auth_token::USER_ID.eq(user_id))
+                    .delete()
+                    .await?
+            }
+        };
+        Ok(deleted)
+    }
+
+    /// True if `self` has exceeded its absolute `expires_at` OR the configured
+    /// idle timeout at `now`.
+    pub fn is_expired_at(&self, now: DateTime<Utc>, idle: Option<chrono::Duration>) -> bool {
+        if self.expires_at.is_some_and(|exp| exp <= now) {
+            return true;
+        }
+        if let Some(idle_limit) = idle {
+            let last_activity = self.last_used_at.unwrap_or(self.created_at);
+            if now.signed_duration_since(last_activity) >= idle_limit {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Look up the token row a plaintext key resolves to. Returns
-    /// `Ok(None)` for an unrecognised or expired token (expired rows are
-    /// lazily deleted best-effort); `Err` only on a DB failure.
+    /// `Ok(None)` for an unrecognised, expired, or idle-timed-out token
+    /// (stale rows are lazily deleted best-effort); `Err` only on a DB failure.
     pub async fn lookup(plaintext: &str) -> Result<Option<Self>, crate::AuthError> {
         let key_hash = digest_token(plaintext);
         let row = AuthToken::objects()
@@ -215,7 +299,7 @@ impl AuthToken {
             .first()
             .await?;
         if let Some(ref tok) = row {
-            if tok.expires_at.is_some_and(|exp| exp <= Utc::now()) {
+            if tok.is_expired_at(Utc::now(), configured_token_idle_timeout()) {
                 let _ = tok.revoke().await;
                 return Ok(None);
             }

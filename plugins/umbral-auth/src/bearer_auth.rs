@@ -107,7 +107,8 @@ impl Authentication for BearerAuthentication {
             Identity::user(crate::UserModel::id_string(&user))
                 .with_staff(user.is_staff)
                 .with_superuser(user.is_superuser)
-                .with_extra("auth", serde_json::json!("bearer")),
+                .with_extra("auth", serde_json::json!("bearer"))
+                .with_extra("token_id", serde_json::json!(token.id)),
         )
     }
 

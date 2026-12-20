@@ -253,17 +253,18 @@ async fn register_duplicate_does_not_leak_raw_db_error() {
         "first register of a fresh user must succeed"
     );
 
-    // Second register with the same username/email trips the UNIQUE constraint.
+    // Second register with the same username/email trips the uniqueness guard
+    // and returns a specific `username_taken` 409 naming the field, without
+    // leaking raw DB error text (gaps6 #25, audit plugin-auth #5).
     let (status, resp_body) = post_full(&router, "/api/auth/register", body).await;
     assert_eq!(
         status,
         axum::http::StatusCode::CONFLICT,
         "a duplicate register still signals a conflict via status"
     );
-    // The body must carry only the static generic detail — no raw error text.
     assert!(
-        resp_body.contains("could not create account"),
-        "detail must be the static generic message; got {resp_body}"
+        resp_body.contains("username_taken"),
+        "duplicate username must return username_taken; got {resp_body}"
     );
     let lowered = resp_body.to_lowercase();
     for leaked in ["unique", "constraint", "sqlx", "auth_user", "column"] {

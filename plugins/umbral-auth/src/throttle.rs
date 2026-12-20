@@ -148,6 +148,11 @@ pub struct ThrottleConfig {
     pub email_action_max: usize,
     /// Sliding window for email-action attempts.
     pub email_action_window: Duration,
+    /// Max failed current-password re-entry attempts per user inside
+    /// `password_attempt_window` (gaps6 #30). Only failures spend budget.
+    pub password_attempt_max: usize,
+    /// Sliding window for failed current-password re-entry attempts.
+    pub password_attempt_window: Duration,
     /// Master switch. `false` makes every `*_check` allow unconditionally.
     pub enabled: bool,
 }
@@ -161,6 +166,8 @@ impl Default for ThrottleConfig {
             register_window: Duration::from_secs(60 * 60),
             email_action_max: 5,
             email_action_window: Duration::from_secs(60 * 60),
+            password_attempt_max: 5,
+            password_attempt_window: Duration::from_secs(15 * 60),
             enabled: true,
         }
     }
@@ -195,6 +202,11 @@ static AUTH_THROTTLE: OnceLock<AuthThrottle> = OnceLock::new();
 /// Install the limiter at boot. Idempotent — first install wins, matching
 /// the ambient-pool / password-policy contract.
 pub(crate) fn install(throttle: AuthThrottle) {
+    password_attempts::configure(
+        throttle.config.password_attempt_max,
+        throttle.config.password_attempt_window,
+        throttle.config.enabled,
+    );
     let _ = AUTH_THROTTLE.set(throttle);
 }
 
@@ -278,6 +290,124 @@ pub fn email_action_throttle_check(ip: &str, email: &str) -> bool {
         return true;
     }
     t.email_action.check(&email_action_key(ip, email))
+}
+
+/// Shared per-user failure budget for "re-enter your current password" checks
+/// (gaps6 #30): `POST /change-password` AND any app-defined sensitive action
+/// (email change, account deletion, MFA disable) spend from this same pool.
+///
+/// Unlike login/register throttles, **only failures** spend budget:
+/// 1. Check [`allowed(user_id)`] BEFORE verifying the password (return 429 if false).
+/// 2. If verification fails, call [`fail(user_id)`].
+/// 3. If verification succeeds, do nothing — a right guess spends nothing.
+///
+/// Default budget: **5 failures per 15 minutes** per user.
+pub mod password_attempts {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock, RwLock};
+    use std::time::{Duration, Instant};
+
+    #[derive(Debug, Clone, Copy)]
+    struct BudgetConfig {
+        max: usize,
+        window: Duration,
+        enabled: bool,
+    }
+
+    impl Default for BudgetConfig {
+        fn default() -> Self {
+            Self {
+                max: 5,
+                window: Duration::from_secs(15 * 60),
+                enabled: true,
+            }
+        }
+    }
+
+    static CONFIG: RwLock<BudgetConfig> = RwLock::new(BudgetConfig {
+        max: 5,
+        window: Duration::from_secs(15 * 60),
+        enabled: true,
+    });
+    static FAILURES: OnceLock<Mutex<HashMap<String, Vec<Instant>>>> = OnceLock::new();
+
+    fn store() -> &'static Mutex<HashMap<String, Vec<Instant>>> {
+        FAILURES.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    /// Configure the per-user password-reentry failure budget. Called from
+    /// `AuthPlugin::on_ready` (and usable by tests).
+    pub fn configure(max: usize, window: Duration, enabled: bool) {
+        if let Ok(mut cfg) = CONFIG.write() {
+            *cfg = BudgetConfig {
+                max,
+                window,
+                enabled,
+            };
+        }
+    }
+
+    /// Returns `true` if `user_id` still has remaining failed-password budget
+    /// right now. Does NOT record an attempt — call [`fail`] only on a miss.
+    pub fn allowed(user_id: &str) -> bool {
+        allowed_at(user_id, Instant::now())
+    }
+
+    /// Clock-injectable core of [`allowed`].
+    pub fn allowed_at(user_id: &str, now: Instant) -> bool {
+        let cfg = CONFIG.read().map(|g| *g).unwrap_or_default();
+        if !cfg.enabled {
+            return true;
+        }
+        if cfg.max == 0 {
+            return false;
+        }
+        let Ok(mut map) = store().lock() else {
+            return true;
+        };
+        let Some(entries) = map.get_mut(user_id) else {
+            return true;
+        };
+        entries.retain(|t| now.saturating_duration_since(*t) < cfg.window);
+        if entries.is_empty() {
+            map.remove(user_id);
+            return true;
+        }
+        entries.len() < cfg.max
+    }
+
+    /// Record one failed current-password verification attempt for `user_id`.
+    pub fn fail(user_id: &str) {
+        fail_at(user_id, Instant::now());
+    }
+
+    /// Clock-injectable core of [`fail`].
+    pub fn fail_at(user_id: &str, now: Instant) {
+        let cfg = CONFIG.read().map(|g| *g).unwrap_or_default();
+        if !cfg.enabled {
+            return;
+        }
+        let Ok(mut map) = store().lock() else {
+            return;
+        };
+        // Bound total tracked keys against memory exhaustion.
+        if map.len() >= 10_000 && !map.contains_key(user_id) {
+            map.retain(|_, v| {
+                v.retain(|t| now.saturating_duration_since(*t) < cfg.window);
+                !v.is_empty()
+            });
+        }
+        let entries = map.entry(user_id.to_string()).or_default();
+        entries.retain(|t| now.saturating_duration_since(*t) < cfg.window);
+        entries.push(now);
+    }
+
+    /// Clear recorded password-reentry failures for `user_id`.
+    pub fn clear(user_id: &str) {
+        if let Ok(mut map) = store().lock() {
+            map.remove(user_id);
+        }
+    }
 }
 
 // =========================================================================

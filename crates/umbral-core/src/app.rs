@@ -1965,9 +1965,9 @@ impl AppBuilder {
             router = router.layer(tower_http::limit::RequestBodyLimitLayer::new(limit));
         }
         if let Some(timeout) = self.request_timeout {
-            router = router.layer(tower_http::timeout::TimeoutLayer::with_status_code(
-                axum::http::StatusCode::REQUEST_TIMEOUT,
+            router = router.layer(axum::middleware::from_fn_with_state(
                 timeout,
+                crate::timeout::global_timeout_middleware,
             ));
         }
 
