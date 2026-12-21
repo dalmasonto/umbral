@@ -14,6 +14,17 @@ under `crates/*` and `plugins/*`.
 
 ## [Unreleased]
 
+## [0.0.14-rc] - 2026-12-21
+
+Full release notes live in [`changelog/0.0.14-rc.md`](./changelog/0.0.14-rc.md).
+
+### Highlights
+
+- **Full-stack performance overhaul (`improvments #1–#8`, zero `unsafe`, full security kept in path):** `CachedDbStore` + `AuthPlugin::with_user_identity_cache()`, lock-free `request_memo` & batched `unnest` Postgres RLS GUCs, `CompiledResource` + single-query `COUNT(*) OVER()` + keyset `CursorPagination` + zero-DOM `DynQuerySet::fetch_as_json_bytes`, GraphQL `QueryParseCache` + column projection, zero-alloc sync middleware + single-pass security headers/cookies, Postgres canonical `= ANY($1)`, and typed `select_related` prefetch. On the 4-core Postgres 18 silo, 12,500 VUs dropped from p95 104.3 ms → 3.96 ms and 15,000 VUs passed cleanly at 5,091 RPS / p50 2.19 ms / 0 errors; on the full Postgres 18 + `FORCE ROW LEVEL SECURITY` plugin stack, keyset REST reached 31,106 RPS (3.32×).
+- **Nested graphs & public custom-view helpers (`gaps8 #24, #25`):** Opt-in `lookup_by` natural-key get-or-create for deep nested/bulk writes (1:1, 1:N, M2M), public `umbral_rest::{nested_create, nested_update, nested_bulk_create}` helpers for custom views, and atomic GraphQL nested mutations.
+- **RLS admin surface & storage cleanup (`gaps7 #178`, `gaps8 #26`):** Read-only `umbral-rls` policy/drift widget and admin view, plus post-commit cascade deletion of attached storage files when model rows are deleted.
+- **Audit & Postgres hardening (`gaps6`, `gaps7`, `gaps8`):** Type-aware REST object-scope binding across numeric, UUID, and string PKs (fixing Postgres `42883 bigint = text`), typed temporal/UUID filters, per-route timeouts, auth token expiry & hardening, bundled admin vendor assets + logs widgets, RustSec advisory patches (`cargo-audit` green), and SHA-pinned CI workflows.
+
 ## [0.0.13] - 2026-10-10
 
 ### Added
