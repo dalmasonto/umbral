@@ -140,7 +140,6 @@ async fn boot_app(
     let item_res = if is_postgres {
         ResourceConfig::new("ablation_item")
             .permission(IsAuthenticated)
-            .owned_by("owner_id")
             .rls_backed()
     } else {
         ResourceConfig::new("ablation_item")
@@ -198,13 +197,17 @@ async fn boot_app(
         );
         builder = builder.plugin(rls);
     }
+    // Build deferred so `create_tables_for_tests()` creates `ablation_item`
+    // BEFORE `app.ready()` fires `RlsPlugin::on_ready` (`ALTER TABLE ... ENABLE
+    // ROW LEVEL SECURITY`).
     let app = builder
         .plugin(rest)
         .plugin(graphql)
         .routes(extra_routes)
-        .build()?;
+        .build_deferred()?;
 
     umbral::migrate::create_tables_for_tests().await?;
+    app.ready()?;
 
     // Seed 2 users (alice + bob), 5 categories, and `seed_items` items per user.
     let alice = match AuthUser::objects()
@@ -226,8 +229,11 @@ async fn boot_app(
         None => umbral_auth::create_user("bob", "bob@ablation.local", "ablation-secret").await?,
     };
 
-    let existing_items = AblationItem::objects().count().await?;
-    if existing_items == 0 {
+    // Check the non-RLS `ablation_category` table: under Postgres `FORCE ROW
+    // LEVEL SECURITY` with a non-superuser role, an unauthenticated count on
+    // `ablation_item` returns 0 even when rows already exist.
+    let existing_categories = AblationCategory::objects().count().await?;
+    if existing_categories == 0 {
         let mut cat_ids = Vec::new();
         for c in 1..=5 {
             let cat = AblationCategory::objects()
@@ -253,7 +259,14 @@ async fn boot_app(
                     category: ForeignKey::new(cat_ids[(i as usize) % cat_ids.len()]),
                 });
             }
-            AblationItem::objects().bulk_create(batch).await?;
+            // Scope `app.user_id` during bulk insert so Postgres `FORCE ROW
+            // LEVEL SECURITY` accepts each owner's seeded rows.
+            let ctx = umbral::db::RouteContext::default()
+                .with_session_var("app.user_id", owner_id.to_string());
+            umbral::db::route_context::scope(ctx, async {
+                AblationItem::objects().bulk_create(batch).await
+            })
+            .await?;
         }
     }
 

@@ -103,9 +103,12 @@ pub enum TypedScopeValues {
     /// Integer-family column: bind parsed i64s (unparseable values dropped —
     /// they can never match an integer column).
     Ints(Vec<i64>),
+    /// UUID column (or FK targeting a UUID PK): bind parsed UUIDs so Postgres
+    /// compares `uuid = uuid` instead of `uuid = text`.
+    Uuids(Vec<uuid::Uuid>),
     /// Text / unknown column: bind the strings unchanged.
     Strings(Vec<String>),
-    /// Every value was unparseable for an integer column — an empty
+    /// Every value was unparseable for an integer or UUID column — an empty
     /// membership in that column's terms. Fail closed, never unconstrained.
     Deny,
 }
@@ -113,26 +116,64 @@ pub enum TypedScopeValues {
 /// The pure typing decision for [`TypedScopeValues`] — see the enum docs.
 /// `col_ty` is `None` when the model/column isn't in the registry (computed
 /// columns, tests); behavior then stays exactly the pre-fix string binding.
+///
+/// Callers with a [`umbral::migrate::Column`] should pass
+/// `Some(umbral::migrate::fk_effective_type(col))` so a `ForeignKey` targeting
+/// a `String` or `Uuid` primary key resolves to its target PK's type rather
+/// than defaulting to the integer family.
 pub fn typed_restrict_in_values(
     col_ty: Option<umbral::orm::SqlType>,
     values: Vec<String>,
 ) -> TypedScopeValues {
     use umbral::orm::SqlType;
-    let integer_family = matches!(
-        col_ty,
-        Some(SqlType::BigInt | SqlType::Integer | SqlType::SmallInt | SqlType::ForeignKey)
-    );
-    if !integer_family {
-        return TypedScopeValues::Strings(values);
+    match col_ty {
+        Some(SqlType::BigInt | SqlType::Integer | SqlType::SmallInt | SqlType::ForeignKey) => {
+            let ints: Vec<i64> = values
+                .iter()
+                .filter_map(|v| v.trim().parse().ok())
+                .collect();
+            if ints.is_empty() {
+                TypedScopeValues::Deny
+            } else {
+                TypedScopeValues::Ints(ints)
+            }
+        }
+        Some(SqlType::Uuid) => {
+            let uuids: Vec<uuid::Uuid> = values
+                .iter()
+                .filter_map(|v| uuid::Uuid::parse_str(v.trim()).ok())
+                .collect();
+            if uuids.is_empty() {
+                TypedScopeValues::Deny
+            } else {
+                TypedScopeValues::Uuids(uuids)
+            }
+        }
+        _ => TypedScopeValues::Strings(values),
     }
-    let ints: Vec<i64> = values
-        .iter()
-        .filter_map(|v| v.trim().parse().ok())
-        .collect();
-    if ints.is_empty() {
-        TypedScopeValues::Deny
+}
+
+/// Build a column-typed equality predicate for one `(col, value)` pair from
+/// [`crate::resource::ScopeDecision::Restrict`].
+///
+/// Scope hooks always speak strings (`Identity::user_id` is a `String` so PKs
+/// can be integers, UUIDs, or arbitrary strings). Binding a raw string against
+/// a Postgres `BIGINT`/`INTEGER`/`UUID` column fails with SQLSTATE `42883`
+/// (`operator does not exist: bigint = text`). When `meta` knows the column,
+/// delegates to [`umbral::orm::typed_eq_expr`] (which resolves `ForeignKey`
+/// columns through [`umbral::migrate::fk_effective_type`] so FKs to string,
+/// UUID, or numeric PKs each bind in their target PK's type). Returns `None`
+/// when a known column cannot accept `value` so callers fail closed
+/// (`DenyAll`). Unknown/computed columns keep string binding.
+pub fn typed_restrict_expr(
+    meta: Option<&ModelMeta>,
+    col: &str,
+    value: &str,
+) -> Option<sea_query::SimpleExpr> {
+    if let Some(meta_col) = meta.and_then(|m| m.fields.iter().find(|c| c.name == col)) {
+        umbral::orm::typed_eq_expr(meta_col, value)
     } else {
-        TypedScopeValues::Ints(ints)
+        Some(sea_query::Expr::col(sea_query::Alias::new(col)).eq(value.to_string()))
     }
 }
 
@@ -810,9 +851,17 @@ impl RestPlugin {
                 if pairs.is_empty() {
                     return ObjectScopeOutcome::Unconstrained;
                 }
+                // Bind each pair in the COLUMN's effective type (integer, UUID,
+                // or string — including FKs resolved to their target PK type)
+                // so Postgres never sees `bigint = text` or `uuid = text`.
+                // A value that cannot parse for a known column fails closed.
+                let meta = umbral::migrate::model_meta_for_table(table);
                 let mut cond = sea_query::Condition::all();
                 for (col, val) in pairs {
-                    cond = cond.add(sea_query::Expr::col(sea_query::Alias::new(col)).eq(val));
+                    let Some(expr) = typed_restrict_expr(meta.as_ref(), &col, &val) else {
+                        return ObjectScopeOutcome::DenyAll;
+                    };
+                    cond = cond.add(expr);
                 }
                 ObjectScopeOutcome::Filter(cond)
             }
@@ -825,16 +874,25 @@ impl RestPlugin {
                 if values.is_empty() {
                     return ObjectScopeOutcome::DenyAll;
                 }
-                // Bind in the COLUMN's type — see `typed_restrict_in_values`:
-                // text values against a bigint column are a hard Postgres
-                // error, so every scoped LIST 500s there while SQLite coerces.
-                let col_ty = umbral::migrate::model_meta_for_table(table)
-                    .and_then(|m| m.fields.iter().find(|c| c.name == col).map(|c| c.ty));
+                // Bind in the COLUMN's effective type — see
+                // `typed_restrict_in_values`: text values against a bigint/uuid
+                // column are a hard Postgres error, and a ForeignKey targeting
+                // a string/UUID PK must resolve to its target PK type rather
+                // than trying to parse strings as i64.
+                let col_ty = umbral::migrate::model_meta_for_table(table).and_then(|m| {
+                    m.fields
+                        .iter()
+                        .find(|c| c.name == col)
+                        .map(umbral::migrate::fk_effective_type)
+                });
                 let expr = sea_query::Expr::col(sea_query::Alias::new(col));
                 let cond = match typed_restrict_in_values(col_ty, values) {
                     TypedScopeValues::Deny => return ObjectScopeOutcome::DenyAll,
                     TypedScopeValues::Ints(ints) => {
                         sea_query::Condition::all().add(expr.is_in(ints))
+                    }
+                    TypedScopeValues::Uuids(uuids) => {
+                        sea_query::Condition::all().add(expr.is_in(uuids))
                     }
                     TypedScopeValues::Strings(vals) => {
                         sea_query::Condition::all().add(expr.is_in(vals))
@@ -899,13 +957,41 @@ impl RestPlugin {
                 Err(ApiError::NotFound(format!("no create scope in {table}")))
             }
             crate::resource::ScopeDecision::Restrict(pairs) => {
+                use umbral::orm::SqlType;
                 // Empty pairs = the hook added no constraint — mirror the
                 // read side's `Unconstrained`, not a deny.
+                let meta = umbral::migrate::model_meta_for_table(table);
                 for (col, val) in pairs {
+                    let col_ty = meta.as_ref().and_then(|m| {
+                        m.fields
+                            .iter()
+                            .find(|c| c.name == col)
+                            .map(umbral::migrate::fk_effective_type)
+                    });
                     let matches = body
                         .get(&col)
                         .and_then(json_pk_to_string)
-                        .is_some_and(|got| got == val);
+                        .is_some_and(|got| match col_ty {
+                            Some(
+                                SqlType::BigInt
+                                | SqlType::Integer
+                                | SqlType::SmallInt
+                                | SqlType::ForeignKey,
+                            ) => match (got.trim().parse::<i64>(), val.trim().parse::<i64>()) {
+                                (Ok(g), Ok(v)) => g == v,
+                                _ => false,
+                            },
+                            Some(SqlType::Uuid) => {
+                                match (
+                                    uuid::Uuid::parse_str(got.trim()),
+                                    uuid::Uuid::parse_str(val.trim()),
+                                ) {
+                                    (Ok(g), Ok(v)) => g == v,
+                                    _ => false,
+                                }
+                            }
+                            _ => got == val,
+                        });
                     if !matches {
                         return Err(deny(&col));
                     }
@@ -919,14 +1005,21 @@ impl RestPlugin {
                     return Err(deny(&col));
                 };
                 // Normalize the allowed set the same way the read filter
-                // binds it (typed by the column), so `1` vs `"1"` can't
-                // diverge between the two sides.
-                let col_ty = umbral::migrate::model_meta_for_table(table)
-                    .and_then(|m| m.fields.iter().find(|c| c.name == col).map(|c| c.ty));
+                // binds it (typed by the column's effective type), so `1` vs
+                // `"1"` and UUID casing can't diverge between the two sides.
+                let col_ty = umbral::migrate::model_meta_for_table(table).and_then(|m| {
+                    m.fields
+                        .iter()
+                        .find(|c| c.name == col)
+                        .map(umbral::migrate::fk_effective_type)
+                });
                 let in_scope = match typed_restrict_in_values(col_ty, values) {
                     TypedScopeValues::Deny => false,
                     TypedScopeValues::Ints(ints) => {
                         got.trim().parse::<i64>().is_ok_and(|g| ints.contains(&g))
+                    }
+                    TypedScopeValues::Uuids(uuids) => {
+                        uuid::Uuid::parse_str(got.trim()).is_ok_and(|u| uuids.contains(&u))
                     }
                     TypedScopeValues::Strings(vals) => vals.contains(&got),
                 };
