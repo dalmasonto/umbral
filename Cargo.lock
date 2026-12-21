@@ -2271,6 +2271,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ipnetwork"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf370abdafd54d13e54a620e8c3e1145f28e46cc9d704bc6d94414559df41763"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3981,7 +3990,7 @@ dependencies = [
  "bigdecimal",
  "chrono",
  "inherent",
- "ipnetwork",
+ "ipnetwork 0.20.0",
  "mac_address",
  "rust_decimal",
  "sea-query-derive",
@@ -3997,7 +4006,7 @@ checksum = "b0019f47430f7995af63deda77e238c17323359af241233ec768aba1faea7608"
 dependencies = [
  "bigdecimal",
  "chrono",
- "ipnetwork",
+ "ipnetwork 0.20.0",
  "mac_address",
  "rust_decimal",
  "sea-query",
@@ -4273,7 +4282,7 @@ dependencies = [
  "hashbrown 0.15.5",
  "hashlink",
  "indexmap",
- "ipnetwork",
+ "ipnetwork 0.20.0",
  "log",
  "mac_address",
  "memchr",
@@ -4398,7 +4407,7 @@ dependencies = [
  "hkdf",
  "hmac",
  "home",
- "ipnetwork",
+ "ipnetwork 0.20.0",
  "itoa",
  "log",
  "mac_address",
@@ -5377,7 +5386,7 @@ dependencies = [
  "http",
  "http-body-util",
  "inventory",
- "ipnetwork",
+ "ipnetwork 0.21.1",
  "mac_address",
  "minijinja",
  "multer",
