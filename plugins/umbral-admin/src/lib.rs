@@ -57,6 +57,7 @@ pub mod registry;
 mod views;
 pub mod widgets;
 
+mod api;
 mod auth;
 pub mod branding;
 mod discovery;
@@ -980,6 +981,10 @@ impl Plugin for AdminPlugin {
                 }),
             );
         }
+        // The JSON Admin Data API the single-page admin consumes. Mounted
+        // under `{base}/api/…`, where a static `api` segment wins over the
+        // template admin's `/{table}/{id}` param routes.
+        router = api::mount(router, &self.base_path);
         router.with_state(state)
     }
 
@@ -1028,6 +1033,8 @@ impl Plugin for AdminPlugin {
                 route("/api/{table}/{field}/options/resolve", &self.base_path),
                 g(),
             ),
+            RouteSpec::new(route("/api/bootstrap", &self.base_path), g()),
+            RouteSpec::new(route("/api/nav", &self.base_path), g()),
             RouteSpec::new(route("/api/prefs", &self.base_path), gput()),
             RouteSpec::new(route("/upload-image", &self.base_path), p()),
             RouteSpec::new(route("/api/palette", &self.base_path), g()),

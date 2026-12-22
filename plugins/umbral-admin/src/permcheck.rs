@@ -167,6 +167,32 @@ pub(crate) async fn require_codename_msg(
     }
 }
 
+/// The viewer's full permission codename set, loaded ONCE so a whole page of
+/// per-model checks (the nav tree, a model list with row actions) is then
+/// answered in memory instead of one query per model.
+///
+/// `None` means "every codename is allowed": `PermissionsPlugin` is not
+/// installed (the staff-only baseline) or the viewer is a superuser. `Some`
+/// is exactly the set the viewer holds. A lookup failure yields
+/// `Some(empty)` — deny by default, never fail open.
+pub(crate) async fn viewer_codenames(user: &AuthUser) -> Option<std::collections::HashSet<String>> {
+    if !permissions_installed() || user.is_superuser {
+        return None;
+    }
+    let user_id = user.id.to_string();
+    match umbral_permissions::user_perms(&user_id).await {
+        Ok(set) => Some(set),
+        Err(err) => {
+            tracing::warn!(
+                user_id = user_id.as_str(),
+                error = %err,
+                "viewer codename set failed to load; denying by default"
+            );
+            Some(std::collections::HashSet::new())
+        }
+    }
+}
+
 /// Per-(user, model) permission bundle passed to templates. Serializes
 /// as `{can_view, can_add, can_change, can_delete}` so template guards
 /// stay declarative: `{% if perms.can_change %}…{% endif %}`.
@@ -226,6 +252,24 @@ impl AdminPerms {
             }
         };
         Self::from_codenames(&perms, plugin, table)
+    }
+
+    /// Resolve the four flags for one model from a [`viewer_codenames`] set
+    /// already in memory. `None` (everything allowed) grants all four.
+    pub(crate) fn for_viewer(
+        codenames: Option<&std::collections::HashSet<String>>,
+        plugin: &str,
+        table: &str,
+    ) -> Self {
+        match codenames {
+            None => Self {
+                can_view: true,
+                can_add: true,
+                can_change: true,
+                can_delete: true,
+            },
+            Some(set) => Self::from_codenames(set, plugin, table),
+        }
     }
 }
 

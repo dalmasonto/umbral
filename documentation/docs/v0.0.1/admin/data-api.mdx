@@ -1,0 +1,79 @@
+---
+title: Admin Data API
+description: The JSON API under <admin base>/api/ that the React admin is built on - one error envelope, session auth, CSRF on mutations, and the bootstrap and nav endpoints.
+sidebar_position: 11
+---
+
+The admin's single-page UI never reads your database and never invents data. Everything it shows comes from JSON endpoints under `<admin base>/api/` that the admin plugin derives from the code you wrote: the model registry, your `AdminModel` configuration, registered widgets and custom views. You rarely call these yourself, but they are plain HTTP, so a script, a test, or your own front end can use the same surface the admin does.
+
+Every URL below is relative to the admin base path. The default is `/admin`; if you mount the admin with `AdminPlugin::default().at("/staff")`, the API moves to `/staff/api/` and every URL the API returns follows it.
+
+## Authentication and the error envelope
+
+The API uses the same session cookie as the rest of the admin, and only staff users get in. Nothing redirects: every failure on every `/api/` endpoint is a JSON body with the same shape.
+
+```json
+{ "error": { "code": "unauthenticated", "message": "Sign in required.", "login_url": "/admin/login" } }
+```
+
+| Status | `code` | When |
+|---|---|---|
+| 401 | `unauthenticated` | No valid session. Carries `login_url` so a client can send the user to the right place before it knows anything else about the admin. |
+| 403 | `forbidden` | Signed in, but not staff or missing the permission for that model or action. |
+| 403 | `csrf_failed` | A mutation without a valid CSRF token. |
+| 404 | `not_found` | Unknown model, row or path. |
+| 400 | `bad_request` | A malformed body or query parameter. |
+| 422 | `validation_failed` | The data was rejected. Adds `fields` (`{ "<column>": ["message"] }`) and `non_field` (`["message"]`). |
+| 500 | `internal` | Something failed on the server. The message never contains SQL. |
+
+Permissions are enforced on the server for every request, and responses are filtered before they are sent, so a client only ever learns about models and actions the signed-in user may use.
+
+## CSRF
+
+Reads need no token. Every `POST`, `PUT`, `PATCH` and `DELETE` must send the token from `bootstrap` in the `X-CSRF-Token` header. When `SecurityPlugin` is mounted, its middleware verifies the token. Without it, the API checks the header against the `umbral_csrf_token` cookie itself, and `bootstrap` sets that cookie if the browser does not have one yet.
+
+## `GET /api/bootstrap`
+
+The first call a client makes. It returns who is signed in, where the admin lives, what they may do, the CSRF token, their saved preferences and the branding you configured.
+
+```bash
+curl -b cookies.txt http://localhost:8000/admin/api/bootstrap
+```
+
+```json
+{
+  "admin_base": "/admin",
+  "api_base": "/admin/api",
+  "user": { "id": 1, "username": "alice", "email": "alice@example.com", "is_staff": true, "is_superuser": false, "avatar": { "url": null, "monogram": "AL" } },
+  "perms": { "enforced": false, "all": true, "codenames": [] },
+  "csrf": { "token": "…", "header": "X-CSRF-Token" },
+  "prefs": { "theme": "dark", "density": "comfortable", "sidebar_collapsed": false },
+  "branding": { "site_title": "Acme Backoffice", "site_description": "", "brand_color": "", "version_label": "umbral v0.0.14" }
+}
+```
+
+`perms.all` is `true` when the user is a superuser or `PermissionsPlugin` is not installed. Otherwise `perms.codenames` lists the permissions the user holds, such as `blog.view_post`.
+
+## `GET /api/nav`
+
+The sidebar tree: models grouped under the plugin that owns them, then your custom views grouped by their `.with_group(..)`. Models the user may not view are left out entirely, and each model carries what the user may do with it.
+
+```json
+{
+  "apps": [
+    { "plugin": "blog", "label": "blog", "models": [
+      { "table": "post", "label": "Posts", "icon": "file-text", "perms": { "view": true, "add": true, "change": true, "delete": false } }
+    ] }
+  ],
+  "views": [
+    { "label": "Reports", "views": [ { "path": "reports/sales", "label": "Sales report", "icon": "bar-chart" } ] }
+  ]
+}
+```
+
+Add `?counts=1` to include a `count` per model. Counts cost one query per model, so they are off by default.
+
+## See also
+
+- Design: `docs/superpowers/specs/2026-12-23-admin-spa-design.md` and `docs/admin-backend/backend-prd.md` (sections 5 to 9).
+- [Custom admin views](/docs/v0.0.1/admin/custom-views) and [Dashboard widgets](/docs/v0.0.1/admin/widgets), which the same API serves as JSON.

@@ -1,0 +1,36 @@
+//! The Admin Data API: JSON endpoints under `<admin base>/api/` that the
+//! single-page admin is built on.
+//!
+//! Everything it serves is derived from code the developer wrote (the model
+//! registry, `AdminModel` configuration, registered widgets and views) or from
+//! the viewer's own stored state. Every endpoint:
+//!
+//! - authenticates through [`gate::staff`] and checks permissions on the
+//!   server (responses are pre-filtered, never "hidden but present");
+//! - fails with the one [`ApiError`] envelope (JSON, never a redirect);
+//! - derives every URL it emits from the configured admin base path.
+//!
+//! Design: `docs/superpowers/specs/2026-12-23-admin-spa-design.md` and
+//! `docs/admin-backend/backend-prd.md` §5–9. User docs:
+//! `documentation/docs/v0.0.1/admin/data-api.mdx`.
+
+mod bootstrap;
+mod error;
+mod gate;
+mod nav;
+
+use axum::Router;
+use axum::routing::get;
+
+use crate::AdminState;
+
+/// Mount the API's routes onto the admin router under `<base>/api/`.
+///
+/// `base` is the configured admin base path (`""` when mounted at the root),
+/// so every route honours `AdminPlugin::at(..)` exactly like the template
+/// routes do.
+pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState> {
+    router
+        .route(&format!("{base}/api/bootstrap"), get(bootstrap::bootstrap))
+        .route(&format!("{base}/api/nav"), get(nav::nav))
+}
