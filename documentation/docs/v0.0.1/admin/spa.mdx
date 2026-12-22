@@ -1,0 +1,57 @@
+---
+title: The new admin (preview)
+description: A React + shadcn/ui single-page admin embedded in umbral-admin, served at /admin/app/ next to the classic admin and driven entirely by the admin's JSON API.
+sidebar_position: 20
+badge: beta
+---
+
+The new admin is a single-page app (React, shadcn/ui, Tailwind, ApexCharts) that ships **inside** the `umbral-admin` crate. There is nothing to install or configure: add `AdminPlugin` as you always have and the app is served at `<admin base>/app/`, next to the classic admin, which keeps working at `<admin base>/` until the new one reaches parity with it.
+
+It uses the same session cookie and the same permissions as the classic admin, and every screen reads JSON from `<admin base>/api/`. That API is derived from the code you already wrote (your models, their fields and choices, your admin registrations and widgets), so the app never shows data your code did not declare. Running it needs no Node and no second port: the production build is compiled into your binary.
+
+## Open it
+
+```rust
+use umbral::prelude::*;
+use umbral_admin::AdminPlugin;
+use umbral_auth::{AuthPlugin, AuthUser};
+use umbral_sessions::SessionsPlugin;
+
+App::builder()
+    .plugin(AuthPlugin::<AuthUser>::default())
+    .plugin(SessionsPlugin::default())
+    .plugin(AdminPlugin::default()) // the new admin is at /admin/app/
+    .build()?;
+```
+
+Everything follows the admin's base path. With `AdminPlugin::default().at("/staff")` the app is at `/staff/app/` and its API at `/staff/api/`.
+
+<Callout type="info">
+The page shell and its assets are public, because the sign-in screen has to load before there is a session. They contain no data. Every `/api/*` endpoint checks the session, the staff flag and the per-model permissions itself, and answers with a JSON error envelope (`unauthenticated`, `forbidden`, `csrf_failed`, `validation_failed`, ...).
+</Callout>
+
+## Content Security Policy
+
+The app is designed for a strict policy such as `SecurityConfig::production_hardened()` (`default-src 'self'`): its page has no inline scripts, it loads nothing from a CDN, and it bundles its own fonts and icons. The page bootstrap is a `<meta>` tag, not a script, and the build fails if an inline `<script>` ever appears in the shell.
+
+<Callout type="warning">
+The first path segment `app` is reserved under the admin base, like `login` and `api`. A registered model whose table is literally named `app` is shadowed in the classic admin.
+</Callout>
+
+## Working on the admin UI
+
+Only changing the UI needs Node. The source is in `plugins/umbral-admin/ui/`, and its production build, `ui/dist/`, is committed so every consumer of the crate gets a working admin.
+
+```sh
+cd plugins/umbral-admin/ui
+npm ci            # once
+npm run dev       # http://localhost:5173, proxies the API to your running app
+npm test          # Vitest
+npm run build     # type-check + build + record ui/dist/.source-hash
+```
+
+`npm run dev` proxies `/admin/api`, `/admin/login` and `/static` to `http://127.0.0.1:8000`. Point it at another app with `UMBRAL_ADMIN_TARGET`, and match a custom base path with `UMBRAL_ADMIN_BASE`.
+
+A missing or malformed `ui/dist` fails `cargo build` with the command to fix it. A `dist` that is out of date with `ui/src` fails the test suite (`tests/spa_dist.rs`), so a stale UI cannot be released.
+
+For the design rationale, see `docs/superpowers/specs/2026-12-23-admin-spa-design.md` in the repository.

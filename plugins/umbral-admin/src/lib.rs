@@ -67,6 +67,7 @@ mod inlines;
 mod pagination;
 mod permcheck;
 mod rows;
+mod spa;
 mod static_assets;
 mod util;
 mod view;
@@ -980,6 +981,9 @@ impl Plugin for AdminPlugin {
                 }),
             );
         }
+        // The new admin SPA (React + shadcn), embedded from `ui/dist` and served under
+        // `{base}/app/` next to the classic admin until it reaches parity (see `spa.rs`).
+        router = router.merge(spa::router::<AdminState>(&self.base_path));
         router.with_state(state)
     }
 
@@ -1039,6 +1043,15 @@ impl Plugin for AdminPlugin {
                 g(),
             ),
         ];
+        // The embedded SPA (`spa::router`): the redirect, its shell, and the asset/client-route
+        // catch-all.
+        for sub in [
+            spa::SPA_PREFIX.to_string(),
+            format!("{}/", spa::SPA_PREFIX),
+            format!("{}/{{*path}}", spa::SPA_PREFIX),
+        ] {
+            specs.push(RouteSpec::new(route(&sub, &self.base_path), g()));
+        }
         // Companion entries for the developer-registered custom views,
         // mounted in `routes()` as `GET {base}/{view.path}`.
         for v in &self.resolved_custom_views() {
