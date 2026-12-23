@@ -354,7 +354,7 @@ pub mod shutdown {
 /// run at route-build time (before boot) and need to check the environment
 /// without forcing the app to be fully initialised.
 pub mod settings {
-    pub use umbral_core::settings::{client_ip, get, get_opt};
+    pub use umbral_core::settings::{client_ip, get, get_opt, redact_url_userinfo};
 }
 
 pub mod db {

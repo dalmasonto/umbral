@@ -568,7 +568,12 @@ pub struct Settings {
 /// password. `postgres://alice:s3cret@db.host/app` →
 /// `postgres://***@db.host/app`. A URL with no `@` (e.g. `sqlite::memory:`)
 /// is returned unchanged.
-fn redact_url_userinfo(url: &str) -> String {
+///
+/// Public (and re-exported as `umbral::settings::redact_url_userinfo`) so a plugin
+/// that has to name a connection URL in an error or a log line, such as the Redis
+/// stores reporting an unreachable server, uses this one instead of keeping its
+/// own copy.
+pub fn redact_url_userinfo(url: &str) -> String {
     let Some(scheme_end) = url.find("://") else {
         return url.to_string();
     };

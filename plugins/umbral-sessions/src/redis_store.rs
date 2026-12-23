@@ -112,9 +112,26 @@ impl RedisStore {
     /// and reuse for the lifetime of the process.
     pub async fn connect(url: &str) -> Result<Self, SessionError> {
         let client = redis::Client::open(url).map_err(|e| SessionError::Redis(e.to_string()))?;
-        let manager = redis::aio::ConnectionManager::new(client)
+        // gaps8 #43: bound the connect. redis-rs 0.27's default
+        // `ConnectionManagerConfig` retries with `factor = 100` (a tokio-retry
+        // millisecond leftover that backon reads as a MULTIPLIER) on top of a 1 s
+        // minimum delay, six times, with no connection or response timeout, so an
+        // unreachable Redis takes five to ten minutes to produce its first error
+        // and the boot looks hung. Factor 2 and two retries give a refused port
+        // roughly 1 s + 2 s before the error; the timeouts bound a blackholed host.
+        let config = redis::aio::ConnectionManagerConfig::new()
+            .set_factor(2)
+            .set_number_of_retries(2)
+            .set_connection_timeout(std::time::Duration::from_secs(5))
+            .set_response_timeout(std::time::Duration::from_secs(5));
+        let manager = redis::aio::ConnectionManager::new_with_config(client, config)
             .await
-            .map_err(|e| SessionError::Redis(e.to_string()))?;
+            .map_err(|e| {
+                SessionError::Redis(format!(
+                    "Redis unreachable at {}: {e}",
+                    umbral::settings::redact_url_userinfo(url)
+                ))
+            })?;
         Ok(Self { client: manager })
     }
 
