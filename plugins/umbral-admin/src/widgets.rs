@@ -983,36 +983,26 @@ impl WidgetParams {
     }
 
     /// The window a [`WidgetFilter::datetime_range`] supplied, as two UTC
-    /// instants.
+    /// instants `(start, end)`, read from the same `?start=` and `?end=` a
+    /// [`date_range`](Self::date_range) reads (so a widget declares one or the
+    /// other, never both).
     ///
-    /// Each end is an RFC 3339 instant (its offset is honoured and converted) or
-    /// a naive `YYYY-MM-DDTHH:MM[:SS[.f]]`, which is read as UTC because the
-    /// server does not know the browser's time zone; a client that cares sends an
-    /// offset. A missing end, an unparseable end, or an end before the start is
-    /// `None`: no window, never a guess.
+    /// The window is half-open: a row stamped exactly `start` is inside it, a
+    /// row stamped exactly `end` is not. Each end is an RFC 3339 instant WITH an
+    /// offset, as `GET audit` reads its window; both endpoints share one parser
+    /// and one set of rules, documented on `parse_window` in `api/window.rs`.
+    ///
+    /// The admin API refuses anything else (a time with no offset, an
+    /// unparseable end, an end not after the start, one end alone) with a `422`
+    /// BEFORE the data closure runs, so by the time a closure asks, `None`
+    /// means only that no window was asked for.
     pub fn datetime_range(
         &self,
     ) -> Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> {
-        let from = parse_instant(self.raw.get("from")?)?;
-        let to = parse_instant(self.raw.get("to")?)?;
-        (from <= to).then_some((from, to))
+        let start = crate::api::window::parse_instant(self.start.as_deref()?)?;
+        let end = crate::api::window::parse_instant(self.end.as_deref()?)?;
+        (start < end).then_some((start, end))
     }
-}
-
-/// An RFC 3339 instant, or a naive date-time read as UTC.
-fn parse_instant(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    let text = text.trim();
-    if let Ok(instant) = chrono::DateTime::parse_from_rfc3339(text) {
-        return Some(instant.with_timezone(&chrono::Utc));
-    }
-    [
-        "%Y-%m-%dT%H:%M:%S%.f",
-        "%Y-%m-%dT%H:%M:%S",
-        "%Y-%m-%dT%H:%M",
-    ]
-    .iter()
-    .find_map(|format| chrono::NaiveDateTime::parse_from_str(text, format).ok())
-    .map(|naive| naive.and_utc())
 }
 
 /// Minimal `%XX` → byte decoder; avoids pulling a query-string
@@ -1048,6 +1038,25 @@ fn urlencoding_decode(raw: &str) -> String {
     out
 }
 
+/// A widget holds at most one range filter: a [`WidgetFilterKind::DateRange`]
+/// and a [`WidgetFilterKind::DateTimeRange`] both write `?start=` and `?end=`.
+fn assert_one_range_filter(widget: &str, filters: &[WidgetFilter]) {
+    let ranges = filters
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.kind,
+                WidgetFilterKind::DateRange | WidgetFilterKind::DateTimeRange
+            )
+        })
+        .count();
+    assert!(
+        ranges <= 1,
+        "widget `{widget}` declares more than one range filter (a date range and a \
+         date-and-time range both write `?start=` and `?end=`); keep one"
+    );
+}
+
 // =========================================================================
 // WidgetFilter — declarative, per-widget UI controls
 // =========================================================================
@@ -1065,9 +1074,11 @@ pub enum WidgetFilterKind {
     Period { presets: Vec<FilterOption> },
     /// Two `<input type="date">` boxes. Writes `?start=` and `?end=`.
     DateRange,
-    /// A window with a time of day. Writes `?from=` and `?to=` (RFC 3339, or a
-    /// naive `YYYY-MM-DDTHH:MM[:SS]` read as UTC), which reach the data closure
-    /// typed through [`WidgetParams::datetime_range`].
+    /// A window with a time of day. Writes `?start=` and `?end=`, the same pair
+    /// a [`DateRange`](Self::DateRange) writes, as RFC 3339 instants with an
+    /// offset, which reach the data closure typed through
+    /// [`WidgetParams::datetime_range`]. The window is half-open: `start` is
+    /// inside it, `end` is not.
     ///
     /// Only the single-page admin draws this control; the template admin's
     /// filter strip has no input for it (gaps8 #80).
@@ -1129,8 +1140,8 @@ pub struct WidgetFilter {
     #[serde(default)]
     pub active: Option<String>,
     /// Resolved range ends, for a [`WidgetFilterKind::DateRange`] or a
-    /// [`WidgetFilterKind::DateTimeRange`] only (the latter's are the `from` /
-    /// `to` exactly as the client sent them).
+    /// [`WidgetFilterKind::DateTimeRange`] only (the latter's are the `start` /
+    /// `end` exactly as the client sent them).
     /// Filled in by the handler; ignored at registration.
     #[serde(default)]
     pub active_start: Option<String>,
@@ -1199,9 +1210,9 @@ impl WidgetFilter {
     }
 
     /// A start/end pair with a time of day. Reaches the closure through
-    /// [`WidgetParams::datetime_range`] as two UTC instants; `from` / `to` are
-    /// the query parameters it writes, so a `choice` filter must not use those
-    /// keys.
+    /// [`WidgetParams::datetime_range`] as two UTC instants. It writes the same
+    /// `start` / `end` a [`WidgetFilter::date_range`] does, so a widget declares
+    /// at most one of the two, and a `choice` filter must not use those keys.
     pub fn datetime_range() -> Self {
         Self {
             key: "window".to_string(),
@@ -1387,14 +1398,29 @@ impl Widget {
     }
 
     /// Add one filter control to the widget header.
+    ///
+    /// # Panics
+    ///
+    /// If the widget would then hold both a [`WidgetFilter::date_range`] and a
+    /// [`WidgetFilter::datetime_range`]. They write the same `?start=` and
+    /// `?end=`, so a request could not tell which control it answers; that is
+    /// caught here, when the widget is declared at boot, not by a dashboard that
+    /// quietly shows the wrong window.
     pub fn filter(mut self, filter: WidgetFilter) -> Self {
         self.filters.push(filter);
+        assert_one_range_filter(self.key, &self.filters);
         self
     }
 
     /// Replace the widget's filters wholesale.
+    ///
+    /// # Panics
+    ///
+    /// Like [`Widget::filter`], if both a date range and a date-and-time range
+    /// are declared.
     pub fn with_filters(mut self, filters: impl IntoIterator<Item = WidgetFilter>) -> Self {
         self.filters = filters.into_iter().collect();
+        assert_one_range_filter(self.key, &self.filters);
         self
     }
 

@@ -20,6 +20,8 @@
 //! the catalog, the data endpoint and the export. Three copies of that rule is
 //! how one of them quietly drifts and becomes the way around the other two.
 
+use std::collections::{BTreeMap, HashMap};
+
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, RawQuery, State};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
@@ -28,12 +30,13 @@ use serde_json::{Value, json};
 use umbral::web::{HeaderMap, IntoResponse, Json, Response, StatusCode};
 
 use super::error::ApiError;
+use super::window::parse_window;
 use super::{csrf, gate};
 use crate::AdminState;
 use crate::handlers::dashboard::{can_view_widget, resolve_widget_params, widget_fragment};
 use crate::models;
 use crate::util::is_htmx;
-use crate::widgets::{CatalogEntry, FilterSpec, Widget, WidgetFilter};
+use crate::widgets::{CatalogEntry, FilterSpec, Widget, WidgetFilter, WidgetFilterKind};
 
 /// A filter as the data answer reports it: the declaration plus what is in
 /// force for this request. `carry` / `carry_lead` (query fragments that exist
@@ -142,9 +145,58 @@ pub(crate) async fn save_layout(headers: HeaderMap, body: Bytes) -> Result<Json<
     Ok(Json(json!({ "ok": true })))
 }
 
+/// Refuse a window the widget cannot honour, before anything is computed or
+/// remembered.
+///
+/// A widget that declares a `datetime_range` filter takes its window as `?start=`
+/// and `?end=`, read by the same parser `GET audit` uses (see [`super::window`]),
+/// so a time with no offset, an unparseable value or an `end` that is not after
+/// the `start` is the usual `422` keyed `start` or `end`, never a silent
+/// fallback to "no window" that would draw every row as if it were the answer.
+/// A widget's window is a pair, so one end alone is refused too; both empty is
+/// the deliberate "cleared". Because this runs first, a refused value is never
+/// saved as the user's sticky pick.
+fn check_window(widget: &Widget, query: &str) -> Result<(), ApiError> {
+    let windowed = widget
+        .effective_filters()
+        .iter()
+        .any(|f| matches!(f.kind, WidgetFilterKind::DateTimeRange));
+    if !windowed {
+        return Ok(());
+    }
+    let params: HashMap<String, String> = serde_urlencoded::from_str(query)
+        .map_err(|e| ApiError::BadRequest(format!("The query string is malformed: {e}")))?;
+    let mut problems: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let window = parse_window(&params, &mut problems);
+    if problems.is_empty() {
+        let lone = match (window.start, window.end) {
+            (Some(_), None) => Some(("end", "start")),
+            (None, Some(_)) => Some(("start", "end")),
+            _ => None,
+        };
+        if let Some((missing, given)) = lone {
+            problems
+                .entry(missing.to_string())
+                .or_default()
+                .push(format!(
+                    "Send `{missing}` as well as `{given}`, or leave both empty."
+                ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::Validation {
+            fields: problems,
+            non_field: Vec::new(),
+        })
+    }
+}
+
 /// `GET /api/dashboard/widgets/{key}/data`: compute one widget.
 ///
-/// JSON for a client; an HTML fragment for an HTMX swap.
+/// JSON for a client; an HTML fragment for an HTMX swap. A `datetime_range`
+/// window the server cannot honour is a `422` (see [`check_window`]).
 pub(crate) async fn data(
     State(state): State<AdminState>,
     headers: HeaderMap,
@@ -156,6 +208,7 @@ pub(crate) async fn data(
     may_view(&state, &user, widget).await?;
 
     let query = query.unwrap_or_default();
+    check_window(widget, &query)?;
     let (params, filters) = resolve_widget_params(&user, widget.key, widget, &query).await;
     let payload = widget.data.call(user, params.clone()).await;
     let exportable = payload.to_csv().is_some();
@@ -201,8 +254,9 @@ pub(crate) async fn export(
     let widget = widget_named(&state, &key)?;
     may_view(&state, &user, widget).await?;
 
-    let (params, _) =
-        resolve_widget_params(&user, widget.key, widget, &query.unwrap_or_default()).await;
+    let query = query.unwrap_or_default();
+    check_window(widget, &query)?;
+    let (params, _) = resolve_widget_params(&user, widget.key, widget, &query).await;
     let payload = widget.data.call(user, params).await;
     let csv = payload.to_csv().ok_or_else(|| {
         ApiError::NotFound(format!(

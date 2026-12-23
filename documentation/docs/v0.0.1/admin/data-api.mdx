@@ -327,6 +327,18 @@ A download is the one answer that is not JSON: the response is the file itself (
 
 Permissions are decided before the body is read and apply to the whole request, never a partial run: any custom action needs `change` on the model, an action's own `permission` codename must be held, the destructive built-ins also need `delete`, and `delete` needs `delete` alone (a `403` otherwise). An action that refuses (its handler returns an error) is a `422` whose `non_field` carries its message. Deleting rows that other records reference is a `409`, and none of the selected rows is deleted. Each run is audit-logged as `action:<key>`.
 
+## Date windows
+
+A time window is `?start=` and `?end=`, and every endpoint that takes one reads it with the same parser, so the rules below hold for the audit trail and for a dashboard widget's `datetime_range` filter alike.
+
+- **A bound is an RFC 3339 instant with an offset**: `2026-12-23T09:00:00Z` or `2026-12-23T12:00:00+03:00`, normalised to UTC. A time with no offset (`2026-12-23T09:00:00`), a bare date, `09:00` or plain text names no instant, so it is refused, never guessed: a guess would show a window shifted by the reader's time zone. Write the `+` of an offset as `%2B` in a URL, or it arrives as a space and is not an offset (the error says so).
+- **The window is half-open.** A row stamped exactly `start` is inside it; a row stamped exactly `end` is not, so two adjacent windows never count a row twice.
+- **A bound is optional where the endpoint allows it.** An absent or empty value is no bound, and `start=&end=` is the deliberate way to clear a window.
+- **`end` must be later than `start`.** An `end` at or before the `start`, including the same instant written in two offsets, is a problem with `end`.
+- **Every problem is reported at once**, keyed by parameter, in the usual `422`: `{ "error": { "code": "validation_failed", "fields": { "start": ["…"], "end": ["…"] } } }`. A refused window is never silently dropped (which would draw every row as if it were the answer) and never remembered.
+
+A widget's window is a pair, so one end alone is refused too (a `422` on the missing end). The parser is `parse_window` in `plugins/umbral-admin/src/api/window.rs`.
+
 ## Dashboard
 
 Four endpoints under `/api/dashboard` serve the dashboard widgets. The template admin's HTMX dashboard calls the same four, so a request carrying `HX-Request: true` is still answered with the widget's HTML fragment; everything below is what a client without that header gets. Every failure is the error envelope above (a `401` for no session, a `403` for a widget the viewer may not see, a `404` for an unknown one).
@@ -352,7 +364,7 @@ The widgets this viewer may see, each with the filters it declares, so a client 
 |---|---|---|
 | `period` | `?period=7d` | `presets` lists the chips. |
 | `date_range` | `?start=2026-01-01&end=2026-01-31` | Whole days. Both ends or neither; half a range is no range. |
-| `datetime_range` | `?from=2026-03-01T08:00:00%2B03:00&to=2026-03-01T17:30:00%2B03:00` | RFC 3339 instants (the offset is honoured), or a naive `YYYY-MM-DDTHH:MM[:SS]` read as **UTC**: the server does not know the browser's time zone, so send an offset if it matters. A missing, unparseable or backwards pair is no window. |
+| `datetime_range` | `?start=2026-03-01T08:00:00%2B03:00&end=2026-03-01T17:30:00%2B03:00` | The same `start` and `end` as `date_range` (one control, one pair of names), read by the same parser as the audit trail: see [Date windows](#date-windows). Both ends or neither (both empty clears it). A widget declares one range filter, not both: they share the parameters, and declaring two panics when the widget is built. |
 | `choice` | `?<key>=<value>` | `options` lists the values. |
 
 A line chart that declares no filters of its own still advertises the historic period strip.
@@ -374,7 +386,7 @@ Computes one widget. Each filter is read from the query string, else from what t
 }
 ```
 
-`filters` is what is in force for this request, so a client draws the controls from the answer rather than guessing which default won: `active` for a period or a choice, `active_start` / `active_end` for a range (as the client sent them). A field with nothing in force is absent. `exportable` says whether the widget has rows to export (a KPI, a card and a feed do not). The `payload` shape depends on the widget's `kind`; see [Dashboard widgets](/docs/v0.0.1/admin/widgets).
+`filters` is what is in force for this request, so a client draws the controls from the answer rather than guessing which default won: `active` for a period or a choice, `active_start` / `active_end` for a range (as the client sent them). A field with nothing in force is absent. A `datetime_range` the server cannot honour (see [Date windows](#date-windows)) is a `422` with `fields.start` and/or `fields.end`, on this endpoint and on the export, before anything is computed; the refused value is not saved as the user's pick. `exportable` says whether the widget has rows to export (a KPI, a card and a feed do not). The `payload` shape depends on the widget's `kind`; see [Dashboard widgets](/docs/v0.0.1/admin/widgets).
 
 ### `GET /api/dashboard/widgets/{key}/export.csv`
 

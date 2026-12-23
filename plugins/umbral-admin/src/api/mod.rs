@@ -58,6 +58,7 @@ mod options;
 mod records;
 mod schema;
 mod session;
+pub(crate) mod window;
 
 use axum::Router;
 use axum::routing::{get, post};

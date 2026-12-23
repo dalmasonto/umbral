@@ -311,39 +311,41 @@ pub(crate) async fn resolve_widget_params(
                 filter.active_end = params.end.clone();
             }
             WidgetFilterKind::DateTimeRange => {
-                // `from` / `to` are a pick when EITHER is in the request, and a
-                // half pick is not completed from an older one: "from 08:00"
-                // with no end is not a window, and splicing it onto yesterday's
-                // end would show data nobody asked for. Only a whole, valid
-                // window is remembered, or a deliberate clear (both ends sent
-                // empty), so a typo cannot become the sticky choice.
-                let sent = params.raw.contains_key("from") || params.raw.contains_key("to");
+                // `start` / `end` are a pick when EITHER is in the request. The
+                // API has already refused a pick that is not a whole, valid
+                // window (`check_window`), so what arrives here is a window or a
+                // deliberate clear (both ends sent empty), and only those are
+                // remembered: a refused value can never become the sticky choice.
+                // A request that names neither end lands on the window this user
+                // last picked.
+                let blank = |v: &Option<String>| v.as_deref().is_none_or(str::is_empty);
+                let sent = params.start.is_some() || params.end.is_some();
                 if sent {
-                    let cleared = params.choice("from").is_none() && params.choice("to").is_none();
+                    let cleared = blank(&params.start) && blank(&params.end);
                     if params.datetime_range().is_some() || cleared {
-                        for end in ["from", "to"] {
-                            let value = params.raw.get(end).cloned().unwrap_or_default();
+                        for (name, value) in [("start", &params.start), ("end", &params.end)] {
+                            let value = value.clone().unwrap_or_default();
                             if let Err(e) =
-                                models::set_widget_filter(user.id, &key, end, &value).await
+                                models::set_widget_filter(user.id, &key, name, &value).await
                             {
                                 tracing::warn!(
-                                    user = user.id, widget = %key, end, error = %e,
+                                    user = user.id, widget = %key, end = name, error = %e,
                                     "admin: failed to persist widget filter (continuing render)"
                                 );
                             }
                         }
                     }
                 } else {
-                    for end in ["from", "to"] {
-                        if let Some(v) = saved.get(end).filter(|v| !v.is_empty()) {
-                            params.raw.insert(end.to_string(), v.clone());
+                    for (name, slot) in [("start", &mut params.start), ("end", &mut params.end)] {
+                        if let Some(v) = saved.get(name).filter(|v| !v.is_empty()) {
+                            *slot = Some(v.clone());
                         }
                     }
                 }
                 // Report only a window that is actually in force.
                 if params.datetime_range().is_some() {
-                    filter.active_start = params.raw.get("from").cloned();
-                    filter.active_end = params.raw.get("to").cloned();
+                    filter.active_start = params.start.clone();
+                    filter.active_end = params.end.clone();
                 }
             }
             WidgetFilterKind::Period { .. } => {
@@ -378,23 +380,20 @@ pub(crate) async fn resolve_widget_params(
     //
     // What a filter contributes is the query parameters that reproduce its
     // value: its own key for a period or a choice, but TWO parameters for a
-    // range, and not the same two for every kind of range (`start`/`end` for
-    // whole days, `from`/`to` for instants). Naming them from the kind keeps one
-    // range from being carried under the other's names.
+    // range (`start` and `end`, for whole days and for instants alike: a widget
+    // holds at most one range filter, so they cannot clash).
     let contributions: Vec<(String, Vec<(String, String)>)> = filters
         .iter()
         .map(|f| {
             let pairs = match (&f.kind, &f.active_start, &f.active_end) {
-                (WidgetFilterKind::DateRange, Some(s), Some(e)) => {
+                (
+                    WidgetFilterKind::DateRange | WidgetFilterKind::DateTimeRange,
+                    Some(s),
+                    Some(e),
+                ) => {
                     vec![
                         ("start".to_string(), s.clone()),
                         ("end".to_string(), e.clone()),
-                    ]
-                }
-                (WidgetFilterKind::DateTimeRange, Some(s), Some(e)) => {
-                    vec![
-                        ("from".to_string(), s.clone()),
-                        ("to".to_string(), e.clone()),
                     ]
                 }
                 _ => f
