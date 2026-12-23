@@ -14,12 +14,15 @@ describe("inspectJson", () => {
     expect(inspectJson("  \n ")).toEqual({ valid: true, summary: "Empty", value: undefined });
   });
 
-  it("reports the parser's message and, when it names a position, the line it is on", () => {
+  it("reports where it stopped as a line and a column, whichever way the engine says it", () => {
     const status = inspectJson('{\n  "a": 1,\n  oops\n}');
     expect(status.valid).toBe(false);
     if (!status.valid) {
+      expect(status.line).toBe(3);
+      expect(status.column).toBeGreaterThanOrEqual(1);
+      // The position is shown by us, once: it is not left inside the message as well.
+      expect(status.message).not.toMatch(/position \d+|line \d+ column \d+/i);
       expect(status.message.length).toBeGreaterThan(0);
-      expect(status.line === null || status.line >= 1).toBe(true);
     }
   });
 });

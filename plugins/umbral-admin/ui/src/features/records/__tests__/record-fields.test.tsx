@@ -161,6 +161,27 @@ describe("json", () => {
     expect(within(tree).queryByText('"mpesa"')).not.toBeInTheDocument();
   });
 
+  it("Tab indents inside the editor, and Esc then Tab leaves it, so the keyboard is never trapped", async () => {
+    renderApp({ api: serverWith(schema, doc), entries: edit });
+    const editor = (await screen.findByRole("textbox", { name: "Meta, JSON" })) as HTMLTextAreaElement;
+    await userEvent.clear(editor);
+    await userEvent.type(editor, "[[");
+    await userEvent.keyboard("{Tab}");
+    expect(editor).toHaveValue("[  ");
+    expect(editor).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}{Tab}");
+    expect(editor).not.toHaveFocus();
+  });
+
+  it("says where invalid JSON stops, by line and column, and marks that line", async () => {
+    renderApp({ api: serverWith(schema, doc), entries: edit });
+    const editor = await screen.findByRole("textbox", { name: "Meta, JSON" });
+    await userEvent.clear(editor);
+    await userEvent.type(editor, '{{"a": 1,{Enter}oops{Enter}}');
+    expect(await screen.findByText(/Line 2, column \d+:/)).toBeInTheDocument();
+  });
+
   it("is edited as text with a live validity line and Format, and saves the parsed value", async () => {
     const api = serverWith(schema, doc);
     renderApp({ api, entries: edit });

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Cell } from "@/features/models/cells";
+import { CodeSurface, type CodeSurfaceHandle } from "@/features/records/fields/code-surface";
 import { applyMarkdownFormat, type MarkdownFormat } from "@/features/records/fields/markdown-tools";
 import type { DisplayProps, EditProps } from "@/features/records/fields/types";
 import { cn } from "@/lib/utils";
@@ -47,18 +48,16 @@ type View = "write" | "split" | "preview";
 export function MarkdownEdit({ field, value, onChange, id, invalid, describedBy, disabled }: EditProps) {
   const text = typeof value === "string" ? value : "";
   const [view, setView] = useState<View>("split");
-  const area = useRef<HTMLTextAreaElement>(null);
+  const surface = useRef<CodeSurfaceHandle>(null);
 
   const format = (kind: MarkdownFormat) => {
-    const el = area.current;
-    if (!el) return;
-    const edit = applyMarkdownFormat(text, el.selectionStart, el.selectionEnd, kind);
+    const handle = surface.current;
+    if (!handle) return;
+    const { start, end } = handle.selection();
+    const edit = applyMarkdownFormat(text, start, end, kind);
     onChange(edit.text);
-    // The textarea is controlled, so restore the selection once React has written the new text.
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(edit.start, edit.end);
-    });
+    // The text is controlled: put the selection back once React has written the new text.
+    handle.select(edit.start, edit.end);
   };
 
   return (
@@ -83,17 +82,16 @@ export function MarkdownEdit({ field, value, onChange, id, invalid, describedBy,
         )}
         <div className={cn("grid grid-cols-1", view === "split" && "md:grid-cols-2")}>
           {view !== "preview" && (
-            <textarea
-              ref={area}
+            <CodeSurface
+              ref={surface}
               id={id}
-              rows={8}
               value={text}
-              spellCheck={false}
+              onChange={onChange}
+              label={field.label}
+              rows={8}
+              invalid={invalid}
+              describedBy={describedBy}
               disabled={disabled}
-              aria-invalid={invalid || undefined}
-              aria-describedby={describedBy}
-              onChange={(event) => onChange(event.target.value)}
-              className="w-full resize-y bg-transparent p-3 font-mono text-xs leading-5 outline-none disabled:opacity-50"
             />
           )}
           {view !== "write" && (

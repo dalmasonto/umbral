@@ -1,7 +1,9 @@
+import { locate } from "@/features/records/fields/code-tools";
+
 /** What a JSON text is, for the status line under the editor and for deciding whether Save may go ahead. */
 export type JsonStatus =
   | { valid: true; summary: string; value: unknown }
-  | { valid: false; message: string; line: number | null };
+  | { valid: false; message: string; line: number | null; column: number | null };
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
@@ -12,13 +14,18 @@ export function summarize(value: unknown): string {
   return value === null ? "null" : typeof value;
 }
 
-/** The 1-based line a `JSON.parse` error points at, when the engine says where (`... at position 42` / `line 3 column 5`). */
-function errorLine(text: string, message: string): number | null {
-  const lineMatch = /line (\d+)/i.exec(message);
-  if (lineMatch) return Number(lineMatch[1]);
-  const position = /position (\d+)/i.exec(message);
-  if (position) return text.slice(0, Number(position[1])).split("\n").length;
-  return null;
+/**
+ * Where a `JSON.parse` error is, when the engine says: newer engines give `(line 3 column 4)`, older ones only
+ * `at position 42`, which is turned into a line and column here. The parenthetical is stripped from the message
+ * so the line and column are shown once, by us.
+ */
+function describeError(text: string, raw: string): { message: string; line: number | null; column: number | null } {
+  const both = /\(line (\d+) column (\d+)\)/i.exec(raw);
+  const message = raw.replace(/\s*\(line \d+ column \d+\)/i, "").replace(/\s+in JSON at position \d+/i, "").replace(/\s+at position \d+/i, "");
+  if (both) return { message, line: Number(both[1]), column: Number(both[2]) };
+  const position = /position (\d+)/i.exec(raw);
+  if (position) return { message, ...locate(text, Number(position[1])) };
+  return { message, line: null, column: null };
 }
 
 export function inspectJson(text: string): JsonStatus {
@@ -27,8 +34,7 @@ export function inspectJson(text: string): JsonStatus {
     const value: unknown = JSON.parse(text);
     return { valid: true, summary: summarize(value), value };
   } catch (error) {
-    const message = error instanceof Error ? error.message : "could not parse";
-    return { valid: false, message, line: errorLine(text, message) };
+    return { valid: false, ...describeError(text, error instanceof Error ? error.message : "could not parse") };
   }
 }
 
