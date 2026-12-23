@@ -54,6 +54,8 @@ GET /api/shop/?listings__market=kilifi&listings__active=true
 
 The result is the shops that have a listing matching **all** the given conditions. It is a correlated `EXISTS`, so a shop with three matching listings still appears once.
 
+Only columns the child's own API would show can be filtered on. A secret, `private` or `.hide(..)`-hidden child column answers `400` with `unknown field`, so a filter cannot be used to guess a value the API never returns.
+
 A resource can also carry a computed per-row aggregate, declared with `.annotate(name, Annotation::sum(child_table, fk_column, value_column))`, and that value is filterable and sortable in SQL:
 
 ```http
