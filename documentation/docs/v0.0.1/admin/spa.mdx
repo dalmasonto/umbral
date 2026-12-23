@@ -92,7 +92,7 @@ The **Plugins** screen in the System group (superusers only) lists everything th
 
 ## Content Security Policy
 
-The app is designed for a strict policy such as `SecurityConfig::production_hardened()` (`default-src 'self'`): its page has no inline scripts, it loads nothing from a CDN, and it bundles its own fonts and icons. The page bootstrap is a `<meta>` tag, not a script, and the build fails if an inline `<script>` ever appears in the shell.
+The app is designed for a strict policy such as `SecurityConfig::production_hardened()` (`default-src 'self'`): its page has no inline scripts, it loads nothing from a CDN, and it bundles its own fonts and icons. The page bootstrap is a `<meta>` tag, not a script, and the build fails if an inline `<script>` ever appears in the shell. It appends no inline `<style>` either (the charts, the toasts and the dialogs' scroll lock each did, and are held back), so with `production_hardened()` the browser reports no violation on the Dashboard, a list or a record. A UI contributor can check that with `npm run check:csp` in `plugins/umbral-admin/ui`, which serves the built app with a mock API under exactly that policy in a headless Chrome.
 
 <Callout type="warning">
 The first path segment `app` is reserved under the admin base, like `login` and `api`. A registered model whose table is literally named `app` is shadowed in the classic admin.
