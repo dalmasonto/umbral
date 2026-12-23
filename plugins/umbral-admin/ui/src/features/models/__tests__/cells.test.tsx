@@ -46,10 +46,14 @@ describe("numbers", () => {
 describe("booleans", () => {
   it("are icons with an accessible name, and false is not confused with null", () => {
     const { unmount } = cell({ value: true, column: col("bool") });
-    expect(screen.getByRole("img", { name: "Yes" })).toBeInTheDocument();
+    // The check is ink, not the success green: only a yes draws the eye and it does not depend on a theme's green.
+    expect(screen.getByRole("img", { name: "Yes" })).toHaveClass("text-foreground");
+    expect(screen.getByRole("img", { name: "Yes" })).not.toHaveClass("text-success");
     unmount();
     const second = cell({ value: false, column: col("bool") });
-    expect(screen.getByRole("img", { name: "No" })).toBeInTheDocument();
+    // False is a muted dash, not a cross: a column of booleans is a column of checks with gaps.
+    expect(screen.getByRole("img", { name: "No" })).toHaveClass("text-muted-foreground");
+    expect(screen.getByRole("img", { name: "No" }).getAttribute("class")).toContain("lucide-minus");
     second.unmount();
     cell({ value: null, column: col("bool") });
     expect(screen.getByLabelText("No value")).toBeInTheDocument();

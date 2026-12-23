@@ -147,10 +147,12 @@ export function Cell({ value, column, field, badges, format }: CellProps): React
       if (typeof value !== "boolean") break;
       const spec = badges?.[String(value)];
       if (spec) return <Toned spec={spec} fallback={value ? "Yes" : "No"} />;
+      // A check in the text colour, and a muted dash for false: only the "yes" gets the eye, and a column of booleans reads
+      // as a column of checks. The colour is not the signal (a check is the same check in any theme).
       return value ? (
-        <Icon name="check" className="size-4 text-success" aria-label="Yes" role="img" />
+        <Icon name="check" className="size-4 text-foreground" aria-label="Yes" role="img" />
       ) : (
-        <Icon name="x" className="size-4 text-muted-foreground" aria-label="No" role="img" />
+        <Icon name="minus" className="size-4 text-muted-foreground" aria-label="No" role="img" />
       );
     }
     case "number": {
