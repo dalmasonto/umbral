@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { schemaField } from "@/__tests__/harness";
@@ -39,5 +39,29 @@ describe("a stored file on a record", () => {
     show({ ...descriptor, size: null });
     expect(screen.getByText("PDF")).toBeInTheDocument();
     expect(screen.queryByText(/\bB\b/)).not.toBeInTheDocument();
+  });
+});
+
+describe("a stored picture on a record that cannot be loaded", () => {
+  const picture: FileDescriptor = { ...descriptor, key: "uploads/logo.png", filename: "logo.png", mime: "image/png", preview_kind: "image", thumbnail_url: "/media/logo.thumb.png", url: "/media/logo.png" };
+  const showImage = () =>
+    render(
+      <MemoryRouter>
+        <FileDisplay field={schemaField("logo", "image", "image")} value={picture} badges={undefined} />
+      </MemoryRouter>,
+    );
+
+  it("is the image mark in its 56px tile, and the card keeps its name, what it is and Download", () => {
+    const view = showImage();
+    // Still on its way: the picture is drawn and the mark is not.
+    expect(view.container.querySelector("img")).toHaveAttribute("src", "/media/logo.thumb.png");
+    expect(view.container.querySelector("svg.lucide-image")).toBeNull();
+
+    fireEvent.error(view.container.querySelector("img")!);
+    expect(view.container.querySelector("img")).toBeNull();
+    expect(view.container.querySelector("a[aria-label='Open logo.png'] svg.lucide-image")).not.toBeNull();
+    expect(screen.getByRole("link", { name: "logo.png" })).toHaveAttribute("href", "/media/logo.png");
+    expect(screen.getByText("PNG, 2 KB")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Download/ })).toHaveAttribute("href", "/media/logo.png");
   });
 });

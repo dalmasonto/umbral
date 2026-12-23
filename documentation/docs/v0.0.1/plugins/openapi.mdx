@@ -89,10 +89,7 @@ Beyond `type` + `format`, every column's schema carries the metadata the migrati
 | `readOnly` | `#[umbral(noform)]` - the field is never accepted in any request body (POST, PUT, or PATCH); the server fills it in |
 | `nullable` | `Option<T>` on the model field |
 
-`#[umbral(noedit)]` is **not** mapped to `readOnly` - `noedit` is an admin edit-form
-hint (the field stays writable on create), so mapping it to OpenAPI `readOnly`
-(which means "never accepted in any body") would wrongly hide required fields from
-client autofill on POST. It surfaces instead as the `x-umbral-noedit` vendor extension below.
+`#[umbral(noedit)]` is **not** mapped to `readOnly`: `noedit` means set once (the field is written on create and refused only when an update changes it), so mapping it to OpenAPI `readOnly` (which means "never accepted in any body") would wrongly hide required fields from client autofill on POST. It surfaces instead as the `x-umbral-noedit` vendor extension below.
 
 ### Vendor extensions
 
@@ -107,7 +104,7 @@ OpenAPI 3.0 reserves `x-*` keys for tool-specific data. The plugin emits these f
 | `x-umbral-m2m` + `x-umbral-m2m-target` | Flags a many-to-many slot and names the child schema (the property is an array of child PKs). |
 | `x-umbral-auto-now` / `x-umbral-auto-now-add` | Server-populated timestamp columns; aware clients skip them on autofill. |
 | `x-umbral-noform` | Companion to `readOnly` - the column the API never accepts in a body. |
-| `x-umbral-noedit` | Admin edit-form hint; the field is still writable in the API contract. |
+| `x-umbral-noedit` | Set once: accepted on create, refused with a `400` when an update changes it. The generated TypeScript client leaves it out of update bodies. |
 | `x-umbral-string-repr` | The model's `__str__`-equivalent display column. |
 | `x-umbral-filter-field` + `x-umbral-filter-lookup` | On filter query parameters (see below) - names the column and lookup the parameter wraps. |
 
