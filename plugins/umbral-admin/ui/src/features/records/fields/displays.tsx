@@ -99,7 +99,7 @@ export function FileDisplay({ field, value, badges }: DisplayProps) {
           {value.filename}
         </a>
         <span className="block text-xs tabular-nums text-muted-foreground">
-          {value.mime}, {formatBytes(value.size)}
+          {value.size === null ? value.mime : `${value.mime}, ${formatBytes(value.size)}`}
         </span>
       </span>
       <Button asChild variant="outline" size="sm">

@@ -15,12 +15,12 @@ use umbral::orm::SqlType;
 use umbral::web::{HeaderMap, Json};
 
 use super::error::ApiError;
-use super::{actions, inline_rows, labels, model};
+use super::{actions, inline_rows, labels, model, password, uploads};
 use crate::AdminState;
 use crate::discovery::pk_column;
 use crate::permcheck::Action as Perm;
 use crate::rows::{WriteMode, effective_search_fields_owned, is_queryable_col, readonly_set};
-use crate::view::{input_kind, sql_type_name};
+use crate::view::{editor_kind, sql_type_name};
 
 /// Changelist page size when the `AdminModel` does not set one.
 const DEFAULT_PER_PAGE: usize = 25;
@@ -45,19 +45,39 @@ pub(crate) async fn schema(
     let filters = model::filter_fields(meta, cfg);
     let password_field = cfg.and_then(|c| c.password_field.as_deref());
 
+    // The password column itself is never described; in its place the model
+    // lists one write-only `password` field, so a client knows the record takes a
+    // password and a create can require it (see `password`).
     let mut fields: Vec<Value> = meta
         .fields
         .iter()
-        .filter(|c| !labels::is_hidden_column(c))
-        .map(|c| {
-            field_json(
+        .filter_map(|c| {
+            if password_field == Some(c.name.as_str()) {
+                return Some(password::field_json(c));
+            }
+            if labels::is_hidden_column(c) {
+                return None;
+            }
+            let mut field = field_json(
                 c,
                 &readonly,
                 &readonly_on_create,
                 &searchable,
                 &filters,
                 password_field,
-            )
+            );
+            // A file or image field also says what it accepts (`max_size` in
+            // bytes, `accept` as MIME types or families, `[]` for any), so a
+            // form can tell the person before anything is sent. Every other
+            // field carries neither key.
+            if uploads::is_file_column(c)
+                && let Some(object) = field.as_object_mut()
+            {
+                let rules = uploads::rules_for(cfg, c);
+                object.insert("max_size".to_string(), json!(rules.max_size));
+                object.insert("accept".to_string(), json!(rules.accept));
+            }
+            Some(field)
         })
         .collect();
     fields.extend(
@@ -138,7 +158,7 @@ pub(super) fn field_json(
     filters: &[String],
     password_field: Option<&str>,
 ) -> Value {
-    let kind = input_kind(col);
+    let kind = editor_kind(col);
     let is_readonly = col.primary_key || col.noedit || readonly.iter().any(|n| n == &col.name);
     let is_readonly_on_create =
         col.primary_key || readonly_on_create.iter().any(|n| n == &col.name);
@@ -151,22 +171,29 @@ pub(super) fn field_json(
         && !col.auto_now_add
         && password_field != Some(col.name.as_str());
     // validate_form's required rule: not nullable, no default, and not an
-    // input whose "empty" is itself a value (an unchecked box) or is carried
-    // outside the form (uploads).
+    // input whose "empty" is itself a value (an unchecked box). A file field IS
+    // required when its column is: the file arrives in the same request (a
+    // multipart write), and a create refuses a record without one.
     let required = in_form
         && !is_readonly_on_create
         && !col.nullable
         && col.default.is_empty()
-        && !matches!(kind, "bool" | "file" | "image");
+        && kind != "bool";
     let choices: Vec<Value> = col
         .choices
         .iter()
         .enumerate()
         .map(|(i, value)| {
-            json!({
-                "value": value,
-                "label": col.choice_labels.get(i).unwrap_or(value),
-            })
+            // A choice the model gave no label (a hand-built or introspected
+            // model) is its stored value as words: `pending_review` is "Pending
+            // Review", and a value already in capitals (`USD`) stays as written.
+            let label = col
+                .choice_labels
+                .get(i)
+                .filter(|label| !label.is_empty())
+                .cloned()
+                .unwrap_or_else(|| labels::humanize(value));
+            json!({ "value": value, "label": label })
         })
         .collect();
     let relation = if matches!(col.ty, SqlType::ForeignKey) {

@@ -131,10 +131,16 @@ pub(crate) fn default_list_display(model: &ModelMeta) -> Vec<String> {
 /// `Text` (no `max_length` cap) is the canonical case; `Json`,
 /// `Array`, and `FullText` are the same idea. Bounded `Text` is
 /// short — that's the whole point of `max_length`.
+///
+/// A file or image column is an unbounded `Text` column that holds one storage
+/// key, so it is short whatever its SQL type says: leaving it out would hide
+/// the very column a list of uploads exists to show.
 fn is_long_display_type(col: &Column) -> bool {
     use umbral::orm::SqlType;
     match col.ty {
-        SqlType::Text => col.max_length == 0,
+        SqlType::Text => {
+            col.max_length == 0 && !matches!(crate::view::input_kind(col), "file" | "image")
+        }
         SqlType::Json | SqlType::Array(_) | SqlType::FullText => true,
         _ => false,
     }
@@ -169,5 +175,35 @@ mod trail_table_tests {
         // Derived from the model, so the literal below is what pins it: if the
         // model were renamed, the rule would silently stop covering it.
         assert_eq!(TRAIL_TABLES[1], "admin_audit_log");
+    }
+}
+
+#[cfg(test)]
+mod default_list_tests {
+    use super::default_list_display;
+    use serde::{Deserialize, Serialize};
+    use umbral::migrate::ModelMeta;
+    use umbral::orm::{FileField, ImageField};
+
+    #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+    #[umbral(table = "dl_upload")]
+    #[allow(dead_code)]
+    struct DlUpload {
+        id: i64,
+        #[umbral(string)]
+        name: String,
+        /// Unbounded text: prose, so it stays out of the default list.
+        notes: String,
+        avatar: Option<ImageField>,
+        cv: Option<FileField>,
+    }
+
+    /// A file or image column is an unbounded `Text` column holding one storage
+    /// key. It is a short value, so the default list shows it, while prose
+    /// (an unbounded `String`) is still left out.
+    #[test]
+    fn a_file_or_image_column_is_in_the_default_list_and_unbounded_text_is_not() {
+        let meta = ModelMeta::for_::<DlUpload>();
+        assert_eq!(default_list_display(&meta), vec!["name", "avatar", "cv"]);
     }
 }

@@ -85,7 +85,7 @@ The single-page admin draws a view from `GET /admin/api/views/{path}`, with the 
 }
 ```
 
-Each widget is the entry the [dashboard catalog](/docs/v0.0.1/admin/widgets) gives the same widget, so one component draws both, and its data and CSV export are the dashboard's own `…/dashboard/widgets/{key}/data` and `…/export.csv` routes. `index` is the section's position as you declared it: two sections with the same title stay two, and it does not shift when an earlier section is left out for a viewer.
+Each widget has the fields of an entry in the [dashboard catalog](/docs/v0.0.1/admin/widgets), so one component draws both (`section` is `null` here: the view's own sections list it, and the dashboard does not), and its data and CSV export are the dashboard's own `…/dashboard/widgets/{key}/data` and `…/export.csv` routes. `index` is the section's position as you declared it: two sections with the same title stay two, and it does not shift when an earlier section is left out for a viewer.
 
 The same gates apply as to the page. A path no view has is `404`. A view whose permission the viewer lacks (or a `superuser_only` one, for anyone who is not a superuser) is `403` and names nothing of the page. Inside an allowed view, a widget the viewer may not see is **absent**, not an error, and a section left with no widget is absent too. A view hidden with `.hide()` is still served: hiding is about the sidebar, not access.
 

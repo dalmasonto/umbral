@@ -523,6 +523,11 @@ pub(crate) async fn change_password_handler(
         // `From<DynError>` so the per-field WriteError survives.
         return AdminError::from(e).into_response();
     }
+    // gaps8 #79: a changed password must end what the old one opened. The shared
+    // helper ends the sessions and tokens (another user's: all of them; your own:
+    // all but this session). The toast below does not report the outcome; the
+    // single-page admin's answer does.
+    let _outcome = crate::api::password::revoke_after_change(actor.id, &table, &id, &headers).await;
     // Audit log — password change is a special-cased update we want
     // visible in the timeline. Don't log the new hash itself.
     // gaps3 #59: the pk is text. Parsing it to i64 discarded it for every

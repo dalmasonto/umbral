@@ -23,6 +23,7 @@
     },
     "prefs": {
       "density": "comfortable",
+      "hidden_columns": {},
       "sidebar_collapsed": false,
       "theme": "dark"
     },

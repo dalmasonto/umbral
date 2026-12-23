@@ -23,7 +23,7 @@ use serde_json::json;
 use umbral::orm::{ForeignKey, M2M};
 use umbral_admin::{
     Action, ActionResult, AdminModel, AdminPlugin, BarPayload, ChartPoint, InlineModel, Series,
-    Widget, WidgetDataFn, WidgetFilter, WidgetKind, WidgetPayload,
+    Widget, WidgetDataFn, WidgetFilter, WidgetKind, WidgetPayload, WidgetSection,
 };
 use umbral_auth::{AuthPlugin, AuthUser};
 use umbral_permissions::PermissionsPlugin;
@@ -184,9 +184,15 @@ async fn the_contract_fixtures_match_the_api() {
         .plugin(
             AdminPlugin::default()
                 .register_for("app", posts)
-                .register_widget(orders())
-                .register_widget(deploys())
-                .register_widget(daily()),
+                // Two sections, so the catalog's `section` has a heading to carry and
+                // the saved layout is arranged per section.
+                .dashboard_section(
+                    WidgetSection::new("Key figures")
+                        .subtitle("Orders and deploys")
+                        .widget(orders())
+                        .widget(deploys()),
+                )
+                .dashboard_section(WidgetSection::new("Trends").widget(daily())),
         )
         .model::<CAuthor>()
         .model::<CTag>()
@@ -547,8 +553,9 @@ async fn the_contract_fixtures_match_the_api() {
             Method::PUT,
             "/admin/api/dashboard/layout",
             Some(json!([
-                { "key": "daily", "span": { "cols": 12, "rows": 1 } },
-                { "key": "orders", "span": { "cols": 6, "rows": 2 } }
+                { "key": "deploys", "span": { "cols": 12, "rows": 1 } },
+                { "key": "orders", "span": { "cols": 6, "rows": 2 } },
+                { "key": "daily", "span": { "cols": 8, "rows": 1 } }
             ])),
         )
         .await;
@@ -579,6 +586,61 @@ async fn the_contract_fixtures_match_the_api() {
     c.record(
         "dashboard.layout_refused",
         "PUT /admin/api/dashboard/layout (bad entries)",
+        422,
+        &refused,
+    );
+    // A widget never leaves its section: `orders` (Key figures) after `daily`
+    // (Trends) is refused, at the entry that breaks the order.
+    let crossed = root
+        .send(
+            &router,
+            Method::PUT,
+            "/admin/api/dashboard/layout",
+            Some(json!([
+                { "key": "daily", "span": { "cols": 8, "rows": 1 } },
+                { "key": "orders", "span": { "cols": 6, "rows": 2 } }
+            ])),
+        )
+        .await;
+    c.record(
+        "dashboard.layout_section_refused",
+        "PUT /admin/api/dashboard/layout (a widget out of its section)",
+        422,
+        &crossed,
+    );
+
+    // The viewer's own preferences. These run last, so the answers recorded above
+    // (the bootstrap's `prefs` included) are the ones a person who has changed
+    // nothing sees.
+    let saved = root
+        .send(
+            &router,
+            Method::PATCH,
+            "/admin/api/prefs",
+            Some(json!({
+                "theme": "light",
+                "density": "compact",
+                "sidebar_collapsed": true,
+                "hidden_columns": { "cpost": ["views"] }
+            })),
+        )
+        .await;
+    c.record("prefs.updated", "PATCH /admin/api/prefs", 200, &saved);
+    // Every problem is named at once and nothing is saved.
+    let refused = root
+        .send(
+            &router,
+            Method::PATCH,
+            "/admin/api/prefs",
+            Some(json!({
+                "theme": "purple",
+                "hidden_columns": { "cpost": ["no_such_column"], "no_such_table": [] }
+            })),
+        )
+        .await;
+    c.record(
+        "prefs.refused",
+        "PATCH /admin/api/prefs (bad entries)",
         422,
         &refused,
     );

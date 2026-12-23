@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "validation_failed",
+      "fields": {
+        "avatar": [
+          "The file is larger than 2 KB."
+        ]
+      },
+      "message": "Some fields need attention.",
+      "non_field": []
+    }
+  },
+  "request": "PATCH /admin/api/models/cprofile/1 (multipart: an avatar over the field's size)",
+  "status": 422
+}

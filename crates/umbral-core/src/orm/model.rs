@@ -278,11 +278,11 @@ pub trait Model: Sized + Send + Sync + Unpin + 'static {
     const STR_TEMPLATE: ::core::option::Option<&'static str> = ::core::option::Option::None;
 
     /// Lucide icon slug shown next to this model in the admin sidebar.
-    /// Defaults to `"database"`. Any valid Lucide icon name works; unknown
+    /// Defaults to `"table"`. Any valid Lucide icon name works; unknown
     /// names are silently ignored by Lucide at render time.
     ///
     /// Override via `#[umbral(icon = "users")]` on the struct.
-    const ICON: &'static str = "database";
+    const ICON: &'static str = "table";
 
     /// Database alias this model lives on, when the app registers more
     /// than one pool via `AppBuilder::database(...)`. `None` (the
