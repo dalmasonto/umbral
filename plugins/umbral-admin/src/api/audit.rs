@@ -43,7 +43,7 @@ use super::{gate, labels};
 use crate::AdminState;
 use crate::discovery::{discover_models, find_model, pk_column};
 use crate::pagination::Pagination;
-use crate::permcheck::{AdminPerms, can_read_audit_log, viewer_codenames};
+use crate::permcheck::{AdminPerms, can_read_audit_log, viewable_tables, viewer_codenames};
 
 const DEFAULT_PAGE_SIZE: usize = 25;
 const MAX_PAGE_SIZE: usize = 200;
@@ -110,13 +110,10 @@ async fn authorize(headers: &HeaderMap) -> Result<Option<Reader>, ApiError> {
             "You do not have permission to view the audit trail.",
         ));
     }
-    let visible = codenames.as_ref().map(|held| {
-        discover_models()
-            .into_iter()
-            .filter(|(owner, meta)| AdminPerms::for_viewer(Some(held), owner, &meta.table).can_view)
-            .map(|(_, meta)| meta.table)
-            .collect::<HashSet<String>>()
-    });
+    // The one definition of which tables this viewer may see into, shared with the
+    // dashboard's audit widgets so a count there never includes an event this
+    // endpoint would refuse to list.
+    let visible = viewable_tables(codenames.as_ref());
     Ok(Some(Reader {
         codenames,
         audit,
