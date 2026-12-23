@@ -78,7 +78,7 @@ curl -b cookies.txt http://localhost:8000/admin/api/bootstrap
   "perms": { "enforced": false, "all": true, "codenames": [] },
   "capabilities": { "audit_log": true, "system": false },
   "csrf": { "token": "…", "header": "X-CSRF-Token" },
-  "prefs": { "theme": "dark", "density": "comfortable", "sidebar_collapsed": false },
+  "prefs": { "theme": "dark", "density": "comfortable", "sidebar_collapsed": false, "hidden_columns": { "post": ["summary"] } },
   "branding": { "site_title": "Acme Backoffice", "site_description": "", "brand_color": "", "version_label": "umbral v0.0.14" }
 }
 ```
@@ -86,6 +86,18 @@ curl -b cookies.txt http://localhost:8000/admin/api/bootstrap
 `perms.all` is `true` when the user is a superuser or `PermissionsPlugin` is not installed. Otherwise `perms.codenames` lists the permissions the user holds, such as `blog.view_post`.
 
 `capabilities` says which parts of the admin to draw, so a client never infers it from `is_superuser`. `audit_log` is `true` when the user may open the audit log: they hold `view` on the audit trail (`app.view_umbral_audit`), or they are a superuser, or `PermissionsPlugin` is not installed. `system` is `true` for a superuser: the System screens (plugins, migrations, databases) are superuser-only. A control the user cannot use is not drawn.
+
+## `PATCH /api/prefs`
+
+Changes the signed-in person's own preferences, so the theme, the density, the sidebar and the columns they turned off follow them across devices instead of living in one browser. The body is any subset of:
+
+```json
+{ "theme": "dark", "density": "compact", "sidebar_collapsed": true, "hidden_columns": { "post": ["summary"] } }
+```
+
+`theme` is `light`, `dark` or `system`; `density` is `comfortable` or `compact`; `sidebar_collapsed` is a boolean. `hidden_columns` maps a table to the columns this person hid on its list: a table you name has its list **replaced** (`[]` shows every column again) and tables you do not name are left alone. A column must be one the list shows (a secret or private column is not), and a table must be one the person may open.
+
+Everything is checked before anything is saved, so one bad value is a `422` that changes nothing, with every problem named at once (`fields.theme`, `fields["hidden_columns.post"]`, an unknown key as `"Unknown field."`). A table that does not exist and one the person may not open are both `"Unknown model."`, so the answer cannot be used to find a model that is hidden from them. The answer is the preferences as they are now, in the bootstrap's own shape (`theme`, `density`, `sidebar_collapsed`, `hidden_columns`); it needs a session and the CSRF header like every mutation. The columns are read from, and written to, the per-table preferences the older admin already stored (`hidden_cols`), and a write keeps everything else saved for the table (its filters, search and page size).
 
 ## `GET /api/nav`
 

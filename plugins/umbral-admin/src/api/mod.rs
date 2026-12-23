@@ -60,6 +60,7 @@ mod nav;
 mod options;
 mod palette;
 pub(crate) mod password;
+mod prefs;
 mod records;
 mod schema;
 mod session;
@@ -67,7 +68,7 @@ mod system;
 pub(crate) mod window;
 
 use axum::Router;
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use umbral::routes::RouteSpec;
 
 use crate::AdminState;
@@ -83,6 +84,7 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
         .route(&format!("{base}/api/login"), post(session::login))
         .route(&format!("{base}/api/logout"), post(session::logout))
         .route(&format!("{base}/api/nav"), get(nav::nav))
+        .route(&format!("{base}/api/prefs"), patch(prefs::patch))
         .route(
             &format!("{base}/api/dashboard/catalog"),
             get(dashboard::catalog),
@@ -150,6 +152,7 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
         RouteSpec::new(at("/login"), vec!["POST"]),
         RouteSpec::new(at("/logout"), vec!["POST"]),
         RouteSpec::new(at("/nav"), vec!["GET"]),
+        RouteSpec::new(at("/prefs"), vec!["PATCH"]),
         RouteSpec::new(at("/dashboard/catalog"), vec!["GET"]),
         RouteSpec::new(at("/dashboard/layout"), vec!["GET", "PUT"]),
         RouteSpec::new(at("/dashboard/widgets/{key}/data"), vec!["GET"]),
