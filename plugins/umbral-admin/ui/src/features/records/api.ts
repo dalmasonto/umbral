@@ -29,6 +29,17 @@ export function useRecord(table: string, id: string | undefined) {
 }
 
 /**
+ * A record write that carries files: one text part `body` holding the record's JSON, and one part per file named by
+ * its field. The browser sets the multipart boundary itself, so no content type is given.
+ */
+export function multipartBody(body: Record<string, unknown>, files: Record<string, File>): FormData {
+  const form = new FormData();
+  form.append("body", JSON.stringify(body));
+  for (const [field, file] of Object.entries(files)) form.append(field, file, file.name);
+  return form;
+}
+
+/**
  * Save: `PATCH` an existing record with only the fields that changed, `POST` a new one. Both answer with the
  * saved record (which replaces the cached copy) or, for a viewer who cannot view it, just its id; every list of
  * the model is refetched (a title, a sort
@@ -39,8 +50,11 @@ export function useSaveRecord(table: string) {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, body }: { id: string | null; body: Record<string, unknown> }) =>
-      id === null ? api.post<RecordWriteAnswer>(modelPath(table), body) : api.patch<RecordWriteAnswer>(recordPath(table, id), body),
+    mutationFn: ({ id, body, files = {} }: { id: string | null; body: Record<string, unknown>; files?: Record<string, File> }) => {
+      // Files make it a multipart request; without any it stays the JSON request every other write is.
+      const payload = Object.keys(files).length > 0 ? multipartBody(body, files) : body;
+      return id === null ? api.post<RecordWriteAnswer>(modelPath(table), payload) : api.patch<RecordWriteAnswer>(recordPath(table, id), payload);
+    },
     onSuccess: (answer) => {
       // A viewer who may change but not view gets no record back: there is nothing to cache for them.
       if (isFullRecord(answer)) queryClient.setQueryData(recordKeys.one(table, String(answer.record[answer.pk])), answer);

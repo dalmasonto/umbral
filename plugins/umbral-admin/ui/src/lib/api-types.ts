@@ -192,8 +192,8 @@ export interface SchemaField {
    */
   write_only?: boolean;
   /**
-   * For a `file` or `image` field: the most bytes a file may have, and the MIME types it may be (empty: any type). Absent on every other
-   * field. The SPA does not read them yet; they are typed so the contract check names what the server sends.
+   * For a `file` or `image` field: the most bytes a file may have, and the MIME types it may be (empty: any type). The form checks a
+   * file against both as soon as it is chosen; the server checks again. Absent on every other field.
    */
   max_size?: number | null;
   accept?: string[] | null;
@@ -292,7 +292,11 @@ export interface ListResponse {
   soft_delete: boolean;
 }
 
-/** A stored file or image, as the admin's `file_descriptor` builds it. */
+/**
+ * A stored file or image, as the server describes it when a record is read. `size` is null for a file with no `media_file` row
+ * (stored before the storage plugin was installed); `width` and `height` are null on every read (the server does not keep them): a
+ * freshly chosen image gets them from the browser instead.
+ */
 export interface FileDescriptor {
   /** The storage key the file is kept under. */
   key: string;

@@ -97,8 +97,8 @@ describe("what gets sent", () => {
   it("an existing record sends only what changed, so untouched fields are never rewritten", () => {
     const edited = { ...initial, views: "41" };
     expect(changedFields(editableFields(schema), initial, edited).map((f) => f.name)).toEqual(["views"]);
-    expect(buildPayload(schema, initial, edited, false)).toEqual({ body: { views: 41 }, errors: {} });
-    expect(buildPayload(schema, initial, initial, false)).toEqual({ body: {}, errors: {} });
+    expect(buildPayload(schema, initial, edited, false)).toEqual({ body: { views: 41 }, files: {}, errors: {} });
+    expect(buildPayload(schema, initial, initial, false)).toEqual({ body: {}, files: {}, errors: {} });
   });
 
   it("clearing a nullable field sends null, and typing JSON sends it parsed", () => {
