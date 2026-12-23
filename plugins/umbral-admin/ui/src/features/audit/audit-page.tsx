@@ -11,6 +11,7 @@ import { ActorName, AuditSheet } from "@/features/audit/audit-detail";
 import { parseAuditParams, withAuditChange, AUDIT_FILTERS, type AuditFilterKey } from "@/features/audit/audit-params";
 import { ActionBadge, changeSummary } from "@/features/audit/audit-view";
 import { useAuditList } from "@/features/audit/api";
+import { AuditToolbar, useModelLabels } from "@/features/audit/audit-toolbar";
 import { Pager } from "@/features/models/pager";
 import { WidgetFilter } from "@/features/widgets/widget-filter";
 import { describeRange } from "@/features/widgets/widget-filters";
@@ -52,10 +53,14 @@ export function AuditPage() {
   const [search, setSearch] = useSearchParams();
   const params = useMemo(() => parseAuditParams(search), [search]);
   const list = useAuditList(params);
+  const models = useModelLabels();
+  const modelLabel = (table: string) => models.find((model) => model.table === table)?.label;
   const change = (next: Parameters<typeof withAuditChange>[1], replace = false) => setSearch((current) => withAuditChange(current, next), { replace });
   const active = AUDIT_FILTERS.filter((key) => params.filters[key]);
   const ranged = !!params.range.start && !!params.range.end;
   const filtering = active.length > 0 || ranged;
+  // A search that finds nothing is "No results", not "no history yet".
+  const narrowed = filtering || params.search !== "";
   // A range the server refuses (a hand-edited or stale URL) is shown as refused, with its reason. It is never dropped
   // silently and the list never falls back to the unfiltered rows while the URL still claims a filter.
   const refusal = list.isError && isApiError(list.error) && list.error.code === "validation_failed" ? list.error : null;
@@ -74,10 +79,10 @@ export function AuditPage() {
         <p className="max-w-2xl text-sm text-muted-foreground">Who changed what, and when. Before and after values are kept for models marked as audited.</p>
       </header>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <AuditToolbar params={params} onSearch={(search) => change({ search })} onFilters={(filters) => change({ filters })}>
         {/* The same date-and-time range control the widgets use: end after start, the viewer's zone stated. */}
         <WidgetFilter spec={{ key: "when", label: "When", kind: "datetime_range" }} state={params.range} onChange={(range) => change({ range })} />
-      </div>
+      </AuditToolbar>
 
       {filtering && (
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Active filters">
@@ -104,7 +109,7 @@ export function AuditPage() {
           {active.map((key) => (
             <span key={key} className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-muted pl-2.5 pr-1 text-sm">
               <span className="text-muted-foreground">{FILTER_LABELS[key]}</span>
-              <span className="font-medium">{params.filters[key]}</span>
+              <span className="font-medium">{key === "model" ? (modelLabel(params.filters[key]!) ?? params.filters[key]) : params.filters[key]}</span>
               <button
                 type="button"
                 aria-label={`Remove the ${FILTER_LABELS[key]} filter`}
@@ -115,7 +120,7 @@ export function AuditPage() {
               </button>
             </span>
           ))}
-          <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" onClick={() => change({ filters: {}, range: {} })}>
+          <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" onClick={() => change({ filters: {}, range: {}, search: "" })}>
             Clear
           </Button>
         </div>
@@ -157,13 +162,13 @@ export function AuditPage() {
           empty={
             list.data && !list.data.enabled ? (
               <EmptyState icon="history" title="Nothing is being audited" description="Mark a model #[umbral(audited)] to record who changed what, with before and after values." />
-            ) : filtering ? (
+            ) : narrowed ? (
               <EmptyState
                 icon="search"
                 title="No entries match"
-                description="Remove a filter to see more."
+                description={params.search ? "Try another search, or remove a filter." : "Remove a filter to see more."}
                 action={
-                  <Button variant="outline" size="sm" onClick={() => change({ filters: {}, range: {} })}>
+                  <Button variant="outline" size="sm" onClick={() => change({ filters: {}, range: {}, search: "" })}>
                     Clear filters
                   </Button>
                 }

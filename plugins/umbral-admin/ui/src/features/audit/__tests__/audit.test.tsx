@@ -627,7 +627,8 @@ describe("what the list and the sheet say was changed", () => {
     const created = entry({ id: 5, action: "create", changes: fields(19).map((field) => ({ field, label: labelOf(field), before: null, after: "x" })) });
     const api = server([row({ id: 5, action: "create", fields: fields(19) })], { "5": created });
     renderApp({ api, entries: ["/staff/app/system/audit?entry=5"] });
-    expect(await screen.findByText("19 fields set")).toBeInTheDocument();
+    // The list's Changes cell says the same words; the sheet's header is the one under test.
+    expect(await within(await screen.findByRole("dialog")).findByText("19 fields set")).toBeInTheDocument();
     expect(screen.queryByText(/fields changed/)).not.toBeInTheDocument();
 
     renderApp({ api: server(), entries: ["/staff/app/system/audit?entry=1"] });
@@ -678,5 +679,35 @@ describe("values in the change table", () => {
     // Both timestamps are as stored; the table is there regardless.
     expect(await screen.findAllByText(stored)).toHaveLength(2);
     expect(screen.queryByText(/Dec 23, 2026/)).not.toBeInTheDocument();
+  });
+});
+
+describe("searching and filtering the log", () => {
+  it("sends what is typed in the search box as `q`, from page 1", async () => {
+    const api = server();
+    renderApp({ api, entries: ["/staff/app/system/audit?page=3"] });
+    const box = await screen.findByRole("searchbox", { name: "Search the audit log" });
+    await userEvent.type(box, "renamed{Enter}");
+    await waitFor(() => expect(auditRequests(api).at(-1)?.get("q")).toBe("renamed"));
+    expect(auditRequests(api).at(-1)?.get("page")).toBe("1");
+    // And it stays: the search box must not send its stale paused text after Enter (it once wiped the search on the next render).
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(auditRequests(api).at(-1)?.get("q")).toBe("renamed");
+  });
+
+  it("shows a search that finds nothing as no results, with a way back", async () => {
+    renderApp({ api: server([]), entries: ["/staff/app/system/audit?q=zzz"] });
+    expect(await screen.findByText("No entries match")).toBeInTheDocument();
+    expect(screen.getByText("Try another search, or remove a filter.")).toBeInTheDocument();
+  });
+
+  it("filters by action from the Filter menu, and counts the filter on the button", async () => {
+    const api = server();
+    renderApp({ api, entries: open });
+    await userEvent.click(await screen.findByRole("button", { name: /^Filter/ }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Action" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Delete" }));
+    await waitFor(() => expect(auditRequests(api).at(-1)?.get("action")).toBe("delete"));
+    expect(screen.getByRole("button", { name: /^Filter\s?1$/ })).toBeInTheDocument();
   });
 });

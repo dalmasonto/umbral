@@ -820,7 +820,76 @@ impl<'a> DynQuerySet<'a> {
         if term.is_empty() {
             return self;
         }
+        let (cond, added) = self.search_condition(fields, term);
+        if added > 0 {
+            self.where_clauses.push(cond);
+        }
+        self
+    }
 
+    /// One search box over several kinds of match: the [`search`](Self::search)
+    /// predicates on `fields`, OR any of `matches`. For a search whose term
+    /// names things in OTHER tables (an actor's name resolved to user ids, a
+    /// model's label resolved to table names, a record's label resolved to
+    /// primary keys of its own table), the caller resolves those first and
+    /// passes the keys here, so the whole box is one `OR` group inside the
+    /// query's `AND`s.
+    ///
+    /// Unlike `search`, a term that can match nothing (no predicate from
+    /// `fields`, every match empty or naming an unknown column) makes the
+    /// queryset match NOTHING: a search box that found nothing must show no
+    /// rows, never every row. An empty `term` is still a no-op.
+    pub fn search_or_in(
+        mut self,
+        fields: &[String],
+        term: &str,
+        matches: &[SearchMatch<'_>],
+    ) -> Self {
+        let term = term.trim();
+        if term.is_empty() {
+            return self;
+        }
+        let (mut cond, mut added) = if fields.is_empty() {
+            (Condition::any(), 0)
+        } else {
+            self.search_condition(fields, term)
+        };
+        let known = |col: &str| self.meta.fields.iter().any(|c| c.name == col);
+        for m in matches {
+            match *m {
+                SearchMatch::In { column, values } => {
+                    if values.is_empty() || !known(column) {
+                        continue;
+                    }
+                    cond = cond.add(Expr::col(Alias::new(column)).is_in(values.iter().cloned()));
+                }
+                SearchMatch::InWhere {
+                    column,
+                    values,
+                    scope_column,
+                    scope_value,
+                } => {
+                    if values.is_empty() || !known(column) || !known(scope_column) {
+                        continue;
+                    }
+                    cond = cond.add(
+                        Condition::all()
+                            .add(Expr::col(Alias::new(scope_column)).eq(scope_value))
+                            .add(Expr::col(Alias::new(column)).is_in(values.iter().cloned())),
+                    );
+                }
+            }
+            added += 1;
+        }
+        if added == 0 {
+            cond = never_matches();
+        }
+        self.where_clauses.push(cond);
+        self
+    }
+
+    /// The `OR` group [`search`](Self::search) appends, and how many predicates it holds.
+    fn search_condition(&self, fields: &[String], term: &str) -> (Condition, usize) {
         let restricted = !fields.is_empty();
         let as_int = term.parse::<i64>().ok();
         let as_float = term.parse::<f64>().ok();
@@ -858,10 +927,7 @@ impl<'a> DynQuerySet<'a> {
                 added += 1;
             }
         }
-        if added > 0 {
-            self.where_clauses.push(cond);
-        }
-        self
+        (cond, added)
     }
 
     /// Splice an externally-built `sea_query::Condition` into the
@@ -6470,4 +6536,29 @@ mod tests {
             Some(SeaValue::String(Some(Box::new("7".to_string()))))
         );
     }
+}
+
+/// One alternative in [`DynQuerySet::search_or_in`]'s `OR` group.
+#[derive(Debug, Clone, Copy)]
+pub enum SearchMatch<'a> {
+    /// `column IN (values)`.
+    In {
+        /// The column on this queryset's model.
+        column: &'a str,
+        /// The keys the term resolved to.
+        values: &'a [String],
+    },
+    /// `scope_column = scope_value AND column IN (values)`: keys that only mean
+    /// something together with another column (a record's primary keys, which
+    /// are only unique within their own table).
+    InWhere {
+        /// The column the keys are matched in.
+        column: &'a str,
+        /// The keys the term resolved to.
+        values: &'a [String],
+        /// The column that scopes them.
+        scope_column: &'a str,
+        /// Its value.
+        scope_value: &'a str,
+    },
 }

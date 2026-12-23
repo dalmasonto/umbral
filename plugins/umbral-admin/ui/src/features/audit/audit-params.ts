@@ -21,6 +21,8 @@ export interface AuditParams {
   page: number;
   pageSize: number;
   entry: string | null;
+  /** The search box (`q`): one term over models, actors and records, resolved by the server. */
+  search: string;
 }
 
 const MAX_PAGE_SIZE = 200;
@@ -45,15 +47,16 @@ export function parseAuditParams(search: URLSearchParams): AuditParams {
     page: Math.max(1, whole(search.get("page"), 1)),
     pageSize: Math.min(MAX_PAGE_SIZE, Math.max(1, whole(search.get("page_size"), DEFAULT_PAGE_SIZE))),
     entry: search.get("entry") || null,
+    search: search.get("q")?.trim() ?? "",
   };
 }
 
 export function toAuditQuery(params: AuditParams): Query {
-  return { ...params.filters, ...params.range, page: params.page, page_size: params.pageSize };
+  return { ...params.filters, ...params.range, ...(params.search ? { q: params.search } : {}), page: params.page, page_size: params.pageSize };
 }
 
 /** The URL's parameters with a change applied. Changing a filter or the page size goes back to page 1 and closes the panel. */
-export function withAuditChange(current: URLSearchParams, change: Partial<{ filters: AuditParams["filters"]; range: AuditRange; page: number; pageSize: number; entry: string | null }>): URLSearchParams {
+export function withAuditChange(current: URLSearchParams, change: Partial<{ filters: AuditParams["filters"]; range: AuditRange; page: number; pageSize: number; entry: string | null; search: string }>): URLSearchParams {
   const next = new URLSearchParams(current);
   if (change.filters !== undefined) {
     for (const key of AUDIT_FILTERS) next.delete(key);
@@ -68,6 +71,13 @@ export function withAuditChange(current: URLSearchParams, change: Partial<{ filt
       next.set("start", change.range.start);
       next.set("end", change.range.end);
     }
+    next.delete("page");
+    next.delete("entry");
+  }
+  if (change.search !== undefined) {
+    const term = change.search.trim();
+    if (term) next.set("q", term);
+    else next.delete("q");
     next.delete("page");
     next.delete("entry");
   }

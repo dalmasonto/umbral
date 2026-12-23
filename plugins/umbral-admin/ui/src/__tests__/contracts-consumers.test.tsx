@@ -333,7 +333,8 @@ describe("the audit log on the server's real events", () => {
   it("an ordinary update shows its before and after values", async () => {
     renderApp({ api: audit(), entries: ["/staff/app/system/audit?entry=2"] });
     const change = (fixture("audit.detail").body as { changes: Array<{ field: string; label: string; before: string; after: string }> }).changes[0]!;
-    const row = (await screen.findByText(change.label)).closest("tr")!;
+    // The list's Changes cell names the field too; the sheet's change table is the one under test.
+    const row = (await within(await screen.findByRole("dialog")).findByText(change.label)).closest("tr")!;
     expect(within(row).getByText(change.before)).toBeInTheDocument();
     expect(within(row).getByText(change.after)).toBeInTheDocument();
   });
