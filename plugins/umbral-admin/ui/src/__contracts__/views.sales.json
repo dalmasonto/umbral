@@ -1,0 +1,69 @@
+{
+  "body": {
+    "group": "Reports",
+    "icon": "bar-chart",
+    "path": "reports/sales",
+    "sections": [
+      {
+        "index": 0,
+        "subtitle": "Revenue",
+        "title": "This month",
+        "widgets": [
+          {
+            "default_span": {
+              "cols": 3,
+              "rows": 1
+            },
+            "filters": [],
+            "key": "ct_revenue",
+            "kind": "card",
+            "span": {
+              "cols": 3,
+              "rows": 1
+            },
+            "title": "Revenue"
+          },
+          {
+            "default_span": {
+              "cols": 3,
+              "rows": 1
+            },
+            "filters": [],
+            "key": "ct_orders",
+            "kind": "card",
+            "span": {
+              "cols": 3,
+              "rows": 1
+            },
+            "title": "Orders"
+          }
+        ]
+      },
+      {
+        "index": 1,
+        "subtitle": null,
+        "title": "Elsewhere",
+        "widgets": [
+          {
+            "default_span": {
+              "cols": 3,
+              "rows": 1
+            },
+            "filters": [],
+            "key": "ct_refunds",
+            "kind": "card",
+            "span": {
+              "cols": 3,
+              "rows": 1
+            },
+            "title": "Refunds"
+          }
+        ]
+      }
+    ],
+    "subtitle": "Revenue and orders",
+    "title": "Sales report"
+  },
+  "request": "GET /admin/api/views/reports/sales",
+  "status": 200
+}

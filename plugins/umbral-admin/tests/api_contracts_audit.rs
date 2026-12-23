@@ -1,4 +1,4 @@
-//! Contract fixtures for the audit, system and schema endpoints: the real
+//! Contract fixtures for the audit, system, schema, search and custom-view endpoints: the real
 //! answers the single-page admin's Audit log, System and Schema screens depend
 //! on, written to `ui/src/__contracts__/` next to the Data API's own and compared
 //! on every run. See `api_contracts.rs` for what a fixture is and why it exists;
@@ -32,7 +32,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use umbral::orm::{DynQuerySet, ForeignKey, M2M, OneToOne};
-use umbral_admin::{AdminModel, AdminPlugin, AdminView};
+use umbral_admin::{
+    AdminModel, AdminPlugin, AdminView, CardPayload, Widget, WidgetDataFn, WidgetKind,
+    WidgetPayload, WidgetSection,
+};
 use umbral_auth::{AuthPlugin, AuthUser};
 use umbral_permissions::PermissionsPlugin;
 use umbral_sessions::SessionsPlugin;
@@ -110,6 +113,16 @@ struct CtAuthorStats {
     name: String,
 }
 
+/// A card widget for the custom view's fixtures; what it shows does not matter.
+fn sales_widget(key: &'static str, title: &str) -> Widget {
+    Widget::new(
+        key,
+        title,
+        WidgetKind::Card,
+        WidgetDataFn::new(|_user| async move { WidgetPayload::Card(CardPayload::new("1")) }),
+    )
+}
+
 /// Insert one audit row exactly as stored, bypassing the framework's writer.
 async fn insert_audit_row(table: &str, row_pk: i64, at: &str, action: &str, changes: Value) -> i64 {
     let meta = umbral::orm::audit::audit_meta();
@@ -177,7 +190,33 @@ async fn the_audit_system_and_schema_fixtures_match_the_api() {
         .plugin(
             AdminPlugin::default()
                 .register_for("app", AdminModel::new("ctnote").label("Notes"))
-                .view(AdminView::new("reports/sales", "Sales report").with_group("Reports")),
+                .view(
+                    AdminView::new("reports/sales", "Sales report")
+                        .with_subtitle("Revenue and orders")
+                        .with_icon("bar-chart")
+                        .with_group("Reports")
+                        .section(
+                            WidgetSection::new("This month")
+                                .subtitle("Revenue")
+                                .widget(sales_widget("ct_revenue", "Revenue"))
+                                .widget(sales_widget("ct_orders", "Orders")),
+                        )
+                        .section(
+                            WidgetSection::new("Elsewhere")
+                                .widget(sales_widget("ct_refunds", "Refunds")),
+                        ),
+                )
+                // Hidden, so it is not one of the sidebar's views (the System
+                // fixtures list those); gated, so a viewer without the permission
+                // gets the 403 fixture.
+                .view(
+                    AdminView::new("ops/locked", "Locked page")
+                        .with_permission("app.view_ctlocked")
+                        .hide()
+                        .section(
+                            WidgetSection::new("Ops").widget(sales_widget("ct_locked", "Locked")),
+                        ),
+                ),
         )
         .model::<CtNote>()
         .model::<CtShelf>()
@@ -415,6 +454,42 @@ async fn the_audit_system_and_schema_fixtures_match_the_api() {
             &root.get(&router, path).await,
         );
     }
+
+    // ---- Search (the palette and the Search page) ---------------------------
+    for (name, uri) in [
+        ("search.results", "/admin/api/search?q=launch"),
+        ("search.too_short", "/admin/api/search?q=a"),
+    ] {
+        c.record(
+            name,
+            &format!("GET {uri}"),
+            200,
+            &root.get(&router, uri).await,
+        );
+    }
+
+    // ---- Custom views (the single-page admin draws these with the dashboard grid) --
+    let uri = "/admin/api/views/reports/sales";
+    c.record(
+        "views.sales",
+        &format!("GET {uri}"),
+        200,
+        &root.get(&router, uri).await,
+    );
+    let uri = "/admin/api/views/ops/locked";
+    c.record(
+        "views.forbidden",
+        &format!("GET {uri}"),
+        403,
+        &staff.get(&router, uri).await,
+    );
+    let uri = "/admin/api/views/no/such/view";
+    c.record(
+        "views.not_found",
+        &format!("GET {uri}"),
+        404,
+        &root.get(&router, uri).await,
+    );
 
     c.finish();
 }

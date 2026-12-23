@@ -32,7 +32,7 @@ pub struct AdminView {
 
 /// Normalize a developer-supplied path to the canonical `a/b/c` form
 /// (no leading/trailing slashes, no empty segments).
-fn normalize_path(raw: &str) -> String {
+pub(crate) fn normalize_path(raw: &str) -> String {
     raw.split('/')
         .filter(|seg| !seg.is_empty())
         .collect::<Vec<_>>()

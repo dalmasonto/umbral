@@ -1,0 +1,31 @@
+---
+title: Admin Search API
+description: Find records across every model the signed-in staff user may open, as JSON, for the command palette and the Search page.
+sidebar_position: 15
+---
+
+The command palette and the Search page of the admin find records through one endpoint under `<admin base>/api/`, next to the [Admin Data API](/docs/v0.0.1/admin/data-api): `GET /search?q=`. It reads only.
+
+```json
+{
+  "results": [
+    { "table": "customer", "id": "7", "label": "Ada Lovelace", "model_label": "Customers" }
+  ],
+  "truncated": false
+}
+```
+
+- A result is a record to open: `table` and `id` name it (the id is always a string, whatever the model's key type), `label` is the name the lists show for it, and `model_label` is the model's name in the sidebar. When a model has no text column to name a record by, the label is `#` followed by the id.
+- At most **eight** results come back. `truncated` is `true` when there were more, so the palette can offer "see all results".
+- A `q` shorter than two characters (spaces do not count) answers `{ "results": [], "truncated": false }`, and so does a missing `q`.
+- Results are spread across the models that matched, one from each in turn, so a query that matches many rows of one model cannot push the others out of an eight-result list. The order is the same on every call.
+
+## What may be found
+
+A record is found by the columns its model declares as `search_fields` (`AdminModel::search_fields(..)` or `#[umbral(search)]`), or, when none are declared, by its text columns. The search is the one the lists use, so a match is case-insensitive and `%` and `_` in the query mean themselves.
+
+Only what the viewer may open is searched. A model they may not view contributes nothing, and the answer for a query that only that model matches is exactly the answer for a query that matches nothing, so the endpoint cannot be used to learn that a model or a record exists. A secret, private or masked column is never searched or shown, even when `search_fields` names it. The audit trails are not models the admin serves, so they never appear. A model with nothing to search, or whose only search columns are numbers when the query is a word, is left out.
+
+A request with no session is the usual `401` envelope, and a signed-in user who is not staff is a `403`.
+
+For the design behind this screen see `docs/superpowers/specs/2026-12-23-admin-spa-design.md`. The template admin's own palette route (`/api/palette/search`, an HTML fragment) is separate and stays until the single-page admin replaces it.
