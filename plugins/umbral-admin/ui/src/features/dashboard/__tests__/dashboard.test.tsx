@@ -22,6 +22,7 @@ const entry = (key: string, title: string, filters: WidgetFilterSpec[] = []): Wi
   default_span: { cols: 4, rows: 1 },
   span: { cols: 4, rows: 1 },
   filters,
+  section: null,
 });
 const answer = (key: string, title: string, value: string, over: Partial<WidgetData> = {}): WidgetData => ({
   key,

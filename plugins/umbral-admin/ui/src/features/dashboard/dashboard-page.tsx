@@ -3,23 +3,29 @@ import { EmptyState, LoadingState } from "@/components/states";
 import { useDashboardCatalog } from "@/features/dashboard/api";
 import { useArrangement } from "@/features/dashboard/arrange";
 import { WidgetCard } from "@/features/dashboard/widget-card";
-import { WidgetGrid } from "@/features/widgets/widget-tile";
+import { hasHeadings, sectionRuns } from "@/features/dashboard/sections";
+import { SectionGrid } from "@/features/widgets/section-grid";
 import type { WidgetCatalogEntry } from "@/lib/api-types";
 
-/** The tiles, in the order this person arranged them. Its own component so the arranging state mounts only once there are tiles. */
+/**
+ * The tiles, under the section headings the developer wrote (none when the app declares one section or none), each section in the
+ * order this person arranged it. Its own component so the arranging state mounts only once there are tiles.
+ */
 function DashboardTiles({ entries }: { entries: WidgetCatalogEntry[] }) {
   const { forTile, announcement } = useArrangement(entries);
+  const runs = sectionRuns(entries);
   return (
     <>
       {/* Each move is announced politely; a refusal is an alert on the tile itself. */}
       <p role="status" aria-live="polite" className="sr-only">
         {announcement}
       </p>
-      <WidgetGrid>
-        {entries.map((entry, index) => (
-          <WidgetCard key={entry.key} entry={entry} arrange={forTile(entry, index)} />
-        ))}
-      </WidgetGrid>
+      <SectionGrid
+        sections={runs.map((run) => ({ index: run.index, title: run.title, subtitle: run.subtitle, tiles: run.entries.map((entry, offset) => ({ entry, index: run.start + offset })) }))}
+        idPrefix="dashboard-section"
+        headed={hasHeadings(runs)}
+        render={({ entry, index }) => <WidgetCard key={entry.key} entry={entry} arrange={forTile(entry, index)} />}
+      />
     </>
   );
 }

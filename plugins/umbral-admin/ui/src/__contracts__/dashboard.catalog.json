@@ -45,6 +45,11 @@
       ],
       "key": "orders",
       "kind": "bar",
+      "section": {
+        "index": 0,
+        "subtitle": "Orders and deploys",
+        "title": "Key figures"
+      },
       "span": {
         "cols": 3,
         "rows": 1
@@ -66,6 +71,11 @@
       ],
       "key": "deploys",
       "kind": "bar",
+      "section": {
+        "index": 0,
+        "subtitle": "Orders and deploys",
+        "title": "Key figures"
+      },
       "span": {
         "cols": 3,
         "rows": 1
@@ -87,6 +97,11 @@
       ],
       "key": "daily",
       "kind": "bar",
+      "section": {
+        "index": 1,
+        "subtitle": null,
+        "title": "Trends"
+      },
       "span": {
         "cols": 4,
         "rows": 2

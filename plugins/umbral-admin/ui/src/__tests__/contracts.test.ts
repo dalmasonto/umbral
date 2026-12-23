@@ -39,6 +39,7 @@ const CONSUMERS: Record<string, { status: number; check: Check }> = {
   "dashboard.days_one_day": { status: 200, check: shape.widgetData },
   "dashboard.days_refused": { status: 422, check: shape.errorEnvelope },
   "dashboard.layout_refused": { status: 422, check: shape.errorEnvelope },
+  "dashboard.layout_section_refused": { status: 422, check: shape.errorEnvelope },
   "dashboard.layout_saved": { status: 200, check: shape.layoutSaved },
   "dashboard.window": { status: 200, check: shape.widgetData },
   "dashboard.window_refused": { status: 422, check: shape.errorEnvelope },

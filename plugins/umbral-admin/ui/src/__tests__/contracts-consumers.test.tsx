@@ -35,6 +35,34 @@ describe("the Dashboard on a saved layout", () => {
     });
   }
 
+  it("draws the developer's section headings, each tile under its own section, and the subtitle on the heading's line", async () => {
+    renderApp({ api: overview() });
+    const sections = new Map(catalog.flatMap((entry) => (entry.section ? [[entry.section.index, entry.section] as const] : [])));
+    expect(sections.size).toBe(2);
+    for (const section of sections.values()) {
+      const heading = await screen.findByRole("heading", { level: 2, name: section.title });
+      if (section.subtitle) expect(within(heading.parentElement!).getByText(section.subtitle)).toBeInTheDocument();
+      else expect(heading.parentElement!.children).toHaveLength(1);
+      const region = screen.getByRole("region", { name: section.title });
+      for (const entry of catalog.filter((candidate) => candidate.section?.index === section.index)) {
+        expect(await within(region).findByRole("region", { name: entry.title })).toBeInTheDocument();
+      }
+    }
+  });
+
+  it("draws no headings when the app declares one section, and groups by position, never by a shared title", async () => {
+    const one = catalog.map((entry) => ({ ...entry, section: { index: 0, title: "Everything", subtitle: null } }));
+    const first = renderApp({ api: overview({ [CATALOG]: () => json(200, one) }) });
+    await screen.findByRole("region", { name: "Orders" });
+    expect(within(await screen.findByRole("main")).queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
+    first.unmount();
+
+    // Two declared sections with the same title are two headings, not one.
+    const twins = catalog.map((entry, i) => ({ ...entry, section: { index: i === 0 ? 0 : 3, title: "Stats", subtitle: null } }));
+    renderApp({ api: overview({ [CATALOG]: () => json(200, twins) }) });
+    expect(await within(await screen.findByRole("main")).findAllByRole("heading", { level: 2, name: "Stats" })).toHaveLength(2);
+  });
+
   it("draws each tile at the span in force, not the size it was registered with", async () => {
     renderApp({ api: overview() });
     // The fixture was generated with `daily` resized to 12 columns and `orders` to 6: each differs from its default.
@@ -122,10 +150,43 @@ describe("the Dashboard on a saved layout", () => {
       // The whole order, each tile with the size in force: exactly what the server's validator accepts.
       expect(sent[0]).toEqual([
         { key: "orders", span: { cols: 6, rows: 2 } },
-        { key: "daily", span: { cols: 12, rows: 1 } },
-        { key: "deploys", span: { cols: 3, rows: 1 } },
+        { key: "deploys", span: { cols: 12, rows: 1 } },
+        { key: "daily", span: { cols: 8, rows: 1 } },
       ]);
       expect(screen.queryByText(/Not moved/)).not.toBeInTheDocument();
+    });
+
+    it("a tile moves within its own section: Position and the first and last are the section's, and the announcement names it", async () => {
+      renderApp({ api: overview() });
+      await screen.findByRole("region", { name: "Orders" });
+      // The arranged catalog is deploys, orders (Key figures), then daily (Trends, alone in its section).
+      await userEvent.click(screen.getByRole("button", { name: "Options for Orders" }));
+      expect(await screen.findByText("Position 2 of 2")).toBeInTheDocument();
+      expect(screen.getByRole("menuitem", { name: "Move later" })).toHaveAttribute("aria-disabled", "true");
+      expect(screen.getByRole("menuitem", { name: "Move earlier" })).not.toHaveAttribute("aria-disabled", "true");
+      await userEvent.keyboard("{Escape}");
+
+      // Daily is the only tile of Trends: nothing to move to, though Orders sits right before it in the list.
+      await userEvent.click(screen.getByRole("button", { name: "Options for Daily" }));
+      expect(await screen.findByText("Position 1 of 1")).toBeInTheDocument();
+      expect(screen.getByRole("menuitem", { name: "Move earlier" })).toHaveAttribute("aria-disabled", "true");
+      expect(screen.getByRole("menuitem", { name: "Move later" })).toHaveAttribute("aria-disabled", "true");
+      await userEvent.keyboard("{Escape}");
+
+      await userEvent.click(screen.getByRole("button", { name: "Options for Orders" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Move earlier" }));
+      expect(await screen.findByText("Orders moved earlier. Position 1 of 2 in Key figures.")).toBeInTheDocument();
+    });
+
+    it("shows the server's sentence when a layout that leaves a section is refused, on the tile that moved", async () => {
+      const api = overview({ [LAYOUT]: () => reply("dashboard.layout_section_refused") });
+      renderApp({ api });
+      await screen.findByRole("region", { name: "Orders" });
+      await userEvent.click(screen.getByRole("button", { name: "Options for Orders" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Move earlier" }));
+      const fields = (fixture("dashboard.layout_section_refused").body as { error: { fields: Record<string, string[]> } }).error.fields;
+      // `layout[1]` is the second tile of the order that was sent: deploys, which went second when orders moved first.
+      expect(await screen.findByText(fields["layout[1]"]![0]!, { exact: false })).toBeInTheDocument();
     });
 
     it("a refused layout shows the server's reason for the moved tile as it is, and the catalog is read again", async () => {

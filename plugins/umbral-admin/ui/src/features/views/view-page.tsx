@@ -23,7 +23,7 @@ function ViewBody({ view }: { view: CustomView }) {
         </h1>
         {view.subtitle && <p className="max-w-2xl text-sm text-muted-foreground">{view.subtitle}</p>}
       </header>
-      <SectionGrid sections={sections} idPrefix="view-section" render={(entry) => <WidgetCard key={entry.key} entry={entry} />} />
+      <SectionGrid sections={sections} idPrefix="view-section" headed={sections.filter((section) => section.tiles.length > 0).length > 1} render={(entry) => <WidgetCard key={entry.key} entry={entry} />} />
     </>
   );
 }

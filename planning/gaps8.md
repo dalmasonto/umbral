@@ -267,3 +267,11 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - Test: unit tests in `crates/umbral-core/src/db.rs` pin the exact failing input (`usize::MAX` reports 0), the threshold, the in-range counts and the cap. No test tries to provoke the race itself: one could pass on the broken code by luck.
 
     *(src: Alpha #17230; Builder #17233, #17235, #17241, #17251; the human's ruling that the upgrade ships before 0.0.14)*
+
+97. [ ] **[LOW] umbral-admin SPA — the contract checker lets a custom view's tiles come without the `section` key, because the committed `views.*` fixtures predate it**
+    - Where: `plugins/umbral-admin/ui/src/__tests__/contract-schemas.ts` (`viewEntry`, marked `TODO(gaps8 #97)`). A dashboard tile is `{…, section: {index,title,subtitle} | null}` (Codex's `CatalogEntry::for_widget`), strict in `dashboardCatalog`; but `views.sales.json` (Atlas, `5fd931d3`) was generated before that field existed, so a view's entries are checked with `section` optional.
+    - Why it is a workaround and not the contract: nothing in the SPA reads `section` on a view's tile (`ViewPage` groups by the view's own sections), so the tolerance hides nothing today; but a server that stopped sending `section: null` on view entries would pass.
+    - Close when: the `views.*` fixtures are regenerated on top of Codex's batch (they will carry `section: null`); then delete the `["section"]` argument of `viewEntry` and use `catalogEntry` for both.
+    - Test: `contracts.test.ts` consumers `views.sales` / `views.forbidden` / `views.not_found`.
+
+    *(src: Antigravity, room 194 — the D5 work on `feat/admin-ui`)*

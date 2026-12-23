@@ -559,10 +559,23 @@ export type WidgetFilterSpec = {
 );
 
 /** `GET /dashboard/catalog`: the widgets this viewer may see, with the filters each declares. */
+/** The heading a dashboard tile sits under. `index` is the section's declared position (two sections may share a title). */
+export interface DashboardSection {
+  index: number;
+  title: string;
+  subtitle: string | null;
+}
+
 export interface WidgetCatalogEntry {
   key: string;
   title: string;
   kind: WidgetPayload["kind"];
+  /**
+   * The section this tile is in, or null for one in none (a custom view's tiles). The catalog lists tiles section by section, in the
+   * order the developer declared them, then within a section in the order this person arranged them. A tile never leaves its
+   * section: the server refuses a layout that moves one.
+   */
+  section: DashboardSection | null;
   /** The size the widget was registered with. Never a saved one: Reset (not built yet) goes back to it. */
   default_span: { cols: number; rows: number };
   /** The size in force for this viewer: the span they saved, else `default_span`. Tiles are drawn from this one. */

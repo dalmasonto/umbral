@@ -2,24 +2,29 @@
   "body": [
     {
       "default_span": {
-        "cols": 4,
-        "rows": 2
+        "cols": 3,
+        "rows": 1
       },
       "filters": [
         {
           "default": null,
-          "key": "range",
-          "kind": "date_range",
-          "label": "Date range"
+          "key": "window",
+          "kind": "datetime_range",
+          "label": "Date and time range"
         }
       ],
-      "key": "daily",
+      "key": "deploys",
       "kind": "bar",
+      "section": {
+        "index": 0,
+        "subtitle": "Orders and deploys",
+        "title": "Key figures"
+      },
       "span": {
         "cols": 12,
         "rows": 1
       },
-      "title": "Daily"
+      "title": "Deploys"
     },
     {
       "default_span": {
@@ -66,6 +71,11 @@
       ],
       "key": "orders",
       "kind": "bar",
+      "section": {
+        "index": 0,
+        "subtitle": "Orders and deploys",
+        "title": "Key figures"
+      },
       "span": {
         "cols": 6,
         "rows": 2
@@ -74,24 +84,29 @@
     },
     {
       "default_span": {
-        "cols": 3,
-        "rows": 1
+        "cols": 4,
+        "rows": 2
       },
       "filters": [
         {
           "default": null,
-          "key": "window",
-          "kind": "datetime_range",
-          "label": "Date and time range"
+          "key": "range",
+          "kind": "date_range",
+          "label": "Date range"
         }
       ],
-      "key": "deploys",
+      "key": "daily",
       "kind": "bar",
+      "section": {
+        "index": 1,
+        "subtitle": null,
+        "title": "Trends"
+      },
       "span": {
-        "cols": 3,
+        "cols": 8,
         "rows": 1
       },
-      "title": "Deploys"
+      "title": "Daily"
     }
   ],
   "request": "GET /admin/api/dashboard/catalog (after a saved layout)",
