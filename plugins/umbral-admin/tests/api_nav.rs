@@ -36,6 +36,16 @@ pub struct NavPublic {
     pub name: String,
 }
 
+/// Registered through `AdminPlugin::register` (which records the plugin as
+/// `"admin"`), yet owned by the implicit `app` plugin: the owner, not the
+/// registration, decides both the grouping and the permission codename.
+#[derive(Debug, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "navthird")]
+pub struct NavThird {
+    pub id: i64,
+    pub note: String,
+}
+
 struct Cookies {
     /// staff, only `app.view_navpublic`
     restricted: String,
@@ -103,6 +113,7 @@ async fn boot() -> &'static (axum::Router, Cookies) {
                             .label("Public pages")
                             .icon("globe"),
                     )
+                    .register(AdminModel::new("navthird").label("Third things"))
                     .view(
                         AdminView::new("reports/sales", "Sales report")
                             .with_icon("bar-chart")
@@ -117,6 +128,7 @@ async fn boot() -> &'static (axum::Router, Cookies) {
             )
             .model::<NavSecret>()
             .model::<NavPublic>()
+            .model::<NavThird>()
             .build()
             .expect("App::build");
 
@@ -136,9 +148,11 @@ async fn boot() -> &'static (axum::Router, Cookies) {
         let pool = umbral::db::pool();
         seed_permission(&pool, "navsecret").await;
         seed_permission(&pool, "navpublic").await;
+        seed_permission(&pool, "navthird").await;
 
         let (restricted_id, restricted) = session_for("nav_restricted", true, false).await;
         grant(&pool, restricted_id, "app.view_navpublic").await;
+        grant(&pool, restricted_id, "app.view_navthird").await;
 
         let (privileged_id, privileged) = session_for("nav_privileged", true, false).await;
         grant(&pool, privileged_id, "app.view_navpublic").await;
@@ -368,5 +382,40 @@ async fn nav_lists_custom_views_by_group_hiding_hidden_and_forbidden_ones() {
         vec!["Sales report", "Secret page"],
         "{}",
         privileged.raw
+    );
+}
+
+#[tokio::test]
+async fn nav_groups_and_gates_an_explicitly_registered_model_by_its_owning_plugin() {
+    let (router, cookies) = boot().await;
+
+    // `navthird` is registered through `AdminPlugin::register`, which records
+    // the plugin as "admin". It is OWNED by the `app` plugin, so it must be
+    // listed under `app`, never under a phantom `admin` group, and it must be
+    // gated by `app.view_navthird`, the codename the server enforces. The
+    // restricted user holds exactly that grant.
+    let restricted = get(router, "/admin/api/nav", Some(&cookies.restricted)).await;
+    let pairs = models_of(&restricted);
+    assert!(
+        pairs.contains(&("app".to_string(), "navthird".to_string())),
+        "an explicitly registered model belongs under its owning plugin: {pairs:?}"
+    );
+    assert!(
+        !pairs.iter().any(|(plugin, _)| plugin == "admin"),
+        "no model may be grouped under the registration's placeholder plugin: {pairs:?}"
+    );
+    assert_eq!(model(&restricted, "navthird")["label"], "Third things");
+    assert_eq!(
+        model(&restricted, "navthird")["perms"]["view"],
+        true,
+        "the flags come from the owner's codenames, so the grant is honoured"
+    );
+
+    // A viewer WITHOUT `app.view_navthird` must not see it at all.
+    let privileged = get(router, "/admin/api/nav", Some(&cookies.privileged)).await;
+    let tables: Vec<String> = models_of(&privileged).into_iter().map(|(_, t)| t).collect();
+    assert!(
+        !tables.contains(&"navthird".to_string()),
+        "no grant for app.view_navthird, so it must be absent: {tables:?}"
     );
 }
