@@ -5236,6 +5236,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "toml 0.8.23",
  "umbral-core",
  "umbral-macros",
 ]
@@ -5676,6 +5677,7 @@ dependencies = [
  "umbral",
  "umbral-admin",
  "umbral-auth",
+ "umbral-rls",
  "umbral-sessions",
 ]
 
