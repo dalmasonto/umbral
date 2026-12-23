@@ -9,7 +9,8 @@ import { WidgetTile } from "@/features/widgets/widget-tile";
 /** The server's reason it refused this tile's window: a 422 naming `start` or `end`. Anything else is an ordinary failure. */
 function rangeRefusal(error: unknown): string | null {
   if (!isApiError(error) || error.code !== "validation_failed") return null;
-  const reasons = [...(error.fields["start"] ?? []), ...(error.fields["end"] ?? [])];
+  // The real server words both ends the same way ("Use an ISO-8601 date and time with an offset..."), so say each reason once.
+  const reasons = [...new Set([...(error.fields["start"] ?? []), ...(error.fields["end"] ?? [])])];
   return reasons.length > 0 ? reasons.join(" ") : null;
 }
 
