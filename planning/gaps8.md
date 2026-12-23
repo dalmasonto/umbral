@@ -214,15 +214,9 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - Fix: fold both into #30's reserved-segment boot check (fail `App::build` with the model, the field and the segment named), and document `schema` as an unusable string primary key. Test: a model with a field named `actions` fails the check with a message naming it.
     - *(src: admin Data API record and runner routes, #1692; Builder #16555)*
 
-78. [ ] **[MEDIUM] umbral-admin — a model's `password_field` cannot be written through the Data API**
-    - The template admin creates a user with a password (`rows::insert_row_in_tx` hashes the posted plaintext with argon2) and changes one through `change_password_handler`. The JSON record endpoints refuse the configured `password_field` by name, because the column is secret and the form path's confirm flow does not map onto a JSON body. The single-page admin therefore cannot create a usable user.
-    - Fix (Builder #16555, in 0.0.14): create accepts write-only `password` and `password_confirm` (mapped onto the template's `<col>` / `<col>_confirm`, required when the column is not nullable); a PATCH refuses `password` and points at a new `POST /api/models/{table}/{id}/password` (`{ password, password_confirm }`, `change` on the model, the same argon2 path and checks as `change_password_handler`). Never echoed, never in an audit value (`"changed"`). Tests: set, then log in with it; never returned; the audit row carries no value.
-    - *(src: admin Data API record endpoints, #1692; Builder #16555)*
+78. [x] **[MEDIUM] umbral-admin — a model's `password_field` cannot be written through the Data API** — archived in `planning/archive/gaps8-done.md`
 
-79. [ ] **[HIGH] umbral-admin — an admin password change does not end the target user's sessions**
-    - `handlers::sheet::change_password_handler` updates the hash and logs "changed password", nothing more. A staff password reset is often the response to a compromised account, and every session that account already holds stays valid until it expires.
-    - Fix (Builder #16555, in 0.0.14): after the hash is written, revoke the target user's sessions with the revocation primitive from the #32 work (`destroy_user_except`), for both the template route and the new API route: all of the user's sessions when an admin resets someone else's password, all but the current one when changing one's own. A store that cannot revoke logs the same WARN #32 added; the change still succeeds. Coordinate the call shape with Fixer. Tests: a second live session of the target user stops working after the change; the admin's own session survives a self-change.
-    - *(src: admin password change, #1692; Builder #16555)*
+79. [x] **[HIGH] umbral-admin — an admin password change does not end the target user's sessions** — archived in `planning/archive/gaps8-done.md`
 
 80. [x] **[HIGH] umbral-core (orm) — an `#[umbral(audited)]` model written through the admin's form paths records nothing to `umbral_audit`** — archived in `planning/archive/gaps8-done.md`
 
@@ -250,3 +244,21 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - *(src: found while building #78, #1692)*
 
 86. [x] **[MEDIUM] umbral-auth — `createsuperuser` never ran the password policy: `resolve_password` handed the raw value to the hasher, while every other password path validates** — archived in `planning/archive/gaps8-done.md`
+
+87. [ ] **[HIGH] umbral-admin — the admin cannot create a record of a model that has a `noedit` NOT NULL column (the user model among them); through the Data API it is a 500**
+    - Found while verifying the password write (#12): `auth_user.email` is `noedit`, NOT NULL, with no default. `POST /api/models/auth_user` is a 500 (`NOT NULL constraint failed: auth_user.email`, read from the code: the log line was not captured), and the template create form reaches the same INSERT.
+    - `Column::noedit` documents "supplied once, not changed later", but `rows::readonly_set` (`plugins/umbral-admin/src/rows.rs`, the "WEB-2" block) puts every `noedit` column in the one skip set that `insert_row_in_tx`, `update_row_in_tx`, the API write plan (`api/records.rs`) and inline rows all use, so a `noedit` column is never written on create either. The schema folds `noedit` into `readonly` (`api/schema.rs`), so `required` is false for it and the single-page form drops the field: nothing tells a client the create cannot succeed.
+    - Fix (Builder #17145, owner Fixer, `fix/rc-0.0.14-security`): `noedit` joins the skip set on update only; each schema field gains `readonly_on_create` and `required` for a create is computed from it (`readonly` keeps meaning "read-only after create"); the `#[derive(Model)]` doc comment ("never on create forms") is corrected to match `Column::noedit`. Same change guards the models this opens for creation that feed a gate (the media owner gate, gaps8 #91's "not creatable in the admin" model flag).
+    - Until then the password create test goes through a model the admin can create (`pwcredential`), not `auth_user`.
+    - *(src: found while verifying #12, #1692; Fixer #17159, Builder #17145)*
+
+88. [ ] **[MEDIUM] umbral-core / umbral-admin / umbral-rest — `max_size` and `accept` are facts about a file field, and no field declares them: REST uploads ignore them and the admin has only its own option**
+    - A `FileField`/`ImageField` column has a storage key and nothing else: no size cap, no allowed types. The backend PRD (`docs/admin-backend/backend-prd.md` §2) promises `upload_to`, `max_size`, `accept` on `AdminModel`, never built; `/upload-image` hard-codes 10 MiB and five image types; `umbral-rest` enforces neither. A limit that lives on the admin's registration is a limit every other surface forgets.
+    - Fix (Builder #17189): declare them on the model field (`#[umbral(max_size, accept)]`), carried in `ModelMeta` (presentation: not part of the migration diff) and enforced by every surface that stores a file (admin, REST, a typed `create`); `AdminModel::file_field(..)` options stay as an override for the admin. The admin's own options ship first (E2, 0.0.14); this entry is the follow-up that moves the declaration to the model.
+    - *(src: found while pinning the E2 upload wire, #1692; Builder #17189)*
+
+89. [ ] **[LOW] examples/shop — the shop stores money as `String`**
+    - `Product.price`, `cost`, `tax_rate`, `compare_at_price` and `ProductVariant.price_override` are `String` columns, so the admin draws them as text with no number rules, and a total over them is arithmetic on strings.
+    - The right type is a `Decimal` column. Changing it is a data migration on every existing shop database, so 0.0.14 does not: it marks the short unbounded columns of `Product` (`sku`, `slug`, `name`, `price`, `cost`, `tax_rate`, `compare_at_price`) and `ProductVariant.price_override` `#[umbral(widget = "text")]` so they draw as one-line inputs (no migration: `widget` is presentation).
+    - Fix: switch the money columns to `Decimal` (or `DecimalN<10, 2>`) with a data migration that parses the stored strings, when the shop next takes a schema change.
+    - *(src: Builder #17064)*
