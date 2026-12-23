@@ -560,3 +560,30 @@ export interface MigrationsPayload {
   plugins: Array<{ plugin: string; counts: MigrationCounts; entries: Array<{ name: string; status: MigrationStatus }> }>;
   orphaned: Array<{ plugin: string; name: string; status: MigrationStatus }>;
 }
+
+/** `GET schema/graph` (Atlas, room 194 message 16459; not yet run): only models the viewer may view, edges to others dropped. */
+export interface SchemaGraph {
+  nodes: Array<{ table: string; label: string; plugin: string; database: string; view: boolean; primary_key: string }>;
+  edges: Array<{
+    from: string;
+    field: string;
+    to: string;
+    kind: "fk" | "o2o" | "m2m";
+    /** Null for many-to-many, which has neither. */
+    nullable: boolean | null;
+    on_delete: "no_action" | "cascade" | "restrict" | "set_null" | null;
+  }>;
+}
+
+/** `GET schema/views`: models backed by a SQL view. Read-only; refreshing a materialized view is deferred. */
+export interface SchemaViews {
+  views: Array<{
+    table: string;
+    label: string;
+    plugin: string;
+    database: string;
+    materialized: boolean;
+    definition: string;
+    fields: Array<{ name: string; type: string; nullable: boolean }>;
+  }>;
+}

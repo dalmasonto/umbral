@@ -37,6 +37,10 @@ export const paths = {
   plugins: "/system/plugins",
   /** The databases the app uses, their pools, extensions and migration status. */
   databases: "/system/databases",
+  /** How the registered models link to each other. */
+  schema: "/system/schema",
+  /** The models backed by a SQL view. */
+  databaseViews: "/system/views",
   view: (path: string) => `/views/${path.split("/").map(enc).join("/")}`,
 } as const;
 

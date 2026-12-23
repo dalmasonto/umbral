@@ -56,6 +56,10 @@ The **Plugins** screen in the System group (superusers only) lists everything th
 
 **Databases** (System group, superusers only) shows each connection the app uses: its backend and version, how many connections are in use out of the most it may open, and how many models live on it. A database that does not answer says "Could not reach this database." and shows no figures, never zeros. Below, the migrations by plugin: what is applied, what is pending (with the command that applies it, `umbral migrate`), and a separate alert when a migration is recorded as applied but its file is missing or it was applied out of order. PostgreSQL databases list their installed extensions. Nothing on the screen changes the database.
 
+## Schema and database views
+
+**Schema** (System group, superusers only) shows how your models link to each other, as the registry declares them rather than as the database holds them. Choose a model to read what it links to and what links to it (many to one, one to one, many to many), pick a field to see whether it is required and what happens on delete, and follow any name to recentre on that model. **Database views** lists the models backed by a SQL view or a materialized view, with each one's definition and fields; browse its rows like any other model. The graph drawing and refreshing a materialized view are not in 0.0.14.
+
 ## Content Security Policy
 
 The app is designed for a strict policy such as `SecurityConfig::production_hardened()` (`default-src 'self'`): its page has no inline scripts, it loads nothing from a CDN, and it bundles its own fonts and icons. The page bootstrap is a `<meta>` tag, not a script, and the build fails if an inline `<script>` ever appears in the shell.

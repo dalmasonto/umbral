@@ -112,6 +112,8 @@ function ViewGroup({ group, pathname }: { group: NavViewGroup; pathname: string 
  */
 const SYSTEM_SCREENS = [
   { to: paths.audit, label: "Audit log", icon: "history" },
+  { to: paths.schema, label: "Schema", icon: "workflow" },
+  { to: paths.databaseViews, label: "Database views", icon: "layers" },
   { to: paths.databases, label: "Databases", icon: "database" },
   { to: paths.plugins, label: "Plugins", icon: "package" },
 ];
