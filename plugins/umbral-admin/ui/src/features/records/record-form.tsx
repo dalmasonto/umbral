@@ -33,6 +33,8 @@ export function RecordForm({ formId, schema, doc, fields, values, onChange, erro
   const uid = useId();
   const readOnly = doc ? readOnlyFields(schema, doc) : [];
   const creating = doc === null;
+  // How many fields the server refused: the summary counts them, and each one's message sits under its own control.
+  const failing = Object.values(errors.byField).filter((messages) => messages.length > 0).length;
   return (
     <form
       id={formId}
@@ -43,14 +45,19 @@ export function RecordForm({ formId, schema, doc, fields, values, onChange, erro
       }}
       className="space-y-6"
     >
-      {errors.general.length > 0 && (
-        <div role="alert" className="flex gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-          <Icon name="circle-alert" className="mt-0.5 size-4 shrink-0" />
-          <ul className="space-y-0.5">
-            {errors.general.map((message) => (
-              <li key={message}>{message}</li>
-            ))}
-          </ul>
+      {(failing > 0 || errors.general.length > 0) && (
+        <div role="alert" className="flex gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm">
+          <Icon name="circle-alert" className="mt-0.5 size-4 shrink-0 text-destructive" />
+          <div className="space-y-0.5">
+            {failing > 0 && <p className="font-medium text-foreground">{failing === 1 ? "1 field needs attention" : `${failing} fields need attention`}</p>}
+            {errors.general.length > 0 && (
+              <ul className={failing > 0 ? "space-y-0.5 text-muted-foreground" : "space-y-0.5 text-destructive"}>
+                {errors.general.map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
       )}
 

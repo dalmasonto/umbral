@@ -55,7 +55,7 @@ describe("the full-page record", () => {
     await userEvent.click(within(screen.getByRole("navigation", { name: "breadcrumb" })).getByRole("link", { name: "Posts" }));
     const ask = await screen.findByRole("alertdialog");
     expect(router.state.location.pathname).toBe("/staff/app/models/post/1");
-    await userEvent.click(within(ask).getByRole("button", { name: "Discard changes" }));
+    await userEvent.click(within(ask).getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app/models/post"));
   });
 });

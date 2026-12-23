@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useSaveRecord } from "@/features/records/api";
 import { DiscardDialog } from "@/features/records/discard-dialog";
-import type { FormValue } from "@/features/records/field-codecs";
+import { toApiValue, type FormValue } from "@/features/records/field-codecs";
 import { buildPayload, changedFields, editableFields, initialValues, sortServerErrors, type FormValues, type ServerErrors } from "@/features/records/form-state";
 import { passwordNotice } from "@/features/records/password-notice";
 import type { RecordNav } from "@/features/records/record-nav";
@@ -27,6 +27,10 @@ interface Props {
   doc: RecordDoc | null;
   nav: RecordNav;
 }
+
+/** "3 fields", "1 field and its child rows", "its child rows": what an edit touched, for the question about throwing it away. */
+const describeChanges = (fields: number, childRows: boolean) =>
+  [fields > 0 && `${fields} ${fields === 1 ? "field" : "fields"}`, childRows && "its child rows"].filter(Boolean).join(" and ");
 
 const idOf = (answer: RecordWriteAnswer) => String(isFullRecord(answer) ? answer.record[answer.pk] : answer.id);
 
@@ -51,6 +55,8 @@ export function RecordEditor({ schema, doc, nav }: Props) {
   const [inlineErrors, setInlineErrors] = useState<InlineErrors["byRow"]>({});
 
   const dirty = changedFields(fields, initial, values).length > 0 || inlinesChanged(specs, initialInline, inlines);
+  // JSON that does not parse cannot be saved: the field says where it stops (its own live line), and Save waits.
+  const unparsable = fields.some((field) => field.kind === "json" && !toApiValue(field, values[field.name]).ok);
   const guard = useLeaveGuard(dirty);
   // Deleting from the form leaves it: let that navigation through without the "discard changes" question.
   const actions = useRecordActions({
@@ -72,6 +78,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
   };
 
   const submit = (after: After) => {
+    if (unparsable) return;
     const { body, errors: clientErrors } = buildPayload(schema, initial, values, creating);
     const inline = buildInlinePayload(specs, initialInline, inlines);
     if (Object.keys(clientErrors).length > 0 || Object.keys(inline.errors).length > 0) {
@@ -186,14 +193,14 @@ export function RecordEditor({ schema, doc, nav }: Props) {
             Cancel
           </Button>
           <div className="inline-flex">
-            <Button type="submit" form={formId} disabled={save.isPending || (!creating && !dirty)} className="rounded-r-none">
+            <Button type="submit" form={formId} disabled={save.isPending || unparsable || (!creating && !dirty)} className="rounded-r-none">
               {save.isPending ? "Saving…" : creating ? "Create" : "Save"}
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
-                  disabled={save.isPending}
+                  disabled={save.isPending || unparsable}
                   aria-label="More save options"
                   title="Save and continue editing, Save and add another"
                   className="w-8 rounded-l-none border-l border-primary-foreground/25 px-0"
@@ -219,7 +226,11 @@ export function RecordEditor({ schema, doc, nav }: Props) {
       {actions.confirmDialog}
       <DiscardDialog
         blocker={guard.blocker}
-        what={creating ? `The new ${label} has not been created.` : `Your edits to this ${label} have not been saved.`}
+        what={
+          creating
+            ? `The new ${label} has not been created. What you entered is not saved.`
+            : `You changed ${describeChanges(changedFields(fields, initial, values).length, inlinesChanged(specs, initialInline, inlines))} on ${doc.label}. They are not saved.`
+        }
       />
     </>
   );

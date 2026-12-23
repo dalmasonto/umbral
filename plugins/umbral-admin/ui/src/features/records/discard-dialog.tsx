@@ -13,10 +13,11 @@ import {
 import { buttonVariants } from "@/components/ui/button";
 
 /**
- * "Discard unsaved changes?", shown while the router is holding a navigation (see `useLeaveGuard`). Keep editing
+ * "Discard your changes?", shown while the router is holding a navigation (see `useLeaveGuard`). Keep editing
  * (the button, Esc, a click outside) cancels the navigation; Discard lets it through. The two answers are kept
  * apart on purpose: the dialog also reports "closed" after Discard, and that must not undo the choice.
  */
+/** `what` says what would be lost, in one sentence that ends with the fact that it is not saved. */
 export function DiscardDialog({ blocker, what }: { blocker: Blocker; what: string }) {
   const discarding = useRef(false);
   return (
@@ -30,8 +31,8 @@ export function DiscardDialog({ blocker, what }: { blocker: Blocker; what: strin
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
-          <AlertDialogDescription>{what} If you leave now, the changes are lost.</AlertDialogDescription>
+          <AlertDialogTitle>Discard your changes?</AlertDialogTitle>
+          <AlertDialogDescription>{what}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep editing</AlertDialogCancel>
@@ -42,7 +43,7 @@ export function DiscardDialog({ blocker, what }: { blocker: Blocker; what: strin
               if (blocker.state === "blocked") blocker.proceed();
             }}
           >
-            Discard changes
+            Discard
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

@@ -1,8 +1,8 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelAction, ModelSchema, RecordDoc } from "@/lib/api-types";
-import { envelope, json, modelSchema, postServer, recordDoc, renderApp, schemaField } from "@/__tests__/harness";
+import { bootstrapPayload, envelope, json, modelSchema, postServer, recordDoc, renderApp, schemaField } from "@/__tests__/harness";
 
 const DOC = "/staff/api/models/post/1";
 const action = (key: string, over: Partial<ModelAction> = {}): ModelAction => ({
@@ -96,8 +96,20 @@ describe("previewing a record", () => {
     const missing = recordServer();
     missing.handlers[`GET ${DOC}`] = () => envelope(404, "not_found", "No such post.");
     const first = renderApp({ api: missing, entries: ["/staff/app/models/post?record=1"] });
-    expect(await within(await sheet()).findByText("Not found")).toBeInTheDocument();
+    const gone = within(await sheet());
+    expect(await gone.findByText("This post doesn't exist")).toBeInTheDocument();
+    expect(gone.getByText("It may have been deleted, or the link is wrong.")).toBeInTheDocument();
+    expect(gone.getByRole("link", { name: "Back to posts" })).toHaveAttribute("href", "/staff/app/models/post");
+    // The audit log is offered only to someone who may read it, and it opens on this record.
+    expect(gone.queryByRole("link", { name: "Search the audit log" })).not.toBeInTheDocument();
     first.unmount();
+
+    const audited = recordServer();
+    audited.handlers[`GET ${DOC}`] = () => envelope(404, "not_found", "No such post.");
+    audited.handlers["GET /staff/api/bootstrap"] = () => json(200, bootstrapPayload({ capabilities: { audit_log: true, system: false } }));
+    renderApp({ api: audited, entries: ["/staff/app/models/post?record=1"] });
+    expect(await within(await sheet()).findByRole("link", { name: "Search the audit log" })).toHaveAttribute("href", "/staff/app/system/audit?model=post&row=1");
+    cleanup();
 
     const hidden = recordServer();
     hidden.handlers[`GET ${DOC}`] = () => envelope(403, "forbidden", "You may not view posts.");
@@ -160,6 +172,28 @@ describe("editing a record", () => {
     expect(screen.queryByText("A post with this title already exists.")).not.toBeInTheDocument();
   });
 
+  it("summarises a refused save at the top: how many fields need attention, and what is wrong with the record as a whole", async () => {
+    const api = recordServer({
+      patch: () =>
+        envelope(422, "validation_failed", "Fix it.", {
+          fields: { title: ["A post with this title already exists."], views: ["Enter a number between 1 and 500."] },
+          non_field: ["A post can have only one draft per author."],
+        }),
+    });
+    renderApp({ api, entries: edit });
+    await userEvent.type(await screen.findByLabelText(/^Title/), "x");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const summary = (await screen.findByText("2 fields need attention")).closest("[role=alert]")!;
+    expect(summary).toHaveTextContent("A post can have only one draft per author.");
+    // Each message is also under its own control.
+    expect(screen.getByLabelText(/^Title/)).toHaveAccessibleDescription(/already exists/);
+    expect(screen.getByLabelText(/^Views/)).toHaveAccessibleDescription(/between 1 and 500/);
+    // Fixing a field takes it out of the count.
+    await userEvent.type(screen.getByLabelText(/^Title/), "!");
+    expect(await screen.findByText("1 field needs attention")).toBeInTheDocument();
+  });
+
   it("shows what the server said about a field this form does not have, instead of dropping it", async () => {
     const api = recordServer({ patch: () => envelope(422, "validation_failed", "Fix it.", { fields: { slug: ["Slug is reserved."] }, non_field: ["Dates overlap."] }) });
     renderApp({ api, entries: edit });
@@ -176,7 +210,9 @@ describe("editing a record", () => {
 
     await userEvent.click(within(await sheet()).getByRole("button", { name: "Close" }));
     const ask = await screen.findByRole("alertdialog");
-    expect(within(ask).getByText("Discard unsaved changes?")).toBeInTheDocument();
+    expect(within(ask).getByText("Discard your changes?")).toBeInTheDocument();
+    // It says what would be lost: how many fields, on which record.
+    expect(within(ask).getByText("You changed 1 field on Hello world. They are not saved.")).toBeInTheDocument();
     await userEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(router.state.location.search).toBe("?record=1&mode=edit");
@@ -189,7 +225,7 @@ describe("editing a record", () => {
 
     await userEvent.keyboard("{Escape}");
     const ask = await screen.findByRole("alertdialog");
-    await userEvent.click(within(ask).getByRole("button", { name: "Discard changes" }));
+    await userEvent.click(within(ask).getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(router.state.location.search).toBe(""));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
@@ -202,7 +238,7 @@ describe("editing a record", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
-  it("JSON that does not parse is refused on the field, and nothing is sent", async () => {
+  it("JSON that does not parse is flagged on the field as you type, and Save waits until it does", async () => {
     const schema = modelSchema({
       label_singular: "Post",
       fields: [
@@ -220,10 +256,16 @@ describe("editing a record", () => {
     await userEvent.clear(editor);
     await userEvent.type(editor, "{{oops");
     expect(await screen.findByText(/Valid JSON|Not valid|Expected|Unexpected|Line/i, { selector: "[role=status]" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    expect(await screen.findByText(/^Not valid JSON/)).toBeInTheDocument();
+    // The field says where it stops; Save, its menu and Ctrl+S all wait, so nothing unparsed is ever sent.
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "More save options" })).toBeDisabled();
+    await userEvent.keyboard("{Control>}s{/Control}");
     expect(writes(api, "PATCH")).toHaveLength(0);
+
+    // Fixing it re-arms Save.
+    await userEvent.clear(editor);
+    await userEvent.type(editor, "{{\"a\": 2}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
   });
 });
 
@@ -276,6 +318,6 @@ describe("deleting from the form", () => {
 
     expect(await screen.findByText("Deleted 1 post.")).toBeInTheDocument();
     await waitFor(() => expect(router.state.location.search).toBe(""));
-    expect(screen.queryByText("Discard unsaved changes?")).not.toBeInTheDocument();
+    expect(screen.queryByText("Discard your changes?")).not.toBeInTheDocument();
   });
 });

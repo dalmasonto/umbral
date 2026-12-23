@@ -7,7 +7,10 @@ import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { rowActionsFor } from "@/features/models/actions";
 import { RowActions } from "@/features/models/row-actions";
+import { useBootstrapData } from "@/app/session";
+import { auditForRecord } from "@/features/audit/audit-params";
 import { useRecord } from "@/features/records/api";
+import { isApiError } from "@/lib/api";
 import { RecordEditor } from "@/features/records/record-editor";
 import type { RecordNav } from "@/features/records/record-nav";
 import { RecordPreview } from "@/features/records/record-preview";
@@ -38,6 +41,7 @@ const isTyping = (target: EventTarget | null) =>
  */
 export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, Description }: SurfaceProps) {
   const creating = mode === "create";
+  const { capabilities } = useBootstrapData();
   const query = useRecord(schema.table, creating ? undefined : id);
   const singular = schema.label_singular ?? "record";
   const doc = query.data;
@@ -110,7 +114,29 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
         </Body>
       ) : query.isError ? (
         <Body>
-          <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+          {isApiError(query.error) && query.error.code === "not_found" ? (
+            // A record that is gone (deleted, or the link is wrong): say which record, and offer the two places to go.
+            <EmptyState
+              icon="circle-help"
+              title={`This ${singular.toLowerCase()} doesn't exist`}
+              description="It may have been deleted, or the link is wrong."
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button asChild variant="outline">
+                    <Link to={paths.model(schema.table)}>Back to {schema.label.toLowerCase()}</Link>
+                  </Button>
+                  {/* A deleted record's history is the usual next question; only offered to someone who may read the log. */}
+                  {capabilities.audit_log && id && (
+                    <Button asChild variant="ghost" className="text-muted-foreground">
+                      <Link to={auditForRecord(schema.table, id)}>Search the audit log</Link>
+                    </Button>
+                  )}
+                </div>
+              }
+            />
+          ) : (
+            <ErrorState error={query.error} onRetry={() => void query.refetch()} what={`This ${singular.toLowerCase()}`} />
+          )}
         </Body>
       ) : !doc || !("record" in doc) ? (
         <Body>
