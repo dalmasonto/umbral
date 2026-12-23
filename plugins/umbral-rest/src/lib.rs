@@ -2389,6 +2389,16 @@ pub fn is_hidden(table: &str, field: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether the developer's own `.hide(..)` / `ResourceConfig::hide(..)` list names
+/// this column. Config only: unlike [`is_hidden`] it never reads the model
+/// registry (which clones every `ModelMeta` per call), so it is cheap enough for a
+/// per-request, per-column check such as the reverse-relation filter's.
+pub(crate) fn is_configured_hidden(table: &str, field: &str) -> bool {
+    CONFIG
+        .get()
+        .is_some_and(|cfg| cfg.hidden.iter().any(|(t, f)| t == table && f == field))
+}
+
 /// Public read: is `field` on `table` denied on inbound writes (hard-denied
 /// secret column, `#[umbral(secret)]`, or explicitly hidden via
 /// `hide(...)`)?
