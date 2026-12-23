@@ -609,5 +609,41 @@ async fn the_contract_fixtures_match_the_api() {
         &crossed,
     );
 
+    // The viewer's own preferences. These run last, so the answers recorded above
+    // (the bootstrap's `prefs` included) are the ones a person who has changed
+    // nothing sees.
+    let saved = root
+        .send(
+            &router,
+            Method::PATCH,
+            "/admin/api/prefs",
+            Some(json!({
+                "theme": "light",
+                "density": "compact",
+                "sidebar_collapsed": true,
+                "hidden_columns": { "cpost": ["views"] }
+            })),
+        )
+        .await;
+    c.record("prefs.updated", "PATCH /admin/api/prefs", 200, &saved);
+    // Every problem is named at once and nothing is saved.
+    let refused = root
+        .send(
+            &router,
+            Method::PATCH,
+            "/admin/api/prefs",
+            Some(json!({
+                "theme": "purple",
+                "hidden_columns": { "cpost": ["no_such_column"], "no_such_table": [] }
+            })),
+        )
+        .await;
+    c.record(
+        "prefs.refused",
+        "PATCH /admin/api/prefs (bad entries)",
+        422,
+        &refused,
+    );
+
     c.finish();
 }
