@@ -440,11 +440,13 @@ async fn create_closes_mass_assignment_on_readonly_and_secret_columns() {
     assert_error(&unknown, 422, "validation_failed");
     assert!(unknown.body["error"]["fields"]["nonsense"][0].is_string());
 
-    // A readonly column and the primary key are ignored, so a client can echo
-    // a whole record back without error, but cannot set them.
+    // The primary key is ignored, so a client can echo a whole record back without
+    // error, but cannot set it. `source` is `noedit`: a value supplied ONCE, when
+    // the record is created (gaps8 #87), so a create writes it. What an UPDATE does
+    // with it is `api_write_once.rs`.
     let ok = create(json!({
         "id": 987_654, "title": "mass-readonly", "views": 1, "published": false,
-        "source": "hacked"
+        "source": "imported"
     }))
     .await;
     assert_ok(&ok, 201);
@@ -452,14 +454,18 @@ async fn create_closes_mass_assignment_on_readonly_and_secret_columns() {
         ok.body["record"]["id"], 987_654,
         "the primary key is server-assigned"
     );
-    assert!(ok.body["record"]["source"].is_null(), "{}", ok.raw);
+    assert_eq!(ok.body["record"]["source"], "imported", "{}", ok.raw);
     let pool = umbral::db::pool();
     let stored: Option<String> =
         sqlx::query_scalar("SELECT source FROM recpost WHERE title = 'mass-readonly'")
             .fetch_one(&pool)
             .await
             .expect("read back");
-    assert_eq!(stored, None, "the readonly column was not written");
+    assert_eq!(
+        stored.as_deref(),
+        Some("imported"),
+        "the noedit column holds the value the create supplied"
+    );
 }
 
 #[tokio::test]

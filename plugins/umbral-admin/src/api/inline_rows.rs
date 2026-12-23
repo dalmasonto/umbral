@@ -53,8 +53,8 @@ use crate::config::{AdminConfig, InlineModel};
 use crate::discovery::{find_model, pk_column};
 use crate::inlines::{child_form_fields, validate_inline};
 use crate::permcheck::AdminPerms;
-use crate::rows::readonly_set;
-use crate::view::validate_form;
+use crate::rows::{WriteMode, readonly_set};
+use crate::view::validate_form_in;
 
 /// The most rows one inline accepts, or returns, in a single request.
 pub(super) const ROW_CAP: usize = 500;
@@ -73,9 +73,10 @@ struct Resolved<'a> {
 
 impl Resolved<'_> {
     /// Columns a row may not write: the child's own read-only set plus the
-    /// inline's `readonly_fields`. The same set the save path skips.
-    fn readonly(&self) -> Vec<String> {
-        let mut skip = readonly_set(&self.child, None);
+    /// inline's `readonly_fields`. The same set the save path skips. A NEW row is a
+    /// create, so a `noedit` column is writable on it; an existing row is not.
+    fn readonly(&self, mode: WriteMode) -> Vec<String> {
+        let mut skip = readonly_set(&self.child, None, mode);
         for field in &self.inline.readonly_fields {
             if !skip.contains(field) {
                 skip.push(field.clone());
@@ -97,7 +98,7 @@ fn resolve<'a>(cx: &ModelCx, cfg: Option<&'a AdminConfig>) -> Vec<Resolved<'a>> 
         if validate_inline(&cx.meta, &child, inline).is_none() {
             continue;
         }
-        let perms = AdminPerms::for_viewer(cx.codenames.as_ref(), &owner, &child.table);
+        let perms = AdminPerms::for_model(cx.codenames.as_ref(), &owner, &child);
         let columns = child_form_fields(&child, inline, None)
             .into_iter()
             .map(|field| field.name)
@@ -126,12 +127,13 @@ fn resolve<'a>(cx: &ModelCx, cfg: Option<&'a AdminConfig>) -> Vec<Resolved<'a>> 
 /// the child model is not told the inline exists.
 fn descriptor(state: &AdminState, r: &Resolved<'_>) -> Value {
     let child = &r.child;
-    let readonly = r.readonly();
+    let readonly = r.readonly(WriteMode::Update);
+    let readonly_on_create = r.readonly(WriteMode::Create);
     let fields: Vec<Value> = r
         .columns
         .iter()
         .filter_map(|name| child.fields.iter().find(|c| &c.name == name))
-        .map(|col| schema::field_json(col, &readonly, &[], &[], None))
+        .map(|col| schema::field_json(col, &readonly, &readonly_on_create, &[], &[], None))
         .collect();
     let singular = labels::display_words(&child.display);
     let label = state
@@ -317,7 +319,13 @@ pub(super) async fn prepare(
             let (allowed, refusal) = match row.intent {
                 Intent::Insert => (
                     w.r.perms.can_add,
-                    "You do not have permission to add rows to this inline.",
+                    // gaps8 #91: when the child MODEL refuses a create, say so; a
+                    // superuser holds every permission, so "no permission" would be untrue.
+                    if w.r.child.admin_create {
+                        "You do not have permission to add rows to this inline."
+                    } else {
+                        crate::rows::NOT_CREATABLE
+                    },
                 ),
                 Intent::Update => (
                     w.r.perms.can_change,
@@ -389,7 +397,11 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
         });
     }
 
-    let readonly = r.readonly();
+    let readonly = r.readonly(if id.is_none() {
+        WriteMode::Create
+    } else {
+        WriteMode::Update
+    });
     let mut values = HashMap::new();
     for (name, value) in map {
         if name == "id" || name == "_delete" {
@@ -449,7 +461,12 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
 async fn validate_rows(w: &Work<'_, '_>, plan: &mut WritePlan) -> Result<(), ApiError> {
     let child = &w.r.child;
     for row in w.rows.iter().filter(|row| row.intent != Intent::Delete) {
-        let mut problems = validate_form(child, &row.values, None);
+        let mode = if row.intent == Intent::Insert {
+            WriteMode::Create
+        } else {
+            WriteMode::Update
+        };
+        let mut problems = validate_form_in(child, &row.values, None, mode);
         // The link back to the parent is set by the server, not sent.
         problems.remove(&w.r.inline.fk_field);
         problems.retain(|name, _| !is_rfc3339_instant(child, name, &row.values));

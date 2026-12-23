@@ -458,12 +458,15 @@ async fn a_row_cannot_reparent_itself_or_write_what_it_does_not_list() {
     let own = seed_line(mine, "OWN", 1).await;
 
     // The key, the foreign key back to the parent and a read-only column are
-    // ignored (a client may echo a whole row), never written.
+    // ignored (a client may echo a whole row), never written. `note` is `noedit`, so
+    // it is read-only on an EXISTING row and ignored there; a NEW row is a create,
+    // where `noedit` is writable, so a new row naming it (it is not one of this
+    // inline's fields) is refused by name instead (gaps8 #87, `api_write_once.rs`).
     let ok = patch_order(
         mine,
         json!({ "inlines": { "inlline": [
             { "id": own, "parent": other, "qty": 3, "note": "hacked" },
-            { "sku": "NEW", "qty": 1, "parent": other, "note": "hacked" },
+            { "sku": "NEW", "qty": 1, "parent": other },
         ] } }),
     )
     .await;

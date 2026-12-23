@@ -9,7 +9,9 @@
 //! process-global `BRANDING` / `ENGINE` / settings OnceLocks can only be
 //! sealed once per process — each test binary gets exactly one AdminPlugin.
 
-#![allow(dead_code)]
+// `restore_last_path` is deprecated (gaps8 #92). This test is template-admin only and still drives
+// it; the admin flip deletes the template admin and this file with it.
+#![allow(dead_code, deprecated)]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};

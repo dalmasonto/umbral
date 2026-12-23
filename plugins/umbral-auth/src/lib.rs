@@ -367,8 +367,9 @@ pub struct AuthUser {
         help = "Unique login name; stored trimmed and lowercased."
     )]
     pub username: String,
-    /// Shown read-only on edit forms; never on create forms (use the
-    /// admin's password field mechanism for changes). `trim` + `lowercase`
+    /// Supplied when the account is created, then shown read-only on edit
+    /// forms (`noedit`: a login identifier is not changed through the admin).
+    /// `trim` + `lowercase`
     /// canonicalize on the dynamic write path — see `username`.
     /// `email` marks the column with the `email` text format, so every
     /// dynamic write path (admin forms, REST resources) rejects a

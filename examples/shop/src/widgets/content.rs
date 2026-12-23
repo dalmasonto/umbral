@@ -15,7 +15,7 @@ use umbral_admin::{
 use super::aggregates::choice_label;
 
 /// Recent-posts table — five most-recent posts with a "View
-/// all →" link to /admin/post/.
+/// all →" link to the Post list in the admin.
 pub fn content_recent_posts_table() -> Widget {
     Widget {
         key: "content_recent_posts",
