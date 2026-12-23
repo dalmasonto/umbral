@@ -91,7 +91,7 @@
       {
         "count": 1,
         "field": "post",
-        "label": "CComment",
+        "label": "CComments",
         "table": "ccomment"
       }
     ],
