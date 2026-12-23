@@ -114,6 +114,14 @@ A `redact` field still shows that it changed (`"national_id": "changed"`), so th
 
 A column that is already secret never needs the annotation. A `#[umbral(secret)]` column, any `Masked<T>` column and a column named `password_hash` are recorded as `"changed"` with no old or new value, on every write path: typed `save`, `create` and `delete`, REST and admin writes (the dynamic create and update), and the bulk `update_values` and `update_expr`. The marker means "this secret was written", so writing the same value again still records `"changed"`. Typed `bulk_create` records no marker for its secret columns.
 
+## When a value cannot be read
+
+`audited` is a guarantee, so an audited write that umbral cannot record is not made. Every audited write reads the rows it is about to change first; if that read fails (a dropped connection, a statement timeout, a column the table no longer has) the write returns the database error and changes nothing, and inside a transaction the transaction rolls back. The failure is logged at error level with the table. A model that is not audited never does this read. Before 0.0.14 the write went ahead with no audit row and nothing in the log.
+
+The read after the write cannot refuse it, because the write has already happened. If it fails, the failure is logged at error level and the audit row says so: `changes` carries a top-level `"_after_unavailable": true`, and each column the write set is recorded as `{"from": <value before>, "to": "unavailable"}`. A secret or redacted column stays `"changed"`, and a skipped column is omitted. An event whose values were erased reads as erased, and that marker wins.
+
+Recording the audit row itself is best effort: if the audit insert fails, the write still succeeds and the failure is logged at error level.
+
 ## Erasing a person's history
 
 The right to erasure collides with an append-only log. `erase_record_values` keeps the timeline (what happened, when, by whom, the scope and the source) and wipes the recorded **values** for one record:
