@@ -280,3 +280,42 @@ describe("exporting a widget", () => {
     expect(screen.queryByRole("link", { name: "Export Revenue as CSV" })).not.toBeInTheDocument();
   });
 });
+
+describe("a date range's days are both included (Builder #16901)", () => {
+  const DAYS: WidgetFilterSpec = { key: "range", label: "Date range", kind: "date_range" };
+
+  it("one day is a valid pick: Apply is on for a single day, and it goes out as start=D&end=D", async () => {
+    const api = signedInServer({
+      [CATALOG]: () => json(200, [entry("signups", "Sign-ups", [DAYS])]),
+      // The server answers with the same day in force, which is what an inclusive one-day window reports.
+      [DATA("signups")]: (request) => {
+        const sent = urlOf(request).searchParams;
+        const day = sent.get("start");
+        return json(200, answer("signups", "Sign-ups", "41", { filters: [day && day === sent.get("end") ? { ...DAYS, active_start: day, active_end: day } : DAYS] }));
+      },
+    });
+    renderApp({ api });
+    await screen.findByText("41");
+
+    await userEvent.click(screen.getByRole("button", { name: "Date range" }));
+    const dialog = await screen.findByRole("dialog");
+    // One click on a day is a range of that one day; no second click is needed or asked for.
+    const day = within(dialog)
+      .getAllByRole("gridcell")
+      .map((cell) => cell.querySelector("button"))
+      .find((button): button is HTMLButtonElement => button !== null && !button.disabled);
+    await userEvent.click(day!);
+    const apply = within(dialog).getByRole("button", { name: "Apply" });
+    expect(apply).toBeEnabled();
+    await userEvent.click(apply);
+
+    await waitFor(() => expect(asked(api, "signups").length).toBe(2));
+    const sent = asked(api, "signups")[1]!.searchParams;
+    expect(sent.get("start")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // The same day twice, plain: no day added to the end, none taken from it.
+    expect(sent.get("end")).toBe(sent.get("start"));
+    // The control names that one day (as a range of one), not a refusal.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Date range" })).toHaveTextContent("–"));
+    expect(within(screen.getByRole("region", { name: "Sign-ups" })).queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
