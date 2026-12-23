@@ -165,6 +165,16 @@ async fn doc(id: i64) -> Option<(String, Option<String>, Option<String>)> {
         .fetch_optional(&umbral::db::pool())
         .await
         .expect("read doc")
+        // A cleared column is NULL or the empty string, depending on the write path.
+        .map(
+            |(label, attachment, cover): (String, Option<String>, Option<String>)| {
+                (
+                    label,
+                    attachment.filter(|v| !v.is_empty()),
+                    cover.filter(|v| !v.is_empty()),
+                )
+            },
+        )
 }
 
 async fn doc_count(owner: i64) -> i64 {
@@ -457,4 +467,42 @@ async fn a_set_once_file_column_holding_a_link_accepts_its_echo_and_refuses_anot
     assert_eq!(other.status.as_u16(), 422, "body: {}", other.raw);
     assert_eq!(field_errors(&other, "seal"), json!([NOEDIT_CHANGED]));
     assert_eq!(seal_of(owner).await.as_deref(), Some(held));
+
+    // A link is stored as given, so one that differs only in form (a trailing slash, the
+    // case of the host) is a different value, and a set-once column refuses it.
+    for variant in [
+        "https://img.example.com/seal.png/",
+        "https://IMG.example.com/seal.png",
+    ] {
+        let r = patch_owner(owner, json!({ "seal": variant })).await;
+        assert_eq!(r.status.as_u16(), 422, "{variant}: {}", r.raw);
+        assert_eq!(
+            field_errors(&r, "seal"),
+            json!([NOEDIT_CHANGED]),
+            "{variant}"
+        );
+    }
+    assert_eq!(seal_of(owner).await.as_deref(), Some(held));
+}
+
+/// The form's blank file input arrives as an empty string, so an inline row clears a
+/// nullable file column with `""` as well as with `null` (the record itself clears with
+/// `null` only). A required file column still needs a value.
+#[tokio::test]
+async fn a_blank_file_input_in_an_inline_row_clears_a_nullable_column() {
+    let owner = seed_owner("inl-blank").await;
+    let id = seed_doc(owner, "blank", Some(LINK), None).await;
+
+    let r = patch_owner(
+        owner,
+        json!({ "inlines": { "inldoc": [ { "id": id, "attachment": "" } ] } }),
+    )
+    .await;
+    assert_eq!(r.status.as_u16(), 200, "body: {}", r.raw);
+    assert_eq!(doc(id).await, Some(("blank".to_string(), None, None)));
+    assert!(
+        r.body["inlines"][0]["rows"][0]["attachment"].is_null(),
+        "read back as no file: {}",
+        r.raw
+    );
 }
