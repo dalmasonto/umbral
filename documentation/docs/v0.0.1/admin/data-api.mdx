@@ -244,6 +244,34 @@ Send rows under `inlines`, keyed by the child table. A row with an `id` is an up
 
 The `actions` list in the schema, and `row_actions` in the list, name what the signed-in user may do. The built-in `view`, `edit` and `delete` appear first, then your custom actions. An action the user lacks permission for is absent, not disabled: any action needs `change` on the model, the delete actions also need `delete`, and an action's own `permission` codename must be held.
 
+### Running an action
+
+`POST /api/models/{table}/actions/{key}` runs any action in the catalog: yours, the soft-delete trash built-ins, and the built-in `delete` (`key: "delete"`). `view` and `edit` are navigation, not actions, and are a `404` if posted. Select the rows with exactly one of:
+
+```json
+{ "ids": ["1", 2] }
+{ "all_matching": { "search": "", "filters": { "status": ["draft", "review"] }, "trash": false } }
+```
+
+`ids` that name no row are dropped. `all_matching` is resolved on the server with the list's own search, filters and queryable-column rules, to at most 10,000 rows; more than that is a `422` with a `non_field` message and the action does not run. If nothing matches, the action is not run.
+
+```json
+{ "result": { "kind": "toast", "level": "success", "message": "Published 2." }, "matched": 2 }
+```
+
+`matched` is how many rows the action was run against: a handler returns a result and never a count, so the toast text is where it says what it did. `result.kind` is one of:
+
+| `kind` | Fields | Meaning |
+|---|---|---|
+| `toast` | `level` (`info`, `success`, `warning`, `error`), `message` | Show a message. |
+| `refresh` | none | Reload the list. |
+| `open_record` | `table`, `id` (a string, whatever the key type) | Open that record. |
+| `redirect` | `url` | Go there. Only a same-origin path is ever returned: a handler that redirects anywhere else gets a `warning` toast instead and an error in the server log, because the action has already run. |
+
+A download is the one answer that is not JSON: the response is the file itself (its `Content-Type`, and `Content-Disposition: attachment; filename=…`), so a client branches on the response `Content-Type`.
+
+Permissions are decided before the body is read and apply to the whole request, never a partial run: any custom action needs `change` on the model, an action's own `permission` codename must be held, the destructive built-ins also need `delete`, and `delete` needs `delete` alone (a `403` otherwise). An action that refuses (its handler returns an error) is a `422` whose `non_field` carries its message. Deleting rows that other records reference is a `409`, and none of the selected rows is deleted. Each run is audit-logged as `action:<key>`.
+
 ## See also
 
 - Design: `docs/superpowers/specs/2026-12-23-admin-spa-design.md` and `docs/admin-backend/backend-prd.md` (sections 5 to 9).

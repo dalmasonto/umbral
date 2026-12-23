@@ -91,11 +91,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - Fix: move each onto `api::gate::staff` and the `ApiError` envelope (one handler per commit, GitNexus impact first, existing tests updated to the new status/body), keep the old paths as aliases, and align the options routes to `/api/models/{table}/{field}/options[/resolve]`.
     - *(src: admin Data API work, #1692, slice 11 of the plan)*
 
-54. [ ] **[MEDIUM] umbral-admin — `ActionResult::OpenSheet { id: i64 }` cannot name a String or UUID primary key**
-    - `ActionResult::OpenSheet { table: String, id: i64 }` (`plugins/umbral-admin/src/config.rs:67-70`, emitted as an `openSheet` trigger by `handlers/actions.rs`) assumes an integer primary key, but umbral supports `i64`, `String` and `Uuid` keys. An action on a model with a non-integer key cannot ask the UI to open the record it just created or touched. The JSON Data API renders the id as a string at its edge (`open_record.id`), which is right for integer keys and the best an `i64` can offer, but the enum itself cannot carry the key.
-    - Not changed in 0.0.14: `ActionResult` is a public enum, so widening a variant is a breaking change for every action handler that constructs `OpenSheet`. Needs Builder's go before touching.
-    - Fix: change the field to `id: String` (or add a `OpenSheet::record(table, pk: impl ToString)` constructor and deprecate the `i64` form for one release), update the template dispatcher's trigger, and add a behaviour test with a `Uuid`-keyed model: the action returns `OpenSheet`, the runner answers `{ "kind": "open_record", "table", "id": "<uuid>" }`.
-    - *(src: Builder #16348 and the admin Data API runner contract, #1692)*
+54. [x] **[MEDIUM] umbral-admin — `ActionResult::OpenSheet { id: i64 }` cannot name a String or UUID primary key** — archived in `planning/archive/gaps8-done.md` (2026-12-23).
 
 55. [ ] **[LOW] umbral-admin — actions cannot take input (a reason, a date, a choice)**
     - `Action` handlers receive only `ActionInvocation { ids, username, table, pool }` (`plugins/umbral-admin/src/config.rs:98-111`) and an `Action` declares no fields, so `confirm` is a yes/no question. "Archive with a reason", "Reschedule to a date" or "Assign to a user" have to be hand-built as custom pages. The Data API's action catalog and runner (`POST /api/models/{table}/actions/{key}`) therefore carry no inputs in 0.0.14.

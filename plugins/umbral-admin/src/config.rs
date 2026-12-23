@@ -54,7 +54,9 @@ impl ToastLevel {
 /// The runtime encodes each variant as HTMX response directives:
 /// - `Toast` → `HX-Trigger: {"showToast": {...}}`
 /// - `RefreshTable` → rows fragment swap
-/// - `OpenSheet` → `HX-Trigger: {"openSheet": {...}}`
+/// - `OpenRecord` → `HX-Trigger: {"openSheet": {...}}` (the id is a string,
+///   so any primary-key type works)
+/// - `OpenSheet` → the same trigger; deprecated, see below
 /// - `Download` → `Content-Disposition: attachment` bytes
 /// - `Redirect` → `HX-Redirect` header
 #[derive(Debug, Clone)]
@@ -64,6 +66,18 @@ pub enum ActionResult {
         level: ToastLevel,
     },
     RefreshTable,
+    /// Open one record. The id is a string, so an integer, `String` or `Uuid`
+    /// primary key all work.
+    OpenRecord {
+        table: String,
+        id: String,
+    },
+    /// Open one record by an integer id.
+    ///
+    /// Deprecated: an `i64` cannot name a record of a model with a `String` or
+    /// `Uuid` primary key, and umbral supports those. Use [`ActionResult::OpenRecord`];
+    /// this variant keeps working and is answered exactly as before.
+    #[deprecated(note = "use OpenRecord; i64 can't express String/UUID primary keys")]
     OpenSheet {
         table: String,
         id: i64,

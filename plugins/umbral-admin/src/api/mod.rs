@@ -41,6 +41,7 @@
 //! - **Docs**: a section per endpoint in
 //!   `documentation/docs/v0.0.1/admin/data-api.mdx`.
 
+mod action_runner;
 mod actions;
 mod bootstrap;
 mod csrf;
@@ -80,6 +81,10 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
             &format!("{base}/api/models/{{table}}/schema"),
             get(schema::schema),
         )
+        .route(
+            &format!("{base}/api/models/{{table}}/actions/{{key}}"),
+            post(action_runner::run),
+        )
         // A static `schema` segment wins over the `{id}` parameter, so a record
         // whose key is literally `schema` is not reachable here.
         .route(
@@ -101,6 +106,7 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
         RouteSpec::new(at("/nav"), vec!["GET"]),
         RouteSpec::new(at("/models/{table}"), vec!["GET", "POST"]),
         RouteSpec::new(at("/models/{table}/schema"), vec!["GET"]),
+        RouteSpec::new(at("/models/{table}/actions/{key}"), vec!["POST"]),
         RouteSpec::new(at("/models/{table}/{id}"), vec!["GET", "PATCH", "DELETE"]),
     ]
 }

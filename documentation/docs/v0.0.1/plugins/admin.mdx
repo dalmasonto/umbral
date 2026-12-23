@@ -432,7 +432,8 @@ AdminModel::new("post")
 |---|---|
 | `Toast { message, level }` | `HX-Trigger: {"showToast": {...}}` header |
 | `RefreshTable` | `HX-Trigger: {"refreshTable": {}}` - JS refreshes `#table-body` |
-| `OpenSheet { table, id }` | `HX-Trigger: {"openSheet": {...}}` header |
+| `OpenRecord { table, id }` | `HX-Trigger: {"openSheet": {...}}` header. `id` is a string, so integer, `String` and `Uuid` primary keys all work. |
+| `OpenSheet { table, id }` | Same trigger, with an integer `id`. **Deprecated:** an `i64` cannot name a record of a `String`/`Uuid`-keyed model. Use `OpenRecord`; this variant keeps working. |
 | `Download { filename, content_type, bytes }` | `Content-Disposition: attachment` response |
 | `Redirect { url }` | `HX-Redirect` header |
 
