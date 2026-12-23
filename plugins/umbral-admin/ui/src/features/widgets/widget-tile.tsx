@@ -28,7 +28,11 @@ const SPAN: Record<number, string> = {
   12: "lg:col-span-12",
 };
 
-export type TileStatus = "loading" | "error" | "ready";
+/**
+ * `refused`: the server refused the range this tile asked for and there is nothing earlier to show (a hand-written
+ * address), so the body offers the one way out instead of "Try again", which would repeat the refused request.
+ */
+export type TileStatus = "loading" | "error" | "ready" | "refused";
 
 interface Props {
   spec: WidgetSpec;
@@ -37,6 +41,14 @@ interface Props {
   onRetry?: (() => void) | undefined;
   filterStates?: FilterStates | undefined;
   onFilter?: ((key: string, next: FilterState) => void) | undefined;
+  /** The server's reason it refused this tile's range: the control is drawn as refused and the reason sits under it. */
+  refusal?: string | undefined;
+  /** Sends the empty range, which the server defines as no window, so the tile loads its default. */
+  onReset?: (() => void) | undefined;
+  /** Where the widget's rows download as CSV, when it has rows to export. */
+  exportHref?: string | undefined;
+  /** The data shown is from before the last change: a new answer is on its way. */
+  stale?: boolean | undefined;
 }
 
 /**
@@ -44,7 +56,7 @@ interface Props {
  * It has all four states a data surface needs: loading, nothing to show for this range, failed (with a retry), and
  * the data.
  */
-export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, onFilter }: Props) {
+export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, onFilter, refusal, onReset, exportHref, stale = false }: Props) {
   const cols = Math.min(12, Math.max(1, Math.round(spec.span.cols)));
   const icon = payload?.kind === "card" ? payload.icon : null;
   const subtitle = payload?.kind === "card" ? null : null;
@@ -54,7 +66,9 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
   return (
     <section
       aria-label={spec.title}
+      aria-busy={stale || undefined}
       className={cn(
+        stale && "opacity-70 transition-opacity",
         // `@container` lets the tile's contents (the sparkline) answer to the tile's own width, not the window's.
         "@container col-span-12 flex min-w-0 flex-col rounded-lg border border-border bg-card text-card-foreground",
         cols <= 4 && "sm:col-span-6",
@@ -69,12 +83,31 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
             {subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>}
           </div>
         </div>
-        {spec.filters.length > 0 && (
+        {(spec.filters.length > 0 || exportHref) && (
           <div className="flex flex-wrap items-center gap-2">
             {spec.filters.map((filter) => (
-              <WidgetFilter key={filter.key} spec={filter} state={filterStates[filter.key] ?? {}} onChange={(next) => onFilter?.(filter.key, next)} />
+              <WidgetFilter
+                key={filter.key}
+                spec={filter}
+                state={filterStates[filter.key] ?? {}}
+                onChange={(next) => onFilter?.(filter.key, next)}
+                refused={refusal !== undefined && (filter.kind === "date_range" || filter.kind === "datetime_range")}
+              />
             ))}
+            {exportHref && (
+              <Button asChild variant="ghost" size="icon" className="size-8 text-muted-foreground">
+                <a href={exportHref} download aria-label={`Export ${spec.title} as CSV`} title="Export CSV">
+                  <Icon name="download" className="size-4" />
+                </a>
+              </Button>
+            )}
           </div>
+        )}
+        {refusal !== undefined && (
+          <p role="alert" className="flex basis-full items-center justify-end gap-1.5 text-xs text-destructive">
+            <Icon name="circle-alert" className="size-3.5 shrink-0" />
+            {refusal}
+          </p>
         )}
       </header>
 
@@ -98,6 +131,16 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
               <Button type="button" variant="outline" size="sm" className="mt-3" onClick={onRetry}>
                 <Icon name="refresh-cw" className="size-3.5" />
                 Try again
+              </Button>
+            )}
+          </div>
+        )}
+        {status === "refused" && (
+          <div className="flex min-h-28 flex-col items-center justify-center gap-3 text-center">
+            <p className="text-sm text-muted-foreground">Nothing is shown for a range the server could not use.</p>
+            {onReset && (
+              <Button type="button" variant="outline" size="sm" onClick={onReset}>
+                Reset the range
               </Button>
             )}
           </div>

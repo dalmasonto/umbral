@@ -7,7 +7,7 @@ description: Use when changing how the admin SPA draws a dashboard tile (a widge
 
 ## Context
 
-A dashboard tile is a `WidgetSpec` (title, kind, span, filters) plus a `WidgetPayload` typed by its kind (`plugins/umbral-admin/src/widgets.rs`; the TS mirror is in `ui/src/lib/api-types.ts`). `WidgetTile` (`ui/src/features/widgets/widget-tile.tsx`) renders every kind and its four states (loading, nothing for this range, failed + retry, data); `WidgetGrid` is the 12-column grid. The endpoints that serve tiles were not pinned when this was written, so the renderer takes a spec and a payload and guesses no URL: wire a `useWidgetData(key, params)` hook once `dashboard/widgets/{key}/data` is.
+A dashboard tile is a `WidgetSpec` (title, kind, span, filters) plus a `WidgetPayload` typed by its kind (`plugins/umbral-admin/src/widgets.rs`; the TS mirror is in `ui/src/lib/api-types.ts`). `WidgetTile` (`ui/src/features/widgets/widget-tile.tsx`) renders every kind and its four states (loading, nothing for this range, failed + retry, data); `WidgetGrid` is the 12-column grid. The tiles are fed by `features/dashboard/`: `useDashboardCatalog()` (`GET /dashboard/catalog` → `WidgetCatalogEntry[]`), `useWidgetData(key, params)` (`GET /dashboard/widgets/{key}/data` → `WidgetData`, `keepPreviousData`) and `useExportHref(key, params)` (a plain `<a download>` to `…/export.csv` under the same params). `DashboardPage` is the Overview: `QueryBoundary` over the catalog, then a `WidgetGrid` of `WidgetCard`s. `WidgetCard` owns one tile's filter state and its refusal logic (below); a tile never knows a URL.
 
 ## Approach
 
@@ -16,7 +16,9 @@ A dashboard tile is a `WidgetSpec` (title, kind, span, filters) plus a `WidgetPa
 3. **A date axis is a time axis.** When `x_type` is `date`/`datetime` and every x parses, the axis is ApexCharts' `datetime` type so it thins labels itself; labels must never touch.
 4. **Card tiles.** Value and unit are one `whitespace-nowrap` line. The sparkline is the part that yields: the tile is a Tailwind `@container` and the sparkline shows from `@[15rem]`. A change is neutral ink with an arrow (the payload does not say whether up is good).
 5. **Filters.** `widget-filters.ts` is the pure side (initial state, the query parameters, ISO-with-offset, presets, `rangeIsValid`); `widget-filter.tsx` the controls. Period → `period=30d`; choice → `<key>=<value>`; date range → `start=YYYY-MM-DD&end=...`; **date+time range** → `start`/`end` as ISO-8601 with the viewer's UTC offset, the zone stated in the popover, time inputs at least `w-32`, Apply off until the end is after the start, future days disabled.
-6. **Links in a payload are data.** A table's or feed's `view_all_url` / `object_link` is followed only when it is a local path (`/…`, not `//`, no backslash).
+6. **The controls are drawn from the ANSWER, never from the ask.** `WidgetCard` keeps only what the person explicitly picked (`picked`) and sends only that, so the server's remembered pick and its default apply to the rest. What a control shows is `statesFromAnswer(...)` over the answer's `active` / `active_start` / `active_end`; a range with nothing in force shows its label (`describeRange(kind, state, label)`), and before the first answer a range shows its label too (`unconfirmed`). A range's Clear arrives as an empty `FilterState`; `WidgetCard.onFilter` turns that into `{cleared: true}`, which `filterParams` sends as the empty pair `start=&end=` (omitting the params would leave the server on its remembered window, so Clear would do nothing).
+7. **A refused range (422 with `fields.start` or `fields.end`) is not an error state.** With an earlier good answer (`lastGood`) the tile keeps that data, the control keeps the window THAT data belongs to (drawn refused: destructive tone, `circle-alert`), and one `role=alert` line under the header carries the server's reason; no Try again, no Reset. With no earlier answer the status is `refused`: no chart, the same line, one action "Reset the range" (`start=&end=`). The widget window parameters are `start`/`end` (never `from`/`to`) and the server's parser is strict. Tests: `features/dashboard/__tests__/dashboard.test.tsx` (one per case; mutate `widget-card.tsx` to prove they bite).
+8. **Links in a payload are data.** A table's or feed's `view_all_url` / `object_link` is followed only when it is a local path (`/…`, not `//`, no backslash).
 
 ## Pitfalls
 
@@ -27,4 +29,4 @@ A dashboard tile is a `WidgetSpec` (title, kind, span, filters) plus a `WidgetPa
 ## See also
 
 - `.claude/skills/admin-spa-records.md`, `.claude/skills/admin-spa-embed.md`
-- `plugins/umbral-admin/src/widgets.rs`; the design surface pages `/admin/widgets`, `/admin/`
+- `features/dashboard/widget-card.tsx`, `features/dashboard/api.ts`; `plugins/umbral-admin/src/widgets.rs`; the design surface pages `/admin/widgets`, `/admin/`

@@ -8,6 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { WidgetFilterSpec } from "@/lib/api-types";
+import { cn } from "@/lib/utils";
 import {
   DATE_PRESETS,
   DATETIME_PRESETS,
@@ -25,6 +26,8 @@ interface Props {
   spec: WidgetFilterSpec;
   state: FilterState;
   onChange: (next: FilterState) => void;
+  /** The server refused this filter's value: the control is drawn as refused (destructive tone, an icon). */
+  refused?: boolean;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -39,7 +42,7 @@ const withTime = (day: Date, time: string): Date => {
  * the times in the viewer's zone (stated), or take a preset, then Apply. Apply stays off until the end is after the
  * start, so a backwards range can never be sent.
  */
-function RangeFilter({ spec, state, onChange }: Props & { spec: Extract<WidgetFilterSpec, { kind: "date_range" | "datetime_range" }> }) {
+function RangeFilter({ spec, state, onChange, refused = false }: Props & { spec: Extract<WidgetFilterSpec, { kind: "date_range" | "datetime_range" }> }) {
   const withTimes = spec.kind === "datetime_range";
   const [open, setOpen] = useState(false);
   const current = {
@@ -76,9 +79,16 @@ function RangeFilter({ spec, state, onChange }: Props & { spec: Extract<WidgetFi
   return (
     <Popover open={open} onOpenChange={begin}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="outline" size="sm" aria-label={spec.label} className="h-8 gap-1.5 px-2.5 font-normal tabular-nums">
-          <Icon name={withTimes ? "calendar-clock" : "calendar"} className="size-3.5 text-muted-foreground" />
-          {describeRange(spec.kind, state)}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={spec.label}
+          className={cn("h-8 gap-1.5 px-2.5 font-normal tabular-nums", refused && "border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive")}
+        >
+          <Icon name={refused ? "circle-alert" : withTimes ? "calendar-clock" : "calendar"} className={cn("size-3.5", !refused && "text-muted-foreground")} />
+          {/* With no window in force the control says what it is, not a stale range. */}
+          {describeRange(spec.kind, state, spec.label)}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-auto p-0">
@@ -152,7 +162,7 @@ function TimeRow({ label, day, time, onTime }: { label: string; day: Date | unde
 }
 
 /** One control per filter kind: a segmented control for a period, a select for a choice, a popover for a range. */
-export function WidgetFilter({ spec, state, onChange }: Props) {
+export function WidgetFilter({ spec, state, onChange, refused }: Props) {
   if (spec.kind === "period") {
     return (
       <ToggleGroup
@@ -188,5 +198,5 @@ export function WidgetFilter({ spec, state, onChange }: Props) {
       </Select>
     );
   }
-  return <RangeFilter spec={spec} state={state} onChange={onChange} />;
+  return <RangeFilter spec={spec} state={state} onChange={onChange} refused={refused === true} />;
 }

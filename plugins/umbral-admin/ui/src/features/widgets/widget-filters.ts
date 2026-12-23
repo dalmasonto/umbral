@@ -8,6 +8,8 @@ export interface FilterState {
   value?: string;
   start?: string;
   end?: string;
+  /** A range that was asked to be cleared: sent as the empty pair (`start=&end=`), which the server defines as no window. */
+  cleared?: true;
 }
 export type FilterStates = Record<string, FilterState>;
 
@@ -36,9 +38,28 @@ export function filterParams(specs: WidgetFilterSpec[], states: FilterStates): R
       if (state.value) out["period"] = state.value;
     } else if (spec.kind === "choice") {
       if (state.value) out[spec.key] = state.value;
+    } else if (state.cleared) {
+      out["start"] = "";
+      out["end"] = "";
     } else if (state.start && state.end) {
       out["start"] = state.start;
       out["end"] = state.end;
+    }
+  }
+  return out;
+}
+
+/**
+ * What the controls show once the server has answered: the filters it reports in force, nothing else. A control never
+ * shows the window that was asked for if the server did not apply it, and one with nothing in force shows its label.
+ */
+export function statesFromAnswer(answered: WidgetFilterSpec[]): FilterStates {
+  const out: FilterStates = {};
+  for (const spec of answered) {
+    if (spec.kind === "date_range" || spec.kind === "datetime_range") {
+      out[spec.key] = spec.active_start && spec.active_end ? { start: spec.active_start, end: spec.active_end } : {};
+    } else {
+      out[spec.key] = spec.active ? { value: spec.active } : {};
     }
   }
   return out;
@@ -100,10 +121,10 @@ export function rangeIsValid(start: Date | undefined, end: Date | undefined): bo
 }
 
 /** What the trigger button says about the current choice: "Dec 18, 08:00 – Dec 19, 20:00", or the prompt. */
-export function describeRange(kind: "date_range" | "datetime_range", state: FilterState): string {
+export function describeRange(kind: "date_range" | "datetime_range", state: FilterState, emptyLabel?: string): string {
   const start = kind === "date_range" ? fromDay(state.start) : state.start ? new Date(state.start) : undefined;
   const end = kind === "date_range" ? fromDay(state.end) : state.end ? new Date(state.end) : undefined;
-  if (!start || !end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return kind === "date_range" ? "Choose dates" : "Choose a date and time range";
+  if (!start || !end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return emptyLabel ?? (kind === "date_range" ? "Choose dates" : "Choose a date and time range");
   const options: Intl.DateTimeFormatOptions = kind === "date_range" ? { dateStyle: "medium" } : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
   const format = new Intl.DateTimeFormat(undefined, options);
   return `${format.format(start)} – ${format.format(end)}`;

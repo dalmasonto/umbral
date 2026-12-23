@@ -530,6 +530,29 @@ export type WidgetFilterSpec = {
   | { kind: "datetime_range" }
 );
 
+/** `GET /dashboard/catalog`: the widgets this viewer may see, with the filters each declares. */
+export interface WidgetCatalogEntry {
+  key: string;
+  title: string;
+  kind: WidgetPayload["kind"];
+  default_span: { cols: number; rows: number };
+  filters: WidgetFilterSpec[];
+}
+
+/**
+ * `GET /dashboard/widgets/{key}/data`. `filters` is what is in force for THIS request (an `active` value, or
+ * `active_start`/`active_end` for a range), so a control is drawn from the answer, never from what was asked for.
+ */
+export interface WidgetData {
+  key: string;
+  kind: WidgetPayload["kind"];
+  title: string;
+  payload: WidgetPayload;
+  /** Whether the widget has rows to export as CSV (a KPI, a card and a feed do not). */
+  exportable: boolean;
+  filters: WidgetFilterSpec[];
+}
+
 export interface WidgetSpec {
   key: string;
   title: string;

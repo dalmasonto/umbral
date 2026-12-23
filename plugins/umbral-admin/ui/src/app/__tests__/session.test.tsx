@@ -21,10 +21,11 @@ describe("the session gate", () => {
   });
 
   it("lets a signed-in user through to the app", async () => {
-    const api = mockApi({ "GET /staff/api/bootstrap": () => json(200, bootstrapPayload()) });
+    const api = mockApi({ "GET /staff/api/bootstrap": () => json(200, bootstrapPayload()), "GET /staff/api/dashboard/catalog": () => json(200, []) });
     renderApp({ api });
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
-    expect(screen.getByText("Signed in as alice.")).toBeInTheDocument();
+    // The home screen is the dashboard, and it asked the server for this person's widgets.
+    expect(await screen.findByText("No widgets to show")).toBeInTheDocument();
   });
 
   it("a server failure is an error state with a retry, never mistaken for being signed out", async () => {
