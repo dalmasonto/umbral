@@ -209,7 +209,12 @@ pub struct Address {
     pub is_default: bool,
 }
 
+// `audited`: every create, update and delete of an order is recorded in
+// `umbral_audit` (who, what changed, when, and through which surface), and the
+// admin's Audit log reads it back. Orders are the model people look at when
+// something looks wrong, so they are the one the example audits.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, Model)]
+#[umbral(audited)]
 pub struct Order {
     pub id: i64,
     #[umbral(unique)]

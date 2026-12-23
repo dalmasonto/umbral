@@ -68,6 +68,29 @@ AdminView::new("reports/secret", "Secret report")
 
 When `PermissionsPlugin` is installed, staff users without the codename receive **403** on the page, the view is filtered from their sidebar, and the widget-data API endpoints for every widget in that view (`GET /admin/api/dashboard/widgets/{key}/data`) also return **403**. The gate applies at all three levels - page, sidebar, and data API - so a user blocked from the page cannot scrape the underlying data by calling the API directly. Without `PermissionsPlugin`, the gate is a no-op - any staff user can reach the page and its widgets (consistent with the rest of the admin's pre-permissions baseline).
 
+## As JSON, for the single-page admin
+
+The single-page admin draws a view from `GET /admin/api/views/{path}`, with the path you gave the view (`reports/sales`; slashes around it are ignored):
+
+```json
+{
+  "path": "reports/sales", "title": "Sales report", "subtitle": null,
+  "icon": "bar-chart", "group": "Reports",
+  "sections": [
+    { "index": 0, "title": "This month", "subtitle": "Revenue",
+      "widgets": [ { "key": "reports_revenue", "title": "Revenue", "kind": "card",
+                     "default_span": { "cols": 3, "rows": 2 }, "span": { "cols": 3, "rows": 2 },
+                     "filters": [] } ] }
+  ]
+}
+```
+
+Each widget is the entry the [dashboard catalog](/docs/v0.0.1/admin/widgets) gives the same widget, so one component draws both, and its data and CSV export are the dashboard's own `…/dashboard/widgets/{key}/data` and `…/export.csv` routes. `index` is the section's position as you declared it: two sections with the same title stay two, and it does not shift when an earlier section is left out for a viewer.
+
+The same gates apply as to the page. A path no view has is `404`. A view whose permission the viewer lacks (or a `superuser_only` one, for anyone who is not a superuser) is `403` and names nothing of the page. Inside an allowed view, a widget the viewer may not see is **absent**, not an error, and a section left with no widget is absent too. A view hidden with `.hide()` is still served: hiding is about the sidebar, not access.
+
+A view is a fixed page. Its sections and widgets come in the order and at the size you declared, and a viewer's saved dashboard arrangement is neither applied to it nor changed by it.
+
 ## Design spec
 
 For the full rationale and extension points, see `docs/superpowers/specs/2026-07-01-admin-custom-views-design.md`.

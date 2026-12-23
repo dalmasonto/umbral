@@ -12,6 +12,14 @@
 //! - the to-one relation accessor (`book.author().await`, the traversal leaf select);
 //! - the reverse-FK relation accessor (`author.book_set()`, the to-many leaf select);
 //! - `prefetch_related` of an M2M (the junction + child query);
+//! - a DEEP to-one chain (`review.book().author()`, two hops: the traversal resolver's leaf
+//!   select) and two DEEP crossing-to-many chains whose to-many hop is the LAST one
+//!   (`review.book().labels()`, a to-one prefix then an M2M leaf; `book.author().book_set()`,
+//!   a to-one prefix then a reverse-FK leaf: the crossing-to-many leaf select). A SINGLE hop
+//!   takes a lighter path that reads through the cast base queryset, so only a chain of two
+//!   hops or more reaches the resolver's own select list (gaps8 #45). A reverse FK in the
+//!   MIDDLE of a to-many chain (`author.book_set().labels()`) is refused by the ORM on
+//!   purpose in Phase 1, so it cannot be tested here;
 //! - an `on_tx` typed read, and the plain typed read, as controls that already worked.
 //!
 //! Every check reads real rows back through the public accessor and compares the three
@@ -55,6 +63,14 @@ pub struct Label {
     pub name: String,
     #[umbral(xml)]
     pub note: String,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "umbral_f45_review")]
+pub struct Review {
+    pub id: i64,
+    pub text: String,
+    pub book: ForeignKey<Book>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
@@ -116,6 +132,7 @@ async fn typed_relation_reads_return_xml_ltree_and_bit_values_on_postgres() {
         .await
         .expect("ltree extension");
     for table in [
+        "umbral_f45_review",
         "umbral_f45_book_labels",
         "umbral_f45_book",
         "umbral_f45_label",
@@ -135,6 +152,7 @@ async fn typed_relation_reads_return_xml_ltree_and_bit_values_on_postgres() {
         .model::<Author>()
         .model::<Label>()
         .model::<Book>()
+        .model::<Review>()
         .build()
         .expect("App::build");
     umbral_core::migrate::create_tables_for_tests()
@@ -171,6 +189,14 @@ async fn typed_relation_reads_return_xml_ltree_and_bit_values_on_postgres() {
         .await
         .expect("create label");
     book.labels.add(&label).await.expect("link the label");
+    Review::objects()
+        .create(Review {
+            id: 0,
+            text: "great".into(),
+            book: ForeignKey::new(book.id),
+        })
+        .await
+        .expect("create review");
 
     let (author_id, book_id) = (author.id, book.id);
     let mut checks: Vec<(&str, Check<'_>)> = Vec::new();
@@ -291,6 +317,59 @@ async fn typed_relation_reads_return_xml_ltree_and_bit_values_on_postgres() {
                     "M2M prefetch read the label as {other:?}, expected note {NOTE:?}"
                 )),
             }
+        }),
+    ));
+
+    checks.push((
+        "deep to-one chain (review.book().author())",
+        check(async {
+            let r = Review::objects()
+                .first()
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or("the review is missing")?;
+            let a = r.book().author().await.map_err(|e| e.to_string())?;
+            expect_author("review.book().author()", &a)
+        }),
+    ));
+
+    checks.push((
+        "deep crossing-to-many chain, M2M leaf (review.book().labels())",
+        check(async {
+            let r = Review::objects()
+                .first()
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or("the review is missing")?;
+            let labels = r.book().labels().fetch().await.map_err(|e| e.to_string())?;
+            match labels.first() {
+                Some(l) if l.note == NOTE => Ok(()),
+                other => Err(format!(
+                    "review.book().labels() read the label as {other:?}, expected note {NOTE:?}"
+                )),
+            }
+        }),
+    ));
+
+    checks.push((
+        "deep crossing-to-many chain, reverse-FK leaf (book.author().book_set())",
+        check(async {
+            let b = Book::objects()
+                .filter(book::ID.eq(book_id))
+                .first()
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or("the book is missing")?;
+            let books = b
+                .author()
+                .book_set()
+                .fetch()
+                .await
+                .map_err(|e| e.to_string())?;
+            let found = books
+                .first()
+                .ok_or("book.author().book_set() returned no books")?;
+            expect_book("book.author().book_set()", found)
         }),
     ));
 
