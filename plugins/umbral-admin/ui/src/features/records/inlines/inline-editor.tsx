@@ -29,7 +29,9 @@ interface Props {
 export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId }: Props) {
   const uid = useId();
   const columns = inlineColumns(spec);
-  const editable = new Set(editableInlineColumns(spec).map((field) => field.name));
+  // A saved row edits what an update may change; a new row is a create, where a `noedit` column is an input too.
+  const editableOnSaved = new Set(editableInlineColumns(spec, "edit").map((field) => field.name));
+  const editableOnNew = new Set(editableInlineColumns(spec, "create").map((field) => field.name));
   const visible = rows.filter((row) => !(row.id === null && row.deleted));
   const canRemoveSaved = spec.can_delete && spec.perms.delete;
   const setRow = (key: string, patch: Partial<InlineRow>) => onChange(rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
@@ -98,7 +100,7 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId 
                     const cellErrors = rowErrors?.byField[field.name] ?? [];
                     return (
                       <td key={field.name} className="px-2 py-1.5">
-                        {editable.has(field.name) && mayEdit ? (
+                        {(row.id === null ? editableOnNew : editableOnSaved).has(field.name) && mayEdit ? (
                           <>
                             <label htmlFor={id} className="sr-only">
                               {field.label}, {name}

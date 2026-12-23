@@ -48,7 +48,7 @@ const idOf = (answer: RecordWriteAnswer) => String(isFullRecord(answer) ? answer
 export function RecordEditor({ schema, doc, nav }: Props) {
   const creating = doc === null;
   const formId = useId();
-  const fields = useMemo(() => editableFields(schema), [schema]);
+  const fields = useMemo(() => editableFields(schema, creating ? "create" : "edit"), [schema, creating]);
   const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
   const save = useSaveRecord(schema.table);
 

@@ -32,6 +32,43 @@ const doc: RecordDoc = {
   row_actions: ["view", "edit", "delete"],
 };
 
+describe("a write-once (noedit) column", () => {
+  // `handle` is given a value when the record is made and never again: read-only on a record that exists, an input on the form that makes one.
+  const once = modelSchema({
+    fields: [
+      schemaField("id", "integer", "number", { primary_key: true, readonly: true, readonly_on_create: true }),
+      schemaField("handle", "text", "text", { required: true, readonly: true, readonly_on_create: false }),
+      schemaField("display", "text", "text"),
+      schemaField("stamp", "text", "text", { readonly: true, readonly_on_create: true }),
+    ],
+  });
+
+  it("is an input on the create form and read-only on the edit form", () => {
+    expect(editableFields(once, "create").map((f) => f.name)).toEqual(["handle", "display"]);
+    expect(editableFields(once, "edit").map((f) => f.name)).toEqual(["display"]);
+    // The default is the edit form, which is what every existing caller means.
+    expect(editableFields(once).map((f) => f.name)).toEqual(["display"]);
+  });
+
+  it("is sent on create and never on update", () => {
+    const blank = initialValues(once, null);
+    expect(Object.keys(blank)).toEqual(["handle", "display"]);
+    expect(buildPayload(once, blank, { ...blank, handle: "hopper", display: "Grace" }, true).body).toEqual({ handle: "hopper", display: "Grace" });
+
+    const saved = { ...doc, record: { id: 1, handle: "hopper", display: "Grace", stamp: "x" } };
+    const opened = initialValues(once, saved);
+    expect(Object.keys(opened)).toEqual(["display"]);
+    expect(buildPayload(once, opened, { ...opened, display: "Grace H." }, false).body).toEqual({ display: "Grace H." });
+  });
+
+  it("an older server that does not send readonly_on_create is read as: the same as readonly", () => {
+    const old = modelSchema({
+      fields: [schemaField("id", "integer", "number", { primary_key: true, readonly: true }), schemaField("handle", "text", "text", { readonly: true }), schemaField("display", "text", "text")],
+    });
+    expect(editableFields(old, "create").map((f) => f.name)).toEqual(["display"]);
+  });
+});
+
 describe("which fields are editable", () => {
   it("excludes the key, read-only and non-form columns, and the password column", () => {
     expect(editableFields(schema).map((f) => f.name)).toEqual(["title", "views", "subtitle", "meta"]);

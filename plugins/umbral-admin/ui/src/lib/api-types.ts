@@ -163,7 +163,13 @@ export interface SchemaField {
   /** A named custom editor (`#[umbral(widget = "...")]`), or null. */
   widget: string | null;
   nullable: boolean;
+  /** Read-only on a record that exists. A `noedit` column is: it is given a value once, when the record is made. */
   readonly: boolean;
+  /**
+   * Read-only on the form that creates a record (the key, a column the server fills in). A `noedit` column is NOT: it is an ordinary
+   * input on the create form, which is the only time it can be given a value. Absent from an older server: same as `readonly`.
+   */
+  readonly_on_create?: boolean;
   in_form: boolean;
   required: boolean;
   max_length: number | null;

@@ -157,6 +157,7 @@ const schemaField = obj<SchemaField>(
     widget: nullable(str),
     nullable: bool,
     readonly: bool,
+    readonly_on_create: bool,
     in_form: bool,
     required: bool,
     max_length: nullable(num),
