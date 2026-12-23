@@ -890,3 +890,151 @@ async fn an_event_points_at_models_not_at_the_audit_screen() {
     assert_eq!(one.body["model"]["target"], "model");
     assert_eq!(one.body["record"]["target"], "model");
 }
+
+// ---------------------------------------------------------------------------
+// `no_actor=true`: the events nobody was signed in for (a job, the CLI, a
+// script), filtered in SQL as `actor IS NULL`.
+// ---------------------------------------------------------------------------
+
+/// The `page.total` of `GET audit?{query}` for `cookie`, asserting a 200.
+async fn total(f: &Fixture, query: &str, cookie: &str) -> u64 {
+    let r = get(
+        &f.router,
+        &format!("/admin/api/audit?{query}"),
+        Some(cookie),
+    )
+    .await;
+    assert_eq!(r.status.as_u16(), 200, "{query}; body: {}", r.raw);
+    r.body["page"]["total"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("{query}: no total in {}", r.raw))
+}
+
+#[tokio::test]
+async fn no_actor_keeps_exactly_the_events_with_no_user() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/audit?no_actor=true&page_size=200",
+        Some(&f.superuser),
+    )
+    .await;
+    let found = rows(&r);
+    assert!(!found.is_empty(), "{}", r.raw);
+    for event in found {
+        assert_eq!(event["actor"], Value::Null, "{event}");
+    }
+
+    // The two sides partition the history: every event either names a user or
+    // does not, so nothing is lost and nothing is counted twice.
+    let all = total(f, "", &f.superuser).await;
+    let nobody = total(f, "no_actor=true", &f.superuser).await;
+    let somebody = total(f, &format!("actor={}", f.superuser_id), &f.superuser).await;
+    assert_eq!(somebody, 1, "the one hand-inserted event has an actor");
+    assert!(nobody > 1, "most events were written with nobody signed in");
+    assert_eq!(nobody + somebody, all);
+}
+
+#[tokio::test]
+async fn no_actor_combines_with_the_other_filters_and_the_window() {
+    let f = boot().await;
+    // `auditnote` has six events, one of them with an actor.
+    assert_eq!(total(f, "model=auditnote", &f.superuser).await, 6);
+    assert_eq!(
+        total(f, "model=auditnote&no_actor=true", &f.superuser).await,
+        5
+    );
+    // Every `auditclock` event has no actor; a window keeps its own share.
+    assert_eq!(total(f, "model=auditclock", &f.superuser).await, 7);
+    assert_eq!(
+        total(
+            f,
+            "model=auditclock&no_actor=true&start=2026-01-10T12:00:00Z&end=2026-01-10T13:00:00Z",
+            &f.superuser
+        )
+        .await,
+        4,
+    );
+}
+
+#[tokio::test]
+async fn no_actor_false_or_empty_is_no_restriction() {
+    let f = boot().await;
+    let all = total(f, "", &f.superuser).await;
+    assert_eq!(total(f, "no_actor=false", &f.superuser).await, all);
+    assert_eq!(total(f, "no_actor=", &f.superuser).await, all);
+    // `false` does not contradict `actor`.
+    assert_eq!(
+        total(
+            f,
+            &format!("no_actor=false&actor={}", f.superuser_id),
+            &f.superuser
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn no_actor_with_actor_is_a_422_naming_both_parameters() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        &format!("/admin/api/audit?no_actor=true&actor={}", f.superuser_id),
+        Some(&f.superuser),
+    )
+    .await;
+    assert_eq!(r.status.as_u16(), 422, "{}", r.raw);
+    assert!(r.is_json(), "{}", r.raw);
+    assert_eq!(r.body["error"]["code"], "validation_failed");
+    let fields = &r.body["error"]["fields"];
+    assert!(
+        fields["no_actor"].is_array() && fields["actor"].is_array(),
+        "both parameters are named: {fields}"
+    );
+}
+
+#[tokio::test]
+async fn a_no_actor_value_that_is_not_a_boolean_is_a_422() {
+    let f = boot().await;
+    for bad in ["1", "yes", "maybe"] {
+        let r = get(
+            &f.router,
+            &format!("/admin/api/audit?no_actor={bad}"),
+            Some(&f.superuser),
+        )
+        .await;
+        assert_eq!(r.status.as_u16(), 422, "{bad}; body: {}", r.raw);
+        assert!(r.body["error"]["fields"]["no_actor"].is_array(), "{bad}");
+    }
+}
+
+/// The filter narrows what a viewer may already read; it never widens it.
+#[tokio::test]
+async fn no_actor_never_shows_a_restricted_viewer_another_models_history() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/audit?no_actor=true&page_size=200",
+        Some(&f.auditor),
+    )
+    .await;
+    let found = rows(&r);
+    assert!(!found.is_empty(), "{}", r.raw);
+    for event in found {
+        assert_eq!(event["model"]["table"], "auditnote", "{event}");
+        assert_eq!(event["actor"], Value::Null, "{event}");
+    }
+    // Five of auditnote's six events have no user; the auditbox and auditclock
+    // events with no user are not theirs to see.
+    assert_eq!(r.body["page"]["total"], 5, "{}", r.raw);
+}
+
+#[tokio::test]
+async fn no_actor_is_decided_after_permission() {
+    let f = boot().await;
+    let anonymous = get(&f.router, "/admin/api/audit?no_actor=maybe", None).await;
+    assert_eq!(anonymous.status.as_u16(), 401, "{}", anonymous.raw);
+    let blind = get(&f.router, "/admin/api/audit?no_actor=maybe", Some(&f.blind)).await;
+    assert_eq!(blind.status.as_u16(), 403, "{}", blind.raw);
+}

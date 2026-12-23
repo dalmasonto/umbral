@@ -43,6 +43,8 @@ A signed-in staff user needs the `view` permission on the audit trail itself, an
 
 Filters are exact matches on the query string: `model` (the table), `row` (its primary key), `actor` (a user id), `action` and `source`. `page` and `page_size` page the results (`page_size` is 25 by default and at most 200). A page past the end is the last page.
 
+`no_actor=true` lists only the events nobody was signed in for: a background job, a management command, a script. It is the way to find changes that are not attributed to a person, which `actor` cannot ask for because it matches a user id. It cannot be combined with `actor` (one user's events and no user's events are opposites), and asking for both answers `422 validation_failed` with both parameters named under `error.fields`. `no_actor=false`, or an empty value, is no restriction, and any other value is refused rather than guessed. Like every other filter it only narrows what you may already read, and the count and pager follow it.
+
 `start` and `end` limit the events to a time window: an event is included when it happened at or after `start` and strictly before `end`, and either bound may be left out. Both are ISO-8601 instants **with an offset**, such as `2026-12-23T09:00:00Z` or `2026-12-23T12:00:00+03:00`; an instant with no offset names no moment, so it is refused. Write the `+` as `%2B` in a URL, because a bare `+` arrives as a space. A bad value, or an `end` that is not later than `start`, answers `422 validation_failed` with the parameter named under `error.fields`, and every problem is reported at once. The window combines with the other filters, and the count and pager follow it.
 
 ## One event

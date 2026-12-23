@@ -182,11 +182,56 @@ fn parse_bound(
     }
 }
 
-/// `start` and `end` from the query string, as a [`Window`]. Every problem is
+/// `no_actor` from the query string: `true` asks for only the events nobody was
+/// signed in for (a job, the CLI, a script), `false` or an empty value is no
+/// restriction. Anything else is refused, not guessed. It contradicts `actor`
+/// (one user's events versus no user's), so asking for both is a problem with
+/// BOTH parameters.
+fn parse_no_actor(
+    params: &HashMap<String, String>,
+    problems: &mut BTreeMap<String, Vec<String>>,
+) -> bool {
+    let Some(raw) = params.get("no_actor").filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    match raw.as_str() {
+        "true" => {
+            if params.get("actor").is_some_and(|v| !v.is_empty()) {
+                problems
+                    .entry("no_actor".to_string())
+                    .or_default()
+                    .push("`no_actor` cannot be combined with `actor`.".to_string());
+                problems
+                    .entry("actor".to_string())
+                    .or_default()
+                    .push("`actor` cannot be combined with `no_actor`.".to_string());
+            }
+            true
+        }
+        "false" => false,
+        _ => {
+            problems
+                .entry("no_actor".to_string())
+                .or_default()
+                .push("Use `true` to list only events with no user.".to_string());
+            false
+        }
+    }
+}
+
+/// What a request's filters ask for beyond the plain exact matches.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Filters {
+    window: Window,
+    /// Only events nobody was signed in for.
+    no_actor: bool,
+}
+
+/// `start`, `end` and `no_actor` from the query string. Every problem is
 /// reported at once (422, keyed by parameter), so a client fixing a request is
 /// not walked through its mistakes one at a time. An `end` that is not after
 /// `start` is a problem with `end`.
-fn parse_window(params: &HashMap<String, String>) -> Result<Window, ApiError> {
+fn parse_filters(params: &HashMap<String, String>) -> Result<Filters, ApiError> {
     let mut problems: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let start = parse_bound(params, "start", &mut problems);
     let end = parse_bound(params, "end", &mut problems);
@@ -198,8 +243,12 @@ fn parse_window(params: &HashMap<String, String>) -> Result<Window, ApiError> {
                 .push("`end` must be later than `start`.".to_string());
         }
     }
+    let no_actor = parse_no_actor(params, &mut problems);
     if problems.is_empty() {
-        Ok(Window { start, end })
+        Ok(Filters {
+            window: Window { start, end },
+            no_actor,
+        })
     } else {
         Err(ApiError::Validation {
             fields: problems,
@@ -212,14 +261,16 @@ fn parse_window(params: &HashMap<String, String>) -> Result<Window, ApiError> {
 /// match nothing (the viewer may read no model's history).
 ///
 /// Filters are exact matches on `model` (the audited table), `row` (its primary
-/// key), `actor` (a user id), `action` and `source`, plus the `window` on when
-/// the event happened. Asking for a model the viewer may not read is a 403, not
-/// an empty page, so the screen can say why.
+/// key), `actor` (a user id), `action` and `source`, plus the window on when the
+/// event happened and `no_actor` (events with no user, filtered in SQL as
+/// `actor IS NULL`). Asking for a model the viewer may not read is a 403, not an
+/// empty page, so the screen can say why.
 fn query<'a>(
     reader: &'a Reader,
     params: &HashMap<String, String>,
-    window: &Window,
+    filters: &Filters,
 ) -> Result<Option<DynQuerySet<'a>>, ApiError> {
+    let window = &filters.window;
     let mut qs = DynQuerySet::for_meta(&reader.audit);
     match params.get("model").filter(|m| !m.is_empty()) {
         Some(table) => {
@@ -250,6 +301,9 @@ fn query<'a>(
             qs = qs.filter_eq_string(column, value);
         }
     }
+    if filters.no_actor {
+        qs = qs.filter_is_null("actor");
+    }
     if window.start.is_some() || window.end.is_some() {
         // `at` is the audit table's own timestamptz column, so a missing
         // condition here is a bug in this module, not a bad request: say so
@@ -276,15 +330,15 @@ pub(crate) async fn list(
         return Ok(Json(disabled()));
     };
     let (page, page_size) = paging(&params);
-    let window = parse_window(&params)?;
+    let filters = parse_filters(&params)?;
 
-    let total = match query(&reader, &params, &window)? {
+    let total = match query(&reader, &params, &filters)? {
         Some(qs) => qs.count().await.map_err(|e| internal("count", e))? as usize,
         None => 0,
     };
     let pager = Pagination::new(total, page, page_size);
 
-    let rows = match query(&reader, &params, &window)? {
+    let rows = match query(&reader, &params, &filters)? {
         None => Vec::new(),
         Some(qs) => qs
             .order_by_col("at", true)
@@ -753,9 +807,14 @@ mod tests {
             .with_timezone(&Utc)
     }
 
-    /// The problems a bad window reports, by parameter.
+    /// The window a valid request asks for.
+    fn window_of(pairs: &[(&str, &str)]) -> Result<Window, ApiError> {
+        parse_filters(&query_params(pairs)).map(|f| f.window)
+    }
+
+    /// The problems a bad request reports, by parameter.
     fn problems(pairs: &[(&str, &str)]) -> BTreeMap<String, Vec<String>> {
-        match parse_window(&query_params(pairs)) {
+        match parse_filters(&query_params(pairs)) {
             Err(ApiError::Validation { fields, .. }) => fields,
             other => panic!("expected a validation error, got {other:?}"),
         }
@@ -763,10 +822,10 @@ mod tests {
 
     #[test]
     fn a_window_in_any_offset_is_normalised_to_utc() {
-        let window = parse_window(&query_params(&[
+        let window = window_of(&[
             ("start", "2026-01-10T15:00:00+03:00"),
             ("end", "2026-01-10T13:00:00Z"),
-        ]))
+        ])
         .expect("a valid window");
         assert_eq!(
             window,
@@ -779,15 +838,9 @@ mod tests {
 
     #[test]
     fn either_bound_may_be_absent_and_an_empty_value_is_absent() {
-        assert_eq!(
-            parse_window(&query_params(&[])).expect("no window"),
-            Window::default()
-        );
-        let only_start = parse_window(&query_params(&[
-            ("start", "2026-01-10T12:00:00Z"),
-            ("end", ""),
-        ]))
-        .expect("open-ended");
+        assert_eq!(window_of(&[]).expect("no window"), Window::default());
+        let only_start =
+            window_of(&[("start", "2026-01-10T12:00:00Z"), ("end", "")]).expect("open-ended");
         assert_eq!(only_start.start, Some(utc("2026-01-10T12:00:00Z")));
         assert_eq!(only_start.end, None);
     }
@@ -830,6 +883,43 @@ mod tests {
     fn every_problem_is_reported_at_once() {
         let found = problems(&[("start", "nope"), ("end", "also nope")]);
         assert_eq!(found.keys().collect::<Vec<_>>(), vec!["end", "start"]);
+    }
+
+    #[test]
+    fn no_actor_asks_for_events_nobody_was_signed_in_for() {
+        let parsed = |pairs: &[(&str, &str)]| parse_filters(&query_params(pairs)).expect("valid");
+        assert!(parsed(&[("no_actor", "true")]).no_actor);
+        // Absent, empty and `false` are all "no restriction".
+        assert!(!parsed(&[]).no_actor);
+        assert!(!parsed(&[("no_actor", "")]).no_actor);
+        assert!(!parsed(&[("no_actor", "false")]).no_actor);
+        // `false` is not a contradiction with `actor`.
+        assert!(!parsed(&[("no_actor", "false"), ("actor", "7")]).no_actor);
+    }
+
+    #[test]
+    fn no_actor_together_with_actor_is_a_problem_with_both() {
+        let found = problems(&[("no_actor", "true"), ("actor", "7")]);
+        assert_eq!(found.keys().collect::<Vec<_>>(), vec!["actor", "no_actor"]);
+        assert!(found["no_actor"][0].contains("actor"), "{found:?}");
+        assert!(found["actor"][0].contains("no_actor"), "{found:?}");
+    }
+
+    #[test]
+    fn a_no_actor_value_that_is_not_a_boolean_is_refused_not_guessed() {
+        for bad in ["1", "yes", "TRUE", "0", "null"] {
+            let found = problems(&[("no_actor", bad)]);
+            assert_eq!(found.keys().collect::<Vec<_>>(), vec!["no_actor"], "{bad}");
+        }
+    }
+
+    #[test]
+    fn no_actor_problems_are_reported_with_the_window_ones() {
+        let found = problems(&[("start", "nope"), ("no_actor", "true"), ("actor", "7")]);
+        assert_eq!(
+            found.keys().collect::<Vec<_>>(),
+            vec!["actor", "no_actor", "start"]
+        );
     }
 
     #[test]
