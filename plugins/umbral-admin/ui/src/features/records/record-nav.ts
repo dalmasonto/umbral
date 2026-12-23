@@ -1,0 +1,11 @@
+/**
+ * Where the record surface can send you. The Sheet and the full-page route share one surface and differ only in
+ * these, so every button on it works the same in both (and, being URLs, in a shared link).
+ */
+export interface RecordNav {
+  toPreview: (id: string) => void;
+  toEdit: (id: string) => void;
+  toCreate: () => void;
+  /** Leave the record: close the Sheet, or go back to the model's list from the full page. */
+  close: () => void;
+}

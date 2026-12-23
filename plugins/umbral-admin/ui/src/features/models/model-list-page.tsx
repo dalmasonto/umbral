@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
+import { Icon } from "@/components/icon";
 import { QueryBoundary } from "@/components/query-boundary";
 import { EmptyState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -7,6 +8,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useNav } from "@/app/nav";
 import type { ModelAction, ModelSchema } from "@/lib/api-types";
 import { formatNumber } from "@/lib/format";
+import { RecordSheet } from "@/features/records/record-sheet";
 import { paths, parseSheetState, withSheet } from "@/lib/links";
 import { useModelList, useModelSchema } from "@/features/models/api";
 import { bulkActionsFor, needsConfirm, rowActionsFor } from "@/features/models/actions";
@@ -120,14 +122,22 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
 
   return (
     <div className="space-y-6">
-      <header className="space-y-1">
-        <h1 className="flex items-baseline gap-2 text-2xl font-semibold tracking-tight">
-          {schema.label}
-          {total !== undefined && <span className="text-base font-normal tabular-nums text-muted-foreground">{formatNumber(total)}</span>}
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          Model <code className="font-mono">{table}</code> in the <span className="font-medium text-foreground">{pluginLabel}</span> plugin
-        </p>
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h1 className="flex items-baseline gap-2 text-2xl font-semibold tracking-tight">
+            {schema.label}
+            {total !== undefined && <span className="text-base font-normal tabular-nums text-muted-foreground">{formatNumber(total)}</span>}
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Model <code className="font-mono">{table}</code> in the <span className="font-medium text-foreground">{pluginLabel}</span> plugin
+          </p>
+        </div>
+        {schema.perms.add && (
+          <Button onClick={() => setSearch((current) => withSheet(current, { mode: "create" }))}>
+            <Icon name="plus" className="size-4" />
+            New {(schema.label_singular ?? "record").toLowerCase()}
+          </Button>
+        )}
       </header>
 
       {schema.soft_delete && (
@@ -219,6 +229,8 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
           }}
         </QueryBoundary>
       </div>
+
+      {sheet && <RecordSheet schema={schema} state={sheet} />}
 
       <BulkBar
         count={selectedCount}

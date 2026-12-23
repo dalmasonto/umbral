@@ -8,7 +8,7 @@ import { RouterProvider, createMemoryRouter } from "react-router";
 import { AppProviders, createServices } from "@/app/services";
 import { routes } from "@/app/routes";
 import type { Bootstrap } from "@/lib/bootstrap";
-import type { BootstrapPayload, FieldKind, ListResponse, ModelPerms, ModelSchema, NavPayload, SchemaField } from "@/lib/api-types";
+import type { BootstrapPayload, FieldKind, ListResponse, ModelPerms, ModelSchema, NavPayload, RecordDoc, SchemaField } from "@/lib/api-types";
 
 /** A deployment whose admin is mounted at `/staff`, so nothing can pass by hard-coding `/admin`. */
 export const PAGE: Bootstrap = { adminBase: "/staff", appBase: "/staff/app", apiBase: "/staff/api" };
@@ -20,11 +20,13 @@ export function mockApi(handlers: Record<string, Handler>) {
   const requests: Request[] = [];
   const fetchImpl: typeof fetch = async (input, init) => {
     const request = new Request(new URL(String(input), "http://admin.test"), init);
+    // The handler gets its own copy, so reading the body to answer never uses up the one a test reads afterwards.
+    const forHandler = request.clone();
     requests.push(request);
     const key = `${request.method} ${new URL(request.url).pathname}`;
     const handler = handlers[key];
     if (!handler) throw new Error(`mock API: no handler for ${key}`);
-    return handler(request);
+    return handler(forHandler);
   };
   return { fetchImpl, requests, handlers };
 }
@@ -218,4 +220,27 @@ export function postServer(list: (query: URLSearchParams) => Response = () => js
     "GET /staff/api/models/post/schema": () => json(200, schema),
     "GET /staff/api/models/post": (request) => list(new URL(request.url).searchParams),
   });
+}
+
+/** `post` #1 as `GET /models/post/1` answers it: the same row as the list's first, with its relations and what the viewer may do. */
+export function recordDoc(overrides: Partial<RecordDoc> = {}): RecordDoc {
+  return {
+    table: "post",
+    pk: "id",
+    label: "Hello world",
+    link: { id: 1, table: "post", label: "Hello world" },
+    record: {
+      id: 1,
+      title: "Hello world",
+      status: "published",
+      views: 1200,
+      author: { id: 7, table: "authors", label: "Ada" },
+      published_at: "2026-12-20T10:00:00Z",
+    },
+    m2m: {},
+    reverse: [{ table: "comment", field: "post", label: "Comments", count: 2 }],
+    perms: FULL_ACCESS,
+    row_actions: ["view", "edit", "delete"],
+    ...overrides,
+  };
 }

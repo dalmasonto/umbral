@@ -1,0 +1,281 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ModelAction, ModelSchema, RecordDoc } from "@/lib/api-types";
+import { envelope, json, modelSchema, postServer, recordDoc, renderApp, schemaField } from "@/__tests__/harness";
+
+const DOC = "/staff/api/models/post/1";
+const action = (key: string, over: Partial<ModelAction> = {}): ModelAction => ({
+  key,
+  label: key.charAt(0).toUpperCase() + key.slice(1),
+  icon: null,
+  variant: "default",
+  scope: "both",
+  confirm: null,
+  permission: null,
+  builtin: false,
+  ...over,
+});
+const ACTIONS = [
+  action("view", { label: "Open", scope: "row", builtin: true }),
+  action("edit", { scope: "row", builtin: true }),
+  action("delete", { variant: "destructive", builtin: true }),
+  action("publish", { icon: "send" }),
+];
+
+/** A server that keeps the record, the way the real one does: a PATCH changes it and the next GET shows the change. */
+function recordServer(options: { doc?: RecordDoc; schema?: ModelSchema; patch?: (body: Record<string, unknown>) => Response | undefined } = {}) {
+  let current = options.doc ?? recordDoc();
+  const api = postServer(undefined, options.schema ?? modelSchema({ label_singular: "Post", actions: ACTIONS }));
+  api.handlers[`GET ${DOC}`] = () => json(200, current);
+  api.handlers[`PATCH ${DOC}`] = async (request) => {
+    const body = (await request.clone().json()) as Record<string, unknown>;
+    const refused = options.patch?.(body);
+    if (refused) return refused;
+    current = { ...current, record: { ...current.record, ...body } };
+    return json(200, current);
+  };
+  return api;
+}
+const writes = (api: ReturnType<typeof recordServer>, method: string) => api.requests.filter((r) => r.method === method && new URL(r.url).pathname.startsWith("/staff/api/models/post/"));
+const sheet = () => screen.findByRole("dialog");
+
+beforeEach(() => window.localStorage.clear());
+afterEach(() => vi.restoreAllMocks());
+
+describe("previewing a record", () => {
+  const withPublish = () => recordDoc({ row_actions: ["view", "edit", "delete", "publish"] });
+
+  it("opens from a link, shows every value the way its field draws it, and every relation is a link", async () => {
+    renderApp({ api: recordServer(), entries: ["/staff/app/models/post?record=1"] });
+    const dialog = await sheet();
+
+    expect(await within(dialog).findByRole("heading", { name: "Hello world" })).toBeInTheDocument();
+    expect(within(dialog).getByText("1,200")).toBeInTheDocument();
+    expect(within(dialog).getByText("Published")).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Ada" })).toHaveAttribute("href", "/staff/app/models/authors?record=7");
+    // A reverse relation opens that model's list filtered to this record, with how many there are.
+    const related = within(dialog).getByRole("link", { name: /Comments/ });
+    expect(related).toHaveAttribute("href", "/staff/app/models/comment?filter_post=1");
+    expect(related).toHaveTextContent("2");
+  });
+
+  it("opening a row in the list puts the record in the URL, and closing it leaves the list as it was", async () => {
+    const { router } = renderApp({ api: recordServer(), entries: ["/staff/app/models/post?search=hello"] });
+    await userEvent.click(await screen.findByRole("link", { name: "Hello world" }));
+    await sheet();
+    const opened = new URLSearchParams(router.state.location.search);
+    expect([opened.get("record"), opened.get("search")]).toEqual(["1", "hello"]);
+
+    // The header's X and the footer's Close do the same thing.
+    await userEvent.click(within(await sheet()).getAllByRole("button", { name: "Close" })[0]!);
+    await waitFor(() => expect(router.state.location.search).toBe("?search=hello"));
+  });
+
+  it("'e' switches to editing, and does nothing while you are typing", async () => {
+    const { router } = renderApp({ api: recordServer(), entries: ["/staff/app/models/post?record=1"] });
+    await within(await sheet()).findByRole("heading", { name: "Hello world" });
+    await userEvent.keyboard("e");
+    await waitFor(() => expect(router.state.location.search).toBe("?record=1&mode=edit"));
+    const title = await screen.findByLabelText(/^Title/);
+    await userEvent.type(title, "e");
+    expect(router.state.location.search).toBe("?record=1&mode=edit");
+  });
+
+  it("a viewer who cannot change the record is offered no Edit", async () => {
+    const doc = recordDoc({ perms: { view: true, add: false, change: false, delete: false }, row_actions: ["view"] });
+    const { router } = renderApp({ api: recordServer({ doc }), entries: ["/staff/app/models/post?record=1"] });
+    const dialog = await sheet();
+    await within(dialog).findByRole("heading", { name: "Hello world" });
+    expect(within(dialog).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    await userEvent.keyboard("e");
+    expect(router.state.location.search).toBe("?record=1");
+  });
+
+  it("says so when the record does not exist, and when you may not see it", async () => {
+    const missing = recordServer();
+    missing.handlers[`GET ${DOC}`] = () => envelope(404, "not_found", "No such post.");
+    const first = renderApp({ api: missing, entries: ["/staff/app/models/post?record=1"] });
+    expect(await within(await sheet()).findByText("Not found")).toBeInTheDocument();
+    first.unmount();
+
+    const hidden = recordServer();
+    hidden.handlers[`GET ${DOC}`] = () => envelope(403, "forbidden", "You may not view posts.");
+    renderApp({ api: hidden, entries: ["/staff/app/models/post?record=1"] });
+    expect(await within(await sheet()).findByText("You don't have access to this")).toBeInTheDocument();
+  });
+
+  it("runs a custom action on the record from the Actions menu", async () => {
+    const api = recordServer({ doc: withPublish() });
+    api.handlers["POST /staff/api/models/post/actions/publish"] = () => json(200, { result: { kind: "toast", level: "success", message: "Published." }, matched: 1 });
+    renderApp({ api, entries: ["/staff/app/models/post?record=1"] });
+    const dialog = await sheet();
+    await userEvent.click(await within(dialog).findByRole("button", { name: /Actions/ }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Publish" }));
+
+    expect(await screen.findByText("Published.")).toBeInTheDocument();
+    const [request] = api.requests.filter((r) => r.method === "POST" && r.url.endsWith("/actions/publish"));
+    expect(await request!.json()).toEqual({ ids: ["1"] });
+  });
+});
+
+describe("editing a record", () => {
+  const edit = ["/staff/app/models/post?record=1&mode=edit"];
+
+  it("sends only the field that changed, then shows the saved record", async () => {
+    const api = recordServer();
+    const { router } = renderApp({ api, entries: edit });
+    const title = await screen.findByLabelText(/^Title/);
+    expect(title).toHaveValue("Hello world");
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+
+    await userEvent.clear(title);
+    await userEvent.type(title, "Hello again");
+    expect(await screen.findByText("Unsaved changes")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    const [patch] = writes(api, "PATCH");
+    expect(patch!.headers.get("X-CSRF-Token")).toBe("session-token");
+    expect(await patch!.json()).toEqual({ title: "Hello again" });
+    await waitFor(() => expect(router.state.location.search).toBe("?record=1"));
+    expect(await within(await sheet()).findByText("Hello again")).toBeInTheDocument();
+  });
+
+  it("puts the server's validation message under the field it is about, and leaves the form as typed", async () => {
+    const api = recordServer({ patch: () => envelope(422, "validation_failed", "Please fix the errors below.", { fields: { title: ["A post with this title already exists."] } }) });
+    renderApp({ api, entries: edit });
+    const title = await screen.findByLabelText(/^Title/);
+    await userEvent.clear(title);
+    await userEvent.type(title, "Taken");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const message = await screen.findByText("A post with this title already exists.");
+    expect(message).toHaveAttribute("role", "alert");
+    expect(title).toHaveAttribute("aria-invalid", "true");
+    expect(title).toHaveAccessibleDescription(/already exists/);
+    expect(title).toHaveValue("Taken");
+    // Fixing the value takes the stale message away.
+    await userEvent.type(title, "!");
+    expect(screen.queryByText("A post with this title already exists.")).not.toBeInTheDocument();
+  });
+
+  it("shows what the server said about a field this form does not have, instead of dropping it", async () => {
+    const api = recordServer({ patch: () => envelope(422, "validation_failed", "Fix it.", { fields: { slug: ["Slug is reserved."] }, non_field: ["Dates overlap."] }) });
+    renderApp({ api, entries: edit });
+    await userEvent.type(await screen.findByLabelText(/^Title/), "x");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    const alert = await screen.findByText("Dates overlap.");
+    expect(alert.closest("[role=alert]")).toHaveTextContent("slug: Slug is reserved.");
+  });
+
+  it("asks before throwing away edits, and Keep editing keeps them", async () => {
+    const { router } = renderApp({ api: recordServer(), entries: edit });
+    const title = await screen.findByLabelText(/^Title/);
+    await userEvent.type(title, " more");
+
+    await userEvent.click(within(await sheet()).getByRole("button", { name: "Close" }));
+    const ask = await screen.findByRole("alertdialog");
+    expect(within(ask).getByText("Discard unsaved changes?")).toBeInTheDocument();
+    await userEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(router.state.location.search).toBe("?record=1&mode=edit");
+    expect(screen.getByLabelText(/^Title/)).toHaveValue("Hello world more");
+  });
+
+  it("Discard closes the Sheet; Esc asks too", async () => {
+    const { router } = renderApp({ api: recordServer(), entries: edit });
+    await userEvent.type(await screen.findByLabelText(/^Title/), " more");
+
+    await userEvent.keyboard("{Escape}");
+    const ask = await screen.findByRole("alertdialog");
+    await userEvent.click(within(ask).getByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("closes without asking when nothing was changed", async () => {
+    const { router } = renderApp({ api: recordServer(), entries: edit });
+    await screen.findByLabelText(/^Title/);
+    await userEvent.click(within(await sheet()).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("JSON that does not parse is refused on the field, and nothing is sent", async () => {
+    const schema = modelSchema({
+      label_singular: "Post",
+      fields: [
+        schemaField("id", "integer", "number", { primary_key: true, readonly: true }),
+        schemaField("title", "text", "text", { required: true }),
+        schemaField("meta", "json", "json", { nullable: true }),
+      ],
+    });
+    const doc = recordDoc({ record: { id: 1, title: "Hello world", meta: { a: 1 } } });
+    const api = recordServer({ doc, schema });
+    renderApp({ api, entries: edit });
+
+    const editor = await screen.findByRole("textbox", { name: "Meta, JSON" });
+    expect(editor).toHaveValue('{\n  "a": 1\n}');
+    await userEvent.clear(editor);
+    await userEvent.type(editor, "{{oops");
+    expect(await screen.findByText(/Valid JSON|Not valid|Expected|Unexpected|Line/i, { selector: "[role=status]" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText(/^Not valid JSON/)).toBeInTheDocument();
+    expect(writes(api, "PATCH")).toHaveLength(0);
+  });
+});
+
+describe("creating a record", () => {
+  it("the list offers New, which opens a blank form; Create sends the filled fields and shows the new record", async () => {
+    const api = recordServer();
+    api.handlers["POST /staff/api/models/post"] = () => json(201, recordDoc({ label: "Brand new", link: { id: 9, table: "post", label: "Brand new" }, record: { id: 9, title: "Brand new", status: "draft", views: 0, author: null, published_at: null } }));
+    api.handlers["GET /staff/api/models/post/9"] = () => json(200, recordDoc({ label: "Brand new", record: { id: 9, title: "Brand new", status: "draft", views: 0, author: null, published_at: null } }));
+    const { router } = renderApp({ api, entries: ["/staff/app/models/post"] });
+
+    await userEvent.click(await screen.findByRole("button", { name: "New post" }));
+    const dialog = await sheet();
+    expect(within(dialog).getByRole("heading", { name: "New post" })).toBeInTheDocument();
+    expect(router.state.location.search).toBe("?mode=create");
+    expect(await screen.findByLabelText(/^Title/)).toHaveValue("");
+
+    await userEvent.type(screen.getByLabelText(/^Title/), "Brand new");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    expect(await screen.findByText("Created the post.")).toBeInTheDocument();
+    const [post] = api.requests.filter((r) => r.method === "POST" && new URL(r.url).pathname === "/staff/api/models/post");
+    expect(await post!.json()).toEqual({ title: "Brand new", published_at: null });
+    await waitFor(() => expect(router.state.location.search).toBe("?record=9"));
+    expect(await within(await sheet()).findByRole("heading", { name: "Brand new" })).toBeInTheDocument();
+  });
+
+  it("a user who may not add sees no New button, and a pasted create link says why", async () => {
+    const schema = modelSchema({ label_singular: "Post", perms: { view: true, add: false, change: true, delete: true } });
+    const first = renderApp({ api: recordServer({ schema }), entries: ["/staff/app/models/post"] });
+    await screen.findByRole("table", { name: "Posts" });
+    expect(screen.queryByRole("button", { name: "New post" })).not.toBeInTheDocument();
+    first.unmount();
+
+    renderApp({ api: recordServer({ schema }), entries: ["/staff/app/models/post?mode=create"] });
+    expect(await within(await sheet()).findByText("You don't have access to this")).toBeInTheDocument();
+  });
+});
+
+describe("deleting from the form", () => {
+  it("asks first, then removes the record and closes without a 'discard changes' question", async () => {
+    const api = recordServer();
+    api.handlers["POST /staff/api/models/post/actions/delete"] = () => json(200, { result: { kind: "toast", level: "success", message: "Deleted 1 post." }, matched: 1 });
+    const { router } = renderApp({ api, entries: ["/staff/app/models/post?record=1&mode=edit"] });
+    await userEvent.type(await screen.findByLabelText(/^Title/), " (edited)");
+
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const ask = await screen.findByRole("alertdialog");
+    expect(within(ask).getByText("Delete this record?")).toBeInTheDocument();
+    await userEvent.click(within(ask).getByRole("button", { name: "Delete" }));
+
+    expect(await screen.findByText("Deleted 1 post.")).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    expect(screen.queryByText("Discard unsaved changes?")).not.toBeInTheDocument();
+  });
+});

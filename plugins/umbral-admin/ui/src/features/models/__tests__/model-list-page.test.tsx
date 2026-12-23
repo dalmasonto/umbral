@@ -266,6 +266,7 @@ describe("opening a record", () => {
 
     await waitFor(() => expect(router.state.location.search).toContain("record=2"));
     expect(router.state.location.search).toContain("search=hello");
-    expect(within(table).getByRole("row", { name: "Second post" })).toHaveAttribute("aria-current", "true");
+    // The Sheet is modal, so the list behind it is hidden from assistive tech while it is open: query it as hidden.
+    expect(within(table).getByRole("row", { name: "Second post", hidden: true })).toHaveAttribute("aria-current", "true");
   });
 });

@@ -4,12 +4,13 @@ import type { RouteHandle } from "@/app/route-handle";
 import { RequireAuth } from "@/app/session";
 import { DashboardPage } from "@/features/dashboard/dashboard-page";
 import { ModelListPage } from "@/features/models/model-list-page";
+import { RecordPage } from "@/features/records/record-page";
 import { LoginPage } from "@/features/login/login-page";
 import { NotFoundPage } from "@/features/not-found/not-found-page";
 
 /**
- * Paths are relative to the router's basename (`<admin_base>/app`). Record and view screens are added as they are
- * built; until then their URLs fall through to the not-found state rather than to a placeholder.
+ * Paths are relative to the router's basename (`<admin_base>/app`). View screens are added as they are built;
+ * until then their URLs fall through to the not-found state rather than to a placeholder.
  */
 export const routes: RouteObject[] = [
   { path: "/login", element: <LoginPage /> },
@@ -23,12 +24,15 @@ export const routes: RouteObject[] = [
       { index: true, element: <DashboardPage />, handle: { crumb: "Overview" } satisfies RouteHandle },
       {
         path: "models/:table",
-        element: <ModelListPage />,
         handle: {
           crumb: (match, nav) =>
             nav?.apps.flatMap((app) => app.models).find((model) => model.table === match.params.table)?.label ??
             String(match.params.table),
         } satisfies RouteHandle,
+        children: [
+          { index: true, element: <ModelListPage /> },
+          { path: ":id", element: <RecordPage />, handle: { crumb: (match) => `#${String(match.params.id)}` } satisfies RouteHandle },
+        ],
       },
       { path: "*", element: <NotFoundPage />, handle: { crumb: "Not found" } satisfies RouteHandle },
     ],

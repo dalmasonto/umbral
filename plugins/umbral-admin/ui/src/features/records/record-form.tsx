@@ -1,0 +1,99 @@
+import { useId } from "react";
+import { Icon } from "@/components/icon";
+import { describedByFor, FieldShell } from "@/features/records/fields/field-shell";
+import { rendererFor } from "@/features/records/fields/registry";
+import type { FormValue } from "@/features/records/field-codecs";
+import { readOnlyFields, type FormValues, type ServerErrors } from "@/features/records/form-state";
+import type { ModelSchema, RecordDoc, SchemaField } from "@/lib/api-types";
+import { cn } from "@/lib/utils";
+
+const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const hintFor = (field: SchemaField) => (field.kind === "datetime-local" ? `Your time zone: ${ZONE}.` : undefined);
+
+interface Props {
+  formId: string;
+  schema: ModelSchema;
+  doc: RecordDoc | null;
+  fields: SchemaField[];
+  values: FormValues;
+  onChange: (name: string, value: FormValue) => void;
+  errors: ServerErrors;
+  disabled: boolean;
+  onSubmit: () => void;
+}
+
+/**
+ * The record's form, generated from the schema: one control per field in declared order, chosen by the field's
+ * kind (or its named widget). Errors from the server sit under the control they belong to; what does not belong
+ * to a visible control is listed at the top, so nothing the server said is dropped.
+ */
+export function RecordForm({ formId, schema, doc, fields, values, onChange, errors, disabled, onSubmit }: Props) {
+  const uid = useId();
+  const readOnly = doc ? readOnlyFields(schema, doc) : [];
+  return (
+    <form
+      id={formId}
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit();
+      }}
+      className="space-y-6"
+    >
+      {errors.general.length > 0 && (
+        <div role="alert" className="flex gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+          <Icon name="circle-alert" className="mt-0.5 size-4 shrink-0" />
+          <ul className="space-y-0.5">
+            {errors.general.map((message) => (
+              <li key={message}>{message}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2">
+        {fields.map((field) => {
+          const { Edit, wide } = rendererFor(field);
+          const id = `${uid}-${field.name}`;
+          const fieldErrors = errors.byField[field.name] ?? [];
+          const hint = hintFor(field);
+          return (
+            <div key={field.name} className={cn(wide && "sm:col-span-2")}>
+              <FieldShell field={field} id={id} errors={fieldErrors} hint={hint}>
+                <Edit
+                  field={field}
+                  value={values[field.name] ?? null}
+                  onChange={(value) => onChange(field.name, value)}
+                  id={id}
+                  invalid={fieldErrors.length > 0}
+                  describedBy={describedByFor(id, field, hint, fieldErrors)}
+                  disabled={disabled}
+                  table={schema.table}
+                />
+              </FieldShell>
+            </div>
+          );
+        })}
+      </div>
+
+      {doc && readOnly.length > 0 && (
+        <dl className="grid grid-cols-1 gap-x-5 gap-y-3 border-t border-border pt-4 text-sm sm:grid-cols-2">
+          {readOnly.map((field) => {
+            const { Display, wide } = rendererFor(field);
+            return (
+              <div key={field.name} className={cn(wide && "sm:col-span-2")}>
+                <dt className="flex items-center gap-1.5 text-muted-foreground">
+                  {field.label}
+                  <Icon name="lock" className="size-3" aria-label="Read-only" role="img" />
+                </dt>
+                <dd className="mt-0.5">
+                  <Display field={field} value={field.kind === "m2m" ? doc.m2m[field.name] : doc.record[field.name]} badges={schema.badges[field.name]} />
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+      )}
+    </form>
+  );
+}

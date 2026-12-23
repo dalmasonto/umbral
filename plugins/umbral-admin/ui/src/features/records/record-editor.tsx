@@ -1,0 +1,177 @@
+import { useId, useMemo, useState } from "react";
+import { toast } from "sonner";
+import { Icon } from "@/components/icon";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { useSaveRecord } from "@/features/records/api";
+import { DiscardDialog } from "@/features/records/discard-dialog";
+import type { FormValue } from "@/features/records/field-codecs";
+import { buildPayload, changedFields, editableFields, initialValues, sortServerErrors, type FormValues, type ServerErrors } from "@/features/records/form-state";
+import type { RecordNav } from "@/features/records/record-nav";
+import { RecordForm } from "@/features/records/record-form";
+import { useLeaveGuard } from "@/features/records/use-leave-guard";
+import { useRecordActions } from "@/features/records/use-record-actions";
+import { isApiError } from "@/lib/api";
+import { isFullRecord, type ModelSchema, type RecordDoc, type RecordWriteAnswer } from "@/lib/api-types";
+
+const NO_ERRORS: ServerErrors = { byField: {}, general: [] };
+
+type After = "view" | "stay" | "another";
+
+interface Props {
+  schema: ModelSchema;
+  /** The saved record, or `null` to create a new one. */
+  doc: RecordDoc | null;
+  nav: RecordNav;
+}
+
+const idOf = (answer: RecordWriteAnswer) => String(isFullRecord(answer) ? answer.record[answer.pk] : answer.id);
+
+/**
+ * Editing a record, or creating one. It keeps the unsaved values, knows whether they differ from what is saved
+ * (which arms the leave guard, the "Unsaved changes" mark and Save), sends only what changed, and puts the server's
+ * validation errors under the fields they belong to. Rendered as a scrolling body and a sticky footer.
+ */
+export function RecordEditor({ schema, doc, nav }: Props) {
+  const creating = doc === null;
+  const formId = useId();
+  const fields = useMemo(() => editableFields(schema), [schema]);
+  const initial = useMemo(() => initialValues(schema, doc), [schema, doc]);
+  const [values, setValues] = useState<FormValues>(initial);
+  const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
+  const save = useSaveRecord(schema.table);
+
+  const dirty = changedFields(fields, initial, values).length > 0;
+  const guard = useLeaveGuard(dirty);
+  // Deleting from the form leaves it: let that navigation through without the "discard changes" question.
+  const actions = useRecordActions({
+    schema,
+    id: doc ? String(doc.record[doc.pk]) : "",
+    onDeleted: () => {
+      guard.allow();
+      nav.close();
+    },
+  });
+  const deleteAction = schema.actions.find((action) => action.key === "delete");
+  const canDelete = !creating && !!deleteAction && doc.row_actions.includes("delete");
+  const label = (schema.label_singular ?? "record").toLowerCase();
+
+  const change = (name: string, value: FormValue) => {
+    setValues((current) => ({ ...current, [name]: value }));
+    // An error described the value that was there; once it is edited the message is stale, not true.
+    if (errors.byField[name]) setErrors((current) => ({ ...current, byField: { ...current.byField, [name]: [] } }));
+  };
+
+  const submit = (after: After) => {
+    const { body, errors: clientErrors } = buildPayload(schema, initial, values, creating);
+    if (Object.keys(clientErrors).length > 0) {
+      setErrors({ byField: clientErrors, general: [] });
+      return;
+    }
+    if (!creating && Object.keys(body).length === 0) {
+      toast.info("Nothing to save: no field was changed.");
+      return;
+    }
+    save.mutate(
+      { id: creating ? null : String(doc.record[doc.pk]), body },
+      {
+        onSuccess: (answer) => {
+          setErrors(NO_ERRORS);
+          toast.success(creating ? `Created the ${label}.` : "Saved.");
+          const id = idOf(answer);
+          if (after === "another") {
+            setValues(initialValues(schema, null));
+            if (!creating) nav.toCreate();
+            return;
+          }
+          // The form is about to be replaced by the saved record: let that navigation through without asking.
+          if (after === "view") {
+            guard.allow();
+            nav.toPreview(id);
+          } else if (creating) {
+            guard.allow();
+            nav.toEdit(id);
+          }
+        },
+        onError: (error) => {
+          if (isApiError(error) && error.code === "validation_failed") setErrors(sortServerErrors(error, fields));
+          else toast.error(`Could not save: ${error instanceof Error ? error.message : String(error)}`);
+        },
+      },
+    );
+  };
+
+  const cancel = () => (creating ? nav.close() : nav.toPreview(String(doc.record[doc.pk])));
+
+  return (
+    <>
+      <div
+        className="min-h-0 flex-1 overflow-y-auto px-6 py-5"
+        onKeyDown={(event) => {
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+            event.preventDefault();
+            submit("view");
+          }
+        }}
+      >
+        <RecordForm formId={formId} schema={schema} doc={doc} fields={fields} values={values} onChange={change} errors={errors} disabled={save.isPending} onSubmit={() => submit("view")} />
+      </div>
+
+      <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-background px-6 py-3">
+        <div className="flex items-center gap-3">
+          {canDelete && deleteAction && (
+            <Button type="button" variant="ghost" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => actions.request(deleteAction)}>
+              <Icon name="trash-2" className="size-3.5" />
+              {deleteAction.label}
+            </Button>
+          )}
+          {dirty && (
+            <span className="flex items-center gap-1.5 text-sm text-muted-foreground" role="status">
+              <span className="size-1.5 rounded-full bg-warning" aria-hidden="true" />
+              Unsaved changes
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="outline" onClick={cancel}>
+            Cancel
+          </Button>
+          <div className="inline-flex">
+            <Button type="submit" form={formId} disabled={save.isPending || (!creating && !dirty)} className="rounded-r-none">
+              {save.isPending ? "Saving…" : creating ? "Create" : "Save"}
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  disabled={save.isPending}
+                  aria-label="More save options"
+                  title="Save and continue editing, Save and add another"
+                  className="w-8 rounded-l-none border-l border-primary-foreground/25 px-0"
+                >
+                  <Icon name="chevron-down" className="size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem disabled={!creating && !dirty} onSelect={() => submit("stay")}>
+                  Save and continue editing
+                </DropdownMenuItem>
+                {schema.perms.add && (
+                  <DropdownMenuItem disabled={!creating && !dirty} onSelect={() => submit("another")}>
+                    Save and add another
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </div>
+      </footer>
+
+      {actions.confirmDialog}
+      <DiscardDialog
+        blocker={guard.blocker}
+        what={creating ? `The new ${label} has not been created.` : `Your edits to this ${label} have not been saved.`}
+      />
+    </>
+  );
+}

@@ -13,7 +13,7 @@ import type { BulkTarget } from "@/features/models/selection";
  * Runs a model action over a target (these ids, or everything that matches) and carries out what it answers.
  * Whatever it answers, the model's queries are refreshed, since the action may have changed any row.
  */
-export function useActionRunner({ table, noun, onSuccess }: { table: string; noun: string; onSuccess?: () => void }) {
+export function useActionRunner({ table, noun, onSuccess }: { table: string; noun: string; onSuccess?: (action: ModelAction) => void }) {
   const api = useApi();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -34,7 +34,7 @@ export function useActionRunner({ table, noun, onSuccess }: { table: string; nou
     onSuccess: (outcome, { action }) => {
       void queryClient.invalidateQueries({ queryKey: modelKeys.all(table) });
       applyActionOutcome(outcome, { action, noun }, effects);
-      onSuccess?.();
+      onSuccess?.(action);
     },
     onError: (error, { action }) => {
       toast.error(`${action.label} failed: ${describeActionError(error)}`);
