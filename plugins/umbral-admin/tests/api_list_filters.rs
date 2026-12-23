@@ -193,10 +193,18 @@ async fn names(table: &str, query: &str) -> Vec<String> {
     )
     .await;
     assert_eq!(r.status.as_u16(), 200, "`{query}`; body: {}", r.raw);
-    r.body["rows"]
+    let rows = r.body["rows"]
         .as_array()
-        .unwrap_or_else(|| panic!("no rows in {}", r.raw))
-        .iter()
+        .unwrap_or_else(|| panic!("no rows in {}", r.raw));
+    // The pager's total is counted by the same query as the rows, so a filter
+    // that reached the rows but not the count would show here.
+    assert_eq!(
+        r.body["page"]["total"],
+        rows.len(),
+        "`{query}`: the total must match the rows: {}",
+        r.raw
+    );
+    rows.iter()
         .map(|row| row["name"].as_str().expect("row name").to_string())
         .collect()
 }

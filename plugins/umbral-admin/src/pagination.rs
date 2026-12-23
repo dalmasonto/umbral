@@ -309,6 +309,9 @@ mod tests {
             .collect()
     }
 
+    /// One row of the table: what it checks, the query pairs, the expected filters.
+    type Case<'a> = (&'a str, Vec<(&'a str, &'a str)>, Vec<ColumnFilter>);
+
     fn filter(field: &str, values: &[&str]) -> ColumnFilter {
         ColumnFilter::new(field, values.iter().map(|v| v.to_string()).collect())
     }
@@ -316,7 +319,7 @@ mod tests {
     /// The three spellings, and what each does with a comma.
     #[test]
     fn column_filters_read_the_three_spellings() {
-        let cases: Vec<(&str, Vec<(&str, &str)>, Vec<ColumnFilter>)> = vec![
+        let cases: Vec<Case> = vec![
             (
                 "one plain value",
                 vec![("filter_status", "live")],
