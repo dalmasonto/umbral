@@ -5,7 +5,7 @@ sidebar_position: 20
 badge: beta
 ---
 
-The admin is a single-page app (React, shadcn/ui, Tailwind, ApexCharts) that ships **inside** the `umbral-admin` crate. There is nothing to install or configure: add `AdminPlugin` and the app is served at `<admin base>/`. It replaced the server-rendered admin of earlier releases; the old URLs (`<admin base>/<table>/`, `<admin base>/<table>/<id>`, `<admin base>/custom-views/<path>/`) answer with a permanent redirect to the page that replaced them.
+The admin is a single-page app (React, shadcn/ui, Tailwind, ApexCharts) that ships **inside** the `umbral-admin` crate. There is nothing to install or configure: add `AdminPlugin` and the app is served at `<admin base>/`. It replaced the server-rendered admin of earlier releases; the old URLs (`<admin base>/<table>/`, `<admin base>/<table>/<id>`, `<admin base>/custom-views/<path>/`) answer with a permanent redirect to the page that replaced them. So do the app's own earlier URLs under `<admin base>/app/` (from before it took over the base): `<admin base>/app/models/post/7?page=2` goes to `<admin base>/models/post/7?page=2`, query string included.
 
 It uses your session cookie and your permissions, and every screen reads JSON from `<admin base>/api/`. That API is derived from the code you already wrote (your models, their fields and choices, your admin registrations and widgets), so the app never shows data your code did not declare. Running it needs no Node and no second port: the production build is compiled into your binary.
 
