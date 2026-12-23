@@ -41,7 +41,11 @@ async fn rls_plugin_skips_on_sqlite_without_failing_boot() {
     }
 }
 
-#[tokio::test]
+// `multi_thread` on purpose: `App::build` runs the plugin's `on_ready` through the sync-to-async bridge,
+// and on a current-thread runtime a Postgres pool cannot make progress while the bridge blocks the thread
+// (it used to hang 30 s and fail with `PoolTimedOut`). The bridge now refuses that combination with a clear
+// error, pinned by `tests/current_thread_postgres.rs`. The proper fix is an async lifecycle: gaps8 #42.
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs UMBRAL_TEST_POSTGRES_URL"]
 async fn rls_plugin_applies_policies_on_postgres() {
     let url =

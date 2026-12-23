@@ -61,8 +61,22 @@ use crate::settings::Settings;
 /// | Caller context | Bridge used |
 /// |---|---|
 /// | Multi-thread tokio runtime (`#[tokio::main]`, prod binaries) | `tokio::task::block_in_place` + `Handle::block_on` — parks the OS thread, doesn't block the executor |
-/// | Current-thread tokio runtime (`#[tokio::test]` default) | Spawns a dedicated OS thread with its own `Runtime`; `block_in_place` would panic here |
+/// | Current-thread tokio runtime (`#[tokio::test]` default) | Spawns a dedicated OS thread with its own `Runtime`; `block_in_place` would panic here. **Not usable when a Postgres pool is configured**: see below |
 /// | No ambient runtime (bare `main`, exotic callers) | Creates a temporary `Runtime` and `block_on`s |
+///
+/// ## Current-thread runtimes and Postgres
+///
+/// On a current-thread runtime the future runs on a *different* thread with its own runtime, while the
+/// calling thread blocks. A Postgres pool's connections are driven by the reactor of the runtime that
+/// created them, and that is the very thread now blocked, so any query on such a pool would sit until
+/// sqlx's 30 s acquire timeout and then fail with `PoolTimedOut`. SQLite is unaffected (its sqlx driver
+/// does its I/O on its own worker threads). Rather than hang, this returns
+/// [`BlockOnReadyError::CurrentThreadWithPostgres`] (or panics with the same message from
+/// [`block_on_ready`]) whenever a Postgres pool is configured and the caller is on a current-thread
+/// runtime. Use `#[tokio::main]` or `#[tokio::test(flavor = "multi_thread")]`.
+///
+/// The proper fix is an async plugin lifecycle (`App::build_async` / async `on_ready`) so no bridge is
+/// needed at all: gaps8 #42.
 ///
 /// ## Why not just `Handle::current().block_on(fut)`?
 ///
@@ -80,7 +94,46 @@ use crate::settings::Settings;
 ///     Ok(())
 /// }
 /// ```
+///
+/// Prefer [`try_block_on_ready`] in `on_ready`: it hands the runtime error back as a `PluginError`, so
+/// `App::build()` returns a clear `Err` instead of panicking.
 pub fn block_on_ready<F>(fut: F) -> F::Output
+where
+    F: std::future::Future + Send,
+    F::Output: Send,
+{
+    try_block_on_ready(fut).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Why [`try_block_on_ready`] refused to run a future.
+#[derive(Debug)]
+pub enum BlockOnReadyError {
+    /// A Postgres pool is configured and the caller is on a current-thread tokio runtime, where the
+    /// pool's connections cannot make progress while this call blocks the thread (gaps8 #42).
+    CurrentThreadWithPostgres,
+}
+
+impl std::fmt::Display for BlockOnReadyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CurrentThreadWithPostgres => write!(
+                f,
+                "App::build needs a multi-thread tokio runtime when a Postgres pool is configured: this \
+                 runtime is current-thread, so the pool's connections are driven by the thread this call \
+                 blocks and every query would time out. Use #[tokio::main] or \
+                 #[tokio::test(flavor = \"multi_thread\")]"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for BlockOnReadyError {}
+
+/// [`block_on_ready`] that reports an unsupported runtime as a value instead of panicking.
+///
+/// Returns `Err(BlockOnReadyError::CurrentThreadWithPostgres)` on a current-thread runtime when a
+/// Postgres pool is configured (see [`block_on_ready`]); otherwise runs `fut` and returns `Ok`.
+pub fn try_block_on_ready<F>(fut: F) -> Result<F::Output, BlockOnReadyError>
 where
     F: std::future::Future + Send,
     F::Output: Send,
@@ -105,11 +158,17 @@ where
             //   boundary safely — the scope join guarantees the
             //   spawned thread exits before the frame does.
             if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
-                tokio::task::block_in_place(|| handle.block_on(fut))
+                Ok(tokio::task::block_in_place(|| handle.block_on(fut)))
             } else {
+                // A Postgres pool created on THIS runtime is driven by the thread we are about
+                // to block, so it could never answer the future below (gaps8 #42): refuse
+                // instead of hanging until sqlx's acquire timeout.
+                if crate::db::has_postgres_pool() {
+                    return Err(BlockOnReadyError::CurrentThreadWithPostgres);
+                }
                 // Current-thread (or unknown flavor): escape to a
                 // scoped thread with its own single-thread runtime.
-                std::thread::scope(|s| {
+                Ok(std::thread::scope(|s| {
                     s.spawn(|| {
                         tokio::runtime::Builder::new_current_thread()
                             .enable_all()
@@ -119,16 +178,16 @@ where
                     })
                     .join()
                     .expect("block_on_ready: scoped thread panicked")
-                })
+                }))
             }
         }
         Err(_) => {
             // No ambient runtime. Build a temporary one for this call.
-            tokio::runtime::Builder::new_current_thread()
+            Ok(tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .expect("block_on_ready: failed to build runtime")
-                .block_on(fut)
+                .block_on(fut))
         }
     }
 }
