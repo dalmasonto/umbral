@@ -388,7 +388,10 @@ async fn an_inline_row_saved_with_its_parent_is_recorded_on_the_child() {
 async fn a_refused_save_leaves_no_audit_row() {
     let f = boot().await;
     let (_, order) = create_as(&f.alice, "e2eorder", json!({ "number": "B-1" })).await;
+    // The create IS in the trail: without this the count below would be zero
+    // before and after, and the test would pass whether or not audit worked.
     let before = history("e2eorder", order).await.len();
+    assert_eq!(before, 1, "the create of the order is recorded");
 
     // The parent's own change is fine; the inline row is not (a `sku` over its
     // `max_length`), so the whole save is refused and rolled back.
