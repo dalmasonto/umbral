@@ -19,7 +19,7 @@ use super::{actions, inline_rows, labels, model};
 use crate::AdminState;
 use crate::discovery::pk_column;
 use crate::permcheck::Action as Perm;
-use crate::rows::{effective_search_fields_owned, is_queryable_col, readonly_set};
+use crate::rows::{WriteMode, effective_search_fields_owned, is_queryable_col, readonly_set};
 use crate::view::{input_kind, sql_type_name};
 
 /// Changelist page size when the `AdminModel` does not set one.
@@ -39,7 +39,8 @@ pub(crate) async fn schema(
         ApiError::Internal
     })?;
 
-    let readonly = readonly_set(meta, cfg);
+    let readonly = readonly_set(meta, cfg, WriteMode::Update);
+    let readonly_on_create = readonly_set(meta, cfg, WriteMode::Create);
     let searchable = effective_search_fields_owned(cfg, meta);
     let filters = model::filter_fields(meta, cfg);
     let password_field = cfg.and_then(|c| c.password_field.as_deref());
@@ -48,7 +49,16 @@ pub(crate) async fn schema(
         .fields
         .iter()
         .filter(|c| !labels::is_hidden_column(c))
-        .map(|c| field_json(c, &readonly, &searchable, &filters, password_field))
+        .map(|c| {
+            field_json(
+                c,
+                &readonly,
+                &readonly_on_create,
+                &searchable,
+                &filters,
+                password_field,
+            )
+        })
         .collect();
     fields.extend(
         meta.m2m_relations
@@ -114,15 +124,24 @@ pub(crate) async fn schema(
 }
 
 /// One column as the client sees it.
+///
+/// `readonly` is whether the column is read-only on a record that EXISTS, and
+/// `readonly_on_create` whether it is read-only on the form that creates one. They
+/// differ for `#[umbral(noedit)]`: a value supplied once, when the record is made.
+/// `required` is the create form's: a client validating a NEW record needs to know
+/// that a NOT NULL `noedit` column must be filled in.
 pub(super) fn field_json(
     col: &Column,
     readonly: &[String],
+    readonly_on_create: &[String],
     searchable: &[String],
     filters: &[String],
     password_field: Option<&str>,
 ) -> Value {
     let kind = input_kind(col);
     let is_readonly = col.primary_key || col.noedit || readonly.iter().any(|n| n == &col.name);
+    let is_readonly_on_create =
+        col.primary_key || readonly_on_create.iter().any(|n| n == &col.name);
     // The form's own exclusions (view::form_fields_for): the key, noform
     // columns, framework-stamped timestamps, and the password column (which
     // has its own confirm flow).
@@ -135,7 +154,7 @@ pub(super) fn field_json(
     // input whose "empty" is itself a value (an unchecked box) or is carried
     // outside the form (uploads).
     let required = in_form
-        && !is_readonly
+        && !is_readonly_on_create
         && !col.nullable
         && col.default.is_empty()
         && !matches!(kind, "bool" | "file" | "image");
@@ -167,6 +186,7 @@ pub(super) fn field_json(
         "widget": col.widget,
         "nullable": col.nullable,
         "readonly": is_readonly,
+        "readonly_on_create": is_readonly_on_create,
         "in_form": in_form,
         "required": required,
         "max_length": if col.max_length > 0 { json!(col.max_length) } else { Value::Null },
@@ -194,6 +214,7 @@ fn m2m_field_json(rel: &M2MRelation, filters: &[String]) -> Value {
         "widget": null,
         "nullable": true,
         "readonly": false,
+        "readonly_on_create": false,
         "in_form": true,
         "required": false,
         "max_length": null,

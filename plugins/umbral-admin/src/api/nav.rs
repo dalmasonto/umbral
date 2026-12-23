@@ -64,7 +64,10 @@ pub(crate) async fn nav(
                 .get(table)
                 .map(|(plugin, _)| *plugin)
                 .unwrap_or(reg.plugin.as_str());
-            let perms = AdminPerms::for_viewer(codenames.as_ref(), owner, table);
+            let perms = match metas.get(table) {
+                Some((_, meta)) => AdminPerms::for_model(codenames.as_ref(), owner, meta),
+                None => AdminPerms::for_viewer(codenames.as_ref(), owner, table),
+            };
             if !perms.can_view {
                 continue;
             }

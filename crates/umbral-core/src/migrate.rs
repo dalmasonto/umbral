@@ -483,6 +483,18 @@ pub struct ModelMeta {
     /// deserialized snapshot, where it reads as `false`.
     #[serde(skip)]
     pub internal: bool,
+    /// gaps8 #91 — mirrors `Model::ADMIN_CREATE` (`#[umbral(admin_create = false)]`):
+    /// the admin must not create rows of this model.
+    ///
+    /// `#[serde(skip, default = "default_true")]` for the same reason as
+    /// [`Self::internal`]: this is runtime policy, not schema, so it never enters a
+    /// snapshot and cannot cause migration churn. The default is the point. A
+    /// skipped field is read back with its default, and for this flag a stray
+    /// `false` would mean "creation refused", so a deserialized `ModelMeta` says
+    /// `true`, exactly like [`ModelMeta::default`]. Only the live registry, built
+    /// from `Model::ADMIN_CREATE`, can say `false`.
+    #[serde(skip, default = "default_true")]
+    pub admin_create: bool,
     /// features #73 — `#[umbral(view = "...")]`. `Some(sql)` means this model is
     /// backed by a database VIEW whose body is `sql`; the migration engine emits
     /// `CREATE VIEW` for it and never `CREATE TABLE`. Carried on `ModelMeta` (not
@@ -570,6 +582,7 @@ impl Default for ModelMeta {
             soft_delete: false,
             audited: false,
             internal: false,
+            admin_create: true,
             view: None,
             materialized: false,
             app_label: default_app_label(),
@@ -705,6 +718,7 @@ impl ModelMeta {
             soft_delete: T::SOFT_DELETE,
             audited: T::AUDITED,
             internal: T::INTERNAL,
+            admin_create: T::ADMIN_CREATE,
             view: T::VIEW.map(|s| s.to_string()),
             materialized: T::MATERIALIZED,
             app_label: T::APP_LABEL.to_string(),
@@ -7575,6 +7589,7 @@ mod tests {
                 soft_delete: false,
                 audited: false,
                 internal: false,
+                admin_create: true,
                 app_label: "app".to_string(),
                 list_display: Vec::new(),
                 search_fields: Vec::new(),
@@ -7608,6 +7623,7 @@ mod tests {
                 soft_delete: false,
                 audited: false,
                 internal: false,
+                admin_create: true,
                 app_label: "app".to_string(),
                 list_display: Vec::new(),
                 search_fields: Vec::new(),
@@ -8022,6 +8038,7 @@ mod tests {
                 soft_delete: false,
                 audited: false,
                 internal: false,
+                admin_create: true,
                 app_label: "app".into(),
                 list_display: Vec::new(),
                 search_fields: Vec::new(),

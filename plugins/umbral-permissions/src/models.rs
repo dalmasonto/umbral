@@ -91,6 +91,10 @@ use umbral::orm::{ForeignKey, M2M};
     // gaps8 #31: the authorization model is framework state, closed to REST by
     // default (all six `permissions_*` tables carry this).
     internal,
+    // gaps8 #91: content types are seeded at boot for every registered model; one made
+    // by hand points at a model that does not exist. (`Permission` stays creatable: a
+    // custom permission is a real thing to add.)
+    admin_create = false,
     // (app_label, model) globally identifies a content type — two
     // rows with the same pair would let two Permission rows with the
     // same `<app>.<codename>` point at different `content_type_id`,

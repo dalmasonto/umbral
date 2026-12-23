@@ -271,6 +271,23 @@ impl AdminPerms {
             Some(set) => Self::from_codenames(set, plugin, table),
         }
     }
+
+    /// [`Self::for_viewer`] for a model whose metadata is in hand: a model that opts
+    /// out of creation through the admin (`#[umbral(admin_create = false)]`,
+    /// gaps8 #91) never allows `add`, whatever the viewer holds. Every place that
+    /// reports or enforces `add` goes through here, so the sidebar, the schema, the
+    /// record document and the create endpoint cannot disagree.
+    pub(crate) fn for_model(
+        codenames: Option<&std::collections::HashSet<String>>,
+        plugin: &str,
+        meta: &umbral::migrate::ModelMeta,
+    ) -> Self {
+        let mut perms = Self::for_viewer(codenames, plugin, &meta.table);
+        if !meta.admin_create {
+            perms.can_add = false;
+        }
+        perms
+    }
 }
 
 /// Whether the viewer may read the audit log: they hold `view` on the audit
@@ -509,5 +526,40 @@ mod tests {
             super::has_codename(&superuser, super::SUPERUSER_ONLY_PERMISSION).await,
             "superuser must be allowed SUPERUSER_ONLY_PERMISSION"
         );
+    }
+}
+
+#[cfg(test)]
+mod for_model_tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn meta(table: &str, admin_create: bool) -> umbral::migrate::ModelMeta {
+        umbral::migrate::ModelMeta {
+            table: table.to_string(),
+            admin_create,
+            ..umbral::migrate::ModelMeta::default()
+        }
+    }
+
+    /// A viewer who holds everything still cannot `add` to a model that opted out of
+    /// creation, and the other three actions are untouched.
+    #[test]
+    fn a_model_that_refuses_creation_never_allows_add() {
+        let perms = AdminPerms::for_model(None, "app", &meta("owned", false));
+        assert!(!perms.can_add, "the model refuses creation");
+        assert!(perms.can_view && perms.can_change && perms.can_delete);
+    }
+
+    #[test]
+    fn an_ordinary_model_keeps_the_viewers_own_permissions() {
+        let perms = AdminPerms::for_model(None, "app", &meta("ordinary", true));
+        assert!(perms.can_add && perms.can_view && perms.can_change && perms.can_delete);
+
+        let mut held = HashSet::new();
+        held.insert(codename("app", "ordinary", Action::View));
+        let perms = AdminPerms::for_model(Some(&held), "app", &meta("ordinary", true));
+        assert!(perms.can_view);
+        assert!(!perms.can_add, "no add_ordinary held");
     }
 }

@@ -8,7 +8,7 @@
             "icon": "settings-2",
             "label": "User preference",
             "perms": {
-              "add": true,
+              "add": false,
               "change": true,
               "delete": true,
               "view": true
@@ -64,7 +64,7 @@
             "icon": "list",
             "label": "Content types",
             "perms": {
-              "add": true,
+              "add": false,
               "change": true,
               "delete": true,
               "view": true

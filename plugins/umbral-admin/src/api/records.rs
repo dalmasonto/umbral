@@ -20,7 +20,9 @@
 //!   let it believe the write landed. A secret column gets the same answer as a
 //!   column that does not exist, so a response never confirms one is there.
 //!   Fields the client may legitimately echo back (the primary key, readonly,
-//!   `noedit`, framework-stamped columns) are skipped silently instead.
+//!   framework-stamped columns, and a `noedit` column when changing a record)
+//!   are skipped silently instead. A `noedit` column is the value a record is
+//!   created with, so a create writes it.
 //! - **PATCH is partial.** A key that is absent keeps its value. The form path
 //!   treats an absent checkbox as "unchecked" and an absent many-to-many field
 //!   as "nothing selected"; neither reading is right for JSON, so only the
@@ -50,9 +52,9 @@ use crate::discovery::{discover_models, find_model, pk_column};
 use crate::error::AdminError;
 use crate::handlers::crud;
 use crate::permcheck::{Action as Perm, AdminPerms};
-use crate::rows::readonly_set;
+use crate::rows::{WriteMode, readonly_set};
 use crate::util::{is_unique_violation, parse_unique_violation_column};
-use crate::view::{input_kind, validate_form};
+use crate::view::{input_kind, validate_form_in};
 
 /// `GET /api/models/{table}/{id}`.
 pub(crate) async fn detail(
@@ -429,9 +431,16 @@ impl WritePlan {
 }
 
 /// Translate `body` for `meta`, deciding per key whether it is written,
-/// silently skipped (a client echoing a record back) or refused.
-fn plan(meta: &ModelMeta, cfg: Option<&AdminConfig>, body: &Map<String, Value>) -> WritePlan {
-    let readonly = readonly_set(meta, cfg);
+/// silently skipped (a client echoing a record back) or refused. `mode` is
+/// whether the body creates a record or changes one: a `noedit` column is
+/// written by the first and skipped by the second.
+fn plan(
+    meta: &ModelMeta,
+    cfg: Option<&AdminConfig>,
+    body: &Map<String, Value>,
+    mode: WriteMode,
+) -> WritePlan {
+    let readonly = readonly_set(meta, cfg, mode);
     let password_field = cfg.and_then(|c| c.password_field.as_deref());
     let mut plan = WritePlan::default();
     for (name, value) in body {
@@ -547,9 +556,14 @@ async fn prepare(
     body: &Map<String, Value>,
     partial: bool,
 ) -> Result<WritePlan, ApiError> {
-    let mut plan = plan(meta, cfg, body);
+    let mode = if partial {
+        WriteMode::Update
+    } else {
+        WriteMode::Create
+    };
+    let mut plan = plan(meta, cfg, body, mode);
 
-    let mut problems = validate_form(meta, &plan.form, cfg);
+    let mut problems = validate_form_in(meta, &plan.form, cfg, mode);
     // A JSON client sends an instant as RFC 3339 (`…Z`, `…+03:00`), which the
     // write path parses correctly; the form check only knows the
     // `datetime-local` shape a browser input emits.
