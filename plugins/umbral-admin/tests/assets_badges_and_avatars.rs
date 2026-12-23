@@ -2,7 +2,9 @@
 //! #27 (declarative Choices & boolean semantic badges), and
 //! #29 (declarative user avatar field binding + monogram fallbacks).
 
-#![allow(dead_code, private_interfaces)]
+// `restore_last_path` is deprecated (gaps8 #92). This test is template-admin only and still drives
+// it; the admin flip deletes the template admin and this file with it.
+#![allow(dead_code, deprecated, private_interfaces)]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};

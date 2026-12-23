@@ -114,6 +114,46 @@ pub fn admin_base_path() -> String {
     branding::current().base_path
 }
 pub use urls::{admin_model_url, admin_view_url};
+
+/// The dashboard builder methods deprecated in 0.0.14 stay deprecated: calling one under
+/// `#![deny(deprecated)]` must not compile. The first block is the control, so a typo in the
+/// crate path cannot make the `compile_fail` blocks pass for the wrong reason.
+///
+/// ```
+/// let _ = umbral_admin::AdminPlugin::default().restore_last_path(false);
+/// ```
+///
+/// ```compile_fail
+/// #![deny(deprecated)]
+/// let _ = umbral_admin::AdminPlugin::default().dashboard_models_hidden();
+/// ```
+///
+/// ```compile_fail
+/// #![deny(deprecated)]
+/// let _ = umbral_admin::AdminPlugin::default().dashboard_models_only(&["order"]);
+/// ```
+///
+/// ```compile_fail
+/// #![deny(deprecated)]
+/// let _ = umbral_admin::AdminPlugin::default().dashboard_models_all();
+/// ```
+///
+/// ```compile_fail
+/// #![deny(deprecated)]
+/// let _ = umbral_admin::AdminPlugin::default().dashboard_models_title("Data");
+/// ```
+///
+/// ```compile_fail
+/// #![deny(deprecated)]
+/// let _ = umbral_admin::AdminPlugin::default().dashboard_models_subtitle("Tables");
+/// ```
+///
+/// ```compile_fail
+/// #![deny(deprecated)]
+/// let _ = umbral_admin::AdminPlugin::default().restore_last_path(false);
+/// ```
+#[cfg(doctest)]
+struct DeprecatedDashboardBuilders;
 pub use widgets::{
     BarPayload, CardPayload, CatalogEntry, ChartPoint, DonutPayload, DonutSlice, FeedItem,
     FeedPayload, FilterOption, FilterSpec, HeatmapCell, HeatmapPayload, HeatmapRow, KpiPayload,
@@ -446,6 +486,9 @@ impl AdminPlugin {
         &self.base_path
     }
 
+    /// **Deprecated since 0.0.14.** The single-page admin does not read this; it shaped only the
+    /// template dashboard, which is removed in 0.0.14, so from then on the call changes nothing.
+    ///
     /// Hide the dashboard's "Models" cards section entirely. Use
     /// when the operator's primary view is widget-driven and a
     /// long model grid would be noise (200-model enterprise
@@ -454,11 +497,22 @@ impl AdminPlugin {
     /// ```ignore
     /// AdminPlugin::default().dashboard_models_hidden()
     /// ```
+    #[deprecated(
+        since = "0.0.14",
+        note = "the single-page admin does not read this: its sidebar lists every model the \
+            viewer may view and its dashboard is made of widgets. Feature a model with \
+            `dashboard_section` and `register_widget` (link to it with \
+            `admin_model_url`), and hide one with permissions. It shaped only the \
+            template dashboard, which is removed in 0.0.14"
+    )]
     pub fn dashboard_models_hidden(mut self) -> Self {
         self.dashboard_models = DashboardModelsConfig::Hidden;
         self
     }
 
+    /// **Deprecated since 0.0.14.** The single-page admin does not read this; it shaped only the
+    /// template dashboard, which is removed in 0.0.14, so from then on the call changes nothing.
+    ///
     /// Show only a curated subset of models on the dashboard, in
     /// the given order. Unknown table names are dropped silently
     /// (typo-safe — if one plugin is unregistered the rest still
@@ -474,16 +528,35 @@ impl AdminPlugin {
     /// `models![Product, Order, Customer]` macro that resolves
     /// each type to its `Model::TABLE` so a rename in the
     /// struct doesn't require updating string references here.
+    #[deprecated(
+        since = "0.0.14",
+        note = "the single-page admin does not read this: its sidebar lists every model the \
+            viewer may view and its dashboard is made of widgets. Feature a model with \
+            `dashboard_section` and `register_widget` (link to it with \
+            `admin_model_url`), and hide one with permissions. It shaped only the \
+            template dashboard, which is removed in 0.0.14"
+    )]
     pub fn dashboard_models_only<S: Into<String> + Clone>(mut self, tables: &[S]) -> Self {
         self.dashboard_models =
             DashboardModelsConfig::Only(tables.iter().cloned().map(Into::into).collect());
         self
     }
 
+    /// **Deprecated since 0.0.14.** The single-page admin does not read this; it shaped only the
+    /// template dashboard, which is removed in 0.0.14, so from then on the call changes nothing.
+    ///
     /// Explicit reset to the default — show every registered
     /// model. Useful when a wrapper builder has previously
     /// configured a subset / hidden and you want the full grid
     /// back.
+    #[deprecated(
+        since = "0.0.14",
+        note = "the single-page admin does not read this: its sidebar lists every model the \
+            viewer may view and its dashboard is made of widgets. Feature a model with \
+            `dashboard_section` and `register_widget` (link to it with \
+            `admin_model_url`), and hide one with permissions. It shaped only the \
+            template dashboard, which is removed in 0.0.14"
+    )]
     pub fn dashboard_models_all(mut self) -> Self {
         self.dashboard_models = DashboardModelsConfig::All;
         self
@@ -532,20 +605,43 @@ impl AdminPlugin {
         self
     }
 
+    /// **Deprecated since 0.0.14.** The single-page admin does not read this; it shaped only the
+    /// template dashboard, which is removed in 0.0.14, so from then on the call changes nothing.
+    ///
     /// Override the heading shown above the model-cards section.
     /// Default "Models". Pair with `dashboard_models_subtitle`
     /// for a one-line explainer.
+    #[deprecated(
+        since = "0.0.14",
+        note = "the single-page admin does not read this. A dashboard heading is a section \
+            title: use `WidgetSection::new(title).subtitle(..)` with `dashboard_section`. \
+            It labelled only the template dashboard's model grid, which is removed in \
+            0.0.14"
+    )]
     pub fn dashboard_models_title(mut self, title: impl Into<String>) -> Self {
         self.dashboard_models_title = title.into();
         self
     }
 
+    /// **Deprecated since 0.0.14.** The single-page admin does not read this; it shaped only the
+    /// template dashboard, which is removed in 0.0.14, so from then on the call changes nothing.
+    ///
     /// Optional one-line caption under the model-cards heading.
+    #[deprecated(
+        since = "0.0.14",
+        note = "the single-page admin does not read this. A dashboard heading is a section \
+            title: use `WidgetSection::new(title).subtitle(..)` with `dashboard_section`. \
+            It labelled only the template dashboard's model grid, which is removed in \
+            0.0.14"
+    )]
     pub fn dashboard_models_subtitle(mut self, subtitle: impl Into<String>) -> Self {
         self.dashboard_models_subtitle = Some(subtitle.into());
         self
     }
 
+    /// **Deprecated since 0.0.14.** The single-page admin does not read this; it shaped only the
+    /// template dashboard, which is removed in 0.0.14, so from then on the call changes nothing.
+    ///
     /// Control whether the admin "restore where I left off" feature is
     /// active (default: **`true`** — on by default, opt out to disable).
     ///
@@ -564,6 +660,12 @@ impl AdminPlugin {
     /// ```ignore
     /// AdminPlugin::default().restore_last_path(false)
     /// ```
+    #[deprecated(
+        since = "0.0.14",
+        note = "the single-page admin does not read this and nothing replaces it. It \
+            controlled only the template admin's redirect to the last visited list, which \
+            is removed in 0.0.14"
+    )]
     pub fn restore_last_path(mut self, enabled: bool) -> Self {
         self.restore_last_path = enabled;
         self
