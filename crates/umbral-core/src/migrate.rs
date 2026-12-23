@@ -1394,6 +1394,30 @@ pub struct Column {
     pub slug_from: Option<String>,
 }
 
+impl Column {
+    /// True for a column the framework fills in itself, which a client may echo back in a body
+    /// and is never asked to supply: the primary key, `auto_now` / `auto_now_add`,
+    /// `auto_user` / `auto_user_add` and `auto_uuid`.
+    pub fn is_server_managed(&self) -> bool {
+        self.primary_key
+            || self.auto_now
+            || self.auto_now_add
+            || self.auto_user
+            || self.auto_user_add
+            || self.auto_uuid
+    }
+
+    /// True when an UPDATE may not CHANGE this column (gaps8 #104): a `noedit` column is a value
+    /// supplied once, when the record is created, and read-only afterwards. Naming it with the
+    /// value it already holds is not a change (a PUT carries the whole object), so the caller
+    /// compares against the stored value ([`crate::orm::stored_value_unchanged`]). Not a `noform`
+    /// column (never written from a body, and dropped silently, which takes precedence) and not
+    /// a column the framework fills in itself (see [`Column::is_server_managed`]).
+    pub fn refuses_update(&self) -> bool {
+        self.noedit && !self.noform && !self.is_server_managed()
+    }
+}
+
 fn is_no_action(a: &crate::orm::FkAction) -> bool {
     matches!(a, crate::orm::FkAction::NoAction)
 }

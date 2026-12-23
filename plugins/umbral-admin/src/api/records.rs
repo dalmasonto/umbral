@@ -20,9 +20,11 @@
 //!   let it believe the write landed. A secret column gets the same answer as a
 //!   column that does not exist, so a response never confirms one is there.
 //!   Fields the client may legitimately echo back (the primary key, readonly,
-//!   framework-stamped columns, and a `noedit` column when changing a record)
-//!   are skipped silently instead. A `noedit` column is the value a record is
-//!   created with, so a create writes it.
+//!   framework-stamped columns) are skipped silently instead. A `noedit` column
+//!   is the value a record is created with, so a create writes it, and an update
+//!   that CHANGES one is refused by name (gaps8 #104): dropping it quietly would
+//!   be the same silent drop an unknown field is refused for. Naming it with the
+//!   value it already holds is an echo and is accepted.
 //! - **PATCH is partial.** A key that is absent keeps its value. The form path
 //!   treats an absent checkbox as "unchecked" and an absent many-to-many field
 //!   as "nothing selected"; neither reading is right for JSON, so only the
@@ -114,6 +116,7 @@ pub(crate) async fn update(
         return Err(not_found(&table, &id));
     }
     let mut plan = prepare(&cx.meta, cfg, &body, true).await?;
+    refuse_changed_noedit(&cx.meta, pk, &id, &body, &mut plan).await?;
     if let Some(rows) = &inline_body {
         inline_rows::prepare(&cx, cfg, rows, Some(id.as_str()), &mut plan).await?;
     }
@@ -409,6 +412,8 @@ pub(super) struct WritePlan {
     /// What the inline rows do, per inline (`"<table> +1 ~2 -0"`), for the
     /// audit entry. Empty when the body writes no inline row.
     pub(super) inline_changes: Vec<String>,
+    /// The `noedit` columns an UPDATE body names, to be compared with the stored record.
+    noedit: Vec<String>,
     /// Everything wrong with the body so far, by field.
     pub(super) errors: BTreeMap<String, Vec<String>>,
 }
@@ -433,7 +438,8 @@ impl WritePlan {
 /// Translate `body` for `meta`, deciding per key whether it is written,
 /// silently skipped (a client echoing a record back) or refused. `mode` is
 /// whether the body creates a record or changes one: a `noedit` column is
-/// written by the first and skipped by the second.
+/// written by the first and, in the second, set aside in `plan.noedit` until
+/// the stored value can be read ([`refuse_changed_noedit`]).
 fn plan(
     meta: &ModelMeta,
     cfg: Option<&AdminConfig>,
@@ -470,7 +476,16 @@ fn plan(
             plan.reject(name, "This field cannot be written through this endpoint.");
             continue;
         }
-        if server_managed(col) || readonly.contains(name) {
+        if server_managed(col) {
+            continue;
+        }
+        // gaps8 #104: supplied once, read-only afterwards. Whether this is a change is
+        // decided against the stored record, which `plan` does not have.
+        if matches!(mode, WriteMode::Update) && col.refuses_update() {
+            plan.noedit.push(name.clone());
+            continue;
+        }
+        if readonly.contains(name) {
             continue;
         }
         match form_string(col, value) {
@@ -486,12 +501,67 @@ fn plan(
 /// Columns the server owns: a client echoing a record back may send them, and
 /// they are skipped rather than written.
 pub(super) fn server_managed(col: &Column) -> bool {
-    col.primary_key
-        || col.auto_now
-        || col.auto_now_add
-        || col.auto_user
-        || col.auto_user_add
-        || col.auto_uuid
+    col.is_server_managed()
+}
+
+/// What a `noedit` column that an update tries to change is told (gaps8 #104).
+pub(super) const NOEDIT_CHANGED: &str = "This field cannot be changed after it is created.";
+
+/// The names of the `noedit` columns in `named` whose supplied value differs from what record
+/// `id` of `meta` stores (gaps8 #104). One keyed read, for those columns only. A record that is
+/// not there has nothing to protect; the caller's own existence check answers for it.
+pub(super) async fn changed_noedit(
+    meta: &ModelMeta,
+    pk: &Column,
+    id: &str,
+    named: &[(&Column, &Value)],
+) -> Result<Vec<String>, ApiError> {
+    if named.is_empty() {
+        return Ok(Vec::new());
+    }
+    let cols: Vec<String> = named.iter().map(|(c, _)| c.name.clone()).collect();
+    let stored = DynQuerySet::for_meta(meta)
+        .select_cols(&cols)
+        .filter_eq_string(&pk.name, id)
+        .limit(1)
+        .fetch_as_json()
+        .await
+        .map_err(|e| internal("noedit check", &meta.table, e))?
+        .pop();
+    let Some(stored) = stored else {
+        return Ok(Vec::new());
+    };
+    Ok(named
+        .iter()
+        .filter(|(col, supplied)| {
+            let held = stored.get(&col.name).unwrap_or(&Value::Null);
+            !umbral::orm::stored_value_unchanged(col, supplied, held)
+        })
+        .map(|(col, _)| col.name.clone())
+        .collect())
+}
+
+/// Refuse, by name, each `noedit` column of an update that really changes the record
+/// (gaps8 #104). An echo of the stored value is accepted and written nowhere.
+async fn refuse_changed_noedit(
+    meta: &ModelMeta,
+    pk: &Column,
+    id: &str,
+    body: &Map<String, Value>,
+    plan: &mut WritePlan,
+) -> Result<(), ApiError> {
+    let named: Vec<(&Column, &Value)> = plan
+        .noedit
+        .iter()
+        .filter_map(|name| {
+            let col = meta.fields.iter().find(|c| &c.name == name)?;
+            Some((col, body.get(name)?))
+        })
+        .collect();
+    for name in changed_noedit(meta, pk, id, &named).await? {
+        plan.reject(&name, NOEDIT_CHANGED);
+    }
+    Ok(())
 }
 
 /// One JSON value as the string the form pipeline parses for `col`.

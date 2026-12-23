@@ -68,7 +68,8 @@ To stop a column being **written** from an untrusted body, reach for a different
 | Hide it from responses | `#[umbral(private)]` (+ `allow_private_if` to unlock for some callers) |
 | Stop it being set by a client | `#[umbral(privileged)]` — the mass-assignment guard |
 | Neither readable nor writable, ever | `#[umbral(secret)]` |
-| Not a form field at all | `#[umbral(noform)]` / `#[umbral(noedit)]` |
+| Not a form field at all | `#[umbral(noform)]` |
+| Set on create, read-only after | `#[umbral(noedit)]` |
 
 <Callout type="warning">
   If you marked a column `private` expecting it to be unwritable, mark it `#[umbral(privileged)]` as well. `private` hides it; `privileged` protects it. Conflating the two used to make an honest `POST` fail with `cost: ["This field is required."]` — for a field the client had demonstrably just sent.

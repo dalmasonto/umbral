@@ -71,7 +71,7 @@ Declared on the model, enforced by the schema. `#[derive(Model)]` turns each of 
 | [Normalized fields](/docs/v0.0.1/orm/normalized-fields) | `#[umbral(trim, lowercase)]` | Canonicalizes on every write surface - typed, admin form, and REST. |
 | [Soft delete](/docs/v0.0.1/orm/soft-delete) | `#[umbral(soft_delete)]` | `deleted_at` column, excluded from queries by default. |
 | [File / image fields](/docs/v0.0.1/orm/file-image-fields) | `FileField`, `ImageField` | Uploads through the `Storage` backend, with an admin widget. |
-| [Privileged fields](/docs/v0.0.1/orm/privileged-fields) | `#[umbral(noform, noedit)]` | Keeps a column out of generated forms, or read-only in them. |
+| [Privileged fields](/docs/v0.0.1/orm/privileged-fields) | `#[umbral(noform, noedit)]` | Keeps a column out of generated forms (`noform`), or makes it set-once and read-only after create (`noedit`). |
 | Constraints | `#[umbral(unique, index, unique_together, indexes)]` | Emitted into migrations and autodetected on change. |
 | Choices | `#[umbral(choices = ...)]` | Rust enum ↔ DB `CHECK` constraint ↔ OpenAPI enum ↔ admin `<select>`. |
 | Timestamps | `#[umbral(auto_now, auto_now_add)]` | Set on write without touching your handler. |
