@@ -170,6 +170,8 @@ export interface SchemaField {
   help: string | null;
   default: unknown;
   choices: FieldChoice[];
+  /** The field holds several of its choices at once (a multi-choice column; a many-to-many field is always `true`). */
+  multi: boolean;
   relation: FieldRelation | null;
   sortable: boolean;
   searchable: boolean;
@@ -225,6 +227,10 @@ export interface ModelSchema {
     search_fields: string[];
     ordering: string[];
     per_page: number;
+    /** Columns the model declared editable in place in the list (`inline_edit_fields`). The SPA has no in-list editing yet (gaps8 #59). */
+    inline_edit: string[];
+    /** Configured width per column key (a CSS length). The list's own `columns[].width` carries the same, per column. */
+    column_widths: Record<string, string>;
   };
   actions: ModelAction[];
   /** The inline children, without rows: what the create form offers. */
@@ -266,6 +272,8 @@ export interface ListResponse {
   page: { page: number; page_size: number; total: number; total_pages: number };
   /** The action keys each row offers this viewer, by primary key. Bulk-only actions are not listed. */
   row_actions: Record<string, string[]>;
+  /** Whether a search can find anything in this model (the schema says the same; the list repeats it). */
+  searchable: boolean;
   trash: boolean;
   soft_delete: boolean;
 }
@@ -288,6 +296,8 @@ export interface BadgeSpec {
   tone?: string;
   /** A Lucide icon name. */
   icon?: string;
+  /** Tailwind classes written for the template admin. The SPA never applies them: it draws `tone` and `icon` itself. */
+  classes?: string;
 }
 
 /**

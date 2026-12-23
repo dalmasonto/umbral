@@ -1,0 +1,349 @@
+/**
+ * What the SPA expects of each Data API response, written as checkers over the SPA's OWN types (`lib/api-types.ts`).
+ * `obj<T>` must name every key of `T`, so a field added to a type without a line here is a compile error, and a fixture
+ * the server generated with a field the type does not name is a test failure: both directions are pinned.
+ * (Under `__tests__`, so it is not an input to the embedded-dist staleness hash.)
+ */
+import type { Csrf } from "@/lib/api";
+import type {
+  ActionVariant,
+  Avatar,
+  BadgeSpec,
+  BootstrapPayload,
+  Branding,
+  Capabilities,
+  CardPayload,
+  ChartPoint,
+  Facet,
+  FieldChoice,
+  FieldKind,
+  FieldRelation,
+  HistoryEntry,
+  HistoryPage,
+  InlineSpec,
+  KpiPayload,
+  ListColumn,
+  ListResponse,
+  ModelAction,
+  ModelPerms,
+  ModelSchema,
+  ModelTarget,
+  NavApp,
+  NavModel,
+  NavPayload,
+  NavView,
+  NavViewGroup,
+  PasswordOutcome,
+  Perms,
+  Prefs,
+  RecordDoc,
+  RecordRef,
+  RecordWriteBare,
+  RelationOptions,
+  RelationResolved,
+  ReverseRelation,
+  RunActionResponse,
+  SchemaField,
+  Series,
+  SessionUser,
+  WidgetCatalogEntry,
+  WidgetData,
+  WidgetFilterSpec,
+  WidgetPayload,
+} from "@/lib/api-types";
+import { any, arr, bool, dict, either, lit, members, nul, nullable, num, obj, str, tagged, type Check } from "@/__tests__/contract";
+
+const recordId = either(str, num);
+const page = obj<{ page: number; page_size: number; total: number; total_pages: number }>({ page: num, page_size: num, total: num, total_pages: num });
+const target = members<ModelTarget>({ model: true, audit: true, none: true });
+
+// ---- the error envelope (every non-2xx answer) ---------------------------------------------------------------
+
+/** `{ error: { code, message, fields?, non_field?, login_url?, csrf? } }`. */
+export const errorEnvelope: Check = obj<{ error: unknown }>({
+  error: obj<{ code: string; message: string; fields?: Record<string, string[]>; non_field?: string[]; login_url?: string; csrf?: Csrf }>(
+    { code: str, message: str, fields: dict(arr(str)), non_field: arr(str), login_url: str, csrf: obj<Csrf>({ token: str, header: str }) },
+    ["fields", "non_field", "login_url", "csrf"],
+  ),
+});
+
+// ---- session, nav --------------------------------------------------------------------------------------------
+
+export const bootstrap: Check = obj<BootstrapPayload>({
+  admin_base: str,
+  api_base: str,
+  user: obj<SessionUser>({
+    id: recordId,
+    username: str,
+    email: str,
+    is_staff: bool,
+    is_superuser: bool,
+    avatar: obj<Avatar>({ url: nullable(str), monogram: str }),
+  }),
+  perms: obj<Perms>({ enforced: bool, all: bool, codenames: arr(str) }),
+  capabilities: obj<Capabilities>({ audit_log: bool, system: bool }),
+  csrf: obj<Csrf>({ token: str, header: str }),
+  prefs: obj<Prefs>({ theme: lit("light", "dark", "system"), density: lit("comfortable", "compact"), sidebar_collapsed: bool }),
+  branding: obj<Branding>({ site_title: str, site_description: str, brand_color: str, version_label: nullable(str) }),
+});
+
+const modelPerms = obj<ModelPerms>({ view: bool, add: bool, change: bool, delete: bool });
+
+export const nav: Check = obj<NavPayload>({
+  apps: arr(
+    obj<NavApp>({
+      plugin: str,
+      label: str,
+      models: arr(obj<NavModel>({ table: str, label: str, icon: nullable(str), perms: modelPerms, count: nullable(num) }, ["count"])),
+    }),
+  ),
+  views: arr(obj<NavViewGroup>({ label: str, views: arr(obj<NavView>({ path: str, label: str, icon: nullable(str) })) })),
+});
+
+// ---- schema, list, record ------------------------------------------------------------------------------------
+
+const FIELD_KINDS: Record<FieldKind, true> = {
+  text: true,
+  textarea: true,
+  number: true,
+  bool: true,
+  date: true,
+  time: true,
+  "datetime-local": true,
+  select: true,
+  multiselect: true,
+  fk: true,
+  m2m: true,
+  json: true,
+  markdown: true,
+  rte: true,
+  code: true,
+  file: true,
+  image: true,
+  password: true,
+};
+const fieldKind = members<FieldKind>(FIELD_KINDS);
+const ACTION_VARIANTS: Record<ActionVariant, true> = { default: true, danger: true };
+
+const schemaField = obj<SchemaField>(
+  {
+    name: str,
+    label: str,
+    type: str,
+    kind: fieldKind,
+    widget: nullable(str),
+    nullable: bool,
+    readonly: bool,
+    in_form: bool,
+    required: bool,
+    max_length: nullable(num),
+    help: nullable(str),
+    default: any,
+    choices: arr(obj<FieldChoice>({ value: either(str, num, bool), label: str })),
+    multi: bool,
+    relation: nullable(obj<FieldRelation>({ kind: lit("fk", "m2m", "o2o"), table: str })),
+    sortable: bool,
+    searchable: bool,
+    filterable: bool,
+    primary_key: bool,
+    unique: bool,
+    write_only: bool,
+  },
+  ["write_only"],
+);
+
+const inline = obj<InlineSpec>(
+  {
+    model: str,
+    fk_field: str,
+    label: str,
+    label_singular: str,
+    kind: str,
+    extra: num,
+    can_delete: bool,
+    readonly_fields: arr(str),
+    perms: obj<{ add: boolean; change: boolean; delete: boolean }>({ add: bool, change: bool, delete: bool }),
+    fields: arr(schemaField),
+    rows: arr(dict(any)),
+    truncated: bool,
+  },
+  ["rows", "truncated"],
+);
+
+export const modelSchema: Check = obj<ModelSchema>(
+  {
+    table: str,
+    plugin: str,
+    label: str,
+    icon: nullable(str),
+    label_singular: str,
+    pk: str,
+    soft_delete: bool,
+    searchable: bool,
+    perms: modelPerms,
+    password_field: nullable(str),
+    fields: arr(schemaField),
+    list: obj<ModelSchema["list"]>({ display: arr(str), filters: arr(str), search_fields: arr(str), ordering: arr(str), per_page: num, inline_edit: arr(str), column_widths: dict(str) }),
+    actions: arr(
+      obj<ModelAction>({
+        key: str,
+        label: str,
+        icon: nullable(str),
+        variant: members<ActionVariant>(ACTION_VARIANTS),
+        scope: lit("row", "bulk", "both"),
+        confirm: nullable(str),
+        requires_confirm: bool,
+        permission: nullable(str),
+        builtin: bool,
+      }),
+    ),
+    inlines: arr(inline),
+    badges: dict(dict(obj<BadgeSpec>({ label: str, tone: str, icon: str, classes: str }, ["label", "tone", "icon", "classes"]))),
+  },
+  ["label_singular", "inlines"],
+);
+
+export const listResponse: Check = obj<ListResponse>({
+  columns: arr(
+    obj<ListColumn>({ key: str, label: str, type: str, kind: fieldKind, sortable: bool, align: lit("left", "right", "center"), width: nullable(either(str, num)) }),
+  ),
+  rows: arr(dict(any)),
+  facets: arr(
+    obj<Facet>(
+      {
+        field: str,
+        label: str,
+        type: str,
+        values: nullable(arr(str)),
+        relation: obj<{ kind?: "fk" | "m2m"; table: string }>({ kind: lit("fk", "m2m"), table: str }, ["kind"]),
+        truncated: bool,
+      },
+      ["values", "relation", "truncated"],
+    ),
+  ),
+  page,
+  row_actions: dict(arr(str)),
+  searchable: bool,
+  trash: bool,
+  soft_delete: bool,
+});
+
+const recordRef: Check = obj<RecordRef>({ id: recordId, table: str, label: nullable(str), target }, ["target"]);
+
+const passwordOutcome = obj<PasswordOutcome>({ changed: bool, sessions_revoked: nullable(num), tokens_revoked: nullable(num) }, ["sessions_revoked", "tokens_revoked"]);
+
+export const recordDoc: Check = obj<RecordDoc>(
+  {
+    table: str,
+    pk: str,
+    soft_delete: bool,
+    record: dict(any),
+    label: str,
+    link: recordRef,
+    m2m: dict(arr(recordRef)),
+    reverse: arr(obj<ReverseRelation>({ table: str, field: str, label: str, count: nullable(num) })),
+    perms: modelPerms,
+    row_actions: arr(str),
+    inlines: arr(inline),
+    password: passwordOutcome,
+  },
+  ["inlines", "password"],
+);
+
+export const recordWriteBare: Check = obj<RecordWriteBare>({ table: str, pk: str, id: recordId, perms: modelPerms, password: passwordOutcome }, ["password"]);
+
+export const history: Check = obj<HistoryPage>({
+  table: str,
+  id: str,
+  entries: arr(obj<HistoryEntry>({ id: recordId, action: str, summary: str, at: str, actor: nullable(recordRef) })),
+  page,
+});
+
+export const relationOptions: Check = obj<RelationOptions>({
+  items: arr(obj<{ value: string | number; label: string }>({ value: recordId, label: str })),
+  page: num,
+  page_size: num,
+  has_more: bool,
+});
+
+export const relationResolved: Check = obj<RelationResolved>({ items: arr(obj<{ value: string | number; label: string }>({ value: recordId, label: str })) });
+
+export const runActionResponse: Check = obj<RunActionResponse>({
+  matched: num,
+  result: tagged("kind", {
+    toast: obj<{ kind: "toast"; level: "success" | "info" | "warning" | "error"; message: string }>({ kind: lit("toast"), level: lit("success", "info", "warning", "error"), message: str }),
+    refresh: obj<{ kind: "refresh" }>({ kind: lit("refresh") }),
+    open_record: obj<{ kind: "open_record"; table: string; id: string }>({ kind: lit("open_record"), table: str, id: str }),
+    redirect: obj<{ kind: "redirect"; url: string }>({ kind: lit("redirect"), url: str }),
+  }),
+});
+
+// ---- the dashboard -------------------------------------------------------------------------------------------
+
+const span = obj<{ cols: number; rows: number }>({ cols: num, rows: num });
+const option = obj<{ value: string; label: string }>({ value: str, label: str });
+
+/** The keys every filter has; `active*` are in force only on a data answer. */
+const filterBase = { key: str, label: str, default: nullable(str), active: nullable(str), active_start: nullable(str), active_end: nullable(str) };
+const filterSpec: Check = tagged("kind", {
+  period: obj<Extract<WidgetFilterSpec, { kind: "period" }>>({ ...filterBase, kind: lit("period"), presets: arr(option) }, ["active", "active_start", "active_end"]),
+  choice: obj<Extract<WidgetFilterSpec, { kind: "choice" }>>({ ...filterBase, kind: lit("choice"), options: arr(option) }, ["active", "active_start", "active_end"]),
+  date_range: obj<Extract<WidgetFilterSpec, { kind: "date_range" }>>({ ...filterBase, kind: lit("date_range") }, ["active", "active_start", "active_end"]),
+  datetime_range: obj<Extract<WidgetFilterSpec, { kind: "datetime_range" }>>({ ...filterBase, kind: lit("datetime_range") }, ["active", "active_start", "active_end"]),
+});
+
+const point = obj<ChartPoint>({ x: str, y: num });
+const series = obj<Series>({ name: str, points: arr(point) });
+const slice = obj<{ label: string; value: number; color?: string | null }>({ label: str, value: num, color: nullable(str) }, ["color"]);
+
+const WIDGET_KINDS: Record<WidgetPayload["kind"], true> = {
+  card: true,
+  kpi: true,
+  line: true,
+  bar: true,
+  donut: true,
+  radial: true,
+  heatmap: true,
+  progress: true,
+  table: true,
+  feed: true,
+};
+const widgetKind = members<WidgetPayload["kind"]>(WIDGET_KINDS);
+
+export const widgetPayload: Check = tagged("kind", {
+  card: obj<CardPayload>(
+    { kind: lit("card"), value: str, unit: nullable(str), icon: nullable(str), subtitle: nullable(str), delta_percent: nullable(num), delta_label: nullable(str), sparkline: nullable(arr(num)) },
+    ["unit", "icon", "subtitle", "delta_percent", "delta_label", "sparkline"],
+  ),
+  kpi: obj<KpiPayload>({ kind: lit("kpi"), value: str, unit: nullable(str), delta: nullable(num), sparkline: nullable(arr(num)) }, ["unit", "delta", "sparkline"]),
+  line: obj<{ kind: "line"; series: Series[]; x_type: string }>({ kind: lit("line"), series: arr(series), x_type: str }),
+  bar: obj<{ kind: "bar"; series: Series[]; x_type: string }>({ kind: lit("bar"), series: arr(series), x_type: str }),
+  donut: obj<{ kind: "donut"; slices: Array<{ label: string; value: number; color?: string | null }> }>({ kind: lit("donut"), slices: arr(slice) }),
+  radial: obj<{ kind: "radial"; tracks: Array<{ label: string; value: number; color?: string | null }> }>({ kind: lit("radial"), tracks: arr(slice) }),
+  heatmap: obj<{ kind: "heatmap"; rows: Array<{ name: string; cells: Array<{ x: string; y: number }> }> }>({
+    kind: lit("heatmap"),
+    rows: arr(obj<{ name: string; cells: Array<{ x: string; y: number }> }>({ name: str, cells: arr(obj<{ x: string; y: number }>({ x: str, y: num })) })),
+  }),
+  progress: obj<{ kind: "progress"; items: Array<{ label: string; display: string; percent: number; color?: string | null }> }>({
+    kind: lit("progress"),
+    items: arr(obj<{ label: string; display: string; percent: number; color?: string | null }>({ label: str, display: str, percent: num, color: nullable(str) }, ["color"])),
+  }),
+  table: obj<{ kind: "table"; columns: Array<{ key: string; label: string }>; rows: Array<Record<string, unknown>>; view_all_url?: string | null }>(
+    { kind: lit("table"), columns: arr(obj<{ key: string; label: string }>({ key: str, label: str })), rows: arr(dict(any)), view_all_url: nullable(str) },
+    ["view_all_url"],
+  ),
+  feed: obj<{ kind: "feed"; items: Array<{ actor: string; verb: string; object: string; object_link?: string | null; at: string }>; view_all_url?: string | null }>(
+    {
+      kind: lit("feed"),
+      items: arr(obj<{ actor: string; verb: string; object: string; object_link?: string | null; at: string }>({ actor: str, verb: str, object: str, object_link: nullable(str), at: str }, ["object_link"])),
+      view_all_url: nullable(str),
+    },
+    ["view_all_url"],
+  ),
+});
+
+export const dashboardCatalog: Check = arr(obj<WidgetCatalogEntry>({ key: str, title: str, kind: widgetKind, default_span: span, span, filters: arr(filterSpec) }));
+export const widgetData: Check = obj<WidgetData>({ key: str, kind: widgetKind, title: str, payload: widgetPayload, exportable: bool, filters: arr(filterSpec) });
+export const layoutSaved: Check = obj<{ ok: boolean }>({ ok: bool });
+
+export { nul };
