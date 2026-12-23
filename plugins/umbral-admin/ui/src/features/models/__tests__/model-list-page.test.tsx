@@ -332,6 +332,22 @@ describe("display preferences", () => {
     expect(screen.getByRole("radio", { name: "Compact" })).toBeChecked();
   });
 
+  it("opens compact until someone picks otherwise, and then keeps their choice", async () => {
+    const first = renderApp({ api: postServer(), entries: [open()] });
+    const table = await findTable();
+    expect(screen.getByRole("radio", { name: "Compact" })).toBeChecked();
+    // Compact rows are the tighter padding on the cells themselves.
+    expect(within(within(table).getByRole("row", { name: "Hello world" })).getAllByRole("cell")[1]).toHaveClass("py-1.5");
+
+    await userEvent.click(screen.getByRole("radio", { name: "Comfortable" }));
+    expect(within(within(table).getByRole("row", { name: "Hello world" })).getAllByRole("cell")[1]).toHaveClass("py-3");
+    first.unmount();
+
+    renderApp({ api: postServer(), entries: [open()] });
+    await findTable();
+    expect(screen.getByRole("radio", { name: "Comfortable" })).toBeChecked();
+  });
+
   it("never lets the last column be hidden", async () => {
     window.localStorage.setItem("umbral-admin:table:post", JSON.stringify({ hidden: ["status", "views", "author", "published_at"], density: "comfortable" }));
     renderApp({ api: postServer(), entries: [open()] });
