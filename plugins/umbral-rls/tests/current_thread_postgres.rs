@@ -11,8 +11,8 @@
 
 use std::time::{Duration, Instant};
 
-use umbral::Settings;
 use umbral::BuildError;
+use umbral::Settings;
 use umbral::prelude::*;
 use umbral_rls::{Action, RlsPlugin};
 

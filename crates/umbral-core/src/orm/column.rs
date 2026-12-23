@@ -2050,7 +2050,9 @@ fn array_value_of(values: Vec<sea_query::Value>) -> sea_query::Value {
         V::ChronoDateTimeUtc(_) => A::ChronoDateTimeUtc,
         V::ChronoDateTimeLocal(_) => A::ChronoDateTimeLocal,
         V::ChronoDateTimeWithTimeZone(_) => A::ChronoDateTimeWithTimeZone,
-        other => panic!("umbral: ArrayCol operators cannot bind {other:?} elements as a Postgres array"),
+        other => {
+            panic!("umbral: ArrayCol operators cannot bind {other:?} elements as a Postgres array")
+        }
     };
     V::Array(ty, Some(Box::new(values)))
 }
@@ -3849,14 +3851,18 @@ mod array_predicate_values {
     fn contains_binds_one_array_holding_the_element() {
         let (sql, values) = render(vec![ArrayCol::<Doc>::new("tags").contains("info")]);
         assert!(sql.contains("\"tags\" @> $1"), "{sql}");
-        assert!(!sql.contains("ARRAY"), "no bracketed template any more: {sql}");
+        assert!(
+            !sql.contains("ARRAY"),
+            "no bracketed template any more: {sql}"
+        );
         assert_eq!(values, vec![strings(&["info"])]);
     }
 
     #[test]
     fn contains_all_binds_every_element_in_one_array() {
-        let (sql, values) =
-            render(vec![ArrayCol::<Doc>::new("tags").contains_all(["alpha", "beta", "gamma"])]);
+        let (sql, values) = render(vec![
+            ArrayCol::<Doc>::new("tags").contains_all(["alpha", "beta", "gamma"]),
+        ]);
         assert!(sql.contains("\"tags\" @> $1"), "{sql}");
         assert_eq!(values, vec![strings(&["alpha", "beta", "gamma"])]);
     }
@@ -3881,7 +3887,9 @@ mod array_predicate_values {
 
     #[test]
     fn the_nullable_column_variant_binds_as_well() {
-        let (sql, values) = render(vec![NullableArrayCol::<Doc>::new("scores").overlaps([1i64])]);
+        let (sql, values) = render(vec![
+            NullableArrayCol::<Doc>::new("scores").overlaps([1i64]),
+        ]);
         assert!(sql.contains("\"scores\" && $1"), "{sql}");
         assert_eq!(values.len(), 1, "one bound array: {values:?}");
     }
