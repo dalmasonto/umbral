@@ -119,18 +119,22 @@ async fn rls_plugin_applies_policies_on_postgres() {
     .unwrap();
     assert!(rls_enabled.0, "expected RLS to be enabled");
 
-    // Re-booting should be idempotent (DROP IF EXISTS + CREATE).
-    let _app2 = App::builder()
-        .settings(Settings::from_env().expect("figment defaults"))
-        .database("default", pool.clone())
-        .plugin(RlsPlugin::new().policy(
+    // Re-applying must be idempotent (DROP IF EXISTS + CREATE) and must reconcile away any policy no
+    // longer declared. This is done with `apply_to` on the same pool, not a second `App::build`: the
+    // settings and pool registries are process-wide `OnceLock`s, so a second build in one process
+    // panics ("umbral::settings::init called more than once"). An earlier version of this test built a
+    // second app, discarded its `Err`, and so asserted a reconcile that never ran (gaps8 #42 notes).
+    RlsPlugin::new()
+        .policy(
             "umbral_phase45_post",
             "user_can_read_own",
             Action::Select,
             "user_id = current_setting('app.user_id')::int",
-        ))
-        .build();
-    // The second boot reconciles live policies on managed tables: any policy
+        )
+        .apply_to(&pool)
+        .await
+        .expect("re-applying the policies must succeed");
+    // The re-apply reconciles live policies on managed tables: any policy
     // removed from the builder (`user_can_create_own`) is dropped inside the
     // same transaction (audit_2 R5), leaving only `user_can_read_own`.
     let after_reboot: Vec<(String,)> = sqlx::query_as(
