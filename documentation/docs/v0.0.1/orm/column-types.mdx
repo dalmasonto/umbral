@@ -72,7 +72,7 @@ pub struct Article {
 |---|---|
 | Postgres DDL | column emits as `VARCHAR(64)`, so PG enforces the cap with the same error path it uses for any constraint |
 | SQLite DDL | column stays `TEXT`. SQLite's type system is affinity-based; `VARCHAR(64)` and `TEXT` carry the same affinity and SQLite never enforces declared length. Nothing changes for you on SQLite. |
-| Admin form widget | `Text + max_length > 0` renders as `<input type="text" maxlength="64">` (single-line). Without `max_length`, the field renders as a `<textarea>` (prose). |
+| Admin form widget | A one-line input by default, whatever the cap (`max_length = 64`, or none). It is a multi-line `textarea` only when the model says so with `#[umbral(widget = "textarea")]`, when `max_length` is past 255, or when an unbounded `String` is named one of `description`, `body`, `content`, `notes`, `message`, `bio` or `summary` (exact names, lower case; `short_description` is one line). |
 | Admin changelist | The value is truncated at `N` characters when rendered in `list_display`, with `…` appended so the cut is visible. |
 
 `#[umbral(string)]` is the sibling attribute - it marks one field as the model's human-readable label, so the admin's default `list_display` becomes `[<that field>, <other short columns>]` when no explicit config is registered. See [Models - Display hints](./models#display-hints-string-max_length) for the full opt-in story.
@@ -181,7 +181,7 @@ The macro reads each field-level attribute straight off the struct field. Empty 
 | `#[umbral(min = N)]` / `#[umbral(max = N)]` | Numeric range validator. The dynamic-write path returns `WriteError::Validator { field, message }`; Postgres also gets a DDL CHECK so direct DB writes are caught. SQLite skips the CHECK (its CHECK syntax is more friction than safety here). |
 | `#[umbral(backend = "postgres")]` / `#[umbral(backend = "sqlite")]` | Restrict this field to a specific backend. The boot-time system check fails when the active backend isn't in the allow-list. Repeat the attribute to allow several. |
 | `#[umbral(string)]` / `#[umbral(string = true)]` | Mark this field as the model's human-readable label (display field). The admin uses it as the label column in the default `list_display` and as the picker label in FK / M2M choosers. See [Models - Display hints](./models#display-hints-string-max_length). |
-| `#[umbral(max_length = N)]` | Cap on a `String` field. Postgres DDL emits `VARCHAR(N)`; SQLite stays `TEXT` (affinity-equivalent). Admin form renders as `<input maxlength="N">` instead of `<textarea>`; changelist truncates display at N chars. |
+| `#[umbral(max_length = N)]` | Cap on a `String` field. Postgres DDL emits `VARCHAR(N)`; SQLite stays `TEXT` (affinity-equivalent). In the admin it is a one-line input up to 255 characters and a `textarea` past that. |
 | `#[umbral(choices)]` | The field's type implements [`umbral::orm::ChoiceField`] (typically via `#[derive(Choices)]`). Stored as TEXT; admin renders a `<select>`; Postgres gets a CHECK constraint. See ["Using a Rust enum"](#derivechoices---using-a-rust-enum-as-a-field-type) below. |
 | `#[umbral(cidr)]` | On an `ipnetwork::IpNetwork` field, declare it as Postgres `CIDR` (network address) instead of the default `INET`. Postgres-only. |
 | `#[umbral(macaddr)]` | Explicit marker for a `mac_address::MacAddress` field (`MACADDR`). The type already auto-detects, so this only documents intent. Postgres-only. |
@@ -286,7 +286,7 @@ pub struct Post {
     #[umbral(string, max_length = 80)]     // __str__ label + VARCHAR(80) on PG
     pub title: String,
 
-    pub body: String,                      // unbounded TEXT, renders as <textarea>
+    pub body: String,                      // unbounded TEXT; `body` is a prose name, so a <textarea>
 
     #[umbral(noedit)]                       // set on create, read-only after
     pub created_at: chrono::DateTime<chrono::Utc>,
