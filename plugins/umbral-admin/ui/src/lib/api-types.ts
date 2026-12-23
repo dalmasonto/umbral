@@ -285,13 +285,13 @@ export interface ReverseRelation {
   /** The foreign key on `table` that points back at this record. */
   field: string;
   label: string;
-  count: number;
+  /** How many rows point here; null when the server did not count them (the link is still there). */
+  count: number | null;
 }
 
 export interface RecordDoc {
   table: string;
   pk: string;
-  soft_delete: boolean;
   /**
    * Typed JSON, one entry per readable column. A foreign key is a `RecordRef`, a file or image a
    * `FileDescriptor`; a secret column is not here at all. Many-to-many selections are in `m2m`, not here.
@@ -306,6 +306,21 @@ export interface RecordDoc {
   /** The action keys this viewer may run on this record (`view`, `edit`, `delete`, and the app's own). */
   row_actions: string[];
 }
+
+/**
+ * What a write answers for a viewer who may add or change a record but not view it: no record to show. Only a
+ * full `RecordDoc` has `record`; everything else a screen needs after a save (the new id) is here.
+ */
+export interface RecordWriteBare {
+  table: string;
+  pk: string;
+  id: RecordId;
+  perms: ModelPerms;
+}
+
+export type RecordWriteAnswer = RecordDoc | RecordWriteBare;
+
+export const isFullRecord = (answer: RecordWriteAnswer): answer is RecordDoc => "record" in answer;
 
 /** A page of a relation field's choices, searched on the server (`GET .../{field}/options`). */
 export interface RelationOptions {

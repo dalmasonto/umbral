@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { modelSchema, schemaField } from "@/__tests__/harness";
+import { ApiError } from "@/lib/api";
+import type { ModelSchema, RecordDoc } from "@/lib/api-types";
+import { buildPayload, changedFields, editableFields, initialValues, readOnlyFields, sortServerErrors } from "@/features/records/form-state";
+
+const schema: ModelSchema = modelSchema({
+  password_field: "pw",
+  fields: [
+    schemaField("id", "integer", "number", { primary_key: true, readonly: true }),
+    schemaField("title", "text", "text", { required: true }),
+    schemaField("views", "integer", "number"),
+    schemaField("subtitle", "text", "text", { nullable: true }),
+    schemaField("meta", "json", "json", { nullable: true }),
+    schemaField("pw", "text", "text"),
+    schemaField("created", "datetime", "datetime-local", { readonly: true }),
+    schemaField("source", "text", "text", { in_form: false }),
+    schemaField("token", "text", "text", { in_form: false }),
+  ],
+});
+
+const doc: RecordDoc = {
+  table: "post",
+  pk: "id",
+  record: { id: 7, title: "Hello", views: 40, subtitle: null, meta: { a: 1 }, created: "2026-12-19T06:12:04Z", source: "web" },
+  label: "Hello",
+  link: { id: 7, table: "post", label: "Hello" },
+  m2m: {},
+  reverse: [],
+  perms: { view: true, add: true, change: true, delete: true },
+  row_actions: ["view", "edit", "delete"],
+};
+
+describe("which fields are editable", () => {
+  it("excludes the key, read-only and non-form columns, and the password column", () => {
+    expect(editableFields(schema).map((f) => f.name)).toEqual(["title", "views", "subtitle", "meta"]);
+  });
+
+  it("shows the rest read-only, except what the server withheld", () => {
+    // `token` is not in the record: it is a secret column the API never returns.
+    expect(readOnlyFields(schema, doc).map((f) => f.name)).toEqual(["created", "source"]);
+  });
+});
+
+describe("what a form opens with", () => {
+  it("is the saved record's values as form values", () => {
+    expect(initialValues(schema, doc)).toEqual({ title: "Hello", views: "40", subtitle: "", meta: '{\n  "a": 1\n}' });
+  });
+
+  it("is the schema's defaults for a new record", () => {
+    const withDefault = { ...schema, fields: schema.fields.map((f) => (f.name === "views" ? { ...f, default: 5 } : f)) };
+    expect(initialValues(withDefault, null)).toEqual({ title: "", views: "5", subtitle: "", meta: "" });
+  });
+});
+
+describe("what gets sent", () => {
+  const initial = initialValues(schema, doc);
+
+  it("an existing record sends only what changed, so untouched fields are never rewritten", () => {
+    const edited = { ...initial, views: "41" };
+    expect(changedFields(editableFields(schema), initial, edited).map((f) => f.name)).toEqual(["views"]);
+    expect(buildPayload(schema, initial, edited, false)).toEqual({ body: { views: 41 }, errors: {} });
+    expect(buildPayload(schema, initial, initial, false)).toEqual({ body: {}, errors: {} });
+  });
+
+  it("clearing a nullable field sends null, and typing JSON sends it parsed", () => {
+    const edited = { ...initial, meta: "", subtitle: "Sub" };
+    expect(buildPayload(schema, initial, edited, false).body).toEqual({ meta: null, subtitle: "Sub" });
+  });
+
+  it("JSON that does not parse blocks that field and sends nothing for it", () => {
+    const { body, errors } = buildPayload(schema, initial, { ...initial, meta: "{oops" }, false);
+    expect(body).toEqual({});
+    expect(errors.meta?.[0]).toMatch(/^Not valid JSON/);
+  });
+
+  it("a new record sends every field that has a value and leaves out what the server should default", () => {
+    const blank = initialValues(schema, null);
+    const { body } = buildPayload(schema, blank, { ...blank, title: "New" }, true);
+    // `views` is required-less but non-null: empty means "leave it out"; `subtitle`/`meta` are nullable: null.
+    expect(body).toEqual({ title: "New", subtitle: null, meta: null });
+  });
+});
+
+describe("a 422", () => {
+  const error = (fields: Record<string, string[]>, nonField: string[] = []) =>
+    new ApiError({ status: 422, code: "validation_failed", message: "Please fix the errors below.", fields, nonField });
+
+  it("puts a message under its control, and anything else at the top, named", () => {
+    const sorted = sortServerErrors(error({ title: ["Required."], mystery: ["Bad."] }, ["Dates overlap."]), editableFields(schema));
+    expect(sorted.byField).toEqual({ title: ["Required."] });
+    expect(sorted.general).toEqual(["Dates overlap.", "mystery: Bad."]);
+  });
+
+  it("never swallows an error that came with no detail", () => {
+    expect(sortServerErrors(error({}), editableFields(schema)).general).toEqual(["Please fix the errors below."]);
+  });
+});

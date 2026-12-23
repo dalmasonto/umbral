@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "@/app/services";
-import type { RecordDoc, RecordId, RelationOptions } from "@/lib/api-types";
+import { isFullRecord, type RecordDoc, type RecordId, type RecordWriteAnswer, type RelationOptions } from "@/lib/api-types";
 import { modelKeys } from "@/features/models/api";
 
 const modelPath = (table: string) => `/models/${encodeURIComponent(table)}`;
@@ -24,7 +24,8 @@ export function useRecord(table: string, id: string | undefined) {
 
 /**
  * Save: `PATCH` an existing record with only the fields that changed, `POST` a new one. Both answer with the
- * saved record, which replaces the cached copy, and every list of the model is refetched (a title, a sort
+ * saved record (which replaces the cached copy) or, for a viewer who cannot view it, just its id; every list of
+ * the model is refetched (a title, a sort
  * position or a filter match may have changed). Validation errors (422) are left to the caller to show on the
  * fields they belong to.
  */
@@ -33,9 +34,10 @@ export function useSaveRecord(table: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, body }: { id: string | null; body: Record<string, unknown> }) =>
-      id === null ? api.post<RecordDoc>(modelPath(table), body) : api.patch<RecordDoc>(recordPath(table, id), body),
-    onSuccess: (doc) => {
-      queryClient.setQueryData(recordKeys.one(table, String(doc.record[doc.pk])), doc);
+      id === null ? api.post<RecordWriteAnswer>(modelPath(table), body) : api.patch<RecordWriteAnswer>(recordPath(table, id), body),
+    onSuccess: (answer) => {
+      // A viewer who may change but not view gets no record back: there is nothing to cache for them.
+      if (isFullRecord(answer)) queryClient.setQueryData(recordKeys.one(table, String(answer.record[answer.pk])), answer);
       void queryClient.invalidateQueries({ queryKey: [...modelKeys.all(table), "list"] });
     },
   });

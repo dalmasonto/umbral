@@ -1,5 +1,6 @@
 import type { FileDescriptor, RecordRef, SchemaField } from "@/lib/api-types";
 import { parseTemporal } from "@/lib/format";
+import { isRecordRef } from "@/lib/record-ref";
 
 /**
  * Between what the API sends and what a form control holds. The form keeps text in text (a number being typed is
@@ -15,10 +16,6 @@ export type FormValue = string | boolean | null | RecordRef | RecordRef[] | Arra
 export type Converted = { ok: true; value: unknown } | { ok: false; message: string };
 
 const pad = (n: number) => String(n).padStart(2, "0");
-
-export function isRecordRef(value: unknown): value is RecordRef {
-  return typeof value === "object" && value !== null && "id" in value && "table" in value;
-}
 
 /** `2026-12-19T06:12:04Z` → `2026-12-19T09:12` in the viewer's zone, which is the zone the list shows it in. */
 function toLocalInput(raw: unknown): string {

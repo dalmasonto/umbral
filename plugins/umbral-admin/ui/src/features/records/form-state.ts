@@ -1,0 +1,80 @@
+import { ApiError } from "@/lib/api";
+import type { ModelSchema, RecordDoc, SchemaField } from "@/lib/api-types";
+import { emptyFormValue, sameFormValue, toApiValue, toFormValue, type FormValue } from "@/features/records/field-codecs";
+
+export type FormValues = Record<string, FormValue>;
+
+/** The fields a person fills in: in the form, not read-only, not the primary key, and not the password column (set by its own flow). */
+export function editableFields(schema: ModelSchema): SchemaField[] {
+  return schema.fields.filter((field) => field.in_form && !field.readonly && !field.primary_key && field.name !== schema.password_field);
+}
+
+/**
+ * Everything on the record the form does not edit but the viewer should still see: read-only and non-form columns
+ * (created/updated stamps), minus the key, minus anything the server withheld (a secret column is not in the record).
+ */
+export function readOnlyFields(schema: ModelSchema, doc: RecordDoc): SchemaField[] {
+  const editable = new Set(editableFields(schema).map((field) => field.name));
+  return schema.fields.filter(
+    (field) =>
+      !editable.has(field.name) &&
+      !field.primary_key &&
+      field.name !== schema.password_field &&
+      (field.name in doc.record || field.name in doc.m2m),
+  );
+}
+
+/** What each editable field holds when the form opens: the saved record's values, or the schema's defaults for a new one. */
+export function initialValues(schema: ModelSchema, doc: RecordDoc | null): FormValues {
+  const values: FormValues = {};
+  for (const field of editableFields(schema)) {
+    values[field.name] = doc ? toFormValue(field, doc.record[field.name], doc.m2m[field.name]) : emptyFormValue(field);
+  }
+  return values;
+}
+
+export function changedFields(fields: SchemaField[], initial: FormValues, values: FormValues): SchemaField[] {
+  return fields.filter((field) => !sameFormValue(initial[field.name], values[field.name]));
+}
+
+export interface Payload {
+  body: Record<string, unknown>;
+  /** Fields whose text could not be turned into a value (invalid JSON, a date that is not one): nothing is sent. */
+  errors: Record<string, string[]>;
+}
+
+/**
+ * The request body. An existing record sends only what changed (so an untouched field, including one this form can
+ * not edit faithfully, is never rewritten); a new one sends every field that has a value. A field the server should
+ * default (empty, required, no value to send) is left out rather than sent as a made-up empty.
+ */
+export function buildPayload(schema: ModelSchema, initial: FormValues, values: FormValues, creating: boolean): Payload {
+  const fields = creating ? editableFields(schema) : changedFields(editableFields(schema), initial, values);
+  const body: Record<string, unknown> = {};
+  const errors: Record<string, string[]> = {};
+  for (const field of fields) {
+    const converted = toApiValue(field, values[field.name]);
+    if (!converted.ok) errors[field.name] = [converted.message];
+    else if (converted.value !== undefined) body[field.name] = converted.value;
+  }
+  return { body, errors };
+}
+
+export interface ServerErrors {
+  byField: Record<string, string[]>;
+  /** Messages about the record as a whole, plus any about a field this form does not show, each naming the field. */
+  general: string[];
+}
+
+/** A 422 split into what belongs under a control and what belongs at the top of the form. Nothing is dropped. */
+export function sortServerErrors(error: ApiError, shown: SchemaField[]): ServerErrors {
+  const names = new Set(shown.map((field) => field.name));
+  const byField: Record<string, string[]> = {};
+  const general = [...error.nonField];
+  for (const [name, messages] of Object.entries(error.fields)) {
+    if (names.has(name)) byField[name] = messages;
+    else general.push(...messages.map((message) => `${name}: ${message}`));
+  }
+  if (general.length === 0 && Object.keys(byField).length === 0) general.push(error.message);
+  return { byField, general };
+}

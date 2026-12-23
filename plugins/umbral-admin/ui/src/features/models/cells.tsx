@@ -8,7 +8,8 @@ import type { ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { RecordLink } from "@/components/entity-link";
 import { Badge } from "@/components/ui/badge";
-import type { BadgeSpec, FileDescriptor, ListColumn, RecordRef, SchemaField } from "@/lib/api-types";
+import type { BadgeSpec, FileDescriptor, ListColumn, SchemaField } from "@/lib/api-types";
+import { isRecordRef } from "@/lib/record-ref";
 import { formatBytes, formatDate, formatNumber, formatRelative, parseTemporal, type FormatOptions } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -30,16 +31,6 @@ const NEUTRAL = "border-border bg-muted text-muted-foreground";
 
 /** Shown at most this many chips before "+N". */
 const CHIPS_SHOWN = 2;
-
-export function isRecordRef(value: unknown): value is RecordRef {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as RecordRef).table === "string" &&
-    "id" in value &&
-    "label" in value
-  );
-}
 
 function isFileDescriptor(value: unknown): value is FileDescriptor {
   return typeof value === "object" && value !== null && typeof (value as FileDescriptor).filename === "string" && typeof (value as FileDescriptor).url === "string";
