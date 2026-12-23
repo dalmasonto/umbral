@@ -52,8 +52,8 @@ On first boot the app auto-seeds:
 
 ## Where to go next
 
-- Add a plugin: `umbral startapp inventory`
-- Docs: https://umbral.dev/docs/v0.0.1/
+- Add a plugin: `umbral startplugin inventory`
+- Docs: https://dalmasonto.github.io/umbral/docs/v0.0.1/
 - ORM: /docs/v0.0.1/orm/models
 - Migrations: /docs/v0.0.1/migrations/managed-migrations
 - REST: /docs/v0.0.1/plugins/rest
