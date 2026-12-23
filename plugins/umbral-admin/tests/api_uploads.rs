@@ -49,6 +49,17 @@ struct UpProfile {
     badge: ImageField,
 }
 
+/// A model whose file is supplied once, when the record is created.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "updoc")]
+struct UpDoc {
+    id: i64,
+    #[umbral(string)]
+    name: String,
+    #[umbral(noedit)]
+    contract: Option<FileField>,
+}
+
 /// In-memory storage that remembers what it holds.
 #[derive(Debug, Default)]
 struct MemStorage {
@@ -143,6 +154,7 @@ async fn boot() -> &'static Fixture {
             .plugin(MemMediaPlugin)
             .plugin(AdminPlugin::default().register(profiles))
             .model::<UpProfile>()
+            .model::<UpDoc>()
             .build()
             .expect("App::build");
         umbral::migrate::create_tables_for_tests()
@@ -684,4 +696,87 @@ async fn files_stored_for_a_write_the_database_then_refuses_are_removed_again() 
         "the file stored for the refused write is removed again"
     );
     assert!(storage().has("uploads/duplicate-first-badge.png"));
+}
+
+/// `noedit` is "supplied once, when the record is created": a file column that
+/// carries it takes its file on a create, and a file part for it on an update is a
+/// change, so it is refused BY NAME (it is never silently dropped) and nothing is
+/// stored. Sending the descriptor a read returned is the "unchanged" form and is
+/// accepted.
+#[tokio::test]
+async fn a_noedit_file_takes_its_file_on_create_and_refuses_a_new_one_on_update() {
+    let f = boot().await;
+    let table = "/admin/api/models/updoc";
+    let body = json!({ "name": "noedit-doc" }).to_string();
+
+    let created = f
+        .root
+        .send_multipart(
+            &f.router,
+            Method::POST,
+            table,
+            &[
+                Part::json(&body),
+                Part::file("contract", "noedit-first.txt", "text/plain", b"signed once"),
+            ],
+        )
+        .await;
+    assert_eq!(created.status.as_u16(), 201, "body: {}", created.raw);
+    let id = created.body["link"]["id"].as_i64().expect("id");
+    assert_eq!(
+        created.body["record"]["contract"]["key"], "uploads/noedit-first.txt",
+        "{}",
+        created.raw
+    );
+
+    // A new file for the same column is a change: refused by name, nothing stored.
+    let renamed = json!({ "name": "noedit-doc renamed" }).to_string();
+    let refused = f
+        .root
+        .send_multipart(
+            &f.router,
+            Method::PATCH,
+            &format!("{table}/{id}"),
+            &[
+                Part::json(&renamed),
+                Part::file("contract", "noedit-second.txt", "text/plain", b"resigned"),
+            ],
+        )
+        .await;
+    assert_eq!(
+        fields(&refused)["contract"][0],
+        "This field cannot be changed after it is created."
+    );
+    assert!(
+        !storage().has("uploads/noedit-second.txt"),
+        "a refused request stores nothing"
+    );
+    let read = f.root.get(&f.router, &format!("{table}/{id}")).await;
+    assert_eq!(read.body["record"]["name"], "noedit-doc", "nothing changed");
+    assert_eq!(
+        read.body["record"]["contract"]["key"],
+        "uploads/noedit-first.txt"
+    );
+
+    // The descriptor the read returned, sent back with the rest of the record,
+    // means "unchanged": the update goes through and the file stays.
+    let echoed = f
+        .root
+        .send(
+            &f.router,
+            Method::PATCH,
+            &format!("{table}/{id}"),
+            Some(json!({
+                "name": "noedit-doc renamed",
+                "contract": read.body["record"]["contract"]
+            })),
+        )
+        .await;
+    assert_eq!(echoed.status.as_u16(), 200, "body: {}", echoed.raw);
+    assert_eq!(echoed.body["record"]["name"], "noedit-doc renamed");
+    assert_eq!(
+        echoed.body["record"]["contract"]["key"],
+        "uploads/noedit-first.txt"
+    );
+    assert!(storage().has("uploads/noedit-first.txt"));
 }
