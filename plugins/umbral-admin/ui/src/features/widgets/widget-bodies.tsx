@@ -19,6 +19,7 @@ import type {
   TablePayload,
   WidgetPayload,
 } from "@/lib/api-types";
+import { Truncated } from "@/components/truncated";
 import { cn } from "@/lib/utils";
 
 // ApexCharts and its stylesheet are only fetched when a tile actually draws a chart.
@@ -205,10 +206,11 @@ const isNumeric = (value: unknown) => typeof value === "number";
 
 function TableBody({ payload }: { payload: TablePayload }) {
   const right = new Set(payload.columns.filter((column) => payload.rows.length > 0 && payload.rows.every((row) => row[column.key] == null || isNumeric(row[column.key]))).map((column) => column.key));
+  // One line per cell, cut with its full text in `title`: a long value wrapped and made its row taller than the rest (D6).
   const cell = (value: unknown) => {
     if (value === null || value === undefined) return <span className="text-muted-foreground">—</span>;
-    if (typeof value === "number") return formatNumber(value);
-    return typeof value === "object" ? JSON.stringify(value) : String(value);
+    const text = typeof value === "number" ? formatNumber(value) : typeof value === "object" ? JSON.stringify(value) : String(value);
+    return <Truncated text={text} />;
   };
   return (
     <div className="overflow-x-auto">

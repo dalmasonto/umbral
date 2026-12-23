@@ -87,6 +87,63 @@ describe("previewing a record", () => {
     await waitFor(() => expect(router.state.location.search).toBe("?search=hello"));
   });
 
+  describe("closing the sheet puts focus back on the row that opened it (K1)", () => {
+    // While the sheet is open the list behind it is aria-hidden, so it is looked up by its address, not by its accessible name.
+    const rowLink = () => document.querySelector<HTMLAnchorElement>('a[href$="?record=1"]')!;
+    const open = async () => {
+      const view = renderApp({ api: recordServer(), entries: ["/staff/app/models/post"] });
+      await userEvent.click(await screen.findByRole("link", { name: "Hello world" }));
+      await sheet();
+      return view;
+    };
+
+    it("after Esc, from the preview", async () => {
+      await open();
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(rowLink()).toHaveFocus());
+    });
+
+    it("after Close, from the preview", async () => {
+      await open();
+      await userEvent.click(within(await sheet()).getAllByRole("button", { name: "Close" })[0]!);
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(rowLink()).toHaveFocus());
+    });
+
+    it("after Esc, from the editor the preview was switched into", async () => {
+      await open();
+      await userEvent.keyboard("e");
+      await screen.findByLabelText(/^Title/);
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(rowLink()).toHaveFocus());
+    });
+
+    it("on the row that stands for the same record when the link that had focus was replaced by a new element", async () => {
+      // The rows are drawn again while the sheet is open (a refetch after a save elsewhere), so the element that had focus is gone: the
+      // focus goes to the link that now stands for the same record, not to the page. The replacement is made by hand, here, because
+      // React keeps an unchanged row's element and the test has to be about the case where it does not.
+      await open();
+      const old = rowLink();
+      old.replaceWith(old.cloneNode(true));
+      expect(old.isConnected).toBe(false);
+      await userEvent.click(within(await sheet()).getAllByRole("button", { name: "Close" })[0]!);
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(rowLink()).toHaveFocus());
+      expect(rowLink()).not.toBe(old);
+    });
+
+    it("a record opened from a pasted link has no row that opened it: focus is not sent anywhere", async () => {
+      renderApp({ api: recordServer(), entries: ["/staff/app/models/post?record=1"] });
+      await sheet();
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      // Not on the row, and not on any other link either: with no opener the code does not choose a place, so focus is the page's own.
+      await waitFor(() => expect(document.activeElement).toBe(document.body));
+    });
+  });
+
   it("'e' switches to editing, and does nothing while you are typing", async () => {
     const { router } = renderApp({ api: recordServer(), entries: ["/staff/app/models/post?record=1"] });
     await within(await sheet()).findByRole("heading", { name: "Hello world" });

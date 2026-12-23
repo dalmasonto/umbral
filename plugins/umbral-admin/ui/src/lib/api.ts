@@ -202,8 +202,12 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       }
       headers.set(csrf.header, csrf.token);
     }
-    let payload: string | undefined;
-    if (body !== undefined) {
+    let payload: string | FormData | undefined;
+    if (body instanceof FormData) {
+      // A record write that carries files: the browser sets the multipart Content-Type itself, with the boundary it chose. Setting one
+      // here would drop the boundary and the server could not read the parts.
+      payload = body;
+    } else if (body !== undefined) {
       headers.set("Content-Type", "application/json");
       payload = JSON.stringify(body);
     }

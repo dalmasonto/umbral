@@ -7,6 +7,8 @@
 import type { ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { RecordLink } from "@/components/entity-link";
+import { StoredPicture } from "@/components/stored-picture";
+import { Truncated } from "@/components/truncated";
 import { Badge } from "@/components/ui/badge";
 import type { BadgeSpec, FileDescriptor, ListColumn, SchemaField } from "@/lib/api-types";
 import { isRecordRef } from "@/lib/record-ref";
@@ -42,14 +44,6 @@ function Toned({ spec, fallback }: { spec: BadgeSpec | undefined; fallback: stri
       {spec?.icon && <Icon name={spec.icon} className="size-3" />}
       {spec?.label ?? fallback}
     </Badge>
-  );
-}
-
-function Truncated({ text, className, title }: { text: string; className?: string; title?: string }) {
-  return (
-    <span className={cn("block max-w-[32ch] truncate", className)} title={title ?? text}>
-      {text}
-    </span>
   );
 }
 
@@ -95,24 +89,28 @@ function Chips({ items, render }: { items: unknown[]; render: (item: unknown) =>
 
 function File({ value }: { value: unknown }) {
   if (!isFileDescriptor(value)) return <Truncated text={String(value)} />;
-  const isImage = value.preview_kind === "image";
-  // A size the server does not know is left out, not drawn as "0 B".
-  const size = value.size === null ? null : formatBytes(value.size);
+  const title = value.size === null ? value.filename : `${value.filename} (${formatBytes(value.size)})`;
+  // An image is its thumbnail, 24px; any other file is its name as a link. Both open the file in a new tab.
+  if (value.preview_kind === "image") {
+    return (
+      <a href={value.url} target="_blank" rel="noreferrer" title={title} className="inline-grid size-6 place-items-center overflow-hidden rounded border border-border bg-muted align-middle">
+        <StoredPicture
+          src={value.thumbnail_url ?? value.url}
+          alt={value.filename}
+          className="size-full object-cover"
+          fallback={
+            <>
+              <Icon name="image" className="size-3.5 text-muted-foreground" />
+              <span className="sr-only">{value.filename}</span>
+            </>
+          }
+        />
+      </a>
+    );
+  }
   return (
-    <a
-      href={value.url}
-      target="_blank"
-      rel="noreferrer"
-      className="inline-flex max-w-[28ch] items-center gap-2 rounded-md border border-border bg-muted/50 px-1.5 py-1 text-xs hover:bg-accent"
-      title={size === null ? value.filename : `${value.filename} (${size})`}
-    >
-      {isImage ? (
-        <img src={value.thumbnail_url ?? value.url} alt={value.filename} className="size-6 rounded object-cover" />
-      ) : (
-        <Icon name="file-text" className="size-3.5 shrink-0 text-muted-foreground" />
-      )}
-      <span className="truncate">{value.filename}</span>
-      {size !== null && <span className="shrink-0 text-muted-foreground">{size}</span>}
+    <a href={value.url} target="_blank" rel="noreferrer" title={title} className="inline-block max-w-[28ch] truncate align-middle text-foreground underline-offset-4 hover:underline">
+      {value.filename}
     </a>
   );
 }
