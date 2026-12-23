@@ -94,3 +94,5 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
     *(src: 0.0.14 test sweep, Alpha, 2026-12-23; repro under `/tmp/alpha-sweep/redis-hang`)*
 
+44. [x] **[HIGH] umbral-core (orm) — `ArrayCol` operators (`contains`, `contains_all`, `contained_by`, `overlaps`) bound none of their values on Postgres** — archived in `planning/archive/gaps8-done.md` (2026-12-23).
+

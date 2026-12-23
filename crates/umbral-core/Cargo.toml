@@ -55,8 +55,10 @@ clap = { version = "4", features = ["derive", "string"] }
 async-trait = "0.1"
 dotenvy = "0.15"
 figment = { version = "0.10", features = ["env", "toml"] }
-sea-query = { version = "0.32", features = ["with-json", "with-ipnetwork", "with-mac_address", "with-rust_decimal", "with-bigdecimal"] }
-sea-query-binder = { version = "0.7", features = ["sqlx-sqlite", "sqlx-postgres", "with-chrono", "with-uuid", "with-json", "with-ipnetwork", "with-mac_address", "with-rust_decimal", "with-bigdecimal"] }
+# `postgres-array` (gaps8 #44): `Value::Array` is how the ArrayCol operators bind a native `$1` array
+# parameter, instead of an `ARRAY[$1, $2]` template whose placeholders sea-query's tokenizer never sees.
+sea-query = { version = "0.32", features = ["with-json", "with-ipnetwork", "with-mac_address", "with-rust_decimal", "with-bigdecimal", "postgres-array"] }
+sea-query-binder = { version = "0.7", features = ["sqlx-sqlite", "sqlx-postgres", "with-chrono", "with-uuid", "with-json", "with-ipnetwork", "with-mac_address", "with-rust_decimal", "with-bigdecimal", "postgres-array"] }
 serde = { version = "1", features = ["derive"] }
 # JSON serde for migration files (Snapshot + MigrationFile) and snapshot
 # hashing input.
