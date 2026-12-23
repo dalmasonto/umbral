@@ -287,7 +287,8 @@ export interface ListResponse {
 /** A stored file or image, as the admin's `file_descriptor` builds it. */
 export interface FileDescriptor {
   filename: string;
-  size: number;
+  /** Null for a file with no `media_file` row (stored before the storage plugin was installed): the server does not know its size. */
+  size: number | null;
   mime: string;
   preview_kind: "image" | "pdf" | "video" | "audio" | "code" | "text" | "download";
   url: string;
