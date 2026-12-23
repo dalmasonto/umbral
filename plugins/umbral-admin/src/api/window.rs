@@ -19,13 +19,16 @@
 //!   a row twice.
 //! - **A bound is optional.** An absent or empty value is no bound, so
 //!   `start=&end=` is the deliberate "no window" a client sends to clear one.
-//! - **`end` must be later than `start`.** An `end` at or before the `start`
-//!   (the same instant written in two offsets included) is a problem with `end`.
-//! - **A day window follows the same rules with a day as the bound**: a calendar
-//!   day written `YYYY-MM-DD` (`2026-12-23`; `2026-02-30`, `2026-1-5`, a time of
-//!   day and plain text are refused), half-open like the rest, so one whole day is
-//!   `start=2026-01-31&end=2026-02-01`, and an `end` that is not later than the
-//!   `start` is a problem with `end`.
+//! - **`end` must be later than `start`** (for instants). An `end` at or before the
+//!   `start` (the same instant written in two offsets included) is a problem with
+//!   `end`.
+//! - **A day window follows the same rules with a day as the bound, except that
+//!   both days are included.** A bound is a calendar day written `YYYY-MM-DD`
+//!   (`2026-12-23`; `2026-02-30`, `2026-1-5`, a time of day and plain text are
+//!   refused). A person who picks Dec 1 to Dec 19 means both of those days, and
+//!   one day is a valid pick: `start=2026-01-31&end=2026-01-31` is the whole of
+//!   Jan 31. Only an `end` BEFORE the `start` is a problem with `end`. (Instants
+//!   stay half-open, as above.)
 //! - **Every problem is reported at once**, keyed by parameter name, into the
 //!   caller's map, so a client fixing a request is not walked through its
 //!   mistakes one at a time, and a caller with problems of its own (audit's
@@ -83,21 +86,30 @@ fn bound<T>(
 }
 
 /// `start` and `end` by the rules in the module documentation: each bound read
-/// by `parse`, then `end` checked to be later than `start`.
+/// by `parse`, then `end` checked against `start`. `inclusive_end` says whether
+/// `end` is part of the window: when it is (whole days) `end == start` is one
+/// valid day and only an `end` before the `start` is refused; when it is not
+/// (instants) an `end` at or before the `start` is an empty window and refused.
 fn bounds<T: PartialOrd + Copy>(
     params: &HashMap<String, String>,
     problems: &mut BTreeMap<String, Vec<String>>,
     parse: impl Fn(&str) -> Option<T> + Copy,
     hint: &str,
+    inclusive_end: bool,
 ) -> (Option<T>, Option<T>) {
     let start = bound(params, "start", problems, parse, hint);
     let end = bound(params, "end", problems, parse, hint);
     if let (Some(start), Some(end)) = (start, end) {
-        if end <= start {
+        let message = if inclusive_end {
+            (end < start).then_some("`end` must not be before `start`.")
+        } else {
+            (end <= start).then_some("`end` must be later than `start`.")
+        };
+        if let Some(message) = message {
             problems
                 .entry("end".to_string())
                 .or_default()
-                .push("`end` must be later than `start`.".to_string());
+                .push(message.to_string());
         }
     }
     (start, end)
@@ -110,12 +122,12 @@ pub(crate) fn parse_window(
     params: &HashMap<String, String>,
     problems: &mut BTreeMap<String, Vec<String>>,
 ) -> Window {
-    let (start, end) = bounds(params, problems, parse_instant, WINDOW_HINT);
+    let (start, end) = bounds(params, problems, parse_instant, WINDOW_HINT, false);
     Window { start, end }
 }
 
-/// A whole-day window: rows on or after the `start` day and before the `end` day,
-/// either bound optional.
+/// A whole-day window: rows on or after the `start` day and on or before the `end`
+/// day (both days are included), either bound optional.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct DayWindow {
     pub(crate) start: Option<NaiveDate>,
@@ -141,12 +153,13 @@ pub(crate) fn parse_day(raw: &str) -> Option<NaiveDate> {
 }
 
 /// `start` and `end` from the query string, as whole days, by the same rules as
-/// [`parse_window`] (see the module documentation).
+/// [`parse_window`] except that both days are included: `start == end` is one day
+/// (see the module documentation).
 pub(crate) fn parse_day_window(
     params: &HashMap<String, String>,
     problems: &mut BTreeMap<String, Vec<String>>,
 ) -> DayWindow {
-    let (start, end) = bounds(params, problems, parse_day, DAY_HINT);
+    let (start, end) = bounds(params, problems, parse_day, DAY_HINT, true);
     DayWindow { start, end }
 }
 
@@ -312,17 +325,32 @@ mod tests {
     }
 
     #[test]
-    fn a_day_range_must_end_after_it_starts() {
-        for (start, end) in [
-            ("2026-12-24", "2026-12-23"),
-            // The same day is an empty half-open window; one whole day is
-            // `start=2026-12-23&end=2026-12-24`.
-            ("2026-12-23", "2026-12-23"),
-        ] {
-            let (_, problems) = read_days(&[("start", start), ("end", end)]);
-            assert_eq!(keys(&problems), vec!["end"], "{start} {end}");
-            assert!(problems["end"][0].contains("later than"), "{problems:?}");
-        }
+    fn a_day_range_includes_both_days_so_one_day_is_valid() {
+        let (window, problems) = read_days(&[("start", "2026-12-23"), ("end", "2026-12-23")]);
+
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(window.start, Some(day("2026-12-23")));
+        assert_eq!(window.end, Some(day("2026-12-23")));
+    }
+
+    #[test]
+    fn a_day_range_that_ends_before_it_starts_is_a_problem_with_end() {
+        let (_, problems) = read_days(&[("start", "2026-12-24"), ("end", "2026-12-23")]);
+
+        assert_eq!(keys(&problems), vec!["end"]);
+        assert!(problems["end"][0].contains("not be before"), "{problems:?}");
+    }
+
+    #[test]
+    fn an_instant_window_still_refuses_an_empty_one() {
+        // The inclusive end belongs to whole days only.
+        let (_, problems) = read(&[
+            ("start", "2026-12-23T09:00:00Z"),
+            ("end", "2026-12-23T09:00:00Z"),
+        ]);
+
+        assert_eq!(keys(&problems), vec!["end"]);
+        assert!(problems["end"][0].contains("later than"), "{problems:?}");
     }
 
     #[test]

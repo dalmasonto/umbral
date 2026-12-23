@@ -101,8 +101,9 @@ async fn may_view(
 /// saved order and at their saved size; every other widget after them, in
 /// registration order (a newly installed plugin's widget appears rather than
 /// vanishing); an entry naming a widget that is gone, or that the viewer may not
-/// see, is ignored. `span` is the size in force; `default_span` stays the size the
-/// widget was registered with.
+/// see, is ignored, and so is a saved size the layout `PUT` would refuse (that
+/// widget keeps its default size). `span` is the size in force; `default_span`
+/// stays the size the widget was registered with.
 pub(crate) async fn catalog(
     State(state): State<AdminState>,
     headers: HeaderMap,
@@ -123,16 +124,21 @@ pub(crate) async fn catalog(
         });
     }
     let layout = crate::view::saved_layout(user.id).await;
-    Ok(Json(arrange(entries, &layout)))
+    Ok(Json(arrange(entries, &layout, user.id)))
 }
 
 /// `entries` ordered and sized by `layout`, through the template admin's own
 /// [`crate::view::apply_saved_layout`] (one rule, no copy).
 ///
 /// The layout reaches that function as the one-section widget list it takes, and
-/// the arranged list is read back onto the entries. A saved span that is not on the
-/// 12-column grid (a layout saved long ago, or by hand) is clamped, never drawn.
-fn arrange(entries: Vec<CatalogEntry>, layout: &[WidgetInstance]) -> Vec<CatalogEntry> {
+/// the arranged list is read back onto the entries. A saved span the layout `PUT`
+/// would refuse never gets here: that function leaves such a widget at its default
+/// size and logs a warning (see [`Span::is_valid`]).
+fn arrange(
+    entries: Vec<CatalogEntry>,
+    layout: &[WidgetInstance],
+    user_id: i64,
+) -> Vec<CatalogEntry> {
     if layout.is_empty() {
         return entries;
     }
@@ -140,7 +146,8 @@ fn arrange(entries: Vec<CatalogEntry>, layout: &[WidgetInstance]) -> Vec<Catalog
         .iter()
         .map(|e| json!({ "key": e.key, "span": { "cols": e.span.cols, "rows": e.span.rows } }))
         .collect();
-    let arranged = crate::view::apply_saved_layout(vec![json!({ "widgets": widgets })], layout);
+    let arranged =
+        crate::view::apply_saved_layout(vec![json!({ "widgets": widgets })], layout, user_id);
     let mut by_key: HashMap<String, CatalogEntry> = entries
         .into_iter()
         .map(|e| (e.key.to_string(), e))
@@ -155,10 +162,7 @@ fn arrange(entries: Vec<CatalogEntry>, layout: &[WidgetInstance]) -> Vec<Catalog
             continue;
         };
         if let Ok(span) = serde_json::from_value::<Span>(w["span"].clone()) {
-            entry.span = Span {
-                cols: span.cols.clamp(1, 12),
-                rows: span.rows.max(1),
-            };
+            entry.span = span;
         }
         out.push(entry);
     }
@@ -175,9 +179,6 @@ pub(crate) async fn layout(headers: HeaderMap) -> Result<Response, ApiError> {
     })?;
     Ok(([(CONTENT_TYPE, "application/json")], prefs.dashboard_layout).into_response())
 }
-
-/// The widest a tile may be: the dashboard is a 12-column grid.
-const GRID_COLUMNS: u64 = 12;
 
 /// Check a layout a client sends and turn it into what is stored.
 ///
@@ -229,7 +230,7 @@ async fn validate_layout(
         let mut ok = true;
         let cols = entry.pointer("/span/cols").and_then(Value::as_u64);
         let rows = entry.pointer("/span/rows").and_then(Value::as_u64);
-        let cols = cols.filter(|c| (1..=GRID_COLUMNS).contains(c));
+        let cols = cols.filter(|c| (1..=u64::from(Span::MAX_COLS)).contains(c));
         let rows = rows.filter(|r| (1..=u64::from(u8::MAX)).contains(r));
         if cols.is_none() {
             flag(
@@ -319,9 +320,10 @@ pub(crate) async fn save_layout(
 /// window as `?start=` and `?end=`, read by the same rules the audit trail uses
 /// (see [`super::window`]): instants with an offset for the first, calendar days
 /// for the second. A time with no offset, a day that is not `YYYY-MM-DD`, an
-/// unparseable value or an `end` that is not after the `start` is the usual `422`
-/// keyed `start` or `end`, never a silent fallback to "no window" that would draw
-/// every row as if it were the answer. A widget's range is a pair, so one end
+/// unparseable value or an `end` out of order (not after the `start` for instants,
+/// before the `start` for days, whose two ends are both included) is the usual
+/// `422` keyed `start` or `end`, never a silent fallback to "no window" that would
+/// draw every row as if it were the answer. A widget's range is a pair, so one end
 /// alone is refused too; both empty is the deliberate "cleared". Because this
 /// runs first, a refused value is never saved as the user's sticky pick.
 ///

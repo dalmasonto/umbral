@@ -9,7 +9,8 @@
 //!   size, then every other widget in registration order; `span` is the size in
 //!   force and `default_span` stays the registered size;
 //! - a stored entry for a widget that is gone, or that the viewer may not see, is
-//!   ignored when reading, and a stored span off the 12-column grid is clamped;
+//!   ignored when reading, and a stored span the `PUT` would refuse is not drawn:
+//!   that widget keeps its default size and the next save replaces the entry;
 //! - writing is stricter than reading: each bad entry is a `422` keyed
 //!   `layout[i]`, an unknown and a forbidden widget are refused in the SAME words,
 //!   a widget appears at most once, nothing is saved when anything is refused,
@@ -204,18 +205,62 @@ async fn a_stored_entry_for_a_gone_or_forbidden_widget_is_ignored_when_reading()
 }
 
 #[tokio::test]
-async fn a_stored_span_off_the_grid_is_clamped_when_reading() {
-    let who = browser("lay_clamp").await;
+async fn an_off_grid_stored_span_falls_back_to_the_default_and_the_next_save_replaces_it() {
+    let who = browser("lay_offgrid").await;
     store_directly(
-        "lay_clamp",
-        r#"[{"key":"alpha","span":{"cols":40,"rows":0}},{"key":"beta","span":{"cols":0,"rows":2}}]"#,
+        "lay_offgrid",
+        r#"[
+            {"key":"alpha","span":{"cols":0,"rows":1}},
+            {"key":"beta","span":{"cols":40,"rows":2}},
+            {"key":"gamma","span":{"cols":6,"rows":0}}
+        ]"#,
     )
     .await;
 
     let c = catalog(&who).await;
 
-    assert_eq!(entry(&c, "alpha")["span"], json!({ "cols": 12, "rows": 1 }));
-    assert_eq!(entry(&c, "beta")["span"], json!({ "cols": 1, "rows": 2 }));
+    // The read side only hands out spans the write side accepts. A refused one is
+    // not clamped into a sliver nobody declared and does not fail the dashboard:
+    // the widget keeps its saved position and its own default size.
+    assert_eq!(keys(&c), vec!["alpha", "beta", "gamma"]);
+    assert_eq!(entry(&c, "alpha")["span"], json!({ "cols": 3, "rows": 1 }));
+    assert_eq!(entry(&c, "beta")["span"], json!({ "cols": 4, "rows": 2 }));
+    assert_eq!(entry(&c, "gamma")["span"], json!({ "cols": 5, "rows": 3 }));
+    for e in &c {
+        assert_eq!(e["span"], e["default_span"], "{e}");
+    }
+
+    // A reorder, as the client sends it (every widget with the span it was just
+    // told), is accepted and replaces the stored layout.
+    let reordered: Vec<Value> = c
+        .iter()
+        .rev()
+        .map(|e| json!({ "key": e["key"], "span": e["span"] }))
+        .collect();
+    let saved = put(&who, Value::Array(reordered.clone())).await;
+    assert_eq!(saved.status.as_u16(), 200, "body: {}", saved.raw);
+    let read = who.get(boot().await, LAYOUT).await;
+    assert_eq!(read.body, Value::Array(reordered), "{}", read.raw);
+    assert_eq!(keys(&catalog(&who).await), vec!["gamma", "beta", "alpha"]);
+}
+
+#[tokio::test]
+async fn a_stored_span_on_the_edge_of_the_grid_is_drawn_as_saved() {
+    let who = browser("lay_edge").await;
+    store_directly(
+        "lay_edge",
+        r#"[{"key":"alpha","span":{"cols":12,"rows":255}},{"key":"beta","span":{"cols":1,"rows":1}}]"#,
+    )
+    .await;
+
+    let c = catalog(&who).await;
+
+    // Exactly what the `PUT` accepts is exactly what is drawn.
+    assert_eq!(
+        entry(&c, "alpha")["span"],
+        json!({ "cols": 12, "rows": 255 })
+    );
+    assert_eq!(entry(&c, "beta")["span"], json!({ "cols": 1, "rows": 1 }));
 }
 
 #[tokio::test]
