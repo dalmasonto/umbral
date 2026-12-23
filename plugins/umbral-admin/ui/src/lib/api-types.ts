@@ -94,3 +94,162 @@ export interface NavPayload {
   apps: NavApp[];
   views: NavViewGroup[];
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Models: schema and list. Pinned by the backend (room message 16295); final once Alpha observes its green run.
+// ---------------------------------------------------------------------------------------------------------
+
+export type RecordId = string | number;
+
+/** A record the server names, so the UI can link it. `label` is null when the viewer may not view that model. */
+export interface RecordRef {
+  id: RecordId;
+  table: string;
+  label: string | null;
+}
+
+/** The editor a field renders with. A value outside this list is rendered as plain text and reported. */
+export type FieldKind =
+  | "text"
+  | "textarea"
+  | "number"
+  | "bool"
+  | "date"
+  | "time"
+  | "datetime-local"
+  | "select"
+  | "multiselect"
+  | "fk"
+  | "m2m"
+  | "json"
+  | "markdown"
+  | "rte"
+  | "code"
+  | "file"
+  | "image";
+
+export interface FieldChoice {
+  value: string | number | boolean;
+  label: string;
+}
+
+export interface FieldRelation {
+  kind: "fk" | "m2m" | "o2o";
+  table: string;
+}
+
+export interface SchemaField {
+  name: string;
+  label: string;
+  /** The storage type: text | integer | bigint | boolean | datetime | fk | json | ... */
+  type: string;
+  kind: FieldKind;
+  /** A named custom editor (`#[umbral(widget = "...")]`), or null. */
+  widget: string | null;
+  nullable: boolean;
+  readonly: boolean;
+  in_form: boolean;
+  required: boolean;
+  max_length: number | null;
+  help: string | null;
+  default: unknown;
+  choices: FieldChoice[];
+  relation: FieldRelation | null;
+  sortable: boolean;
+  searchable: boolean;
+  filterable: boolean;
+  primary_key: boolean;
+  unique: boolean;
+}
+
+export type ActionVariant = "default" | "secondary" | "destructive" | "outline" | "ghost";
+
+export interface ModelAction {
+  key: string;
+  label: string;
+  /** A Lucide icon name. */
+  icon: string | null;
+  variant: ActionVariant;
+  scope: "row" | "bulk" | "both";
+  /** When set, ask before running. The text is the question. */
+  confirm: string | null;
+  permission: string | null;
+  /** Framework-provided (view, edit, delete), as opposed to the app's own. */
+  builtin: boolean;
+}
+
+export interface ModelSchema {
+  table: string;
+  plugin: string;
+  label: string;
+  icon: string | null;
+  pk: string;
+  soft_delete: boolean;
+  perms: ModelPerms;
+  password_field: string | null;
+  fields: SchemaField[];
+  list: {
+    display: string[];
+    filters: string[];
+    search_fields: string[];
+    ordering: string[];
+    per_page: number;
+  };
+  actions: ModelAction[];
+  /** Choice and boolean badge styling per field: how a value should be drawn. */
+  badges: Record<string, Record<string, BadgeSpec>>;
+}
+
+export interface ListColumn {
+  key: string;
+  label: string;
+  type: string;
+  kind: FieldKind;
+  sortable: boolean;
+  align: "left" | "right" | "center";
+  width: string | number | null;
+}
+
+export interface Facet {
+  field: string;
+  label: string;
+  type: string;
+  /** For choice-like fields: the values present, with how many rows have each. */
+  values?: Array<{ value: string | number | boolean; label: string; count?: number }>;
+  /** For relations: the model to search for options. */
+  relation?: { table: string };
+  /** More values exist than are listed here. */
+  truncated?: boolean;
+}
+
+export interface ListResponse {
+  columns: ListColumn[];
+  /** Typed JSON, one object per row, always including the primary key. */
+  rows: Array<Record<string, unknown>>;
+  facets: Facet[];
+  page: { page: number; page_size: number; total: number; total_pages: number };
+  /** The action keys each row offers this viewer, by primary key. Bulk-only actions are not listed. */
+  row_actions: Record<string, string[]>;
+  trash: boolean;
+  soft_delete: boolean;
+}
+
+/** A stored file or image, as the admin's `file_descriptor` builds it. */
+export interface FileDescriptor {
+  filename: string;
+  size: number;
+  mime: string;
+  preview_kind: "image" | "pdf" | "video" | "audio" | "code" | "text" | "download";
+  url: string;
+  thumbnail_url: string | null;
+  language: string | null;
+}
+
+/** How a choice or boolean value is drawn (`gaps8 #27`: declarative semantic colour and icon). */
+export interface BadgeSpec {
+  label?: string;
+  /** success | warning | destructive | info; anything else draws neutral. */
+  tone?: string;
+  /** A Lucide icon name. */
+  icon?: string;
+}
