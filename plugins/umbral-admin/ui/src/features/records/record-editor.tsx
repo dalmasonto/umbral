@@ -6,7 +6,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useSaveRecord } from "@/features/records/api";
 import { DiscardDialog } from "@/features/records/discard-dialog";
 import { toApiValue, type FormValue } from "@/features/records/field-codecs";
-import { buildPayload, changedFields, editableFields, initialValues, sortServerErrors, type FormValues, type ServerErrors } from "@/features/records/form-state";
+import { buildPayload, changedFields, editableFields, hasRefusedFile, initialValues, sortServerErrors, type FormValues, type ServerErrors } from "@/features/records/form-state";
 import { passwordNotice } from "@/features/records/password-notice";
 import type { RecordNav } from "@/features/records/record-nav";
 import { InlineEditor } from "@/features/records/inlines/inline-editor";
@@ -76,7 +76,8 @@ export function RecordEditor({ schema, doc, nav }: Props) {
 
   const dirty = changedFields(fields, initial, values).length > 0 || inlinesChanged(specs, initialInline, inlines);
   // JSON that does not parse cannot be saved: the field says where it stops (its own live line), and Save waits.
-  const unparsable = fields.some((field) => field.kind === "json" && !toApiValue(field, values[field.name]).ok);
+  // A chosen file that is too large or of a type the field does not accept cannot be saved either, until it is replaced or removed.
+  const unparsable = fields.some((field) => field.kind === "json" && !toApiValue(field, values[field.name]).ok) || hasRefusedFile(fields, values);
   const guard = useLeaveGuard(dirty);
   // Deleting from the form leaves it: let that navigation through without the "discard changes" question.
   const actions = useRecordActions({
@@ -100,7 +101,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
 
   const submit = (after: After) => {
     if (unparsable) return;
-    const { body, errors: clientErrors } = buildPayload(schema, initial, values, creating);
+    const { body, files, errors: clientErrors } = buildPayload(schema, initial, values, creating);
     const inline = buildInlinePayload(specs, initialInline, inlines);
     if (Object.keys(clientErrors).length > 0 || Object.keys(inline.errors).length > 0) {
       setErrors({ byField: clientErrors, general: [] });
@@ -111,12 +112,12 @@ export function RecordEditor({ schema, doc, nav }: Props) {
     const passwordNames = new Set(fields.filter((field) => field.kind === "password").map((field) => field.name));
     const sentPassword = Object.keys(body).some((key) => passwordNames.has(key));
     const sentOther = Object.keys(body).some((key) => !passwordNames.has(key));
-    if (!creating && Object.keys(body).length === 0) {
+    if (!creating && Object.keys(body).length === 0 && Object.keys(files).length === 0) {
       toast.info("Nothing to save: no field was changed.");
       return;
     }
     save.mutate(
-      { id: creating ? null : String(doc.record[doc.pk]), body },
+      { id: creating ? null : String(doc.record[doc.pk]), body, files },
       {
         onSuccess: (answer) => {
           setErrors(NO_ERRORS);

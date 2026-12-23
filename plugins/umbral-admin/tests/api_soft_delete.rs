@@ -194,20 +194,11 @@ async fn a_soft_deleted_row_leaves_the_list_and_shows_in_the_trash() {
     );
     assert_eq!(trash.body["trash"], true);
 
-    // In the trash a row can be looked at or removed for good, not edited or
-    // deleted again, and the developer's own `delete_selected` is not offered.
-    let actions = row_actions(&trash, id);
-    assert!(actions.contains(&"view".to_string()), "{actions:?}");
-    assert!(
-        actions.contains(&"delete_permanently".to_string()),
-        "{actions:?}"
-    );
-    for gone in ["edit", "delete", "delete_selected"] {
-        assert!(
-            !actions.contains(&gone.to_string()),
-            "{gone} must not be offered in the trash: {actions:?}"
-        );
-    }
+    // In the trash a row can be looked at, and nothing else per row: not edited, not
+    // deleted again, and the developer's own `delete_selected` is not offered. Restoring and
+    // deleting for good are the BULK actions the schema describes (the next test pins them),
+    // run on a selection, so they are not among a row's own actions.
+    assert_eq!(row_actions(&trash, id), vec!["view".to_string()]);
 }
 
 #[tokio::test]

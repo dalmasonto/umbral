@@ -325,12 +325,19 @@ async fn an_old_list_or_record_url_redirects_permanently_to_the_screen_that_repl
 
 #[tokio::test]
 async fn only_a_registered_model_and_only_a_get_are_redirected() {
+    // The control: a GET to a registered model's old URL IS redirected. Without it the checks
+    // below, which only look for the ABSENCE of a redirect, would pass with no redirect layer
+    // at all.
+    let moved = get("/admin/post/7").await;
+    assert_eq!(moved.status, StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(moved.header(header::LOCATION), "/admin/models/post/7");
+
     // Not a model: the shell answers (its client-side router shows the not-found page).
     let r = get("/admin/nonsense/").await;
     assert_eq!(r.status, StatusCode::OK);
     assert!(r.headers.get(header::LOCATION).is_none());
 
-    // A write to an old URL is not silently re-aimed at a different resource.
+    // A write to the SAME old URL is not silently re-aimed at a different resource.
     let req = Request::builder()
         .method("POST")
         .uri("/admin/post/7")

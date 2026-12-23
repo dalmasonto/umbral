@@ -2237,7 +2237,10 @@ impl RestPlugin {
     ///   not be settable from an untrusted body.
     /// - `#[umbral(secret)]` / a hard-denied name (`password_hash`, …) — never readable, never
     ///   writable through the API.
-    /// - `#[umbral(noform)]` / `noedit` — the ORM strips these from write bodies.
+    /// - `#[umbral(noform)]` — the ORM strips it from write bodies. `#[umbral(noedit)]` — a create
+    ///   writes it and an update that CHANGES it is refused with a field error naming the column
+    ///   (gaps8 #104; naming it with the value it already holds is accepted); the ORM's JSON
+    ///   update path owns that, so single, bulk and nested writes all get it.
     /// - `ResourceConfig::hide` / `RestPlugin::hide` — stays symmetric (hidden in, hidden out),
     ///   because `hide` exists to stop mass assignment of things like `is_admin` (WEB-2).
     ///

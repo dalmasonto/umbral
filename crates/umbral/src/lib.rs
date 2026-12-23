@@ -906,9 +906,9 @@ pub mod orm {
         ValidatorError, build_dynamic_relation, column, concat_field_specs, decode_to_string,
         escape_like_literal, import_table_rows, load_junction_selection, mask_keyring_configured,
         never_matches, pk_key, set_junction_dynamic, set_junction_dynamic_in_tx, set_mask_keyring,
-        set_unbounded_fetch_warn_threshold, typed_cmp_condition, typed_eq_condition, typed_eq_expr,
-        typed_json_value, typed_timestamp_window, unbounded_fetch_warn_threshold,
-        validate_text_format, write,
+        set_unbounded_fetch_warn_threshold, stored_value_unchanged, typed_cmp_condition,
+        typed_eq_condition, typed_eq_expr, typed_json_value, typed_timestamp_window,
+        unbounded_fetch_warn_threshold, validate_text_format, write,
     };
 
     /// PostGIS spatial value type (`postgis` feature). `umbral::orm::gis::Geometry`

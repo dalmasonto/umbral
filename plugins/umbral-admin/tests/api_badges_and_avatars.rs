@@ -245,5 +245,7 @@ async fn the_bootstrap_hands_the_operator_their_avatar_and_a_monogram() {
     let r = f.staff.get(&f.router, "/admin/api/bootstrap").await;
     assert_eq!(r.status.as_u16(), 200, "{}", r.raw);
     assert_eq!(r.body["user"]["avatar"]["url"], OPS_AVATAR, "{}", r.raw);
-    assert_eq!(r.body["user"]["avatar"]["monogram"], "OP", "{}", r.raw);
+    // `ops_admin` is two words (the monogram splits on `_`, `-`, `.` and spaces), so it is
+    // their initials, as `"Dalmas Onto"` is `"DO"`; one word would be its first two letters.
+    assert_eq!(r.body["user"]["avatar"]["monogram"], "OA", "{}", r.raw);
 }

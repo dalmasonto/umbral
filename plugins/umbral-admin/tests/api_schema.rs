@@ -345,6 +345,9 @@ async fn schema_lists_inlines_and_actions() {
     assert_eq!(child_fields[0]["name"], "text");
     assert!(child_fields[0]["kind"].is_string(), "{s}");
     assert_eq!(child_fields[0]["required"], true);
+    // The heading is the plural the sidebar and the reverse relation use for
+    // this model; the singular rides alongside for "Add another ..." copy.
+    assert_eq!(inlines[0]["label"], "Sch comments", "{s}");
     assert_eq!(inlines[0]["label_singular"], "Sch Comment");
     assert_eq!(
         inlines[0]["perms"],
