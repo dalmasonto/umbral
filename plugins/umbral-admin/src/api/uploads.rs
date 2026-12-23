@@ -554,7 +554,9 @@ async fn remove_object(key: &str) {
 /// Delete `keys`, the files a saved record no longer holds, unless some record of
 /// any model still names one (a key copied by hand, or imported). Best effort.
 pub(crate) async fn release(keys: &[String]) {
-    for key in keys.iter().filter(|k| !k.is_empty()) {
+    // A column can hold an `https://` link instead of a stored key; a link names
+    // nothing in storage, so there is nothing to delete.
+    for key in keys.iter().filter(|k| !k.is_empty() && !is_link(k)) {
         if still_referenced(key).await {
             tracing::warn!(
                 key = key.as_str(),
@@ -649,6 +651,23 @@ pub(super) fn guess_mime(filename: &str) -> &'static str {
     }
 }
 
+/// `true` when a file column's value is an `https://` link, not a storage key.
+pub(crate) fn is_link(value: &str) -> bool {
+    umbral::orm::FileField::from(value).is_link()
+}
+
+/// A link as the API describes it: where it goes and the host to show, and nothing a
+/// stored file has (no key, size, type, dimensions or thumbnail), because the admin
+/// never fetches it. `url` is for an `href`, never an `src`; `host` is the parser's
+/// normalised form (lower case, an internationalised name in its ASCII form).
+pub(crate) fn link_descriptor(link: &str) -> Value {
+    json!({
+        "kind": "link",
+        "url": link,
+        "host": umbral::orm::FileField::from(link).link_host(),
+    })
+}
+
 /// One stored file as the API describes it.
 pub(crate) fn descriptor(
     key: &str,
@@ -711,6 +730,7 @@ pub(crate) async fn describe_in_place(
         for column in &columns {
             if let Some(Value::String(key)) = row.get(*column)
                 && !key.is_empty()
+                && !is_link(key)
                 && !keys.contains(key)
             {
                 keys.push(key.clone());
@@ -725,6 +745,7 @@ pub(crate) async fn describe_in_place(
                 continue;
             };
             *value = match value {
+                Value::String(link) if is_link(link) => link_descriptor(link),
                 Value::String(key) if !key.is_empty() => {
                     let url = storage
                         .as_ref()

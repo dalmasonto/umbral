@@ -75,6 +75,26 @@ Cleanup is best-effort (a storage-delete error is logged, never failing the row 
 
 Opting in to `cleanup_on_delete` / `cleanup_files` also reclaims the **old** blob when a file field is changed to a new key. Saving a row whose `FileField` moves from one key to another via `M::objects().save(row)` deletes the previous blob (a same-key save, or any non-file-column save, deletes nothing). This rides the per-row `post_update` signal; the bulk `update_values()` path doesn't trigger it. See [Storage (Static + Media)](/docs/v0.0.1/plugins/storage#replace-cleanup-gaps2-92) for the full contract.
 
+## Links instead of uploads
+
+A file or image field takes an `https://` link as well as an upload. A link is **stored exactly as given and never fetched**: nothing downloads it, resizes it or copies it into storage, so there is no server-side request to guard. `FileField::is_link()` says which you hold, `url()` returns a link unchanged, and `link_host()` is the site to show next to it.
+
+```rust
+let doc = Doc::objects().create(Doc { attachment: FileField::from("https://cdn.example.com/spec.pdf"), .. }).await?;
+assert!(doc.attachment.is_link());
+assert_eq!(doc.attachment.url(), "https://cdn.example.com/spec.pdf");   // the backend is not asked
+```
+
+A value shaped like a URL is checked as a link and refused unless it is `https://` with a host and no `user:password@` (`http:`, `ftp:`, `javascript:`, `data:` and every other scheme are refused), with the sentences "This is not a link.", "The link must start with https://" and "The link must not contain a user name or password.". A storage key with a colon in its filename is still a key.
+
+Turn links off for one field with `#[umbral(nolink)]`: a link written to it is refused with "This field does not take a link." on every path that validates a write (REST, GraphQL, the admin, `create`). A link the field already holds stays readable, can be cleared, and may be sent back unchanged.
+
+<Callout type="warning">
+**The price of storing a link as given.** A field's accepted types and size limit apply to an upload only: nothing can check a link's type or size, or that anything is there, and nothing notices when a link dies. Code that treats every value as a storage key (deleting or replacing the stored file, serving it, signing its URL) must skip a link. The framework's own do. If yours doesn't, check `is_link()` first.
+</Callout>
+
+In the admin, a file or image field offers "Paste link" beside "Choose file" unless it is `nolink`; a stored link is a chip with the site's name and an open button, never an inline picture. See [the Data API](/docs/v0.0.1/admin/data-api) for the wire shape (`{ "kind": "link", "url": ..., "host": ... }`, and `takes_link` in the schema).
+
 ## See also
 
 - [Storage (Static + Media)](/docs/v0.0.1/plugins/storage) - the `Storage` trait and `StoragePlugin`.

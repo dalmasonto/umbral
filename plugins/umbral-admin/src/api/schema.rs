@@ -212,6 +212,9 @@ pub(super) fn field_json(
         "type": sql_type_name(col.ty),
         "kind": kind,
         "widget": col.widget,
+        // A file or image field takes an `https://` link as well as an upload unless
+        // the model says `#[umbral(nolink)]`; no other field takes one.
+        "takes_link": uploads::is_file_column(col) && !col.nolink,
         "nullable": col.nullable,
         "readonly": is_readonly,
         "readonly_on_create": is_readonly_on_create,
@@ -240,6 +243,7 @@ fn m2m_field_json(rel: &M2MRelation, filters: &[String]) -> Value {
         "type": "m2m",
         "kind": "m2m",
         "widget": null,
+        "takes_link": false,
         "nullable": true,
         "readonly": false,
         "readonly_on_create": false,
