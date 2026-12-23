@@ -204,6 +204,7 @@ pub(crate) fn sanitise_form_error(e: &AdminError) -> String {
         AdminError::NotFound(msg) | AdminError::Render(msg) | AdminError::BadInput(msg) => {
             msg.clone()
         }
+        AdminError::Forbidden(msg) => (*msg).to_string(),
     }
 }
 
@@ -319,7 +320,7 @@ pub(crate) fn parse_unique_violation_column(msg: &str) -> Option<String> {
 /// violation but we couldn't isolate the column name. Used as a
 /// fallback so the user at least sees "duplicate value" instead of
 /// "database error" when both parsers miss.
-fn is_unique_violation(msg: &str) -> bool {
+pub(crate) fn is_unique_violation(msg: &str) -> bool {
     msg.contains("UNIQUE constraint failed")
         || msg.contains("duplicate key value violates unique constraint")
 }

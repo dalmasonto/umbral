@@ -1,0 +1,1056 @@
+//! `GET <admin base>/api/audit` and `GET <admin base>/api/audit/{id}` — the
+//! change history the framework records for `#[umbral(audited)]` models
+//! (`umbral_audit`), as JSON.
+//!
+//! The list answers "who changed what, when": one row per event with its actor,
+//! model and record as link targets, and the NAMES of the fields that changed.
+//! The detail adds the field-by-field before and after. Every table reference
+//! carries a `target` saying which screen it opens (see
+//! [`catalog::target_of`](super::catalog::target_of)).
+//!
+//! What a viewer may read is decided on the server:
+//!
+//! - they need `view` on the audit model itself, and
+//! - they only ever see events for models they may view (absent, not hidden).
+//!
+//! What a field's recorded values may show is decided from the model's CURRENT
+//! definition, never from what was stored (see [`withheld`]). A secret, private,
+//! `audit = "redact"` or `audit = "skip"` column is reported as changed with no
+//! values, whatever the stored row says, so history written before the
+//! framework redacted secrets cannot put a value on the wire. The decision
+//! fails closed: a field the current model no longer has, or a model that no
+//! longer exists, is withheld too.
+//!
+//! An app that audits no model has no `umbral_audit` table at all; that is a
+//! normal state (`enabled: false`), not an error.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use axum::Router;
+use axum::extract::{Path, Query, State};
+use axum::routing::get;
+use serde_json::{Map, Value, json};
+use umbral::migrate::ModelMeta;
+use umbral::orm::audit::AUDIT_TABLE;
+use umbral::orm::{DynQuerySet, Model, typed_timestamp_window};
+use umbral::routes::RouteSpec;
+use umbral::web::{HeaderMap, Json};
+
+use super::catalog::target_of;
+use super::error::ApiError;
+use super::window::{Window, parse_window};
+use super::{gate, labels};
+use crate::AdminState;
+use crate::discovery::{discover_models, find_model, pk_column};
+use crate::pagination::Pagination;
+use crate::permcheck::{AdminPerms, can_read_audit_log, viewer_codenames};
+
+const DEFAULT_PAGE_SIZE: usize = 25;
+const MAX_PAGE_SIZE: usize = 200;
+
+/// Which of a set of primary keys still exist in a table, each with the label
+/// the record would show (when one can be derived). `None` when the lookup
+/// could not be made, so a caller can say "unknown" instead of guessing.
+type Existing = Option<HashMap<String, Option<String>>>;
+
+/// Mount the audit endpoints under `<base>/api/`.
+pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState> {
+    router
+        .route(&format!("{base}/api/audit"), get(list))
+        .route(&format!("{base}/api/audit/{{id}}"), get(detail))
+}
+
+/// This module's routes for the dev-mode route list (the companion of [`mount`]).
+pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
+    let at = |suffix: &str| format!("{base}/api{suffix}");
+    vec![
+        RouteSpec::new(at("/audit"), vec!["GET"]),
+        RouteSpec::new(at("/audit/{id}"), vec!["GET"]),
+    ]
+}
+
+/// Who is asking and what of the audit trail they may read.
+struct Reader {
+    codenames: Option<HashSet<String>>,
+    /// The audit table's own metadata, as registered.
+    audit: ModelMeta,
+    /// The tables whose history the viewer may read; `None` means every table
+    /// (no permissions plugin installed, or a superuser).
+    visible: Option<HashSet<String>>,
+}
+
+impl Reader {
+    fn may_read(&self, table: &str) -> bool {
+        self.visible.as_ref().is_none_or(|v| v.contains(table))
+    }
+}
+
+/// Authenticate and decide what the viewer may read. `Ok(None)` means the app
+/// audits nothing, so there is no audit table to read.
+///
+/// Errors, in order: 401/403 from the staff gate, then 403 when the viewer
+/// lacks `view` on the audit model.
+async fn authorize(headers: &HeaderMap) -> Result<Option<Reader>, ApiError> {
+    let user = gate::staff(headers).await?;
+    // The audit table is read from the full registry, not through `find_model`:
+    // the generic model screens do not serve it, but this endpoint is the one
+    // sanctioned reader, and it must not depend on how they decide that.
+    let Some((_, audit)) = discover_models()
+        .into_iter()
+        .find(|(_, meta)| meta.table == AUDIT_TABLE)
+    else {
+        return Ok(None);
+    };
+    let codenames = viewer_codenames(&user).await;
+    // The one definition of "may open the audit log", shared with
+    // `bootstrap.capabilities.audit_log`, so the flag a client draws the screen
+    // by and this check cannot disagree.
+    if !can_read_audit_log(codenames.as_ref()) {
+        return Err(ApiError::Forbidden(
+            "You do not have permission to view the audit trail.",
+        ));
+    }
+    let visible = codenames.as_ref().map(|held| {
+        discover_models()
+            .into_iter()
+            .filter(|(owner, meta)| AdminPerms::for_viewer(Some(held), owner, &meta.table).can_view)
+            .map(|(_, meta)| meta.table)
+            .collect::<HashSet<String>>()
+    });
+    Ok(Some(Reader {
+        codenames,
+        audit,
+        visible,
+    }))
+}
+
+/// The answer for an app that audits nothing.
+fn disabled() -> Value {
+    json!({
+        "enabled": false,
+        "rows": [],
+        "page": Pagination::new(0, 1, DEFAULT_PAGE_SIZE),
+    })
+}
+
+fn internal(what: &str, e: impl std::fmt::Display) -> ApiError {
+    tracing::error!(error = %e, "umbral-admin: api audit: {what} failed");
+    ApiError::Internal
+}
+
+/// `page` and `page_size` from the query string; `page_size` is clamped.
+fn paging(params: &HashMap<String, String>) -> (usize, usize) {
+    let page = params
+        .get("page")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1);
+    let size = params
+        .get("page_size")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(DEFAULT_PAGE_SIZE)
+        .clamp(1, MAX_PAGE_SIZE);
+    (page, size)
+}
+
+/// `no_actor` from the query string: `true` asks for only the events nobody was
+/// signed in for (a job, the CLI, a script), `false` or an empty value is no
+/// restriction. Anything else is refused, not guessed. It contradicts `actor`
+/// (one user's events versus no user's), so asking for both is a problem with
+/// BOTH parameters.
+fn parse_no_actor(
+    params: &HashMap<String, String>,
+    problems: &mut BTreeMap<String, Vec<String>>,
+) -> bool {
+    let Some(raw) = params.get("no_actor").filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    match raw.as_str() {
+        "true" => {
+            if params.get("actor").is_some_and(|v| !v.is_empty()) {
+                problems
+                    .entry("no_actor".to_string())
+                    .or_default()
+                    .push("`no_actor` cannot be combined with `actor`.".to_string());
+                problems
+                    .entry("actor".to_string())
+                    .or_default()
+                    .push("`actor` cannot be combined with `no_actor`.".to_string());
+            }
+            true
+        }
+        "false" => false,
+        _ => {
+            problems
+                .entry("no_actor".to_string())
+                .or_default()
+                .push("Use `true` to list only events with no user.".to_string());
+            false
+        }
+    }
+}
+
+/// What a request's filters ask for beyond the plain exact matches.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Filters {
+    window: Window,
+    /// Only events nobody was signed in for.
+    no_actor: bool,
+}
+
+/// `start`, `end` and `no_actor` from the query string. Every problem is
+/// reported at once (422, keyed by parameter), so a client fixing a request is
+/// not walked through its mistakes one at a time. The window's own rules (an
+/// offset is required, inclusive start, exclusive end, `end` after `start`) are
+/// those of [`super::window::parse_window`].
+fn parse_filters(params: &HashMap<String, String>) -> Result<Filters, ApiError> {
+    let mut problems: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // The window is read by the one parser every admin endpoint uses
+    // (`api::window`), so `GET audit` and a widget's date-time range cannot
+    // disagree about what a window is.
+    let window = parse_window(params, &mut problems);
+    let no_actor = parse_no_actor(params, &mut problems);
+    if problems.is_empty() {
+        Ok(Filters { window, no_actor })
+    } else {
+        Err(ApiError::Validation {
+            fields: problems,
+            non_field: Vec::new(),
+        })
+    }
+}
+
+/// The audit query for this viewer and these filters, or `None` when it can
+/// match nothing (the viewer may read no model's history).
+///
+/// Filters are exact matches on `model` (the audited table), `row` (its primary
+/// key), `actor` (a user id), `action` and `source`, plus the window on when the
+/// event happened and `no_actor` (events with no user, filtered in SQL as
+/// `actor IS NULL`). Asking for a model the viewer may not read is a 403, not an
+/// empty page, so the screen can say why.
+fn query<'a>(
+    reader: &'a Reader,
+    params: &HashMap<String, String>,
+    filters: &Filters,
+) -> Result<Option<DynQuerySet<'a>>, ApiError> {
+    let window = &filters.window;
+    let mut qs = DynQuerySet::for_meta(&reader.audit);
+    match params.get("model").filter(|m| !m.is_empty()) {
+        Some(table) => {
+            if !reader.may_read(table) {
+                return Err(ApiError::Forbidden(
+                    "You do not have permission to view that model's history.",
+                ));
+            }
+            qs = qs.filter_eq_string("table_name", table);
+        }
+        None => {
+            if let Some(visible) = &reader.visible {
+                if visible.is_empty() {
+                    return Ok(None);
+                }
+                let tables: Vec<String> = visible.iter().cloned().collect();
+                qs = qs.filter_in_strings("table_name", &tables);
+            }
+        }
+    }
+    for (param, column) in [
+        ("row", "row_pk"),
+        ("actor", "actor"),
+        ("action", "action"),
+        ("source", "source"),
+    ] {
+        if let Some(value) = params.get(param).filter(|v| !v.is_empty()) {
+            qs = qs.filter_eq_string(column, value);
+        }
+    }
+    if filters.no_actor {
+        qs = qs.filter_is_null("actor");
+    }
+    if window.start.is_some() || window.end.is_some() {
+        // `at` is the audit table's own timestamptz column, so a missing
+        // condition here is a bug in this module, not a bad request: say so
+        // loudly instead of quietly dropping the filter.
+        let Some(condition) = typed_timestamp_window(&reader.audit, "at", window.start, window.end)
+        else {
+            tracing::error!(
+                "umbral-admin: api audit: the audit table has no timestamptz `at` column"
+            );
+            return Err(ApiError::Internal);
+        };
+        qs = qs.filter_condition(condition);
+    }
+    Ok(Some(qs))
+}
+
+/// `GET audit` — a page of events, newest first.
+pub(crate) async fn list(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
+    let Some(reader) = authorize(&headers).await? else {
+        return Ok(Json(disabled()));
+    };
+    let (page, page_size) = paging(&params);
+    let filters = parse_filters(&params)?;
+
+    let total = match query(&reader, &params, &filters)? {
+        Some(qs) => qs.count().await.map_err(|e| internal("count", e))? as usize,
+        None => 0,
+    };
+    let pager = Pagination::new(total, page, page_size);
+
+    let rows = match query(&reader, &params, &filters)? {
+        None => Vec::new(),
+        Some(qs) => qs
+            .order_by_col("at", true)
+            .order_by_col("id", true)
+            .limit(pager.page_size as u64)
+            .offset(pager.offset() as u64)
+            .fetch_as_json()
+            .await
+            .map_err(|e| internal("rows", e))?,
+    };
+
+    let ctx = Context::load(&state, &reader, &rows).await;
+    Ok(Json(json!({
+        "enabled": true,
+        "rows": rows.iter().map(|row| shape(row, &ctx, false)).collect::<Vec<_>>(),
+        "page": pager,
+    })))
+}
+
+/// `GET audit/{id}` — one event with its field-by-field changes.
+///
+/// An event about a model the viewer may not read is a 404, the same as an id
+/// that does not exist, so the endpoint is not an oracle for what was audited.
+pub(crate) async fn detail(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let not_found = || ApiError::NotFound(format!("No audit entry `{id}`."));
+    let Some(reader) = authorize(&headers).await? else {
+        return Err(not_found());
+    };
+    let Ok(numeric) = id.parse::<i64>() else {
+        return Err(not_found());
+    };
+
+    let rows = DynQuerySet::for_meta(&reader.audit)
+        .filter_pk_eq(&json!(numeric))
+        .limit(1)
+        .fetch_as_json()
+        .await
+        .map_err(|e| internal("lookup", e))?;
+    let Some(row) = rows.first() else {
+        return Err(not_found());
+    };
+    let table = text(row, "table_name");
+    if !reader.may_read(&table) {
+        return Err(not_found());
+    }
+
+    let ctx = Context::load(&state, &reader, &rows).await;
+    Ok(Json(shape(row, &ctx, true)))
+}
+
+/// Everything a page of events needs besides the events: the sidebar's model
+/// labels, the models themselves (to decide what to withhold), and whether and
+/// how each audited record, and each actor, can still be named.
+struct Context {
+    model_labels: HashMap<String, String>,
+    metas: HashMap<String, ModelMeta>,
+    /// `table -> (pk -> label)` for the records that still exist. `None` for a
+    /// table whose lookup failed (existence is then reported as unknown, never
+    /// guessed), and no entry for a model that no longer exists.
+    records: HashMap<String, Existing>,
+    /// `user id -> username` for the actors the viewer may name.
+    actors: HashMap<String, Option<String>>,
+}
+
+impl Context {
+    async fn load(state: &AdminState, reader: &Reader, rows: &[Map<String, Value>]) -> Self {
+        let metas: HashMap<String, ModelMeta> = discover_models()
+            .into_iter()
+            .map(|(_, meta)| (meta.table.clone(), meta))
+            .collect();
+
+        // Row primary keys per audited table, for ONE lookup per table.
+        let mut pks: HashMap<String, BTreeSet<String>> = HashMap::new();
+        let mut actor_ids: BTreeSet<String> = BTreeSet::new();
+        for row in rows {
+            pks.entry(text(row, "table_name"))
+                .or_default()
+                .insert(text(row, "row_pk"));
+            if let Some(actor) = text_opt(row, "actor") {
+                actor_ids.insert(actor);
+            }
+        }
+
+        let mut records = HashMap::new();
+        for (table, ids) in pks {
+            let Some(meta) = metas.get(&table) else {
+                continue;
+            };
+            if !reader.may_read(&table) {
+                continue;
+            }
+            let ids: Vec<String> = ids.into_iter().collect();
+            records.insert(table, existing(meta, &ids).await);
+        }
+
+        // Actors are named only if the viewer may view users.
+        let user_table = <umbral_auth::AuthUser as Model>::TABLE;
+        let mut actors = HashMap::new();
+        if let Some((plugin, user_meta)) = find_model(user_table) {
+            let may_view_users =
+                AdminPerms::for_viewer(reader.codenames.as_ref(), &plugin, user_table).can_view;
+            if may_view_users && !actor_ids.is_empty() {
+                let ids: Vec<String> = actor_ids.into_iter().collect();
+                actors = existing(&user_meta, &ids).await.unwrap_or_default();
+            }
+        }
+
+        // Named exactly as the sidebar names them: the registry decides labels.
+        let model_labels: HashMap<String, String> = metas
+            .values()
+            .map(|meta| (meta.table.clone(), state.registry.label_for(meta)))
+            .collect();
+
+        Self {
+            model_labels,
+            metas,
+            records,
+            actors,
+        }
+    }
+}
+
+/// `pk -> label` for those of `ids` that exist in `meta`'s table (a row whose
+/// label cannot be derived maps to `None`), or `None` when the lookup failed.
+async fn existing(meta: &ModelMeta, ids: &[String]) -> Existing {
+    let pk = pk_column(meta)?;
+    let found = DynQuerySet::for_meta(meta)
+        .filter_in_strings(&pk.name, ids)
+        .fetch_as_json()
+        .await;
+    match found {
+        Ok(rows) => Some(
+            rows.iter()
+                .filter_map(|row| {
+                    let key = row.get(&pk.name).and_then(labels::value_key)?;
+                    Some((key, labels::label_for_row(meta, row)))
+                })
+                .collect(),
+        ),
+        Err(e) => {
+            tracing::warn!(
+                table = %meta.table,
+                error = %e,
+                "umbral-admin: api audit: record lookup failed"
+            );
+            None
+        }
+    }
+}
+
+fn text(row: &Map<String, Value>, key: &str) -> String {
+    row.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn text_opt(row: &Map<String, Value>, key: &str) -> Option<String> {
+    row.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+/// One event as the client sees it. `with_changes` adds the field-by-field
+/// before and after; the list carries only the names of the changed fields.
+fn shape(row: &Map<String, Value>, ctx: &Context, with_changes: bool) -> Value {
+    let table = text(row, "table_name");
+    let pk = text(row, "row_pk");
+    let Parsed {
+        erased,
+        after_unavailable,
+        changes,
+    } = parse_changes(row.get("changes"), ctx.metas.get(&table));
+
+    let actor = text_opt(row, "actor").map(|id| {
+        let user_table = <umbral_auth::AuthUser as Model>::TABLE;
+        json!({
+            "id": id,
+            "table": user_table,
+            "target": target_of(user_table),
+            "label": ctx.actors.get(&id).cloned().flatten(),
+        })
+    });
+    let record = ctx.records.get(&table);
+    let exists = match record {
+        Some(Some(found)) => json!(found.contains_key(&pk)),
+        _ => Value::Null,
+    };
+    let label = record
+        .and_then(Option::as_ref)
+        .and_then(|found| found.get(&pk).cloned().flatten());
+
+    let mut event = json!({
+        "id": row.get("id").cloned().unwrap_or(Value::Null),
+        "at": row.get("at").cloned().unwrap_or(Value::Null),
+        "action": row.get("action").cloned().unwrap_or(Value::Null),
+        "actor": actor,
+        "model": {
+            "table": table,
+            "target": target_of(&table),
+            "label": ctx.model_labels.get(&table),
+        },
+        "record": {
+            "table": table,
+            "target": target_of(&table),
+            "id": pk,
+            "label": label,
+            "exists": exists,
+        },
+        "source": row.get("source").cloned().unwrap_or(Value::Null),
+        "scope": row.get("scope").cloned().unwrap_or(Value::Null),
+        "erased": erased,
+        "after_unavailable": after_unavailable,
+        "fields": changes.iter().map(Change::field).collect::<Vec<_>>(),
+    });
+    if with_changes {
+        event["changes"] = json!(changes.iter().map(Change::json).collect::<Vec<_>>());
+    }
+    event
+}
+
+/// One field of an event.
+enum Change {
+    /// The values may be shown. `after` is `None` when the writer could not read
+    /// the row back after the write (see [`Parsed::after_unavailable`]), so the
+    /// new value is UNKNOWN, which is not the same as empty.
+    Shown {
+        field: String,
+        before: Value,
+        after: Option<Value>,
+    },
+    /// The field changed; its values are not shown.
+    Withheld { field: String },
+}
+
+impl Change {
+    fn field(&self) -> &str {
+        match self {
+            Change::Shown { field, .. } | Change::Withheld { field } => field,
+        }
+    }
+
+    fn json(&self) -> Value {
+        match self {
+            Change::Shown {
+                field,
+                before,
+                after: Some(after),
+            } => json!({ "field": field, "before": before, "after": after }),
+            // The new value is unknown: say so by leaving `after` out, never by
+            // sending `null`, which a client would read as "became empty".
+            Change::Shown {
+                field,
+                before,
+                after: None,
+            } => json!({ "field": field, "before": before }),
+            Change::Withheld { field } => json!({ "field": field, "redacted": true }),
+        }
+    }
+}
+
+/// Whether the values recorded for `field` must NOT be shown.
+///
+/// Decided from `meta`, the model as it is NOW, and never from the stored
+/// event: a secret recorded in plaintext by an older version, or a field that
+/// has since become `audit = "redact"`, must stay off the wire. Fails closed:
+/// no model, or a field the model does not have, is withheld.
+fn withheld(meta: Option<&ModelMeta>, field: &str) -> bool {
+    let Some(meta) = meta else {
+        return true;
+    };
+    let Some(column) = meta.fields.iter().find(|c| c.name == field) else {
+        return true;
+    };
+    labels::is_hidden_column(column)
+        || meta.audit_redact_fields.iter().any(|f| f == field)
+        || meta.audit_skip_fields.iter().any(|f| f == field)
+}
+
+/// One stored event, read for the client.
+struct Parsed {
+    /// The values were erased for privacy (`erase_record_values`): no fields.
+    erased: bool,
+    /// The write was recorded, but the row could not be read back afterwards, so
+    /// no field has a known new value. The writer marks it with a top-level
+    /// `"_after_unavailable": true` and gives each ordinary column
+    /// `{ "from": …, "to": "unavailable" }`.
+    after_unavailable: bool,
+    changes: Vec<Change>,
+}
+
+impl Parsed {
+    /// An event with nothing to read: no fields, not erased.
+    fn empty() -> Self {
+        Self {
+            erased: false,
+            after_unavailable: false,
+            changes: Vec::new(),
+        }
+    }
+}
+
+/// The fields of one stored event, and what kind of event it is.
+///
+/// A field is shown only when [`withheld`] allows it AND the stored entry has
+/// the `{ "from", "to" }` shape; the `"changed"` marker the framework writes for
+/// redacted fields, and anything unrecognised, is withheld.
+///
+/// Two top-level keys are about the event, not about a field, and are never
+/// listed as one:
+///
+/// - `{ "_erased": true }`, a privacy erasure, is reported as erased with no
+///   fields. It wins over everything else: an erasure removes the field data, so
+///   the event reads as erased and nothing about its fields survives.
+/// - `"_after_unavailable": true` is reported as `after_unavailable`, and every
+///   shown field carries its `before` and NO `after`, whatever its stored `to`
+///   says. The writer stores the literal `"unavailable"` there; a client must not
+///   be told that is the new value, nor that the field became empty.
+fn parse_changes(raw: Option<&Value>, meta: Option<&ModelMeta>) -> Parsed {
+    let parsed: Value = match raw {
+        Some(Value::String(stored)) => match serde_json::from_str(stored) {
+            Ok(value) => value,
+            Err(e) => {
+                tracing::warn!(error = %e, "umbral-admin: api audit: unreadable `changes` column");
+                return Parsed::empty();
+            }
+        },
+        Some(other) => other.clone(),
+        None => return Parsed::empty(),
+    };
+    let Some(map) = parsed.as_object() else {
+        return Parsed::empty();
+    };
+    if map.get("_erased") == Some(&Value::Bool(true)) {
+        return Parsed {
+            erased: true,
+            ..Parsed::empty()
+        };
+    }
+    let after_unavailable = map.get("_after_unavailable") == Some(&Value::Bool(true));
+    let changes = map
+        .iter()
+        // Event metadata, whatever its value: never a field.
+        .filter(|(key, _)| key.as_str() != "_after_unavailable")
+        .map(|(field, entry)| {
+            let recorded = entry
+                .as_object()
+                .filter(|o| o.contains_key("from") || o.contains_key("to"));
+            match recorded {
+                Some(values) if !withheld(meta, field) => Change::Shown {
+                    field: field.clone(),
+                    before: values.get("from").cloned().unwrap_or(Value::Null),
+                    after: if after_unavailable {
+                        None
+                    } else {
+                        Some(values.get("to").cloned().unwrap_or(Value::Null))
+                    },
+                },
+                _ => Change::Withheld {
+                    field: field.clone(),
+                },
+            }
+        })
+        .collect();
+    Parsed {
+        erased: false,
+        after_unavailable,
+        changes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{DateTime, Utc};
+    use umbral::migrate::Column;
+
+    fn column(name: &str) -> Column {
+        Column {
+            name: name.to_string(),
+            ..Column::default()
+        }
+    }
+
+    fn model() -> ModelMeta {
+        ModelMeta {
+            fields: vec![
+                column("title"),
+                Column {
+                    secret: true,
+                    ..column("api_key")
+                },
+                Column {
+                    private: true,
+                    ..column("internal_note")
+                },
+                // Not marked secret by the author, but a name the framework
+                // never serializes.
+                column("password_hash"),
+                column("ssn"),
+                column("nickname"),
+            ],
+            audit_redact_fields: vec!["ssn".to_string()],
+            audit_skip_fields: vec!["nickname".to_string()],
+            ..ModelMeta::default()
+        }
+    }
+
+    fn stored() -> Value {
+        json!({
+            "title": { "from": "a", "to": "b" },
+            "api_key": { "from": "old-key", "to": "new-key" },
+            "internal_note": { "from": "x", "to": "y" },
+            "password_hash": { "from": "h1", "to": "h2" },
+            "ssn": "changed",
+            "nickname": { "from": "n1", "to": "n2" },
+            "dropped_column": { "from": "gone", "to": "too" },
+        })
+    }
+
+    fn as_text(changes: &[Change]) -> String {
+        json!(changes.iter().map(Change::json).collect::<Vec<_>>()).to_string()
+    }
+
+    #[test]
+    fn an_ordinary_field_shows_its_values() {
+        let changes = parse_changes(Some(&stored()), Some(&model())).changes;
+        let title = changes
+            .iter()
+            .find(|c| c.field() == "title")
+            .expect("title");
+        assert_eq!(
+            title.json(),
+            json!({ "field": "title", "before": "a", "after": "b" })
+        );
+    }
+
+    #[test]
+    fn plaintext_stored_by_an_older_version_never_reaches_the_wire() {
+        // The stored row has plaintext values for secret columns (what
+        // 0.0.7-0.0.13 wrote). The current model says they are secret.
+        let changes = parse_changes(Some(&stored()), Some(&model())).changes;
+        let wire = as_text(&changes);
+        for leaked in ["old-key", "new-key", "h1", "h2", "gone", "n1", "n2"] {
+            assert!(!wire.contains(leaked), "{leaked} leaked: {wire}");
+        }
+        for field in [
+            "api_key",
+            "internal_note",
+            "password_hash",
+            "ssn",
+            "nickname",
+        ] {
+            let change = changes.iter().find(|c| c.field() == field).expect(field);
+            assert_eq!(
+                change.json(),
+                json!({ "field": field, "redacted": true }),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_field_the_model_no_longer_has_is_withheld() {
+        let changes = parse_changes(Some(&stored()), Some(&model())).changes;
+        let dropped = changes
+            .iter()
+            .find(|c| c.field() == "dropped_column")
+            .expect("dropped_column");
+        assert!(matches!(dropped, Change::Withheld { .. }));
+    }
+
+    #[test]
+    fn a_model_that_no_longer_exists_withholds_every_value() {
+        let changes = parse_changes(Some(&stored()), None).changes;
+        assert_eq!(changes.len(), 7);
+        assert!(changes.iter().all(|c| matches!(c, Change::Withheld { .. })));
+    }
+
+    #[test]
+    fn an_unrecognised_entry_is_withheld_not_guessed() {
+        let raw = json!({ "title": 5, "body": ["from", "to"] });
+        let mut meta = model();
+        meta.fields.push(column("body"));
+        let changes = parse_changes(Some(&raw), Some(&meta)).changes;
+        assert!(changes.iter().all(|c| matches!(c, Change::Withheld { .. })));
+    }
+
+    #[test]
+    fn a_privacy_erasure_is_reported_as_erased_with_no_fields() {
+        let raw = Value::String(r#"{"_erased":true}"#.to_string());
+        let parsed = parse_changes(Some(&raw), Some(&model()));
+        assert!(parsed.erased);
+        assert!(!parsed.after_unavailable);
+        assert!(parsed.changes.is_empty());
+    }
+
+    #[test]
+    fn the_stored_column_is_text_json_and_is_parsed() {
+        let raw = Value::String(json!({ "title": { "from": null, "to": "hi" } }).to_string());
+        let parsed = parse_changes(Some(&raw), Some(&model()));
+        assert!(!parsed.erased);
+        assert!(!parsed.after_unavailable);
+        assert_eq!(
+            parsed.changes[0].json(),
+            json!({ "field": "title", "before": null, "after": "hi" })
+        );
+    }
+
+    #[test]
+    fn an_unreadable_column_yields_no_fields() {
+        let raw = Value::String("not json".to_string());
+        let parsed = parse_changes(Some(&raw), Some(&model()));
+        assert!(!parsed.erased);
+        assert!(parsed.changes.is_empty());
+    }
+
+    /// What the writer stores when it recorded a write but could not read the
+    /// row back: the marker, `{ from, to: "unavailable" }` per ordinary column and
+    /// `"changed"` for a secret one.
+    fn stored_unavailable() -> Value {
+        json!({
+            "_after_unavailable": true,
+            "title": { "from": "a", "to": "unavailable" },
+            "api_key": "changed",
+        })
+    }
+
+    #[test]
+    fn an_after_unavailable_event_is_flagged_and_the_marker_is_not_a_field() {
+        let parsed = parse_changes(Some(&stored_unavailable()), Some(&model()));
+        assert!(parsed.after_unavailable);
+        assert!(!parsed.erased);
+        let names: Vec<&str> = parsed.changes.iter().map(Change::field).collect();
+        assert_eq!(
+            names,
+            vec!["api_key", "title"],
+            "no `_after_unavailable` field"
+        );
+    }
+
+    #[test]
+    fn an_after_unavailable_field_has_a_before_and_no_after() {
+        let parsed = parse_changes(Some(&stored_unavailable()), Some(&model()));
+        let title = parsed
+            .changes
+            .iter()
+            .find(|c| c.field() == "title")
+            .expect("title");
+        let wire = title.json();
+        // `after` is absent, not `null` and not the writer's "unavailable".
+        assert_eq!(wire, json!({ "field": "title", "before": "a" }));
+        assert!(wire.get("after").is_none(), "{wire}");
+        assert!(!wire.to_string().contains("unavailable"), "{wire}");
+        // A secret is still just "changed".
+        let key = parsed
+            .changes
+            .iter()
+            .find(|c| c.field() == "api_key")
+            .expect("api_key");
+        assert_eq!(key.json(), json!({ "field": "api_key", "redacted": true }));
+    }
+
+    #[test]
+    fn an_after_unavailable_create_has_a_null_before_and_no_after() {
+        let raw = json!({
+            "_after_unavailable": true,
+            "title": { "from": null, "to": "unavailable" },
+        });
+        let parsed = parse_changes(Some(&raw), Some(&model()));
+        assert_eq!(
+            parsed.changes[0].json(),
+            json!({ "field": "title", "before": null })
+        );
+    }
+
+    #[test]
+    fn the_marker_alone_is_an_event_with_no_fields() {
+        // Every column the write set was `audit = "skip"`.
+        let raw = json!({ "_after_unavailable": true });
+        let parsed = parse_changes(Some(&raw), Some(&model()));
+        assert!(parsed.after_unavailable);
+        assert!(parsed.changes.is_empty());
+    }
+
+    #[test]
+    fn an_erasure_wins_over_the_marker() {
+        // They are never stored together, but if they were, privacy outranks
+        // diagnostics: the event reads as erased and nothing else survives.
+        let raw = json!({ "_erased": true, "_after_unavailable": true, "title": { "from": "a", "to": "unavailable" } });
+        let parsed = parse_changes(Some(&raw), Some(&model()));
+        assert!(parsed.erased);
+        assert!(!parsed.after_unavailable);
+        assert!(parsed.changes.is_empty());
+    }
+
+    #[test]
+    fn a_marker_that_is_not_true_is_neither_a_flag_nor_a_field() {
+        let raw = json!({ "_after_unavailable": false, "title": { "from": "a", "to": "b" } });
+        let parsed = parse_changes(Some(&raw), Some(&model()));
+        assert!(!parsed.after_unavailable);
+        assert_eq!(parsed.changes.len(), 1);
+        assert_eq!(
+            parsed.changes[0].json(),
+            json!({ "field": "title", "before": "a", "after": "b" })
+        );
+    }
+
+    fn query_params(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    fn utc(text: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(text)
+            .expect("test instant")
+            .with_timezone(&Utc)
+    }
+
+    /// The window a valid request asks for.
+    fn window_of(pairs: &[(&str, &str)]) -> Result<Window, ApiError> {
+        parse_filters(&query_params(pairs)).map(|f| f.window)
+    }
+
+    /// The problems a bad request reports, by parameter.
+    fn problems(pairs: &[(&str, &str)]) -> BTreeMap<String, Vec<String>> {
+        match parse_filters(&query_params(pairs)) {
+            Err(ApiError::Validation { fields, .. }) => fields,
+            other => panic!("expected a validation error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_window_in_any_offset_is_normalised_to_utc() {
+        let window = window_of(&[
+            ("start", "2026-01-10T15:00:00+03:00"),
+            ("end", "2026-01-10T13:00:00Z"),
+        ])
+        .expect("a valid window");
+        assert_eq!(
+            window,
+            Window {
+                start: Some(utc("2026-01-10T12:00:00Z")),
+                end: Some(utc("2026-01-10T13:00:00Z")),
+            }
+        );
+    }
+
+    #[test]
+    fn either_bound_may_be_absent_and_an_empty_value_is_absent() {
+        assert_eq!(window_of(&[]).expect("no window"), Window::default());
+        let only_start =
+            window_of(&[("start", "2026-01-10T12:00:00Z"), ("end", "")]).expect("open-ended");
+        assert_eq!(only_start.start, Some(utc("2026-01-10T12:00:00Z")));
+        assert_eq!(only_start.end, None);
+    }
+
+    #[test]
+    fn an_instant_with_no_offset_is_refused_not_guessed() {
+        // A time with no zone names no instant, and a bare date is not a time.
+        for bad in ["2026-01-10T12:00:00", "2026-01-10", "yesterday", "12:00"] {
+            let found = problems(&[("start", bad)]);
+            assert_eq!(found.keys().collect::<Vec<_>>(), vec!["start"], "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_plus_that_a_url_turned_into_a_space_says_how_to_write_it() {
+        // `+03:00` unencoded in a query string arrives as ` 03:00`.
+        let found = problems(&[("end", "2026-01-10T12:00:00 03:00")]);
+        let message = &found["end"][0];
+        assert!(message.contains("%2B"), "{message}");
+    }
+
+    #[test]
+    fn an_end_that_is_not_after_the_start_is_a_problem_with_end() {
+        for (start, end) in [
+            ("2026-01-10T12:00:00Z", "2026-01-10T12:00:00Z"),
+            ("2026-01-10T12:00:00Z", "2026-01-10T11:00:00Z"),
+            // The same instant written in two offsets is still equal.
+            ("2026-01-10T12:00:00Z", "2026-01-10T15:00:00+03:00"),
+        ] {
+            let found = problems(&[("start", start), ("end", end)]);
+            assert_eq!(
+                found.keys().collect::<Vec<_>>(),
+                vec!["end"],
+                "{start} {end}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_problem_is_reported_at_once() {
+        let found = problems(&[("start", "nope"), ("end", "also nope")]);
+        assert_eq!(found.keys().collect::<Vec<_>>(), vec!["end", "start"]);
+    }
+
+    #[test]
+    fn no_actor_asks_for_events_nobody_was_signed_in_for() {
+        let parsed = |pairs: &[(&str, &str)]| parse_filters(&query_params(pairs)).expect("valid");
+        assert!(parsed(&[("no_actor", "true")]).no_actor);
+        // Absent, empty and `false` are all "no restriction".
+        assert!(!parsed(&[]).no_actor);
+        assert!(!parsed(&[("no_actor", "")]).no_actor);
+        assert!(!parsed(&[("no_actor", "false")]).no_actor);
+        // `false` is not a contradiction with `actor`.
+        assert!(!parsed(&[("no_actor", "false"), ("actor", "7")]).no_actor);
+    }
+
+    #[test]
+    fn no_actor_together_with_actor_is_a_problem_with_both() {
+        let found = problems(&[("no_actor", "true"), ("actor", "7")]);
+        assert_eq!(found.keys().collect::<Vec<_>>(), vec!["actor", "no_actor"]);
+        assert!(found["no_actor"][0].contains("actor"), "{found:?}");
+        assert!(found["actor"][0].contains("no_actor"), "{found:?}");
+    }
+
+    #[test]
+    fn a_no_actor_value_that_is_not_a_boolean_is_refused_not_guessed() {
+        for bad in ["1", "yes", "TRUE", "0", "null"] {
+            let found = problems(&[("no_actor", bad)]);
+            assert_eq!(found.keys().collect::<Vec<_>>(), vec!["no_actor"], "{bad}");
+        }
+    }
+
+    #[test]
+    fn no_actor_problems_are_reported_with_the_window_ones() {
+        let found = problems(&[("start", "nope"), ("no_actor", "true"), ("actor", "7")]);
+        assert_eq!(
+            found.keys().collect::<Vec<_>>(),
+            vec!["actor", "no_actor", "start"]
+        );
+    }
+
+    #[test]
+    fn page_size_is_clamped_and_defaults_apply() {
+        let p = |pairs: &[(&str, &str)]| -> HashMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        assert_eq!(paging(&p(&[])), (1, DEFAULT_PAGE_SIZE));
+        assert_eq!(paging(&p(&[("page_size", "5000")])), (1, MAX_PAGE_SIZE));
+        assert_eq!(paging(&p(&[("page_size", "0")])), (1, 1));
+        assert_eq!(paging(&p(&[("page", "3"), ("page_size", "10")])), (3, 10));
+        assert_eq!(paging(&p(&[("page", "x")])), (1, DEFAULT_PAGE_SIZE));
+    }
+}

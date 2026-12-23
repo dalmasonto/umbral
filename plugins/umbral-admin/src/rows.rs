@@ -40,39 +40,112 @@ pub(crate) fn is_queryable_col(col: &Column) -> bool {
         && !crate::config::is_sensitive_column(&col.name)
 }
 
+/// One list filter: a column and the values it may equal (any of them).
+///
+/// The values are a LIST, not a comma-joined string, so a value that itself
+/// contains a comma (a `String` primary key such as `east,01`) can be named. Only
+/// a caller that was handed a comma-joined string splits it, through
+/// [`ColumnFilter::from_comma_list`]; the JSON API's `filter_<field>[]=` and an
+/// action's `all_matching` filter arrays arrive as lists and are never split.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ColumnFilter {
+    pub field: String,
+    pub values: Vec<String>,
+}
+
+impl ColumnFilter {
+    pub(crate) fn new(field: impl Into<String>, values: Vec<String>) -> Self {
+        Self {
+            field: field.into(),
+            values,
+        }
+    }
+
+    /// The comma spelling older callers send: `a,b` means "a or b". One value
+    /// with no comma is kept exactly as sent, and an empty one names nothing.
+    pub(crate) fn from_comma_list(field: impl Into<String>, raw: &str) -> Self {
+        Self::new(field, split_comma_list(raw))
+    }
+}
+
+/// The comma spelling of a value list: `a, b` is `["a", "b"]`; one value with no
+/// comma is kept exactly as sent; an empty string names nothing.
+pub(crate) fn split_comma_list(raw: &str) -> Vec<String> {
+    if raw.contains(',') {
+        raw.split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    } else if raw.is_empty() {
+        Vec::new()
+    } else {
+        vec![raw.to_string()]
+    }
+}
+
+/// Whether a list filter may name `field`: a many-to-many relation, or a column
+/// the admin may expose. The single definition, so the list, its count and an
+/// action's `all_matching` cannot disagree about what is filterable.
+pub(crate) fn filterable(model: &ModelMeta, field: &str) -> bool {
+    model.m2m_relations.iter().any(|r| r.field_name == field)
+        || model
+            .fields
+            .iter()
+            .find(|c| c.name == field)
+            .is_some_and(is_queryable_col)
+}
+
+/// The filters in `filters` that name a field which is not [`filterable`].
+pub(crate) fn unfilterable(model: &ModelMeta, filters: &[ColumnFilter]) -> Vec<String> {
+    filters
+        .iter()
+        .filter(|f| !filterable(model, &f.field))
+        .map(|f| f.field.clone())
+        .collect()
+}
+
+/// The template admin's filters: each one a comma-joined string, as its URLs
+/// carry them.
+///
+/// Unlike the JSON API's, a filter on a field that cannot be filtered on is left
+/// out here, not refused: the template list only ever acts on rows the user has
+/// explicitly ticked, never on "everything the filters match", so an ignored
+/// filter cannot widen a destructive selection.
 fn apply_active_filters<'a>(
-    mut qs: DynQuerySet<'a>,
+    qs: DynQuerySet<'a>,
     model: &ModelMeta,
     active_filters: &[(String, String)],
 ) -> DynQuerySet<'a> {
-    for (field, value) in active_filters {
+    let filters: Vec<ColumnFilter> = active_filters
+        .iter()
+        .map(|(field, raw)| ColumnFilter::from_comma_list(field.clone(), raw))
+        .filter(|f| filterable(model, &f.field))
+        .collect();
+    apply_valid_filters(qs, model, &filters)
+}
+
+/// Apply filters that are ALL [`filterable`] (the caller checked; a filter on
+/// anything else would fail in SQL, never be skipped): a column equals one
+/// value, or is IN several, or (a many-to-many field) is related to any of them.
+fn apply_valid_filters<'a>(
+    mut qs: DynQuerySet<'a>,
+    model: &ModelMeta,
+    filters: &[ColumnFilter],
+) -> DynQuerySet<'a> {
+    for ColumnFilter { field, values } in filters {
         let is_m2m = model.m2m_relations.iter().any(|r| &r.field_name == field);
-        if !is_m2m {
-            let Some(col) = model.fields.iter().find(|c| &c.name == field) else {
-                continue;
-            };
-            if !is_queryable_col(col) {
-                continue;
-            }
+        if values.is_empty() {
+            continue;
         }
-        let parts: Vec<String> = if value.contains(',') {
-            value
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect()
-        } else {
-            vec![value.clone()]
-        };
         if is_m2m {
-            qs = qs.filter_m2m_contains_any(field, &parts);
-        } else if parts.len() > 1 {
-            qs = qs.filter_in_strings(field, &parts);
+            qs = qs.filter_m2m_contains_any(field, values);
+        } else if values.len() > 1 {
+            qs = qs.filter_in_strings(field, values);
         } else {
             // Single value — same byte-identical path as the pre-
             // multi-select implementation. Keeps any per-type
             // affinity rules in filter_eq_string intact.
-            qs = qs.filter_eq_string(field, value);
+            qs = qs.filter_eq_string(field, &values[0]);
         }
     }
     qs
@@ -145,6 +218,61 @@ pub(crate) async fn count_rows_filtered(
     qs = apply_active_filters(qs, model, active_filters);
     let count = qs.count().await?;
     Ok(count as usize)
+}
+
+/// What the JSON API's list query refused to honour.
+///
+/// A part of a query the admin cannot honour is REFUSED, never dropped: a
+/// dropped filter widens the selection, so an action run against "everything the
+/// list matches" would act on every row while the screen still showed a chip for
+/// the filter that was ignored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum QueryRefusal {
+    /// Filters on fields that cannot be filtered on: not a column of the model,
+    /// or one the admin may not expose (secret, private, masked, sensitive). The
+    /// two are deliberately not told apart, so a filter cannot probe for a
+    /// column that exists but is hidden.
+    Filters(Vec<String>),
+    /// A search on a model with no searchable column.
+    NotSearchable,
+}
+
+/// The changelist query for the JSON API: the same trash, search and filter
+/// rules as [`count_rows_filtered`] / [`fetch_rows_paged`], returned as a
+/// builder so the caller chooses the terminal (a typed `fetch_as_json` for rows,
+/// a `count` for the pager) instead of getting every cell as a string.
+///
+/// The security-relevant parts are the shared helpers, not copies:
+/// [`effective_search_fields_owned`] restricts search to queryable columns and
+/// [`unfilterable`] rejects filters on secret/private/masked ones, so neither can
+/// be used as a blind extraction oracle.
+///
+/// An unfilterable filter, or a search on a model with nothing searchable, is a
+/// [`QueryRefusal`], not an empty or a widened result.
+pub(crate) fn list_queryset<'a>(
+    model: &'a ModelMeta,
+    search_term: Option<&str>,
+    cfg: Option<&AdminConfig>,
+    filters: &[ColumnFilter],
+    trash: bool,
+) -> Result<DynQuerySet<'a>, QueryRefusal> {
+    let refused = unfilterable(model, filters);
+    if !refused.is_empty() {
+        return Err(QueryRefusal::Filters(refused));
+    }
+    let mut qs = DynQuerySet::for_meta(model);
+    // `only_deleted()` is a no-op on a model that is not soft-delete.
+    if trash {
+        qs = qs.only_deleted();
+    }
+    if let Some(term) = search_term {
+        let restrict = effective_search_fields_owned(cfg, model);
+        if restrict.is_empty() {
+            return Err(QueryRefusal::NotSearchable);
+        }
+        qs = qs.search(&restrict, term);
+    }
+    Ok(apply_valid_filters(qs, model, filters))
 }
 
 /// Fetch one page of rows for the changelist. Phase 2's paginated

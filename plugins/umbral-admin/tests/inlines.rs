@@ -444,6 +444,91 @@ async fn parent_post_deletes_child_via_checkbox() {
     assert!(exists.is_none(), "child row gone");
 }
 
+/// A child row id in the submitted form is client input. It may only ever name
+/// a row of the record being edited: updating or deleting a row that belongs to
+/// ANOTHER record through this one would let anyone who may edit any `post`
+/// rewrite every other post's comments.
+#[tokio::test]
+async fn a_child_id_from_another_record_is_not_edited() {
+    let _g = LOCK.lock().await;
+    let router = boot().await.clone();
+    let session = login(&router).await;
+
+    let mine = seed_post("OwnsNoComments").await;
+    let theirs = seed_post("OwnsTheComment").await;
+    let foreign = seed_comment(theirs, "not yours", 4).await;
+
+    let (status, _h, body) = post_form(
+        &router,
+        &session,
+        &format!("/admin/post/{mine}/edit"),
+        &[
+            ("title", "OwnsNoComments"),
+            ("inline-comment-TOTAL", "1"),
+            ("inline-comment-0-id", &foreign.to_string()),
+            ("inline-comment-0-text", "hijacked"),
+            ("inline-comment-0-rating", "9"),
+        ],
+    )
+    .await;
+    assert!(
+        !status.is_server_error(),
+        "a forged id must not crash the save: {status}\n{body}"
+    );
+
+    let pool = umbral::db::pool();
+    let (text, rating, owner): (String, i64, i64) =
+        sqlx::query_as("SELECT text, rating, post FROM comment WHERE id = ?")
+            .bind(foreign)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(text, "not yours", "another record's comment was rewritten");
+    assert_eq!(rating, 4);
+    assert_eq!(owner, theirs, "and it was not moved to this record");
+}
+
+#[tokio::test]
+async fn a_child_id_from_another_record_is_not_deleted() {
+    let _g = LOCK.lock().await;
+    let router = boot().await.clone();
+    let session = login(&router).await;
+
+    let mine = seed_post("DeletesNothing").await;
+    let theirs = seed_post("KeepsTheComment").await;
+    let foreign = seed_comment(theirs, "survives", 2).await;
+
+    let (status, _h, body) = post_form(
+        &router,
+        &session,
+        &format!("/admin/post/{mine}/edit"),
+        &[
+            ("title", "DeletesNothing"),
+            ("inline-comment-TOTAL", "1"),
+            ("inline-comment-0-id", &foreign.to_string()),
+            ("inline-comment-0-text", "survives"),
+            ("inline-comment-0-rating", "2"),
+            ("inline-comment-0-DELETE", "on"),
+        ],
+    )
+    .await;
+    assert!(
+        !status.is_server_error(),
+        "a forged id must not crash the save: {status}\n{body}"
+    );
+
+    let pool = umbral::db::pool();
+    let still: Option<i64> = sqlx::query_scalar("SELECT id FROM comment WHERE id = ?")
+        .bind(foreign)
+        .fetch_optional(&pool)
+        .await
+        .unwrap();
+    assert!(
+        still.is_some(),
+        "another record's comment was deleted through this one"
+    );
+}
+
 #[tokio::test]
 async fn invalid_child_rolls_back_parent_and_children() {
     let _g = LOCK.lock().await;

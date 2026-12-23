@@ -1,0 +1,16 @@
+{
+  "body": {
+    "items": [
+      {
+        "label": "rust",
+        "value": 1
+      },
+      {
+        "label": "admin",
+        "value": 3
+      }
+    ]
+  },
+  "request": "GET /admin/api/models/cpost/tags/options/resolve?ids[]=1&ids[]=3",
+  "status": 200
+}

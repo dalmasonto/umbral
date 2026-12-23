@@ -1,0 +1,19 @@
+{
+  "body": {
+    "has_more": true,
+    "items": [
+      {
+        "label": "Linus Torvalds",
+        "value": 3
+      },
+      {
+        "label": "Grace Hopper",
+        "value": 2
+      }
+    ],
+    "page": 1,
+    "page_size": 2
+  },
+  "request": "GET /admin/api/models/cpost/author/options?page_size=2",
+  "status": 200
+}

@@ -1,0 +1,91 @@
+{
+  "body": {
+    "enabled": true,
+    "page": {
+      "page": 1,
+      "page_size": 25,
+      "total": 3,
+      "total_pages": 1
+    },
+    "rows": [
+      {
+        "action": "create",
+        "actor": null,
+        "after_unavailable": false,
+        "at": "<timestamp>",
+        "erased": false,
+        "fields": [
+          "id",
+          "title",
+          "token"
+        ],
+        "id": 3,
+        "model": {
+          "label": "Notes",
+          "table": "ctnote",
+          "target": "model"
+        },
+        "record": {
+          "exists": true,
+          "id": "2",
+          "label": "Background",
+          "table": "ctnote",
+          "target": "model"
+        },
+        "scope": null,
+        "source": null
+      },
+      {
+        "action": "update",
+        "actor": null,
+        "after_unavailable": false,
+        "at": "<timestamp>",
+        "erased": true,
+        "fields": [],
+        "id": 6,
+        "model": {
+          "label": "Notes",
+          "table": "ctnote",
+          "target": "model"
+        },
+        "record": {
+          "exists": false,
+          "id": "99",
+          "label": null,
+          "table": "ctnote",
+          "target": "model"
+        },
+        "scope": null,
+        "source": null
+      },
+      {
+        "action": "update",
+        "actor": null,
+        "after_unavailable": false,
+        "at": "<timestamp>",
+        "erased": false,
+        "fields": [
+          "title",
+          "token"
+        ],
+        "id": 5,
+        "model": {
+          "label": "Notes",
+          "table": "ctnote",
+          "target": "model"
+        },
+        "record": {
+          "exists": true,
+          "id": "1",
+          "label": "Launch day",
+          "table": "ctnote",
+          "target": "model"
+        },
+        "scope": null,
+        "source": null
+      }
+    ]
+  },
+  "request": "GET /admin/api/audit?model=ctnote&no_actor=true",
+  "status": 200
+}

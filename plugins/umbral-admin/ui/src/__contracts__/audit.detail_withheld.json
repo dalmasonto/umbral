@@ -1,0 +1,41 @@
+{
+  "body": {
+    "action": "update",
+    "actor": null,
+    "after_unavailable": false,
+    "at": "<timestamp>",
+    "changes": [
+      {
+        "after": "New",
+        "before": "Old",
+        "field": "title"
+      },
+      {
+        "field": "token",
+        "redacted": true
+      }
+    ],
+    "erased": false,
+    "fields": [
+      "title",
+      "token"
+    ],
+    "id": 5,
+    "model": {
+      "label": "Notes",
+      "table": "ctnote",
+      "target": "model"
+    },
+    "record": {
+      "exists": true,
+      "id": "1",
+      "label": "Launch day",
+      "table": "ctnote",
+      "target": "model"
+    },
+    "scope": null,
+    "source": null
+  },
+  "request": "GET /admin/api/audit/5",
+  "status": 200
+}

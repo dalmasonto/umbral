@@ -1,0 +1,10 @@
+{
+  "body": {
+    "error": {
+      "code": "conflict",
+      "message": "This record is referenced by other records and cannot be deleted."
+    }
+  },
+  "request": "DELETE /admin/api/models/cauthor/1",
+  "status": 409
+}

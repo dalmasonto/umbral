@@ -1,0 +1,35 @@
+{
+  "body": {
+    "exportable": true,
+    "filters": [
+      {
+        "active_end": "2026-01-31",
+        "active_start": "2026-01-01",
+        "default": null,
+        "key": "range",
+        "kind": "date_range",
+        "label": "Date range"
+      }
+    ],
+    "key": "daily",
+    "kind": "bar",
+    "payload": {
+      "kind": "bar",
+      "series": [
+        {
+          "name": "days=2026-01-01..2026-01-31",
+          "points": [
+            {
+              "x": "Mon",
+              "y": 3.0
+            }
+          ]
+        }
+      ],
+      "x_type": "t"
+    },
+    "title": "Daily"
+  },
+  "request": "GET /admin/api/dashboard/widgets/daily/data?start=2026-01-01&end=2026-01-31",
+  "status": 200
+}

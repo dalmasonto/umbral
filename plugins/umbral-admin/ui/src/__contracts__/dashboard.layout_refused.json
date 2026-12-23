@@ -1,0 +1,19 @@
+{
+  "body": {
+    "error": {
+      "code": "validation_failed",
+      "fields": {
+        "layout[0]": [
+          "`span.cols` must be a whole number from 1 to 12."
+        ],
+        "layout[1]": [
+          "Unknown widget."
+        ]
+      },
+      "message": "Some fields need attention.",
+      "non_field": []
+    }
+  },
+  "request": "PUT /admin/api/dashboard/layout (bad entries)",
+  "status": 422
+}

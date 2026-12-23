@@ -1,0 +1,22 @@
+{
+  "body": {
+    "error": {
+      "code": "validation_failed",
+      "fields": {
+        "actor": [
+          "`actor` cannot be combined with `no_actor`."
+        ],
+        "no_actor": [
+          "`no_actor` cannot be combined with `actor`."
+        ],
+        "start": [
+          "Use an ISO-8601 date and time with an offset, such as 2026-12-23T09:00:00Z or 2026-12-23T12:00:00+03:00 (write the + as %2B in a URL)."
+        ]
+      },
+      "message": "Some fields need attention.",
+      "non_field": []
+    }
+  },
+  "request": "GET /admin/api/audit?start=2026-01-10T12:00:00&actor=1&no_actor=true",
+  "status": 422
+}

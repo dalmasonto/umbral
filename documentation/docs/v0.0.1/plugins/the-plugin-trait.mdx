@@ -150,6 +150,21 @@ pub struct AppContext {
 
 `pool` is the same value `umbral::db::pool_dispatched().clone()` returns. Plugin code that needs the database normally goes through the ORM (`Model::objects()…`); this field is the escape hatch for schema-DDL bootstrap and backend-specific features like Postgres RLS.
 
+## Asking what is installed
+
+`App::build()` consumes the plugin list, so a running app cannot walk it again. It records what each plugin declared first, and `umbral::migrate::plugin_info()` hands that record back: every installed plugin, in the order migrations run (dependencies first, the implicit `app` plugin last), with the plugins it depends on and the commands it contributes.
+
+```rust
+for plugin in umbral::migrate::plugin_info() {
+    println!("{} <- {:?}", plugin.name, plugin.dependencies);
+    for command in &plugin.commands {
+        println!("  {}: {}", command.name, command.about);
+    }
+}
+```
+
+It lists plugins that own no model, which `umbral::migrate::registered_plugins()` (model owners only) does not. The `app` entry carries the commands you registered directly with `App::builder().command(..)`. It is read-only introspection: nothing about the plugin contract changes. It is empty until `App::build()` has run, and the admin's [System API](/docs/v0.0.1/admin/system-api) is built on it.
+
 ## The proof
 
 `plugins/umbral-auth/` is the first built-in plugin and uses exactly the

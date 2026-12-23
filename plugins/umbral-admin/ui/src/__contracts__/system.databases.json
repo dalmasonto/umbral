@@ -1,0 +1,22 @@
+{
+  "body": {
+    "databases": [
+      {
+        "alias": "default",
+        "backend": "sqlite",
+        "default": true,
+        "extensions": [],
+        "models": 21,
+        "pool": {
+          "idle": 1,
+          "max": 5,
+          "size": 1
+        },
+        "reachable": true,
+        "version": "<server version>"
+      }
+    ]
+  },
+  "request": "GET /admin/api/system/databases",
+  "status": 200
+}

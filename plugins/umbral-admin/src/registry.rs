@@ -76,6 +76,16 @@ impl AdminRegistry {
     /// registration wins (last-write-wins; a duplicate registration
     /// overwrites the earlier one).
     pub fn register(&mut self, plugin: &str, model: AdminModel) {
+        if crate::discovery::is_trail_table(&model.table) {
+            tracing::warn!(
+                table = %model.table,
+                "umbral-admin: this table is an audit trail, not a model the admin serves, so its \
+                 registration is ignored. Staff read the audit log at System → Audit log and a \
+                 record's changes in its History; nothing can edit or delete a trail through the \
+                 admin."
+            );
+            return;
+        }
         let label = model.label.clone().unwrap_or_else(|| {
             // Default: title-case the table name (replace `_` with space).
             titlecase(&model.table)
@@ -121,6 +131,9 @@ impl AdminRegistry {
         // Walk every plugin known to the migration registry.
         for plugin_name in umbral::migrate::registered_plugins() {
             for meta in umbral::migrate::models_for_plugin(&plugin_name) {
+                if crate::discovery::is_trail_table(&meta.table) {
+                    continue;
+                }
                 let label = titlecase(&meta.display);
                 let icon = meta.icon.clone();
                 let table = meta.table.clone();
@@ -138,7 +151,7 @@ impl AdminRegistry {
         // appear in `registered_plugins()` if `"app"` contributed zero models
         // via a Plugin impl.
         for meta in umbral::migrate::registered_models() {
-            if !merged.contains_key(&meta.table) {
+            if !merged.contains_key(&meta.table) && !crate::discovery::is_trail_table(&meta.table) {
                 let label = titlecase(&meta.display);
                 let icon = meta.icon.clone();
                 let table = meta.table.clone();
@@ -200,8 +213,23 @@ impl AdminRegistry {
     }
 
     /// Look up the registration for a table by name.
+    ///
+    /// This holds only the EXPLICIT registrations (the ones that customise a
+    /// model). It is not a membership test: every discovered model is in the
+    /// admin, see [`Self::apps`]. Use [`Self::label_for`] for a label.
     pub fn get(&self, table: &str) -> Option<&AdminRegistration> {
         self.entries.get(table)
+    }
+
+    /// The sidebar label of `meta`: an explicit registration's label, else the
+    /// default [`Self::apps`] synthesises from the model's display name. The one
+    /// place a label is decided, so no endpoint can name a model differently
+    /// from the sidebar.
+    pub(crate) fn label_for(&self, meta: &umbral::migrate::ModelMeta) -> String {
+        match self.entries.get(&meta.table) {
+            Some(reg) => reg.label.clone(),
+            None => titlecase(&meta.display),
+        }
     }
 
     /// Iterate all registrations. Used when building the legacy
