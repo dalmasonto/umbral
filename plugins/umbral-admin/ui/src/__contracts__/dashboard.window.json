@@ -1,0 +1,35 @@
+{
+  "body": {
+    "exportable": true,
+    "filters": [
+      {
+        "active_end": "2026-03-01T17:30:00+03:00",
+        "active_start": "2026-03-01T08:00:00+03:00",
+        "default": null,
+        "key": "window",
+        "kind": "datetime_range",
+        "label": "Date and time range"
+      }
+    ],
+    "key": "deploys",
+    "kind": "bar",
+    "payload": {
+      "kind": "bar",
+      "series": [
+        {
+          "name": "window=2026-03-01T05:00:00+00:00..2026-03-01T14:30:00+00:00",
+          "points": [
+            {
+              "x": "Mon",
+              "y": 3.0
+            }
+          ]
+        }
+      ],
+      "x_type": "t"
+    },
+    "title": "Deploys"
+  },
+  "request": "GET /admin/api/dashboard/widgets/deploys/data?start=2026-03-01T08:00:00%2B03:00&end=2026-03-01T17:30:00%2B03:00",
+  "status": 200
+}

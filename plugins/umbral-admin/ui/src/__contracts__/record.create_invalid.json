@@ -1,0 +1,22 @@
+{
+  "body": {
+    "error": {
+      "code": "validation_failed",
+      "fields": {
+        "status": [
+          "Select a valid option."
+        ],
+        "title": [
+          "This field is required."
+        ],
+        "views": [
+          "This field is required."
+        ]
+      },
+      "message": "Some fields need attention.",
+      "non_field": []
+    }
+  },
+  "request": "POST /admin/api/models/cpost",
+  "status": 422
+}
