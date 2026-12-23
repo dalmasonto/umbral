@@ -676,6 +676,11 @@ impl ProgressPayload {
 ///
 /// Sent as `"text" | "number" | "status" | "date" | "money"`. More kinds may follow,
 /// so match on it with a wildcard arm.
+///
+/// The kind says what a string cannot: a status, a date, an amount. It does not turn a
+/// number into text. **A cell whose JSON value is a number is drawn as a number (right
+/// aligned, tabular, never cut) whatever its column's kind**, so a widget that never
+/// sets kinds still gets its numbers right; only the strings it sends stay `Text`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
