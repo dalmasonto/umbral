@@ -1,0 +1,62 @@
+---
+title: Admin Audit API
+description: Read the change history of your audited models as JSON - who changed what and when, with field-by-field before and after, and secrets never shown.
+sidebar_position: 13
+---
+
+Mark a model `#[umbral(audited)]` and the framework records every create, update and delete in the `umbral_audit` table. The admin reads that history through two endpoints under `<admin base>/api/`, next to the [Admin Data API](/docs/v0.0.1/admin/data-api): `GET /audit` for a page of events and `GET /audit/{id}` for one event with its field-by-field changes. They only read.
+
+## Who sees what
+
+A signed-in staff user needs the `view` permission on the audit trail itself, and then sees only the history of models they may view. An event about a model they may not view is not hidden but absent: asking for that model's history is `403 forbidden`, and fetching one of its events is a `404`, the same answer as for an id that was never issued. A request with no session is the usual `401` envelope.
+
+## The list
+
+`GET /admin/api/audit` returns events newest first. A trimmed response:
+
+```json
+{
+  "enabled": true,
+  "rows": [
+    {
+      "id": 42,
+      "at": "2026-12-23T01:05:11.204+00:00",
+      "action": "update",
+      "actor": { "id": "7", "table": "auth_user", "label": "alice" },
+      "model": { "table": "post", "label": "Post" },
+      "record": { "table": "post", "id": "9", "label": "Hello", "exists": true },
+      "source": "web",
+      "scope": null,
+      "erased": false,
+      "fields": ["title", "status"]
+    }
+  ],
+  "page": { "page": 1, "page_size": 25, "total": 1, "total_pages": 1 }
+}
+```
+
+- `actor` is `null` when nobody was signed in (a job, the CLI), never a guess. Its `label` is `null` when the viewer may not view users.
+- `record.exists` is `false` for a record that has since been deleted, and `null` when the lookup could not be made. `label` is the record's current label.
+- The list names the changed `fields` but carries no values. They are in the detail.
+- `enabled` is `false`, with an empty page, in an app that audits no model (it has no audit table). That is a normal state, not an error.
+
+Filters are exact matches on the query string: `model` (the table), `row` (its primary key), `actor` (a user id), `action` and `source`. `page` and `page_size` page the results (`page_size` is 25 by default and at most 200). A page past the end is the last page.
+
+`start` and `end` limit the events to a time window: an event is included when it happened at or after `start` and strictly before `end`, and either bound may be left out. Both are ISO-8601 instants **with an offset**, such as `2026-12-23T09:00:00Z` or `2026-12-23T12:00:00+03:00`; an instant with no offset names no moment, so it is refused. Write the `+` as `%2B` in a URL, because a bare `+` arrives as a space. A bad value, or an `end` that is not later than `start`, answers `422 validation_failed` with the parameter named under `error.fields`, and every problem is reported at once. The window combines with the other filters, and the count and pager follow it.
+
+## One event
+
+`GET /admin/api/audit/{id}` adds `changes`, one entry per field:
+
+```json
+{ "field": "title", "before": "Draft", "after": "Hello" }
+{ "field": "api_key", "redacted": true }
+```
+
+A field marked `#[umbral(secret)]` or `#[umbral(private)]`, or declared `audit = "redact"` or `audit = "skip"`, comes back as `redacted: true` with no values. This is decided from the model as it is **now**, not from what was stored, so history written by an older version that recorded a secret in plaintext still never reaches the response. It fails closed: a field the model no longer has, or a model that no longer exists, is withheld too. An event whose values were erased for privacy (`erase_record_values`) has `erased: true` and no fields.
+
+<Callout type="warning">
+  This endpoint is the safe way to read history. The generic model endpoints treat `umbral_audit` like any other model, so grant `view` on it only to people who may read raw audit rows.
+</Callout>
+
+For the design behind this screen see `docs/superpowers/specs/2026-12-23-admin-spa-design.md`; for what gets recorded see [Audit trail](/docs/v0.0.1/orm/audit-trail).

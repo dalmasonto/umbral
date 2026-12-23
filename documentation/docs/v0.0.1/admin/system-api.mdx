@@ -1,0 +1,96 @@
+---
+title: Admin System API
+description: Read-only JSON endpoints for superusers that describe the running app - installed plugins with their models, commands and dependencies, where every plugin's migrations stand, and the databases behind it.
+sidebar_position: 12
+---
+
+The System screens of the admin answer "what is this app made of, and is its database up to date?". They are plain JSON endpoints under `<admin base>/api/system/`, next to the [Admin Data API](/docs/v0.0.1/admin/data-api), and they only ever read. Nothing is invented: plugins, dependencies and commands are what each plugin declared, models come from the model registry, and migration state comes from the same report `umbral showmigrations` prints. Where the framework does not know something (which plugin a custom view belongs to, a plugin's version), the response does not claim it.
+
+These endpoints show how your app is assembled, so they are **superuser-only**: a signed-in staff user who is not a superuser gets `403 forbidden`, and a request with no session gets the usual `401 unauthenticated` envelope.
+
+## Plugins
+
+`GET /admin/api/system/plugins` lists every installed plugin in the order migrations run: dependencies first, the implicit `app` plugin (home of your own `.model::<T>()` registrations) last. A trimmed response:
+
+```json
+{
+  "plugins": [
+    {
+      "name": "sessions",
+      "order": 2,
+      "depends_on": [],
+      "models": [{ "table": "session", "label": "Session" }],
+      "commands": [
+        { "name": "clearsessions", "about": "Delete all expired session rows from the database." }
+      ],
+      "migrations": {
+        "counts": { "applied": 1, "pending": 0, "out_of_order": 0, "applied_but_missing": 0 },
+        "entries": [{ "name": "0001_initial", "status": "applied" }]
+      }
+    }
+  ],
+  "views": [{ "path": "reports/sales", "label": "Sales report", "group": "Reports" }],
+  "migrations_available": true
+}
+```
+
+- `models` are the models the plugin owns, as `{ table, label }` with the label the sidebar shows. Every registered model is reachable in the admin, so each one is a link target (`/admin/<table>`).
+- `commands` are the management commands the plugin adds. The `app` entry carries the commands you registered with `App::builder().command(..)`.
+- `migrations` is `null` and `migrations_available` is `false` when the migration report could not be built (the cause is logged on the server). The rest of the response is still served.
+- `views` is one list for the whole admin, not per plugin: a custom view is registered on the admin, and the framework records no owning plugin for it. Hidden views, and views the signed-in user may not open, are left out.
+
+## Migrations
+
+`GET /admin/api/system/migrations` is the migration report on its own. A trimmed response:
+
+```json
+{
+  "pending": 1,
+  "has_critical_drift": false,
+  "plugins": [
+    {
+      "plugin": "app",
+      "counts": { "applied": 1, "pending": 1, "out_of_order": 0, "applied_but_missing": 0 },
+      "entries": [
+        { "name": "0001_initial", "status": "applied" },
+        { "name": "0002_add_slug", "status": "pending" }
+      ]
+    }
+  ],
+  "orphaned": []
+}
+```
+
+Each entry is in exactly one of the four states the migration engine distinguishes: `applied`, `pending` (on disk, not applied), `out_of_order` (on disk, numbered before one that is applied), and `applied_but_missing` (the database records it, but the file is gone). `has_critical_drift` is true when any `applied_but_missing` entry exists, which is the state in which `migrate` refuses to run without `--allow-drift`. `orphaned` lists tracking rows that belong to a plugin that is no longer installed. Unlike `system/plugins`, this endpoint is the report, so a report that cannot be built is a `500`, never an empty answer.
+
+<Callout type="info">
+  The report reads the `migrations/` directory relative to the process's working directory, the same place `umbral migrate` and the readiness probe look. If you deploy the binary without that directory, every applied migration shows as `applied_but_missing`. Reading the report also creates the `umbral_migrations` tracking table if it does not exist yet.
+</Callout>
+
+## Databases
+
+`GET /admin/api/system/databases` lists every database the app registered, with what the server and its connection pool report. A trimmed response:
+
+```json
+{
+  "databases": [
+    {
+      "alias": "default",
+      "default": true,
+      "backend": "postgres",
+      "reachable": true,
+      "version": "16.3 (Debian 16.3-1.pgdg120+1)",
+      "pool": { "size": 4, "idle": 3, "max": 10 },
+      "extensions": [{ "name": "plpgsql", "version": "1.0" }],
+      "models": 31
+    }
+  ]
+}
+```
+
+- `pool` is read from the connection pool itself (connections open, idle, and the cap), so it needs no query.
+- `version` and `extensions` come from the server. SQLite has no extension catalogue, so it reports an empty list, which is an answer and not "unknown".
+- A database that cannot be reached has `reachable: false` and `null` for `version` and `extensions`: unknown, never invented. The cause is logged on the server and is not returned, because a driver error can carry connection details. Databases are probed concurrently, so one dead database does not delay the others.
+- `models` is how many registered models are declared to live there. Pools that your app registers at runtime for database-per-tenant routing are not listed.
+
+For the design behind these screens see `docs/superpowers/specs/2026-12-23-admin-spa-design.md`, and for the plugin record the endpoints read see [Asking what is installed](/docs/v0.0.1/plugins/the-plugin-trait#asking-what-is-installed).

@@ -1,0 +1,55 @@
+---
+title: Admin Schema API
+description: Read-only JSON endpoints that describe your data model - how models relate to each other, which are database views, and the TypeScript type of one model.
+sidebar_position: 14
+---
+
+The Schema and Relationships screens of the admin are drawn from three endpoints under `<admin base>/api/`, next to the [Admin Data API](/docs/v0.0.1/admin/data-api). They are derived from the model registry alone: no table is read and no SQL is run. A staff user is only told about the models they may view. A model they may not view is absent from every answer, and so is any relation that points at it, so these screens cannot be used to learn what the sidebar hides. A secret or private column is never described.
+
+## Relationship graph
+
+`GET /admin/api/schema/graph` returns the models the viewer may open and how they relate. A trimmed response:
+
+```json
+{
+  "nodes": [
+    { "table": "post", "label": "Post", "plugin": "app", "database": "default", "view": false, "primary_key": "id" }
+  ],
+  "edges": [
+    { "from": "post", "field": "author", "to": "author", "kind": "fk", "nullable": false, "on_delete": "cascade" },
+    { "from": "post", "field": "tags", "to": "tag", "kind": "m2m", "nullable": null, "on_delete": null }
+  ]
+}
+```
+
+`kind` is `fk` for a foreign key, `o2o` for a one-to-one (a unique foreign key) and `m2m` for a many-to-many field. `on_delete` is one of `no_action`, `cascade`, `restrict` and `set_null`. Edges are ordered by model, then field. `database` is the database the model is declared to live in (its own, else its plugin's, else `default`); a custom `DatabaseRouter` can still send an individual request elsewhere.
+
+## Database views
+
+`GET /admin/api/schema/views` lists the models that are database views (`#[umbral(view = "SELECT …")]`), read-only.
+
+```json
+{
+  "views": [
+    {
+      "table": "customer_total", "label": "Customer total", "plugin": "app", "database": "default",
+      "materialized": false, "definition": "SELECT MIN(id) AS id, customer, … GROUP BY customer",
+      "fields": [{ "name": "customer", "type": "text", "nullable": false }]
+    }
+  ]
+}
+```
+
+`definition` is the `SELECT` you wrote. A view is listed only to a viewer who may view that model. Nothing here refreshes a view.
+
+## A model's TypeScript type
+
+`GET /admin/api/models/{table}/typescript` returns the interface `umbral typegen` would emit for one model, for a viewer who may view it (`403` otherwise, `404` for an unknown model).
+
+```json
+{ "table": "post", "name": "Post", "typescript": "export interface Post {\n  id: number;\n  author: string;\n  …\n}\n" }
+```
+
+Only that model is emitted, but its foreign keys are typed against the whole registry: a key to a model with a `String` or `Uuid` primary key is `string`, not `number`. Secret and private columns are left out.
+
+For the design behind these screens see `docs/superpowers/specs/2026-12-23-admin-spa-design.md`; for the generator itself see [typegen](/docs/v0.0.1/orm/typegen).

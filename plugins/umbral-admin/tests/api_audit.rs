@@ -1,0 +1,728 @@
+//! `GET <admin_base>/api/audit` and `GET <admin_base>/api/audit/{id}`.
+//!
+//! The history is real: events are produced by actual writes to `#[umbral(audited)]`
+//! models through the typed ORM and the dynamic path the admin runs on, so the
+//! rows the endpoint reads are the rows the framework writes. Two more events
+//! are inserted by hand into `umbral_audit` in shapes older versions produced
+//! (plaintext secrets) or a privacy erasure produces, because history written
+//! before a fix is the case that must never reach the wire.
+//!
+//! The viewer matters as much as the data: a restricted staff user sees only
+//! the history of models they may view, and an event about a model they may not
+//! view is indistinguishable from one that does not exist.
+
+mod api_perms;
+mod api_support;
+
+use api_perms::{grant, seed_permission};
+use api_support::{Reply, get, session_for, sqlite_pool};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::OnceCell;
+
+use umbral::orm::DynQuerySet;
+use umbral_admin::AdminPlugin;
+use umbral_auth::{AuthPlugin, AuthUser};
+use umbral_permissions::PermissionsPlugin;
+use umbral_sessions::SessionsPlugin;
+
+/// Audited, with a secret column.
+#[derive(Debug, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "auditnote", audited)]
+pub struct AuditNote {
+    pub id: i64,
+    pub title: String,
+    #[umbral(secret)]
+    pub api_key: String,
+}
+
+/// Audited, and a model the restricted viewer may not view.
+#[derive(Debug, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "auditbox", audited)]
+pub struct AuditBox {
+    pub id: i64,
+    pub label: String,
+}
+
+struct Fixture {
+    router: axum::Router,
+    superuser: String,
+    superuser_id: i64,
+    /// staff with `view` on the audit trail and on `auditnote` only
+    auditor: String,
+    /// staff with no permission on the audit trail
+    blind: String,
+    /// the first note's primary key
+    note: i64,
+}
+
+static BOOT: OnceCell<Fixture> = OnceCell::const_new();
+
+fn utc(text: &str) -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::parse_from_rfc3339(text)
+        .expect("test instant")
+        .with_timezone(&chrono::Utc)
+}
+
+/// Insert one audit row exactly as stored, bypassing the framework's own
+/// writer: the way to produce history in a shape the current code never writes,
+/// or at an instant of the test's choosing.
+async fn insert_audit_row(
+    table: &str,
+    row_pk: i64,
+    at: chrono::DateTime<chrono::Utc>,
+    action: &str,
+    actor: Option<String>,
+    changes: Value,
+) -> i64 {
+    let meta = umbral::orm::audit::audit_meta();
+    let body = json!({
+        "table_name": table,
+        "row_pk": row_pk.to_string(),
+        "action": action,
+        "actor": actor,
+        "scope": null,
+        "source": null,
+        "at": at,
+        "changes": changes.to_string(),
+    });
+    let inserted = DynQuerySet::for_meta(&meta)
+        .insert_json(body.as_object().expect("object"))
+        .await
+        .expect("insert audit row");
+    inserted["id"].as_i64().expect("audit row id")
+}
+
+async fn boot() -> &'static Fixture {
+    BOOT.get_or_init(|| async {
+        let settings = umbral::Settings::from_env().expect("settings");
+        let pool = sqlite_pool("api_audit").await;
+        let app = umbral::App::builder()
+            .settings(settings)
+            .database("default", pool)
+            .plugin(AuthPlugin::<AuthUser>::default())
+            .plugin(SessionsPlugin::default().without_auto_layer())
+            .plugin(PermissionsPlugin)
+            .plugin(AdminPlugin::default())
+            .model::<AuditNote>()
+            .model::<AuditBox>()
+            .build()
+            .expect("App::build");
+
+        let migration_dir = tempfile::tempdir().expect("migration dir");
+        let migration_dir_path = migration_dir.path().to_path_buf();
+        std::mem::forget(migration_dir);
+        umbral::migrate::make_in(&migration_dir_path)
+            .await
+            .expect("make migrations");
+        umbral::migrate::run_in(&migration_dir_path)
+            .await
+            .expect("run migrations");
+        umbral_permissions::seed_standard_permissions_for_tests()
+            .await
+            .expect("seed standard permissions");
+
+        let pool = umbral::db::pool();
+        for table in ["umbral_audit", "auditnote", "auditbox"] {
+            seed_permission(&pool, table).await;
+        }
+        let (superuser_id, superuser) = session_for("audit_super", true, true).await;
+        let (auditor_id, auditor) = session_for("audit_auditor", true, false).await;
+        grant(&pool, auditor_id, "app.view_umbral_audit").await;
+        grant(&pool, auditor_id, "app.view_auditnote").await;
+        let (_, blind) = session_for("audit_blind", true, false).await;
+
+        // Real writes. The typed create records the secret column in whatever
+        // form this build records it; the endpoint must hide it either way.
+        let first = AuditNote::objects()
+            .create(AuditNote {
+                id: 0,
+                title: "First".to_string(),
+                api_key: "sk-live-AAA".to_string(),
+            })
+            .await
+            .expect("create first note");
+        let meta = umbral::migrate::ModelMeta::for_::<AuditNote>();
+        DynQuerySet::for_meta(&meta)
+            .filter_in_i64("id", &[first.id])
+            .update_json(json!({ "title": "Renamed" }).as_object().expect("object"))
+            .await
+            .expect("rename first note");
+        let second = AuditNote::objects()
+            .create(AuditNote {
+                id: 0,
+                title: "Second".to_string(),
+                api_key: "sk-live-BBB".to_string(),
+            })
+            .await
+            .expect("create second note");
+        DynQuerySet::for_meta(&meta)
+            .filter_in_i64("id", &[second.id])
+            .delete()
+            .await
+            .expect("delete second note");
+        AuditBox::objects()
+            .create(AuditBox {
+                id: 0,
+                label: "Hidden".to_string(),
+            })
+            .await
+            .expect("create box");
+
+        // History in shapes the current writer never produces.
+        insert_audit_row(
+            "auditnote",
+            first.id,
+            chrono::Utc::now(),
+            "update",
+            Some(superuser_id.to_string()),
+            json!({
+                "api_key": { "from": "legacy-old-secret", "to": "legacy-new-secret" },
+                "title": { "from": "Old", "to": "New" },
+            }),
+        )
+        .await;
+        insert_audit_row(
+            "auditnote",
+            first.id,
+            chrono::Utc::now(),
+            "update",
+            None,
+            json!({ "_erased": true }),
+        )
+        .await;
+
+        // A fixed timeline for the date-range tests, on a table nothing else
+        // uses so no other count moves: seven instants around a 12:00Z to
+        // 13:00Z window, the last written in a +03:00 offset (12:30Z).
+        for (instant, action) in [
+            ("2026-01-10T11:59:59.999Z", "update"),
+            ("2026-01-10T12:00:00Z", "update"),
+            ("2026-01-10T12:30:00.5Z", "delete"),
+            ("2026-01-10T12:59:59.999999Z", "update"),
+            ("2026-01-10T13:00:00Z", "update"),
+            ("2026-01-10T13:00:00.001Z", "update"),
+            ("2026-01-10T15:30:00+03:00", "update"),
+        ] {
+            insert_audit_row("auditclock", 1, utc(instant), action, None, json!({})).await;
+        }
+
+        Fixture {
+            router: app.into_router(),
+            superuser,
+            superuser_id,
+            auditor,
+            blind,
+            note: first.id,
+        }
+    })
+    .await
+}
+
+fn rows(r: &Reply) -> &Vec<Value> {
+    assert_eq!(r.status.as_u16(), 200, "status; body: {}", r.raw);
+    assert!(r.is_json(), "must be JSON; body: {}", r.raw);
+    r.body["rows"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no `rows` array: {}", r.raw))
+}
+
+fn actions(r: &Reply) -> Vec<&str> {
+    rows(r)
+        .iter()
+        .map(|row| row["action"].as_str().expect("action"))
+        .collect()
+}
+
+/// The audit id of the one event `query` (a query string) matches; fails if it
+/// matches none or several.
+async fn event_id(f: &Fixture, query: &str) -> i64 {
+    let r = get(
+        &f.router,
+        &format!("/admin/api/audit?{query}"),
+        Some(&f.superuser),
+    )
+    .await;
+    let found = rows(&r);
+    assert_eq!(
+        found.len(),
+        1,
+        "`{query}` must match exactly one event: {}",
+        r.raw
+    );
+    found[0]["id"].as_i64().expect("id")
+}
+
+async fn detail(f: &Fixture, id: i64, cookie: &str) -> Reply {
+    get(&f.router, &format!("/admin/api/audit/{id}"), Some(cookie)).await
+}
+
+#[tokio::test]
+async fn both_endpoints_require_a_session() {
+    let f = boot().await;
+    for url in ["/admin/api/audit", "/admin/api/audit/1"] {
+        let r = get(&f.router, url, None).await;
+        assert_eq!(r.status.as_u16(), 401, "{url}; body: {}", r.raw);
+        assert!(r.is_json(), "{url}: {}", r.raw);
+        assert_eq!(r.body["error"]["code"], "unauthenticated", "{url}");
+    }
+}
+
+#[tokio::test]
+async fn a_viewer_without_the_audit_permission_is_forbidden() {
+    let f = boot().await;
+    for url in ["/admin/api/audit", "/admin/api/audit/1"] {
+        let r = get(&f.router, url, Some(&f.blind)).await;
+        assert_eq!(r.status.as_u16(), 403, "{url}; body: {}", r.raw);
+        assert!(r.is_json(), "{url}: {}", r.raw);
+        assert_eq!(r.body["error"]["code"], "forbidden", "{url}");
+    }
+}
+
+#[tokio::test]
+async fn events_come_newest_first_with_links_to_what_they_describe() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/audit?model=auditnote",
+        Some(&f.superuser),
+    )
+    .await;
+
+    // Newest first: the erasure and the legacy row were inserted last.
+    assert_eq!(
+        actions(&r),
+        vec!["update", "update", "delete", "create", "update", "create"],
+        "{}",
+        r.raw
+    );
+    assert_eq!(r.body["enabled"], true);
+    assert_eq!(r.body["page"]["total"], 6);
+
+    // The legacy row (second from the top) names its actor and its record.
+    let legacy = &rows(&r)[1];
+    assert_eq!(
+        legacy["actor"],
+        json!({ "id": f.superuser_id.to_string(), "table": "auth_user", "label": "audit_super" }),
+    );
+    assert_eq!(legacy["model"]["table"], "auditnote");
+    assert!(
+        legacy["model"]["label"]
+            .as_str()
+            .is_some_and(|l| !l.is_empty()),
+        "{legacy}"
+    );
+    // The record still exists, and is named by its CURRENT label.
+    assert_eq!(
+        legacy["record"],
+        json!({ "table": "auditnote", "id": f.note.to_string(), "label": "Renamed", "exists": true }),
+    );
+    // An event nobody was signed in for has no actor, not an invented one.
+    assert_eq!(rows(&r)[0]["actor"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_deleted_record_is_marked_as_gone() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/audit?model=auditnote&action=delete",
+        Some(&f.superuser),
+    )
+    .await;
+    let deleted = &rows(&r)[0]["record"];
+    assert_eq!(deleted["exists"], false, "{deleted}");
+    assert_eq!(deleted["label"], Value::Null, "{deleted}");
+    assert_eq!(deleted["table"], "auditnote");
+}
+
+#[tokio::test]
+async fn filters_narrow_the_history() {
+    let f = boot().await;
+    let by = |query: String| async move {
+        let r = get(
+            &f.router,
+            &format!("/admin/api/audit?{query}"),
+            Some(&f.superuser),
+        )
+        .await;
+        rows(&r).len()
+    };
+    assert_eq!(by("model=auditbox".to_string()).await, 1);
+    assert_eq!(by("model=auditnote&action=create".to_string()).await, 2);
+    assert_eq!(by(format!("model=auditnote&row={}", f.note)).await, 4);
+    assert_eq!(by(format!("actor={}", f.superuser_id)).await, 1);
+    // A model that never existed has no history, and is not an error.
+    assert_eq!(by("model=no_such_table".to_string()).await, 0);
+}
+
+#[tokio::test]
+async fn paging_reports_the_pager_and_clamps_it() {
+    let f = boot().await;
+    let page = |query: &str| {
+        let url = format!("/admin/api/audit?model=auditnote&{query}");
+        async move { get(&f.router, &url, Some(&f.superuser)).await }
+    };
+
+    let first = page("page_size=4").await;
+    assert_eq!(rows(&first).len(), 4);
+    assert_eq!(
+        first.body["page"],
+        json!({ "page": 1, "page_size": 4, "total": 6, "total_pages": 2 }),
+    );
+    let second = page("page_size=4&page=2").await;
+    assert_eq!(rows(&second).len(), 2);
+    // Past the end is the last page, not an error.
+    let past = page("page_size=4&page=99").await;
+    assert_eq!(past.body["page"]["page"], 2);
+    // Pages never overlap.
+    let ids = |r: &Reply| -> Vec<i64> {
+        rows(r)
+            .iter()
+            .map(|e| e["id"].as_i64().expect("id"))
+            .collect()
+    };
+    let mut all = ids(&first);
+    all.extend(ids(&second));
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 6);
+}
+
+#[tokio::test]
+async fn the_list_names_changed_fields_but_carries_no_values() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/audit?model=auditnote",
+        Some(&f.superuser),
+    )
+    .await;
+    assert!(!r.raw.contains("\"before\""), "{}", r.raw);
+    assert!(!r.raw.contains("\"after\""), "{}", r.raw);
+    assert!(!r.raw.contains("\"changes\""), "{}", r.raw);
+    let legacy = &rows(&r)[1];
+    let mut fields: Vec<&str> = legacy["fields"]
+        .as_array()
+        .expect("fields")
+        .iter()
+        .map(|v| v.as_str().expect("field"))
+        .collect();
+    fields.sort();
+    assert_eq!(fields, vec!["api_key", "title"]);
+}
+
+#[tokio::test]
+async fn the_detail_shows_before_and_after_for_an_ordinary_field() {
+    let f = boot().await;
+    // The first note has three updates; newest first they are the erasure, the
+    // hand-written legacy row and, oldest, the real rename.
+    let updates = get(
+        &f.router,
+        &format!(
+            "/admin/api/audit?model=auditnote&row={}&action=update",
+            f.note
+        ),
+        Some(&f.superuser),
+    )
+    .await;
+    assert_eq!(rows(&updates).len(), 3, "{}", updates.raw);
+    let rename_id = rows(&updates)[2]["id"].as_i64().expect("id");
+
+    let r = detail(f, rename_id, &f.superuser).await;
+    assert_eq!(r.status.as_u16(), 200, "{}", r.raw);
+    // Only the field that changed is recorded, with what it was and what it became.
+    assert_eq!(
+        r.body["changes"],
+        json!([{ "field": "title", "before": "First", "after": "Renamed" }]),
+    );
+    assert_eq!(r.body["fields"], json!(["title"]));
+    assert_eq!(r.body["action"], "update");
+    assert_eq!(r.body["erased"], false);
+    assert_eq!(r.body["id"], rename_id);
+}
+
+#[tokio::test]
+async fn a_secret_is_reported_as_changed_and_never_shown() {
+    let f = boot().await;
+    // The typed create of the first note wrote its secret in whatever form
+    // this build records.
+    let created = get(
+        &f.router,
+        &format!(
+            "/admin/api/audit?model=auditnote&row={}&action=create",
+            f.note
+        ),
+        Some(&f.superuser),
+    )
+    .await;
+    let id = rows(&created)[0]["id"].as_i64().expect("id");
+
+    let r = detail(f, id, &f.superuser).await;
+    assert_eq!(r.status.as_u16(), 200, "{}", r.raw);
+    assert!(
+        !r.raw.contains("sk-live-AAA"),
+        "the secret leaked: {}",
+        r.raw
+    );
+    let changes = r.body["changes"].as_array().expect("changes");
+    // The event DID record the secret column (that is what makes this test
+    // mean something); the endpoint reports it changed and shows nothing.
+    let key = changes
+        .iter()
+        .find(|c| c["field"] == "api_key")
+        .expect("the create event records the api_key column");
+    assert_eq!(key, &json!({ "field": "api_key", "redacted": true }));
+    let title = changes
+        .iter()
+        .find(|c| c["field"] == "title")
+        .expect("title");
+    assert_eq!(
+        title,
+        &json!({ "field": "title", "before": null, "after": "First" })
+    );
+}
+
+#[tokio::test]
+async fn history_written_before_secrets_were_redacted_is_still_withheld() {
+    let f = boot().await;
+    let list = get(
+        &f.router,
+        "/admin/api/audit?model=auditnote",
+        Some(&f.superuser),
+    )
+    .await;
+    let legacy_id = rows(&list)[1]["id"].as_i64().expect("id");
+
+    let r = detail(f, legacy_id, &f.superuser).await;
+    assert_eq!(r.status.as_u16(), 200, "{}", r.raw);
+    // The stored row holds plaintext; none of it may be on the wire.
+    assert!(!r.raw.contains("legacy-old-secret"), "{}", r.raw);
+    assert!(!r.raw.contains("legacy-new-secret"), "{}", r.raw);
+    let mut changes = r.body["changes"].as_array().expect("changes").clone();
+    changes.sort_by_key(|c| c["field"].as_str().expect("field").to_string());
+    assert_eq!(
+        changes,
+        vec![
+            json!({ "field": "api_key", "redacted": true }),
+            json!({ "field": "title", "before": "Old", "after": "New" }),
+        ],
+    );
+}
+
+#[tokio::test]
+async fn an_erased_event_says_so_and_has_no_fields() {
+    let f = boot().await;
+    let list = get(
+        &f.router,
+        "/admin/api/audit?model=auditnote",
+        Some(&f.superuser),
+    )
+    .await;
+    let erased_id = rows(&list)[0]["id"].as_i64().expect("id");
+
+    let r = detail(f, erased_id, &f.superuser).await;
+    assert_eq!(r.status.as_u16(), 200, "{}", r.raw);
+    assert_eq!(r.body["erased"], true);
+    assert_eq!(r.body["changes"], json!([]));
+    assert_eq!(r.body["fields"], json!([]));
+}
+
+#[tokio::test]
+async fn a_restricted_viewer_sees_only_the_history_of_models_they_may_view() {
+    let f = boot().await;
+
+    let all = get(&f.router, "/admin/api/audit", Some(&f.auditor)).await;
+    let models: Vec<&str> = rows(&all)
+        .iter()
+        .map(|e| e["model"]["table"].as_str().expect("table"))
+        .collect();
+    assert!(!models.is_empty());
+    assert!(
+        models.iter().all(|m| *m == "auditnote"),
+        "only auditnote history is visible: {models:?}"
+    );
+    assert_eq!(all.body["page"]["total"], 6);
+
+    // Asking for a model they may not view is a 403 with a reason.
+    let denied = get(
+        &f.router,
+        "/admin/api/audit?model=auditbox",
+        Some(&f.auditor),
+    )
+    .await;
+    assert_eq!(denied.status.as_u16(), 403, "{}", denied.raw);
+    assert_eq!(denied.body["error"]["code"], "forbidden");
+}
+
+#[tokio::test]
+async fn an_event_about_a_model_the_viewer_may_not_view_does_not_exist_to_them() {
+    let f = boot().await;
+    let box_event = event_id(f, "model=auditbox").await;
+
+    // The superuser reads it; the restricted viewer gets the same 404 as for an
+    // id that was never issued.
+    assert_eq!(
+        detail(f, box_event, &f.superuser).await.status.as_u16(),
+        200
+    );
+    let hidden = detail(f, box_event, &f.auditor).await;
+    let missing = detail(f, 999_999, &f.auditor).await;
+    assert_eq!(hidden.status.as_u16(), 404, "{}", hidden.raw);
+    assert_eq!(missing.status.as_u16(), 404, "{}", missing.raw);
+    assert_eq!(hidden.body["error"]["code"], "not_found");
+    // Same words except for the id they echo, so the id is not an oracle.
+    assert_eq!(
+        hidden.body["error"]["message"]
+            .as_str()
+            .expect("message")
+            .replace(&box_event.to_string(), "N"),
+        missing.body["error"]["message"]
+            .as_str()
+            .expect("message")
+            .replace("999999", "N"),
+    );
+}
+
+#[tokio::test]
+async fn an_id_that_is_not_a_number_is_a_json_404() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/audit/not-a-number",
+        Some(&f.superuser),
+    )
+    .await;
+    assert_eq!(r.status.as_u16(), 404, "{}", r.raw);
+    assert!(r.is_json());
+    assert_eq!(r.body["error"]["code"], "not_found");
+}
+
+/// The events a query over the fixed timeline matches, newest first, as instants.
+async fn clock(f: &Fixture, query: &str) -> (Reply, Vec<chrono::DateTime<chrono::Utc>>) {
+    let r = get(
+        &f.router,
+        &format!("/admin/api/audit?model=auditclock&{query}"),
+        Some(&f.superuser),
+    )
+    .await;
+    let found = rows(&r)
+        .iter()
+        .map(|e| utc(e["at"].as_str().expect("at")))
+        .collect();
+    (r, found)
+}
+
+#[tokio::test]
+async fn a_window_takes_the_start_and_leaves_the_end() {
+    let f = boot().await;
+    let (r, found) = clock(f, "start=2026-01-10T12:00:00Z&end=2026-01-10T13:00:00Z").await;
+    // Newest first: not the millisecond before the start, not exactly the end,
+    // not the millisecond after it.
+    assert_eq!(
+        found,
+        vec![
+            utc("2026-01-10T12:59:59.999999Z"),
+            utc("2026-01-10T12:30:00.5Z"),
+            utc("2026-01-10T12:30:00Z"),
+            utc("2026-01-10T12:00:00Z"),
+        ],
+        "{}",
+        r.raw
+    );
+    assert_eq!(r.body["page"]["total"], 4);
+}
+
+#[tokio::test]
+async fn one_bound_alone_is_open_ended() {
+    let f = boot().await;
+    let (_, from) = clock(f, "start=2026-01-10T12:00:00Z").await;
+    assert_eq!(from.len(), 6, "everything from the start on: {from:?}");
+    assert!(from.iter().all(|at| *at >= utc("2026-01-10T12:00:00Z")));
+
+    let (_, until) = clock(f, "end=2026-01-10T13:00:00Z").await;
+    assert_eq!(until.len(), 5, "everything before the end: {until:?}");
+    assert!(until.iter().all(|at| *at < utc("2026-01-10T13:00:00Z")));
+}
+
+#[tokio::test]
+async fn a_bound_in_another_offset_is_the_same_instant() {
+    let f = boot().await;
+    // 15:00+03:00 is 12:00Z and 16:00+03:00 is 13:00Z (the plus is %2B in a URL).
+    let (_, found) = clock(
+        f,
+        "start=2026-01-10T15:00:00%2B03:00&end=2026-01-10T16:00:00%2B03:00",
+    )
+    .await;
+    assert_eq!(found.len(), 4, "{found:?}");
+    assert_eq!(found.last(), Some(&utc("2026-01-10T12:00:00Z")));
+}
+
+#[tokio::test]
+async fn a_window_combines_with_the_other_filters_and_with_paging() {
+    let f = boot().await;
+    let (r, found) = clock(
+        f,
+        "start=2026-01-10T12:00:00Z&end=2026-01-10T13:00:00Z&action=delete",
+    )
+    .await;
+    assert_eq!(found, vec![utc("2026-01-10T12:30:00.5Z")], "{}", r.raw);
+
+    // The count and the page agree on the window: 4 events, two per page.
+    let (second, found) = clock(
+        f,
+        "start=2026-01-10T12:00:00Z&end=2026-01-10T13:00:00Z&page_size=2&page=2",
+    )
+    .await;
+    assert_eq!(
+        second.body["page"],
+        json!({ "page": 2, "page_size": 2, "total": 4, "total_pages": 2 })
+    );
+    assert_eq!(
+        found,
+        vec![utc("2026-01-10T12:30:00Z"), utc("2026-01-10T12:00:00Z")]
+    );
+}
+
+#[tokio::test]
+async fn a_bad_window_is_a_422_naming_the_parameter() {
+    let f = boot().await;
+    let refused = |query: &'static str| async move {
+        let r = get(
+            &f.router,
+            &format!("/admin/api/audit?{query}"),
+            Some(&f.superuser),
+        )
+        .await;
+        assert_eq!(r.status.as_u16(), 422, "{query}; body: {}", r.raw);
+        assert!(r.is_json(), "{query}: {}", r.raw);
+        assert_eq!(r.body["error"]["code"], "validation_failed", "{query}");
+        r.body["error"]["fields"].clone()
+    };
+
+    // Not an instant, and an instant with no offset (it names no moment).
+    assert!(refused("start=not-a-date").await["start"].is_array());
+    assert!(refused("end=2026-01-10T12:00:00").await["end"].is_array());
+    // An end that is not after the start is a problem with `end`.
+    let equal = refused("start=2026-01-10T12:00:00Z&end=2026-01-10T12:00:00Z").await;
+    assert!(
+        equal["end"].is_array() && equal.get("start").is_none(),
+        "{equal}"
+    );
+    let reversed = refused("start=2026-01-10T13:00:00Z&end=2026-01-10T12:00:00Z").await;
+    assert!(reversed["end"].is_array(), "{reversed}");
+    // Both bad: both named in the one answer.
+    let both = refused("start=nope&end=also-nope").await;
+    assert!(both["start"].is_array() && both["end"].is_array(), "{both}");
+}
+
+#[tokio::test]
+async fn permission_is_decided_before_the_window_is_validated() {
+    let f = boot().await;
+    // A viewer who may not read the audit trail learns nothing from how a bad
+    // window is answered: 401 and 403 come first.
+    let anonymous = get(&f.router, "/admin/api/audit?start=garbage", None).await;
+    assert_eq!(anonymous.status.as_u16(), 401, "{}", anonymous.raw);
+    let blind = get(&f.router, "/admin/api/audit?start=garbage", Some(&f.blind)).await;
+    assert_eq!(blind.status.as_u16(), 403, "{}", blind.raw);
+}

@@ -15,7 +15,9 @@
 //! `documentation/docs/v0.0.1/admin/data-api.mdx`.
 
 mod actions;
+mod audit;
 mod bootstrap;
+mod catalog;
 mod csrf;
 mod error;
 mod gate;
@@ -25,6 +27,8 @@ mod model;
 mod nav;
 mod schema;
 mod session;
+mod sidebar;
+mod system;
 
 use axum::Router;
 use axum::routing::{get, post};
@@ -46,5 +50,22 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
         .route(
             &format!("{base}/api/models/{{table}}/schema"),
             get(schema::schema),
+        )
+        .route(
+            &format!("{base}/api/models/{{table}}/typescript"),
+            get(catalog::typescript),
+        )
+        .route(&format!("{base}/api/schema/graph"), get(catalog::graph))
+        .route(&format!("{base}/api/schema/views"), get(catalog::views))
+        .route(&format!("{base}/api/audit"), get(audit::list))
+        .route(&format!("{base}/api/audit/{{id}}"), get(audit::detail))
+        .route(
+            &format!("{base}/api/system/databases"),
+            get(system::databases),
+        )
+        .route(&format!("{base}/api/system/plugins"), get(system::plugins))
+        .route(
+            &format!("{base}/api/system/migrations"),
+            get(system::migrations),
         )
 }
