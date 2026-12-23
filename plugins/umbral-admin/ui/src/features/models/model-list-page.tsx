@@ -64,6 +64,9 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
   };
 
   const fields = useMemo(() => new Map(schema.fields.map((field) => [field.name, field])), [schema]);
+  // The related model of a field, from the schema, else from the facet the list advertised for it.
+  const facets = list.data?.facets ?? [];
+  const relatedOf = (field: string) => fields.get(field)?.relation?.table ?? facets.find((facet) => facet.field === field)?.relation?.table;
   const pluginLabel = nav.data?.apps.find((app) => app.plugin === schema.plugin)?.label ?? schema.plugin;
   const noun = schema.label.toLowerCase();
   const filtering = params.search !== "" || Object.keys(params.filters).length > 0;
@@ -162,8 +165,10 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
 
       <div className="rounded-lg border border-border bg-card">
         <ListToolbar
+          table={table}
+          relatedOf={relatedOf}
           params={params}
-          facets={list.data?.facets ?? []}
+          facets={facets}
           columns={list.data?.columns ?? []}
           hidden={prefs.hidden}
           density={prefs.density}

@@ -10,6 +10,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { Facet, ListColumn } from "@/lib/api-types";
 import type { ListParams } from "@/features/models/list-params";
 import type { Density } from "@/features/models/table-prefs";
+import { RelationFilter, RelationValue } from "@/features/models/relation-filter";
 import { useDebounced } from "@/lib/use-debounced";
 
 const SEARCH_DELAY_MS = 300;
@@ -54,9 +55,24 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (value: strin
   );
 }
 
-function FilterMenu({ facets, filters, onChange }: { facets: Facet[]; filters: ListParams["filters"]; onChange: (filters: ListParams["filters"]) => void }) {
-  // A facet with no listed values (a relation, so far) has nothing to tick: do not offer it.
-  const offered = facets.filter((facet) => facet.values && facet.values.length > 0);
+/** A facet the server lists without values but with a related model: chosen by searching that model, not by ticking. */
+const isRelationFacet = (facet: Facet) => facet.relation !== undefined && !(facet.values && facet.values.length > 0);
+
+function FilterMenu({
+  table,
+  facets,
+  filters,
+  relatedOf,
+  onChange,
+}: {
+  table: string;
+  facets: Facet[];
+  filters: ListParams["filters"];
+  relatedOf: (field: string) => string | undefined;
+  onChange: (filters: ListParams["filters"]) => void;
+}) {
+  // A facet with neither values to tick nor a related model to search has nothing to offer: do not draw it.
+  const offered = facets.filter((facet) => isRelationFacet(facet) || (facet.values && facet.values.length > 0));
   if (offered.length === 0) return null;
   const applied = Object.values(filters).reduce((count, values) => count + values.length, 0);
 
@@ -65,6 +81,11 @@ function FilterMenu({ facets, filters, onChange }: { facets: Facet[]; filters: L
     const next = current.includes(value) ? current.filter((item) => item !== value) : [...current, value];
     const { [field]: _removed, ...rest } = filters;
     onChange(next.length > 0 ? { ...rest, [field]: next } : rest);
+  };
+  // A relation holds one chosen record: choosing another replaces it, clearing removes the filter.
+  const choose = (field: string, value: string | null) => {
+    const { [field]: _removed, ...rest } = filters;
+    onChange(value === null ? rest : { ...rest, [field]: [value] });
   };
 
   return (
@@ -77,38 +98,70 @@ function FilterMenu({ facets, filters, onChange }: { facets: Facet[]; filters: L
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="max-h-96 w-72 space-y-4 overflow-y-auto">
-        {offered.map((facet) => (
-          <fieldset key={facet.field} className="space-y-2">
-            <legend className="text-xs font-medium text-muted-foreground">{facet.label}</legend>
-            {facet.values!.map((entry) => {
-              const value = String(entry.value);
-              return (
-                <label key={value} className="flex cursor-pointer items-center gap-2 text-sm">
-                  <Checkbox checked={(filters[facet.field] ?? []).includes(value)} onCheckedChange={() => toggle(facet.field, value)} />
-                  <span className="flex-1 truncate">{entry.label}</span>
-                  {entry.count !== undefined && <span className="text-xs tabular-nums text-muted-foreground">{entry.count}</span>}
-                </label>
-              );
-            })}
-            {facet.truncated && <p className="text-xs text-muted-foreground">More values exist than are listed here.</p>}
-          </fieldset>
-        ))}
+        {offered.map((facet) =>
+          isRelationFacet(facet) ? (
+            <RelationFilter
+              key={facet.field}
+              table={table}
+              facet={facet}
+              related={relatedOf(facet.field)}
+              selected={filters[facet.field]?.[0]}
+              onChange={(value) => choose(facet.field, value)}
+            />
+          ) : (
+            <fieldset key={facet.field} className="space-y-2">
+              <legend className="text-xs font-medium text-muted-foreground">{facet.label}</legend>
+              {facet.values!.map((entry) => {
+                const value = String(entry.value);
+                return (
+                  <label key={value} className="flex cursor-pointer items-center gap-2 text-sm">
+                    <Checkbox checked={(filters[facet.field] ?? []).includes(value)} onCheckedChange={() => toggle(facet.field, value)} />
+                    <span className="flex-1 truncate">{entry.label}</span>
+                    {entry.count !== undefined && <span className="text-xs tabular-nums text-muted-foreground">{entry.count}</span>}
+                  </label>
+                );
+              })}
+              {facet.truncated && <p className="text-xs text-muted-foreground">More values exist than are listed here.</p>}
+            </fieldset>
+          ),
+        )}
       </PopoverContent>
     </Popover>
   );
 }
 
-function FilterChips({ facets, filters, onChange }: { facets: Facet[]; filters: ListParams["filters"]; onChange: (filters: ListParams["filters"]) => void }) {
+function FilterChips({
+  facets,
+  filters,
+  relatedOf,
+  onChange,
+}: {
+  facets: Facet[];
+  filters: ListParams["filters"];
+  relatedOf: (field: string) => string | undefined;
+  onChange: (filters: ListParams["filters"]) => void;
+}) {
   return (
     <>
       {Object.entries(filters).map(([field, values]) => {
         const facet = facets.find((candidate) => candidate.field === field);
         const label = facet?.label ?? field;
-        const shown = values.map((value) => facet?.values?.find((entry) => String(entry.value) === value)?.label ?? value);
+        // A filter on a related record holds only its id: say who it is, the way the record names itself.
+        const related = relatedOf(field);
+        const shown = values.map((value) =>
+          related ? <RelationValue key={value} table={related} id={value} /> : (facet?.values?.find((entry) => String(entry.value) === value)?.label ?? value),
+        );
         return (
           <span key={field} className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card py-1 pl-2.5 pr-1 text-sm">
             <span className="text-muted-foreground">{label}</span>
-            <span className="font-medium">{shown.join(", ")}</span>
+            <span className="font-medium">
+              {shown.map((item, index) => (
+                <span key={index}>
+                  {index > 0 && ", "}
+                  {item}
+                </span>
+              ))}
+            </span>
             <button
               type="button"
               aria-label={`Remove the ${label} filter`}
@@ -161,6 +214,10 @@ function ColumnsMenu({ columns, hidden, onChange }: { columns: ListColumn[]; hid
 }
 
 export interface ListToolbarProps {
+  /** The model being listed: a relation filter searches `/models/{table}/{field}/options`. */
+  table: string;
+  /** The related model of a field, so a filter on a related record can name it. */
+  relatedOf: (field: string) => string | undefined;
   params: ListParams;
   facets: Facet[];
   columns: ListColumn[];
@@ -179,8 +236,8 @@ export function ListToolbar(props: ListToolbarProps) {
   return (
     <div className="flex flex-wrap items-center gap-2 p-3">
       <SearchBox value={params.search} onSearch={props.onSearch} />
-      <FilterMenu facets={facets} filters={params.filters} onChange={props.onFilters} />
-      <FilterChips facets={facets} filters={params.filters} onChange={props.onFilters} />
+      <FilterMenu table={props.table} facets={facets} filters={params.filters} relatedOf={props.relatedOf} onChange={props.onFilters} />
+      <FilterChips facets={facets} filters={params.filters} relatedOf={props.relatedOf} onChange={props.onFilters} />
       {active && (
         <Button variant="ghost" size="sm" onClick={props.onClear}>
           Clear
