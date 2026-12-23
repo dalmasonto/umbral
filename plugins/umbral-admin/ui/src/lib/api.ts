@@ -66,9 +66,23 @@ export function isApiError(value: unknown): value is ApiError {
   return value instanceof ApiError;
 }
 
+/** A file the server answered with, instead of JSON (an action's download). */
+export interface DownloadedFile {
+  blob: Blob;
+  filename: string;
+  contentType: string;
+}
+
+export type JsonOrFile<T> = { kind: "json"; data: T } | { kind: "file"; file: DownloadedFile };
+
 export interface ApiClient {
   get<T>(path: string, query?: Query): Promise<T>;
   post<T>(path: string, body?: unknown): Promise<T>;
+  /**
+   * A write whose success may be a file: an action that downloads answers with the file itself. Only a response
+   * marked `Content-Disposition: attachment` counts as one, so an HTML page from a proxy is still an error.
+   */
+  postForResult<T>(path: string, body?: unknown): Promise<JsonOrFile<T>>;
   put<T>(path: string, body?: unknown): Promise<T>;
   patch<T>(path: string, body?: unknown): Promise<T>;
   delete<T>(path: string, body?: unknown): Promise<T>;
@@ -135,6 +149,28 @@ function isRejectedToken(error: unknown): boolean {
   return isApiError(error) && (error.code === "csrf_failed" || (error.code === "bad_response" && error.status === 403));
 }
 
+/**
+ * The file name in a `Content-Disposition` header (RFC 6266), or `null`. The UTF-8 form wins over the plain one.
+ * Only the last path segment is kept: a name the server sends must never place a file anywhere but where the
+ * browser saves downloads.
+ */
+export function filenameFromDisposition(header: string | null): string | null {
+  if (header === null) return null;
+  const encoded = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header);
+  let raw: string | undefined;
+  if (encoded) {
+    try {
+      raw = decodeURIComponent(encoded[1]!.trim());
+    } catch {
+      raw = undefined; // malformed escapes: fall through to the plain form
+    }
+  }
+  raw ??= /filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]+))/i.exec(header)?.slice(1).find((part) => part !== undefined)?.trim();
+  if (!raw) return null;
+  const name = raw.replace(/\\(.)/g, "$1").split(/[\\/]/).pop();
+  return name ? name : null;
+}
+
 function buildUrl(apiBase: string, path: string, query: Query | undefined): string {
   if (!path.startsWith("/")) throw new Error(`API paths start with "/": got ${JSON.stringify(path)}`);
   const params = new URLSearchParams();
@@ -150,35 +186,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   // Resolved per call, not captured: lets tests stub the global and avoids an unbound `window.fetch`.
   const doFetch: typeof fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
 
-  /**
-   * One attempt. A write whose token the server rejected is retried ONCE with a fresh token when the caller
-   * can supply one: the token is rejected before any handler runs, so repeating the write is safe, and a
-   * stale token (rotated session, expired cookie) is the commonest reason for it.
-   *
-   * The primary signal is the `csrf_failed` envelope. The safety net is a 403 with no envelope at all,
-   * which is what `SecurityPlugin` sent before it answered JSON requests in JSON; if that retry fails too,
-   * the error stays the accurate `bad_response`, never renamed, so a proxy's 403 is not blamed on CSRF.
-   */
-  async function request<T>(method: "GET" | Verb, url: string, body?: unknown): Promise<T> {
-    try {
-      return await attempt<T>(method, url, body);
-    } catch (error) {
-      if (method === "GET" || !options.refreshCsrf || !isRejectedToken(error)) throw error;
-      let fresh: Csrf | null;
-      try {
-        fresh = await options.refreshCsrf();
-      } catch (refreshError) {
-        // The write's own failure is what the user needs to see; do not lose why the refresh failed.
-        console.warn("umbral admin: could not refresh the CSRF token", refreshError);
-        throw error;
-      }
-      if (!fresh) throw error;
-      csrf = fresh;
-      return attempt<T>(method, url, body);
-    }
-  }
-
-  async function attempt<T>(method: "GET" | Verb, url: string, body?: unknown): Promise<T> {
+  /** One exchange with the server: the request as built here, the response as it came back. */
+  async function exchange(method: "GET" | Verb, url: string, body: unknown): Promise<Response> {
     const headers = new Headers({ Accept: "application/json" });
     if (method !== "GET") {
       if (!csrf) {
@@ -195,10 +204,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       headers.set("Content-Type", "application/json");
       payload = JSON.stringify(body);
     }
-
-    let response: Response;
     try {
-      response = await doFetch(url, { method, headers, body: payload, credentials: "same-origin" });
+      return await doFetch(url, { method, headers, body: payload, credentials: "same-origin" });
     } catch (cause) {
       throw new ApiError({
         status: 0,
@@ -207,8 +214,25 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         cause,
       });
     }
+  }
 
-    if (response.status === 204) return undefined as T;
+  type Interpreted = { kind: "json"; data: unknown } | { kind: "empty" } | { kind: "file"; file: DownloadedFile };
+
+  /** What a response means: JSON, nothing, a file (only when asked for, and only an attachment), or an ApiError. */
+  async function interpret(response: Response, allowFile: boolean): Promise<Interpreted> {
+    if (response.status === 204) return { kind: "empty" };
+
+    const disposition = response.headers.get("Content-Disposition");
+    if (allowFile && response.ok && disposition !== null && /^\s*attachment/i.test(disposition)) {
+      return {
+        kind: "file",
+        file: {
+          blob: await response.blob(),
+          filename: filenameFromDisposition(disposition) ?? "download",
+          contentType: response.headers.get("Content-Type") ?? "application/octet-stream",
+        },
+      };
+    }
 
     const text = await response.text();
     let parsed: unknown;
@@ -237,20 +261,59 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         message: `The server answered ${response.status} with something that is not JSON.`,
       });
     }
-    return parsed as T;
+    return { kind: "json", data: parsed };
+  }
+
+  /**
+   * A request, interpreted. A write whose token the server rejected is retried ONCE with a fresh token when the
+   * caller can supply one: the token is rejected before any handler runs, so repeating the write is safe, and a
+   * stale token (rotated session, expired cookie) is the commonest reason for it.
+   *
+   * The primary signal is the `csrf_failed` envelope. The safety net is a 403 with no envelope at all,
+   * which is what `SecurityPlugin` sent before it answered JSON requests in JSON; if that retry fails too,
+   * the error stays the accurate `bad_response`, never renamed, so a proxy's 403 is not blamed on CSRF.
+   */
+  async function request(method: "GET" | Verb, url: string, body: unknown, allowFile: boolean): Promise<Interpreted> {
+    try {
+      return await interpret(await exchange(method, url, body), allowFile);
+    } catch (error) {
+      if (method === "GET" || !options.refreshCsrf || !isRejectedToken(error)) throw error;
+      let fresh: Csrf | null;
+      try {
+        fresh = await options.refreshCsrf();
+      } catch (refreshError) {
+        // The write's own failure is what the user needs to see; do not lose why the refresh failed.
+        console.warn("umbral admin: could not refresh the CSRF token", refreshError);
+        throw error;
+      }
+      if (!fresh) throw error;
+      csrf = fresh;
+      return interpret(await exchange(method, url, body), allowFile);
+    }
+  }
+
+  async function json<T>(method: "GET" | Verb, url: string, body?: unknown): Promise<T> {
+    const out = await request(method, url, body, false);
+    // `interpret` only returns a file when one was asked for, which `json` never does.
+    return (out.kind === "json" ? out.data : undefined) as T;
   }
 
   const write =
     (verb: Verb) =>
     <T>(path: string, body?: unknown) =>
-      request<T>(verb, buildUrl(options.apiBase, path, undefined), body);
+      json<T>(verb, buildUrl(options.apiBase, path, undefined), body);
 
   return {
-    get: (path, query) => request("GET", buildUrl(options.apiBase, path, query)),
+    get: (path, query) => json("GET", buildUrl(options.apiBase, path, query)),
     post: write("POST"),
     put: write("PUT"),
     patch: write("PATCH"),
     delete: write("DELETE"),
+    async postForResult<T>(path: string, body?: unknown): Promise<JsonOrFile<T>> {
+      const out = await request("POST", buildUrl(options.apiBase, path, undefined), body, true);
+      if (out.kind === "file") return out;
+      return { kind: "json", data: (out.kind === "json" ? out.data : undefined) as T };
+    },
     setCsrf(next) {
       csrf = next;
     },

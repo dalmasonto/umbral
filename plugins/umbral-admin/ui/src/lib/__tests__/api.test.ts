@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, createApiClient } from "../api";
+import { ApiError, createApiClient, filenameFromDisposition } from "../api";
 
 /** A scripted `fetch`: records every request and answers with the next canned response. */
 function scripted(...replies: Array<Response | Error>) {
@@ -298,5 +298,82 @@ describe("a rejected CSRF token is refreshed and the write retried once", () => 
     expect(requests).toHaveLength(1);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("CSRF"), refreshFailure);
     warn.mockRestore();
+  });
+});
+
+describe("a write that may answer with a file (an action's download)", () => {
+  const csv = (disposition: string) =>
+    new Response("id,title\n1,Hello\n", { status: 200, headers: { "Content-Type": "text/csv", "Content-Disposition": disposition } });
+
+  it("returns the JSON result when the server answers JSON", async () => {
+    const { fetchImpl } = scripted(json(200, { result: { kind: "refresh" }, matched: 3 }));
+    const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl });
+    api.setCsrf(CSRF);
+    const out = await api.postForResult<{ matched: number }>("/models/post/actions/archive", { ids: ["1"] });
+    expect(out).toEqual({ kind: "json", data: { result: { kind: "refresh" }, matched: 3 } });
+  });
+
+  it("returns the file itself, with its name and type, when the server marks the response an attachment", async () => {
+    const { fetchImpl } = scripted(csv('attachment; filename="export.csv"'));
+    const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl });
+    api.setCsrf(CSRF);
+    const out = await api.postForResult("/models/post/actions/export", { ids: ["1"] });
+    expect(out.kind).toBe("file");
+    if (out.kind !== "file") return;
+    expect(out.file.filename).toBe("export.csv");
+    expect(out.file.contentType).toBe("text/csv");
+    expect(await out.file.blob.text()).toBe("id,title\n1,Hello\n");
+  });
+
+  it("prefers the UTF-8 filename when both are given", async () => {
+    const { fetchImpl } = scripted(csv("attachment; filename=\"resume.csv\"; filename*=UTF-8''r%C3%A9sum%C3%A9.csv"));
+    const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl });
+    api.setCsrf(CSRF);
+    const out = await api.postForResult("/x", {});
+    expect(out.kind === "file" && out.file.filename).toBe("résumé.csv");
+  });
+
+  it("does NOT treat a non-JSON 200 as a file unless it is an attachment (a proxy's HTML page is not a download)", async () => {
+    const { fetchImpl } = scripted(new Response("<html>please log in</html>", { status: 200, headers: { "Content-Type": "text/html" } }));
+    const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl });
+    api.setCsrf(CSRF);
+    const e = (await api.postForResult("/x", {}).catch((x: unknown) => x)) as ApiError;
+    expect(e.code).toBe("bad_response");
+  });
+
+  it("a plain write never accepts a file", async () => {
+    const { fetchImpl } = scripted(csv('attachment; filename="export.csv"'));
+    const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl });
+    api.setCsrf(CSRF);
+    const e = (await api.post("/x", {}).catch((x: unknown) => x)) as ApiError;
+    expect(e.code).toBe("bad_response");
+  });
+
+  it("still reports failures as the envelope, and still refreshes a stale CSRF token once", async () => {
+    const { fetchImpl, requests } = scripted(
+      json(403, { error: { code: "csrf_failed", message: "CSRF token missing or incorrect." } }),
+      json(422, { error: { code: "validation_failed", message: "Too many.", non_field: ["More than 10,000 rows match; narrow the filter."] } }),
+    );
+    const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl, refreshCsrf: async () => ({ token: "fresh", header: "X-CSRF-Token" }) });
+    api.setCsrf(CSRF);
+    const e = (await api.postForResult("/x", {}).catch((x: unknown) => x)) as ApiError;
+    expect(requests).toHaveLength(2);
+    expect(e.code).toBe("validation_failed");
+    expect(e.nonField).toEqual(["More than 10,000 rows match; narrow the filter."]);
+  });
+});
+
+describe("filenameFromDisposition", () => {
+  it("reads quoted, bare and UTF-8 forms, and says nothing when there is no name", () => {
+    expect(filenameFromDisposition('attachment; filename="a b.csv"')).toBe("a b.csv");
+    expect(filenameFromDisposition("attachment; filename=plain.csv")).toBe("plain.csv");
+    expect(filenameFromDisposition("attachment; filename*=UTF-8''na%C3%AFve.txt")).toBe("naïve.txt");
+    expect(filenameFromDisposition("attachment")).toBeNull();
+    expect(filenameFromDisposition(null)).toBeNull();
+  });
+
+  it("never lets a name escape its directory", () => {
+    expect(filenameFromDisposition('attachment; filename="../../etc/passwd"')).toBe("passwd");
+    expect(filenameFromDisposition('attachment; filename="C:\\\\evil\\\\x.exe"')).toBe("x.exe");
   });
 });

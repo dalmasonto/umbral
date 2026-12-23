@@ -183,6 +183,8 @@ export interface ModelSchema {
   plugin: string;
   label: string;
   icon: string | null;
+  /** The model's name in the singular ("Membership"), when it has one; best effort, so fall back to the plural. */
+  label_singular?: string;
   pk: string;
   soft_delete: boolean;
   perms: ModelPerms;
@@ -252,4 +254,22 @@ export interface BadgeSpec {
   tone?: string;
   /** A Lucide icon name. */
   icon?: string;
+}
+
+/**
+ * What running an action tells the UI to do next. A download is not here: an action that downloads answers
+ * with the file itself, not with JSON (see `ApiClient.postForResult`).
+ */
+export type ActionResult =
+  | { kind: "toast"; level: "success" | "info" | "warning" | "error"; message: string }
+  | { kind: "refresh" }
+  /** `id` is a string whatever the primary key type, so String and UUID keys work. */
+  | { kind: "open_record"; table: string; id: string }
+  /** A same-origin relative path (`/...`); anything else is refused by the SPA. */
+  | { kind: "redirect"; url: string };
+
+export interface RunActionResponse {
+  result: ActionResult;
+  /** How many rows the action ran against (after `all_matching` is resolved). A handler returns no count of its own. */
+  matched: number;
 }
