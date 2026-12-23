@@ -7,6 +7,14 @@
 //! `.superuser_only()` security boundary holds unconditionally — non-superuser
 //! staff must get 403 Forbidden on both the full RLS page and every widget
 //! data/CSV endpoint, and must not see RLS widgets in the dashboard catalog.
+//!
+//! The page is read through the JSON the single-page admin draws it from,
+//! `GET <admin base>/api/views/{path}`, not through the template admin's HTML
+//! route, which goes away with the template admin. That route's own checks (a
+//! 303 to the login page for an anonymous visitor, the HTML) are gone with it;
+//! what they protected is asserted here on the JSON route: 401 for no session,
+//! 403 for staff who are not superusers, and, for a superuser, the three
+//! sections and seven widgets in the order the view declares them.
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -129,30 +137,62 @@ async fn get(router: &axum::Router, uri: &str, cookie: Option<&str>) -> (StatusC
     (status, String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// The RLS inspection page as JSON, at the path the view itself declares.
+fn view_url() -> String {
+    format!("/admin/api/views/{}", umbral_rls::ADMIN_VIEW_PATH)
+}
+
+/// A widget's data route (the dashboard's, which a view's widgets share).
+fn widget_data(key: &str) -> String {
+    format!("/admin/api/dashboard/widgets/{key}/data")
+}
+
+fn json(body: &str) -> serde_json::Value {
+    serde_json::from_str(body).unwrap_or_else(|e| panic!("not JSON ({e}): {body}"))
+}
+
+fn keys(spec: &[&str]) -> Vec<String> {
+    spec.iter().map(|k| k.to_string()).collect()
+}
+
 #[tokio::test]
 async fn rls_admin_page_and_widgets_are_superuser_only_and_show_sqlite_status() {
     let (router, super_cookie, staff_cookie) = boot().await;
+    let view_url = view_url();
 
-    // 1. Anonymous user → redirected to admin login (303 See Other).
-    let (anon_status, _) = get(router, "/admin/custom-views/security/rls/", None).await;
-    assert_eq!(anon_status, StatusCode::SEE_OTHER);
+    // 1. No session → 401 in the API's error envelope (it was a 303 to the login
+    //    page on the template route).
+    let (anon_status, anon_body) = get(router, &view_url, None).await;
+    assert_eq!(anon_status, StatusCode::UNAUTHORIZED, "{anon_body}");
+    assert_eq!(
+        json(&anon_body)["error"]["code"],
+        "unauthenticated",
+        "{anon_body}"
+    );
 
     // 2. Non-superuser staff (WITHOUT PermissionsPlugin installed) → 403 everywhere,
     //    and absent from dashboard catalog.
     for path in [
-        "/admin/custom-views/security/rls/",
-        "/admin/api/dashboard/widgets/umbral_rls_status/data",
-        "/admin/api/dashboard/widgets/umbral_rls_policies/data",
-        "/admin/api/dashboard/widgets/umbral_rls_health/data",
-        "/admin/api/dashboard/widgets/umbral_rls_policies/export.csv",
+        view_url.clone(),
+        widget_data("umbral_rls_status"),
+        widget_data("umbral_rls_policies"),
+        widget_data("umbral_rls_health"),
+        "/admin/api/dashboard/widgets/umbral_rls_policies/export.csv".to_string(),
     ] {
-        let (st, body) = get(router, path, Some(staff_cookie)).await;
+        let (st, body) = get(router, &path, Some(staff_cookie)).await;
         assert_eq!(
             st,
             StatusCode::FORBIDDEN,
             "non-superuser staff must be denied {path}; got {st}: {body}"
         );
     }
+    // The refusal of the page says nothing about what is on it.
+    let (_, denied) = get(router, &view_url, Some(staff_cookie)).await;
+    assert_eq!(json(&denied)["error"]["code"], "forbidden", "{denied}");
+    assert!(
+        !denied.contains("umbral_rls"),
+        "the refusal must not name the page's widgets: {denied}"
+    );
     let (cat_st, staff_cat) = get(router, "/admin/api/dashboard/catalog", Some(staff_cookie)).await;
     assert_eq!(cat_st, StatusCode::OK);
     assert!(
@@ -160,17 +200,65 @@ async fn rls_admin_page_and_widgets_are_superuser_only_and_show_sqlite_status() 
         "non-superuser staff must not see RLS widget in catalog: {staff_cat}"
     );
 
-    // 3. Superuser → 200 OK on full page, catalog, and all widgets.
-    let (page_st, page_html) = get(
-        router,
-        "/admin/custom-views/security/rls/",
-        Some(super_cookie),
-    )
-    .await;
-    assert_eq!(page_st, StatusCode::OK);
-    assert!(page_html.contains("Row-Level Security"));
-    assert!(page_html.contains("umbral_rls_policies"));
-    assert!(page_html.contains("umbral_rls_health"));
+    // 3. Superuser → 200 OK on the full page, the catalog, and all widgets.
+    let (page_st, page_body) = get(router, &view_url, Some(super_cookie)).await;
+    assert_eq!(page_st, StatusCode::OK, "{page_body}");
+    let page = json(&page_body);
+    assert_eq!(page["path"], umbral_rls::ADMIN_VIEW_PATH);
+    assert_eq!(page["title"], "Row-Level Security");
+    assert_eq!(page["group"], "Security");
+    // Three sections, in the order the view declares them, and the widgets of each.
+    let sections: Vec<(i64, String, Vec<String>)> = page["sections"]
+        .as_array()
+        .expect("sections")
+        .iter()
+        .map(|s| {
+            (
+                s["index"].as_i64().expect("index"),
+                s["title"].as_str().expect("title").to_string(),
+                s["widgets"]
+                    .as_array()
+                    .expect("widgets")
+                    .iter()
+                    .map(|w| w["key"].as_str().expect("key").to_string())
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sections,
+        vec![
+            (
+                0,
+                "Overview".to_string(),
+                keys(&[
+                    "umbral_rls_kpi_backend",
+                    "umbral_rls_kpi_tables",
+                    "umbral_rls_kpi_policies",
+                    "umbral_rls_kpi_drift",
+                ])
+            ),
+            (
+                1,
+                "Tables & Policy Matrix".to_string(),
+                keys(&["umbral_rls_tables", "umbral_rls_policies"])
+            ),
+            (
+                2,
+                "Health & Drift Checks".to_string(),
+                keys(&["umbral_rls_health"])
+            ),
+        ],
+        "{page_body}"
+    );
+    // Every widget the page lists can be fetched by its key: the page is drawn
+    // from the list, and each tile's data comes from the data route.
+    for (_, _, widgets) in &sections {
+        for key in widgets {
+            let (st, body) = get(router, &widget_data(key), Some(super_cookie)).await;
+            assert_eq!(st, StatusCode::OK, "{key}: {body}");
+        }
+    }
 
     let (sup_cat_st, sup_cat) =
         get(router, "/admin/api/dashboard/catalog", Some(super_cookie)).await;
@@ -180,22 +268,21 @@ async fn rls_admin_page_and_widgets_are_superuser_only_and_show_sqlite_status() 
     // Dashboard widget JSON: shows SQLite skipped state, extracted GUC, and link to full page.
     let (w_st, w_body) = get(
         router,
-        "/admin/api/dashboard/widgets/umbral_rls_status/data",
+        &widget_data("umbral_rls_status"),
         Some(super_cookie),
     )
     .await;
     assert_eq!(w_st, StatusCode::OK);
     assert!(w_body.contains("SQLite (skipped)"), "{w_body}");
     assert!(w_body.contains("app.user_id"), "{w_body}");
-    assert!(
-        w_body.contains("/admin/custom-views/security/rls/"),
-        "{w_body}"
-    );
+    // The "View all" link is whatever the plugin says the page's address is, so
+    // this holds whichever shape the admin gives that address.
+    assert!(w_body.contains(&umbral_rls::admin_rls_url()), "{w_body}");
 
     // Policy matrix JSON: lists both declared policies with Skipped (SQLite) status.
     let (p_st, p_body) = get(
         router,
-        "/admin/api/dashboard/widgets/umbral_rls_policies/data",
+        &widget_data("umbral_rls_policies"),
         Some(super_cookie),
     )
     .await;
@@ -207,7 +294,7 @@ async fn rls_admin_page_and_widgets_are_superuser_only_and_show_sqlite_status() 
     // Health checks JSON: flags SQLite skipped AND audit_entry enabled with zero policies.
     let (h_st, h_body) = get(
         router,
-        "/admin/api/dashboard/widgets/umbral_rls_health/data",
+        &widget_data("umbral_rls_health"),
         Some(super_cookie),
     )
     .await;
