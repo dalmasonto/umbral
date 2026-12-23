@@ -17,7 +17,7 @@ umbral = { path = "../../crates/umbral", version = "0.0.13" }
 # routing surface. umbral's web re-exports don't include State.
 axum = "0.8"
 # Required for the auth gate. The admin uses umbral-auth's
-# `authenticate` helper to verify credentials on login.
+# `authenticate` helper to verify credentials on `POST /api/login`.
 umbral-auth = { path = "../umbral-auth", version = "0.0.13" }
 # Feature #75: per-model permission checks. The admin calls
 # `umbral_permissions::has_perm_for_superuser` at the top of every
@@ -25,27 +25,19 @@ umbral-auth = { path = "../umbral-auth", version = "0.0.13" }
 # short-circuit to allow (preserves pre-#75 staff-only gating).
 umbral-permissions = { path = "../umbral-permissions", version = "0.0.13" }
 # Session management: create_session, login, logout, current_user.
-# Used by the HTML login flow to replace the old Basic Auth challenge.
+# Used by the JSON login and logout endpoints.
 umbral-sessions = { path = "../umbral-sessions", version = "0.0.13" }
-# CSRF token generation for the login form. The admin embeds a
-# hidden csrf_token field and verifies it on POST /admin/login.
-# We reuse umbral-security's generate_token() rather than rolling our own.
+# CSRF token generation and the cookie name. The Data API sends the token to the client and
+# verifies the `X-CSRF-Token` header on every mutation (`src/api/csrf.rs`). We reuse
+# umbral-security's generate_token() rather than rolling our own.
 umbral-security = { path = "../umbral-security", version = "0.0.13" }
-# Form decoding + row marshalling. The admin parses POST bodies
-# through `serde_urlencoded` (axum's `Form` extractor under the
-# hood) and writes them back through dynamic sqlx::query calls.
+# Query-string decoding (`serde_urlencoded`) and JSON bodies for the Data API.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_urlencoded = "0.7"
 chrono = { version = "0.4", features = ["serde"] }
 sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio", "chrono", "uuid"] }
 uuid = { version = "1", features = ["serde", "v7"] }
-# Admin owns its own minijinja Environment with the embedded
-# templates from `templates/`. The framework's ambient template
-# engine is OnceLock-protected so the admin can't register into it
-# after `App::build` runs; a private env is cleaner anyway since the
-# admin's templates are an internal API.
-minijinja = "2"
 # Server-side logging of admin database errors. The error response
 # returns a fixed string to the browser; the full sqlx error goes
 # here so operators can debug without leaking query fragments to

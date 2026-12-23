@@ -119,7 +119,7 @@ impl AdminRegistry {
     ///
     /// When `viewer_codenames` is `Some(set)`, a model is included in the
     /// sidebar only if the set contains `"<plugin>.view_<table>"`. This
-    /// mirrors the changelist gate in `permcheck::require(Action::View)`.
+    /// mirrors the gate on the model's own list (`AdminPerms::can_view`).
     ///
     /// `None` means "no filtering" — used when `PermissionsPlugin` is not
     /// installed (staff-only baseline) or when the viewer is a superuser

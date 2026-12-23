@@ -1,8 +1,9 @@
 # umbral-admin
 
-Auto-generated CRUD admin for umbral models. Drop in `AdminPlugin` and every
-registered model gets a list view, detail view, create form, edit form, and
-delete action under `/admin/`.
+Auto-generated admin for umbral models. Drop in `AdminPlugin` and every
+registered model gets a list, a detail view, create and edit forms, and delete
+and bulk actions under `/admin/`: a single-page app over a JSON Data API
+(`/admin/api/`), both embedded in the binary.
 
 ## Install
 
@@ -10,38 +11,9 @@ delete action under `/admin/`.
 cargo add umbral-admin
 ```
 
-## Development
-
-In `dev` mode (the default) the admin loads Tailwind CSS from the CDN:
-
-```html
-<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
-```
-
-No Node.js installation is required for development.
-
-## Building the production CSS
-
-For production deployments the admin embeds a pre-compiled stylesheet at
-`/admin/static/admin.css`. Build it once and commit the output:
-
-```sh
-cd plugins/umbral-admin/css
-npm install
-npm run build
-```
-
-The output lands at `plugins/umbral-admin/src/assets/admin.css` and is
-embedded into the binary via the static assets route.
-
-The Cargo build script (`build.rs`) will attempt to run this automatically if
-`node_modules/` is present in the `css/` directory. If Node is not installed,
-the build script emits a `cargo:warning` and skips the CSS build - the
-framework still compiles and serves via the CDN in dev mode.
-
 ## Working on the admin UI
 
-The new admin is a React + shadcn/ui single-page app in `ui/` (Vite, TypeScript, Tailwind, TanStack Query, ApexCharts, Lucide). It is served at `<admin_base>/app/` next to the classic admin until it reaches parity; every screen reads JSON from `<admin_base>/api/`. Using the admin never needs Node: the production build, `ui/dist/`, is **committed** and embedded into the crate at compile time. Only changing the UI needs Node.
+The admin is a React + shadcn/ui single-page app in `ui/` (Vite, TypeScript, Tailwind, TanStack Query, ApexCharts, Lucide). It is served at `<admin_base>/`; every screen reads JSON from `<admin_base>/api/`. The server-rendered admin it replaced is gone, and its URLs (`<admin_base>/<table>/`, `<admin_base>/custom-views/<path>/`) answer with a permanent redirect to the page that replaced them. Using the admin never needs Node: the production build, `ui/dist/`, is **committed** and embedded into the crate at compile time. Only changing the UI needs Node.
 
 ```sh
 cd plugins/umbral-admin/ui

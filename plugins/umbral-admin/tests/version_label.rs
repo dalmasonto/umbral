@@ -73,29 +73,3 @@ fn the_version_is_shown_by_default() {
         Some(umbral_version_label())
     );
 }
-
-/// A source-level guard. The bug was a LITERAL in a template, and a builder test cannot
-/// see a template — so assert directly that no hardcoded version string has crept back in.
-#[test]
-fn no_template_hardcodes_a_version_literal() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-    for entry in std::fs::read_dir(&dir).expect("templates dir") {
-        let path = entry.expect("dir entry").path();
-        if path.extension().and_then(|e| e.to_str()) != Some("html") {
-            continue;
-        }
-        let body = std::fs::read_to_string(&path).expect("read template");
-        for line in body.lines() {
-            // `docs/v0.0.1/...` is a documentation URL, not a version claim.
-            if line.contains("docs/v0.0.1") {
-                continue;
-            }
-            assert!(
-                !line.contains("v0.0.1"),
-                "{} hardcodes a version literal — use {{{{ admin_version }}}}:\n  {}",
-                path.display(),
-                line.trim()
-            );
-        }
-    }
-}

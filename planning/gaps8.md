@@ -267,11 +267,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
 91. [x] **[MEDIUM] umbral-admin / umbral-core — `noedit` meant "never written through the admin", so a model with a required `noedit` column could not be created from the admin, and a create that could write one would have let a superuser forge rows the framework owns** — archived in `planning/archive/gaps8-done.md`
 
-92. [ ] **[LOW] umbral-admin — the legacy-URL redirect is written and tested but not mounted**
-    - E5 (commit `5c63ad17`) added `redirect_legacy` (`plugins/umbral-admin/src/legacy_redirect.rs`), a layer that answers `308 Permanent Redirect` from the template admin's URLs (`{base}/{table}/`, `{base}/{table}/{id}`, `{base}/custom-views/{path}/`) to the single-page admin's (`{base}[/app]/models/{table}[/{id}]`, `{base}[/app]/views/{path}`), built from `spa::SPA_PREFIX` through `admin_model_url` / `admin_view_url` (`urls.rs`). GET and HEAD only; registered models only; the single-page admin's own segments (`api`, `app`, `assets`, `csp-probe`, `login`, `models`, `system`, `views`) always win; the template admin's own verbs (`/<table>/new`, `/<table>/rows`, ...) are not taken for a record id. It is NOT mounted: the template routes still own those paths, so mounting it now would shadow them. The module carries `#[allow(dead_code)]` and a `TODO(gaps8 #92)`, and nothing else is silenced.
-    - Fix (Builder #17357, flip step 2, owner Atlas): mount it with `.layer(axum::middleware::from_fn(legacy_redirect::redirect_legacy))` in `AdminPlugin::routes`, in the same change that deletes the template routes, then remove the `#[allow(dead_code)]` and the TODO. Test to add with the mount: an HTTP test through the REAL admin router that an old list URL answers `308` with the new `Location`, that a path the single-page admin owns is not redirected, and that a `POST` to an old URL is not re-aimed. What exists today: 7 unit tests of the target logic and 4 HTTP tests over a stand-in router inside `legacy_redirect.rs`, plus `tests/admin_urls.rs` and `tests/view_all_links.rs` for the link helpers.
-    - Not done: `umbral-rls`'s admin link still builds its own URL; point it at `admin_view_url` once the single-page admin has the views page it needs.
-    - *(src: E5; Builder #17145, #17161, #17357)*
+92. [x] **[LOW] umbral-admin — the legacy-URL redirect is written and tested but not mounted** — archived in `planning/archive/gaps8-done.md`
 
 93. [x] **[LOW] umbral-admin — six dashboard builders shaped only the template admin and said nothing about it** — archived in `planning/archive/gaps8-done.md`
 
@@ -285,6 +281,12 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - Test: unit tests in `crates/umbral-core/src/db.rs` pin the exact failing input (`usize::MAX` reports 0), the threshold, the in-range counts and the cap. No test tries to provoke the race itself: one could pass on the broken code by luck.
 
     *(src: Alpha #17230; Builder #17233, #17235, #17241, #17251; the human's ruling that the upgrade ships before 0.0.14)*
+
+95. [ ] **[LOW] umbral-logs, umbral-analytics — the default exclusions are fixed prefixes, so an admin mounted at a custom base path logs a row per bundle file**
+    - `umbral-logs` (`DEFAULT_EXCLUDE_PREFIXES`) and `umbral-analytics` (`DEFAULT_EXCLUDE_PREFIXES`) skip `/admin/assets` (changed from `/admin/static`, the server-rendered admin's mount, in the flip). The single-page admin serves its hashed bundle under `<base>/assets/`, so with `AdminPlugin::at("/staff")` every page load writes a `RequestLog` row and an analytics event per JS and CSS file. Not observed; it follows from the prefixes being literals.
+    - Fix, not done: the exclusion should come from the plugins that own the paths. The Plugin trait has no "paths that are not user traffic" hook, so the right shape is one (`Plugin::static_prefixes()` or similar, read by logs and analytics at `on_ready`), not a second literal in each. `AdminPlugin` would return `<base>/assets/`.
+    - Remove when: that hook exists and both plugins read it; then delete the literals.
+    - *(src: the admin flip, steps 2/3)*
 
 97. [ ] **[LOW] umbral-admin SPA — the contract checker lets a custom view's tiles come without the `section` key, because the committed `views.*` fixtures predate it**
     - Where: `plugins/umbral-admin/ui/src/__tests__/contract-schemas.ts` (`viewEntry`, marked `TODO(gaps8 #97)`). A dashboard tile is `{…, section: {index,title,subtitle} | null}` (Codex's `CatalogEntry::for_widget`), strict in `dashboardCatalog`; but `views.sales.json` (Atlas, `5fd931d3`) was generated before that field existed, so a view's entries are checked with `section` optional.
