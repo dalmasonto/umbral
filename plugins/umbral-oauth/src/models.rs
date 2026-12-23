@@ -22,6 +22,9 @@ use umbral_auth::AuthUser;
     plugin = "oauth",
     display = "Social accounts",
     icon = "link",
+    // gaps8 #31: linked provider identities (provider ids, emails, encrypted
+    // tokens) are authentication state, closed to REST by default.
+    internal,
     unique_together = [["provider", "provider_uid"]]
 )]
 pub struct SocialAccount {

@@ -91,3 +91,8 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # plugin→plugin dependency (umbral-storage never depends on umbral-cache at
 # runtime; both talk to the ambient contract in umbral::cache).
 umbral-cache = { path = "../umbral-cache" }
+# gaps8 #31: tests/rest_internal_default.rs boots this plugin next to a default
+# `RestPlugin` and proves, over the real HTTP path, that every model the plugin
+# registers is closed to anonymous readers. Dev-only and path-only (a versioned
+# dev-dep would block `cargo publish`); umbral-rest does not depend on this crate.
+umbral-rest = { path = "../umbral-rest" }

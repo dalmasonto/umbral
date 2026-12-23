@@ -317,10 +317,22 @@ pub(crate) fn parse_filters_extended(
                 "table `{child_table}` has no foreign key pointing to `{parent_table}`"
             )));
         };
+        // gaps8 #31: a child column that is never returned must not be filterable
+        // through the relation either, or `?members__password_hash__startswith=zz`
+        // reads the hidden value out of the PARENT list's row count, one prefix at a
+        // time. This branch used to ask only `!secret && !private`, which skipped
+        // the hard-denied NAME backstop (`password_hash` with no annotation) and
+        // the developer's own `.hide(..)`. It now applies the same rule the main
+        // path does: secret (annotation, `Masked`, hard-denied name), `private`,
+        // and the configured hide list for the CHILD table.
         let child_visible: Vec<Column> = child_meta
             .fields
             .iter()
-            .filter(|c| !c.secret && !c.private)
+            .filter(|c| {
+                !umbral::orm::is_secret_column(c)
+                    && !c.private
+                    && !crate::is_configured_hidden(child_table, &c.name)
+            })
             .cloned()
             .collect();
         let mut sub = sea_query::Query::select();

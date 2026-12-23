@@ -75,7 +75,9 @@ pub use umbral_admin::AdminModel;
 /// Created by the [`capture_layer`] on every (non-excluded, sampled) request.
 /// Operators browse these in the admin; nothing writes them by hand.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
-#[umbral(table = "logs_requestlog")]
+// gaps8 #31 `internal`: request logs carry paths, client addresses and user ids,
+// closed to REST by default.
+#[umbral(table = "logs_requestlog", internal)]
 pub struct RequestLog {
     pub id: i64,
     /// HTTP method (`GET`, `POST`, …).

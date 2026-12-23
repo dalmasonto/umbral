@@ -112,9 +112,26 @@ impl RedisStore {
     /// and reuse for the lifetime of the process.
     pub async fn connect(url: &str) -> Result<Self, SessionError> {
         let client = redis::Client::open(url).map_err(|e| SessionError::Redis(e.to_string()))?;
-        let manager = redis::aio::ConnectionManager::new(client)
+        // gaps8 #43: bound the connect. redis-rs 0.27's default
+        // `ConnectionManagerConfig` retries with `factor = 100` (a tokio-retry
+        // millisecond leftover that backon reads as a MULTIPLIER) on top of a 1 s
+        // minimum delay, six times, with no connection or response timeout, so an
+        // unreachable Redis takes five to ten minutes to produce its first error
+        // and the boot looks hung. Factor 2 and two retries give a refused port
+        // roughly 1 s + 2 s before the error; the timeouts bound a blackholed host.
+        let config = redis::aio::ConnectionManagerConfig::new()
+            .set_factor(2)
+            .set_number_of_retries(2)
+            .set_connection_timeout(std::time::Duration::from_secs(5))
+            .set_response_timeout(std::time::Duration::from_secs(5));
+        let manager = redis::aio::ConnectionManager::new_with_config(client, config)
             .await
-            .map_err(|e| SessionError::Redis(e.to_string()))?;
+            .map_err(|e| {
+                SessionError::Redis(format!(
+                    "Redis unreachable at {}: {e}",
+                    umbral::settings::redact_url_userinfo(url)
+                ))
+            })?;
         Ok(Self { client: manager })
     }
 
@@ -255,6 +272,57 @@ impl SessionStore for RedisStore {
         conn.del::<_, ()>(&user_key)
             .await
             .map_err(|e| SessionError::Redis(e.to_string()))?;
+        Ok(removed)
+    }
+
+    /// Delete every session owned by `user_id` EXCEPT `keep_token` (gaps8 #32),
+    /// the "log out every other device" step of a password change.
+    ///
+    /// Without this override the trait default answered
+    /// `Err(RevocationUnsupported)` for any `Some(keep_token)`, and
+    /// `change_password_keeping` swallowed exactly that error, so with Redis
+    /// sessions a stolen session survived a password change.
+    ///
+    /// Reads the user's session-index SET, then for every member other than the
+    /// hashed `keep_token` deletes the session key and removes the member from the
+    /// index. The kept session stays indexed, so a later "log out everywhere"
+    /// (`destroy_user`) still finds it. A `keep_token` that names no live session
+    /// (a stale cookie) matches no member, so every session is revoked: the
+    /// fail-safe answer, and the one `DbStore` gives (its `id != keep` predicate
+    /// matches every row). Returns the number of session keys actually removed
+    /// (stale index members whose key already expired don't count). `None` is
+    /// plain [`SessionStore::destroy_user`].
+    async fn destroy_user_except(
+        &self,
+        user_id: &str,
+        keep_token: Option<&str>,
+    ) -> Result<u64, SessionError> {
+        use redis::AsyncCommands;
+        let Some(keep_token) = keep_token else {
+            return self.destroy_user(user_id).await;
+        };
+        let keep_member = hash_token(keep_token);
+        let user_key = Self::user_key(user_id);
+        let mut conn = self.client.clone();
+        let members: Vec<String> = conn
+            .smembers(&user_key)
+            .await
+            .map_err(|e| SessionError::Redis(e.to_string()))?;
+        let mut removed: u64 = 0;
+        for member in members.iter().filter(|m| **m != keep_member) {
+            let session_key = format!("{KEY_PREFIX}{member}");
+            let n: u64 = conn
+                .del(&session_key)
+                .await
+                .map_err(|e| SessionError::Redis(e.to_string()))?;
+            removed += n;
+            // Trim the index too, so it only lists sessions that can still exist. A
+            // crash between the DEL and this SREM leaves a stale member, which is a
+            // harmless no-op DEL the next time around (same as `save`'s note).
+            conn.srem::<_, _, ()>(&user_key, member)
+                .await
+                .map_err(|e| SessionError::Redis(e.to_string()))?;
+        }
         Ok(removed)
     }
 }

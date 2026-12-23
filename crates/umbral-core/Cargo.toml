@@ -11,7 +11,13 @@ rust-version.workspace = true
 [dependencies]
 # gaps3 #46: `#[derive(Model)]` self-registers into a link-time slice so
 # `AppBuilder::auto_models()` can discover models without a .model::<T>() per model.
-inventory = "0.3"
+#
+# CAPPED below 0.3.26 on purpose (gaps8 #41): 0.3.26+ expands `cfg(target_os = "qnx")` inside
+# `submit!`, rustc 1.96's check-cfg does not know `qnx`, and `unexpected_cfgs` is raised against the
+# EXPANDING crate's root, so every consumer's `#[derive(Model)]` warned (a hard error under
+# `-D warnings`). No attribute emitted by a derive can silence it, so the version bound is the fix.
+# Lift the cap once upstream `inventory` (or rustc) agrees on `qnx`.
+inventory = ">=0.3, <0.3.26"
 # Shared casing helpers (to_snake_case, pascal_case variants).
 umbral-casing = { path = "../umbral-casing", version = "0.0.13" }
 axum = "0.8"
@@ -49,8 +55,10 @@ clap = { version = "4", features = ["derive", "string"] }
 async-trait = "0.1"
 dotenvy = "0.15"
 figment = { version = "0.10", features = ["env", "toml"] }
-sea-query = { version = "0.32", features = ["with-json", "with-ipnetwork", "with-mac_address", "with-rust_decimal", "with-bigdecimal"] }
-sea-query-binder = { version = "0.7", features = ["sqlx-sqlite", "sqlx-postgres", "with-chrono", "with-uuid", "with-json", "with-ipnetwork", "with-mac_address", "with-rust_decimal", "with-bigdecimal"] }
+# `postgres-array` (gaps8 #44): `Value::Array` is how the ArrayCol operators bind a native `$1` array
+# parameter, instead of an `ARRAY[$1, $2]` template whose placeholders sea-query's tokenizer never sees.
+sea-query = { version = "0.32", features = ["with-json", "with-ipnetwork", "with-mac_address", "with-rust_decimal", "with-bigdecimal", "postgres-array"] }
+sea-query-binder = { version = "0.7", features = ["sqlx-sqlite", "sqlx-postgres", "with-chrono", "with-uuid", "with-json", "with-ipnetwork", "with-mac_address", "with-rust_decimal", "with-bigdecimal", "postgres-array"] }
 serde = { version = "1", features = ["derive"] }
 # JSON serde for migration files (Snapshot + MigrationFile) and snapshot
 # hashing input.
