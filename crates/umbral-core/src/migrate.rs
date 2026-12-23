@@ -225,11 +225,18 @@ pub fn registered_plugins() -> Vec<String> {
     names
 }
 
-/// The topological plugin order published by `App::build()` after its
-/// phase 1.5 sort. `None` until that runs; the CLI subcommands
-/// (`makemigrations`, `migrate`, `showmigrations`) call `App::build()`
-/// via `boot_for_management` before reaching the migration engine.
-static PLUGIN_ORDER: OnceLock<Vec<String>> = OnceLock::new();
+/// The installed plugins, in the topological order published by
+/// `App::build()` after its phase 1.5 sort. `None` until that runs; the CLI
+/// subcommands (`makemigrations`, `migrate`, `showmigrations`) call
+/// `App::build()` via `boot_for_management` before reaching the migration
+/// engine.
+///
+/// One cell serves two readers: [`plugin_order`] / [`plugin_order_opt`] map it
+/// to names (the migration engine's walk order), and [`plugin_info`] returns
+/// each plugin's declared dependencies and commands. They share a cell so
+/// the order and the facts about each plugin can never disagree, and so
+/// describing plugins adds no ambient global.
+static PLUGIN_ORDER: OnceLock<Vec<crate::plugin::PluginInfo>> = OnceLock::new();
 
 /// Per-model database alias (`Model::NAME -> alias`) published by
 /// `App::build()` after walking each registered plugin's
@@ -241,7 +248,7 @@ static MODEL_ALIASES: OnceLock<std::collections::HashMap<String, String>> = Once
 /// Publish the topological plugin order. Called by `App::build()` once
 /// the phase 1.5 sort has produced the order. Must include the
 /// implicit `"app"` plugin even when no real plugins are registered.
-pub(crate) fn init_plugin_order(order: Vec<String>) {
+pub(crate) fn init_plugin_order(order: Vec<crate::plugin::PluginInfo>) {
     PLUGIN_ORDER
         .set(order)
         .expect("umbral::migrate::init_plugin_order called more than once");
@@ -252,24 +259,40 @@ pub(crate) fn init_plugin_order(order: Vec<String>) {
 /// name). The fallback keeps existing M5 / M6 tests working without
 /// requiring them to wire a full plugin sort.
 pub fn plugin_order() -> Vec<String> {
-    PLUGIN_ORDER
-        .get()
-        .cloned()
-        .unwrap_or_else(registered_plugins)
+    match PLUGIN_ORDER.get() {
+        Some(plugins) => plugins.iter().map(|p| p.name.clone()).collect(),
+        None => registered_plugins(),
+    }
 }
 
 /// Non-panicking variant of [`plugin_order`]: returns `None` when neither
 /// `App::build()` has published a plugin order nor the model registry has
 /// been initialised.
 pub fn plugin_order_opt() -> Option<Vec<String>> {
-    if let Some(order) = PLUGIN_ORDER.get() {
-        return Some(order.clone());
+    if let Some(plugins) = PLUGIN_ORDER.get() {
+        return Some(plugins.iter().map(|p| p.name.clone()).collect());
     }
     let reg = REGISTRY.get()?;
     let mut names: Vec<String> = reg.iter().map(|(p, _)| p.clone()).collect();
     names.sort();
     names.dedup();
     Some(names)
+}
+
+/// Every installed plugin with its declared dependencies and the commands it
+/// contributes, in the order [`plugin_order`] walks them (dependencies first,
+/// the implicit `"app"` plugin last).
+///
+/// Unlike [`registered_plugins`], which lists only plugins that contributed at
+/// least one model, this lists every plugin `App::build()` installed, including
+/// pure-route and pure-middleware ones. Empty until `App::build()` has run:
+/// there is deliberately no fallback, because without a build nothing knows
+/// what was installed.
+///
+/// Read-only introspection for tooling (an admin "Plugins" screen, a doctor
+/// command). The plugin contract is unchanged.
+pub fn plugin_info() -> Vec<crate::plugin::PluginInfo> {
+    PLUGIN_ORDER.get().cloned().unwrap_or_default()
 }
 
 /// The client-facing API endpoints every registered plugin advertised

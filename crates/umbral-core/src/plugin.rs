@@ -627,6 +627,79 @@ pub struct ApiEndpoint {
     pub label: String,
 }
 
+/// What a built app knows about one installed plugin: its name, the plugins
+/// it declared a dependency on, and the management commands it contributes.
+///
+/// Published once by `App::build()` (in the order the migration engine walks
+/// plugins) and read back through [`crate::migrate::plugin_info`]. The
+/// `Box<dyn Plugin>` list that carries this information is consumed by the
+/// build, so without this record a running app, such as an admin "Plugins"
+/// screen, could not say which plugin depends on which or what commands a
+/// plugin adds. It describes only what the plugin itself declared; nothing
+/// here is inferred.
+///
+/// The implicit `"app"` plugin (the home of `.model::<T>()` registrations) is
+/// included, with no dependencies and the commands registered directly on the
+/// builder through `AppBuilder::command`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginInfo {
+    /// The plugin's [`Plugin::name`].
+    pub name: String,
+    /// The plugin's [`Plugin::dependencies`], in declaration order.
+    pub dependencies: Vec<String>,
+    /// The plugin's [`Plugin::commands`], in declaration order.
+    pub commands: Vec<PluginCommandInfo>,
+}
+
+/// One management command a plugin contributes: the literal a user types
+/// after the program name, and the one-line description from its `clap`
+/// definition (empty when the command declared none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginCommandInfo {
+    pub name: String,
+    pub about: String,
+}
+
+impl PluginInfo {
+    /// Describe an installed plugin by asking it. `Plugin::commands()` only
+    /// constructs the command values (it does no I/O), the same call the CLI
+    /// makes on every run.
+    pub(crate) fn of_plugin(plugin: &dyn Plugin) -> Self {
+        Self {
+            name: plugin.name().to_string(),
+            dependencies: plugin
+                .dependencies()
+                .iter()
+                .map(|d| (*d).to_string())
+                .collect(),
+            commands: Self::command_infos(&plugin.commands()),
+        }
+    }
+
+    /// The implicit `"app"` plugin: no dependencies, and whatever commands the
+    /// project registered directly on the builder.
+    pub(crate) fn of_app(name: &str, commands: &[Box<dyn crate::cli::PluginCommand>]) -> Self {
+        Self {
+            name: name.to_string(),
+            dependencies: Vec::new(),
+            commands: Self::command_infos(commands),
+        }
+    }
+
+    fn command_infos(commands: &[Box<dyn crate::cli::PluginCommand>]) -> Vec<PluginCommandInfo> {
+        commands
+            .iter()
+            .map(|c| {
+                let clap = c.command();
+                PluginCommandInfo {
+                    name: clap.get_name().to_string(),
+                    about: clap.get_about().map(|s| s.to_string()).unwrap_or_default(),
+                }
+            })
+            .collect()
+    }
+}
+
 /// The handle plugins receive in `on_ready`.
 ///
 /// Carries clones of the ambient state so a plugin can spawn background
