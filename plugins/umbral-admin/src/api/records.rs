@@ -671,9 +671,10 @@ fn plan(
             // not a value to write, it means "unchanged" and the write path ignores it, so
             // there is nothing to judge, and comparing that object with the stored key would
             // call every echoed record a change. `null` (removes the file) and a bare key
-            // are values, so they are judged against the stored record like any other column.
-            let echoed_descriptor = uploads::is_file_column(col)
-                && value.as_object().is_some_and(|d| d.contains_key("key"));
+            // are values, so they are judged against the stored record like any other column;
+            // so is a link, by the text it stands for ([`uploads::stands_for`]).
+            let echoed_descriptor =
+                uploads::is_file_column(col) && uploads::is_echoed_descriptor(value);
             if !echoed_descriptor {
                 plan.noedit.push(name.clone());
             }
@@ -697,9 +698,7 @@ fn plan(
                     plan.form.insert(name.clone(), String::new());
                 }
                 Value::Null => plan.reject(name, "This file is required, so it cannot be removed."),
-                Value::Object(file) if file.contains_key("key") => {}
-                Value::Object(stored)
-                    if stored.get("kind").and_then(Value::as_str) == Some("invalid") => {}
+                echoed if uploads::is_echoed_descriptor(echoed) => {}
                 Value::Object(link) if link.get("url").is_some_and(Value::is_string) => {
                     let text = link.get("url").and_then(Value::as_str).unwrap_or_default();
                     take_link(&mut plan, col, text);
@@ -741,6 +740,47 @@ fn take_link(plan: &mut WritePlan, col: &Column, text: &str) {
         return;
     }
     plan.links.insert(col.name.clone(), text.to_string());
+}
+
+/// What a body gives a file column of an INLINE row, as the text to write: `Some(text)`
+/// to write (a link, or the empty string that clears the column), `None` for "unchanged"
+/// (the descriptor a read returned), `Err` with the sentence to show when it is refused.
+///
+/// The same rules as a file column on the record itself ([`plan`]): a client may send a
+/// link or `null`, never name a key, and a value that is neither is refused instead of
+/// being stored as it came. An inline row has no stored value to compare at this point,
+/// so a column that turned links off takes no new link here, and the link object a read
+/// returned (`kind: "link"`) means "unchanged" on it: it writes nothing, so it cannot
+/// give the column a value.
+pub(super) fn file_text(col: &Column, value: &Value) -> Result<Option<String>, String> {
+    let text = match value {
+        Value::Null if col.nullable => return Ok(Some(String::new())),
+        Value::Null => return Err("This file is required, so it cannot be removed.".to_string()),
+        echoed if uploads::is_echoed_descriptor(echoed) => return Ok(None),
+        Value::Object(link)
+            if col.nolink && link.get("kind").and_then(Value::as_str) == Some("link") =>
+        {
+            return Ok(None);
+        }
+        Value::Object(link) if link.get("url").is_some_and(Value::is_string) => {
+            link.get("url").and_then(Value::as_str).unwrap_or_default()
+        }
+        // The form's blank file input: nothing given, which the row's own checks then
+        // judge (a required file is still required).
+        Value::String(text) if text.is_empty() => return Ok(Some(String::new())),
+        Value::String(text) => text.as_str(),
+        _ => return Err(refused_file_message(col).to_string()),
+    };
+    if !umbral::orm::FileField::looks_like_link(text) {
+        return Err(refused_file_message(col).to_string());
+    }
+    if let Some(problem) = umbral::orm::FileField::link_problem(text) {
+        return Err(problem.to_string());
+    }
+    if col.nolink {
+        return Err("This field does not take a link.".to_string());
+    }
+    Ok(Some(text.to_string()))
 }
 
 /// A link written to a column marked `#[umbral(nolink)]` is refused, unless it is the
@@ -833,7 +873,16 @@ async fn refuse_changed_noedit(
         .iter()
         .filter_map(|name| {
             let col = meta.fields.iter().find(|c| &c.name == name)?;
-            Some((col, body.get(name)?))
+            let supplied = body.get(name)?;
+            // A link a read returned is an object; the stored column holds its text.
+            Some((
+                col,
+                if uploads::is_file_column(col) {
+                    uploads::stands_for(supplied)
+                } else {
+                    supplied
+                },
+            ))
         })
         .collect();
     for name in changed_noedit(meta, pk, id, &named).await? {

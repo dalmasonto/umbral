@@ -671,6 +671,29 @@ pub(crate) fn names_stored_file(value: &str) -> bool {
     !value.is_empty() && !is_link(value) && !is_invalid(value)
 }
 
+/// `true` when a body gives a file column the descriptor of what it already holds: a
+/// stored file (`key`), or a stored value that is neither a key nor a link
+/// (`kind: "invalid"`). It is what a read returned, sent back with the rest of the
+/// record, and it means "unchanged": nothing is written and nothing is judged. The one
+/// place the admin decides it, so the two rules that need it (an ordinary file column
+/// and a `noedit` one) cannot drift.
+pub(crate) fn is_echoed_descriptor(value: &Value) -> bool {
+    value.as_object().is_some_and(|d| {
+        d.contains_key("key") || d.get("kind").and_then(Value::as_str) == Some("invalid")
+    })
+}
+
+/// The value a file column's body entry stands for when it is compared with the stored
+/// column: the text of a link (`{ "url": ... }`, which is also how a stored link is
+/// read), or anything else as it is. A client echoing a stored link sends the object a
+/// read returned; the column holds the link's text.
+pub(crate) fn stands_for(value: &Value) -> &Value {
+    match value.as_object().and_then(|o| o.get("url")) {
+        Some(url) if url.is_string() => url,
+        _ => value,
+    }
+}
+
 /// A stored value that is neither a key nor a link, as the API describes it: the value
 /// exactly as stored, and nothing a file has (no key, size, type or url), because there
 /// is no file to describe and nothing to open. `kind` says what it is, as it does for a
