@@ -1,41 +1,52 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  THEMES,
-  appearanceOf,
-  applyTheme,
+  THEME_CHOICES,
+  applyAppearance,
   readStoredTheme,
+  resolveAppearance,
   storeTheme,
-  systemTheme,
   type Appearance,
-  type ThemeName,
+  type ThemeChoice,
 } from "@/lib/theme";
 
+const DARK_QUERY = "(prefers-color-scheme: dark)";
+
 interface ThemeContextValue {
-  theme: ThemeName;
+  /** What the user picked: light, dark, or system. */
+  theme: ThemeChoice;
+  /** What is applied right now (system resolved). */
   appearance: Appearance;
-  themes: typeof THEMES;
-  setTheme: (name: ThemeName) => void;
+  choices: typeof THEME_CHOICES;
+  setTheme: (choice: ThemeChoice) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<ThemeName>(
-    () => readStoredTheme(window.localStorage) ?? systemTheme(window.matchMedia("(prefers-color-scheme: dark)").matches),
-  );
+  const [theme, setThemeState] = useState<ThemeChoice>(() => readStoredTheme(window.localStorage) ?? "system");
+  const [prefersDark, setPrefersDark] = useState(() => window.matchMedia(DARK_QUERY).matches);
 
+  // `system` follows the operating system while the app is open.
   useEffect(() => {
-    applyTheme(document.documentElement, theme);
-  }, [theme]);
+    const query = window.matchMedia(DARK_QUERY);
+    const onChange = (event: MediaQueryListEvent) => setPrefersDark(event.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
 
-  const setTheme = useCallback((name: ThemeName) => {
-    storeTheme(window.localStorage, name);
-    setThemeState(name);
+  const appearance = resolveAppearance(theme, prefersDark);
+  useEffect(() => {
+    applyAppearance(document.documentElement, appearance);
+  }, [appearance]);
+
+  const setTheme = useCallback((choice: ThemeChoice) => {
+    storeTheme(window.localStorage, choice);
+    setThemeState(choice);
   }, []);
 
   const value = useMemo<ThemeContextValue>(
-    () => ({ theme, appearance: appearanceOf(theme), themes: THEMES, setTheme }),
-    [theme, setTheme],
+    () => ({ theme, appearance, choices: THEME_CHOICES, setTheme }),
+    [theme, appearance, setTheme],
   );
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

@@ -1,70 +1,57 @@
 /**
- * Themes. The names, labels and swatches mirror the design surface's theme list (`design_get_tokens`);
- * the colour values live in `styles/tokens.css`. A theme is selected by `data-theme` on <html>, and a
- * dark-appearance theme (dark, cobalt, amber) additionally gets the `.dark` class so `dark:` variants work.
+ * Theme. 0.0.14 ships Light, Dark and System; the design surface also drew Cobalt, Amber and Iris, which
+ * are deferred past 0.0.14 (Builder, 2026-12-23). A developer's brand override still goes in `admin.css`.
  *
- * Persistence is `localStorage` under THEME_STORAGE_KEY as `{"theme": "...", "dark": true|false}`. The
- * `dark` flag is stored next to the name so `public/theme-init.js` (which runs before first paint,
- * to avoid a flash of the wrong theme) needs no copy of this list.
+ * The user's CHOICE (`light | dark | system`) is what is stored; the APPEARANCE (`light | dark`) is what is
+ * applied: `system` is resolved against the operating system's preference, and follows it live.
+ * Applying sets `data-theme` on <html> and toggles `.dark` so `dark:` variants work.
+ *
+ * Persistence is `localStorage` under THEME_STORAGE_KEY as `{"theme": "<choice>"}`, read before first paint
+ * by `public/theme-init.js` (keep the two in lockstep).
  */
+export type ThemeChoice = "light" | "dark" | "system";
 export type Appearance = "light" | "dark";
 
-export interface ThemeDef {
-  readonly name: string;
-  readonly label: string;
-  readonly appearance: Appearance;
-  /** For the theme picker: the theme's page background and primary colour. */
-  readonly swatch: { readonly background: string; readonly primary: string };
-}
-
-export const THEMES = [
-  { name: "light", label: "Light", appearance: "light", swatch: { background: "oklch(0.985 0.004 260)", primary: "oklch(0.49 0.135 162)" } },
-  { name: "dark", label: "Dark", appearance: "dark", swatch: { background: "oklch(0.155 0.014 260)", primary: "oklch(0.74 0.15 162)" } },
-  { name: "cobalt", label: "Cobalt", appearance: "dark", swatch: { background: "oklch(0.152 0.018 252)", primary: "oklch(0.68 0.175 252)" } },
-  { name: "amber", label: "Amber", appearance: "dark", swatch: { background: "oklch(0.152 0.009 55)", primary: "oklch(0.78 0.155 72)" } },
-  { name: "iris", label: "Iris", appearance: "light", swatch: { background: "oklch(0.986 0.006 285)", primary: "oklch(0.5 0.19 285)" } },
-] as const satisfies readonly ThemeDef[];
-
-export type ThemeName = (typeof THEMES)[number]["name"];
+export const THEME_CHOICES = [
+  { value: "light", label: "Light", icon: "sun" },
+  { value: "dark", label: "Dark", icon: "moon" },
+  { value: "system", label: "System", icon: "monitor" },
+] as const satisfies readonly { value: ThemeChoice; label: string; icon: string }[];
 
 export const THEME_STORAGE_KEY = "umbral-admin-theme";
 
-export function isThemeName(value: unknown): value is ThemeName {
-  return THEMES.some((t) => t.name === value);
+export function isThemeChoice(value: unknown): value is ThemeChoice {
+  return value === "light" || value === "dark" || value === "system";
 }
 
-export function appearanceOf(name: ThemeName): Appearance {
-  return THEMES.find((t) => t.name === name)!.appearance;
-}
-
-/** The theme to use when the user has not chosen one: follow the operating system. */
-export function systemTheme(prefersDark: boolean): ThemeName {
-  return prefersDark ? "dark" : "light";
+export function resolveAppearance(choice: ThemeChoice, prefersDark: boolean): Appearance {
+  if (choice === "system") return prefersDark ? "dark" : "light";
+  return choice;
 }
 
 /**
- * The saved theme, or `null` when nothing valid is saved. An unreadable or unknown value falls back to
- * the system theme rather than bricking the UI over a bad cookie-sized string, but it is reported.
+ * The saved choice, or `null` when nothing valid is saved (the default is then `system`). An unreadable or
+ * unknown value is ignored rather than bricking the UI over one bad string, but it is reported.
  */
-export function readStoredTheme(storage: Pick<Storage, "getItem">): ThemeName | null {
+export function readStoredTheme(storage: Pick<Storage, "getItem">): ThemeChoice | null {
   const raw = storage.getItem(THEME_STORAGE_KEY);
   if (raw === null) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
-    const name = typeof parsed === "object" && parsed !== null ? (parsed as { theme?: unknown }).theme : undefined;
-    if (isThemeName(name)) return name;
-    console.warn(`umbral admin: ignoring unknown saved theme ${JSON.stringify(name)}`);
+    const choice = typeof parsed === "object" && parsed !== null ? (parsed as { theme?: unknown }).theme : undefined;
+    if (isThemeChoice(choice)) return choice;
+    console.warn(`umbral admin: ignoring unknown saved theme ${JSON.stringify(choice)}`);
   } catch (error) {
     console.warn("umbral admin: ignoring unreadable saved theme", error);
   }
   return null;
 }
 
-export function storeTheme(storage: Pick<Storage, "setItem">, name: ThemeName): void {
-  storage.setItem(THEME_STORAGE_KEY, JSON.stringify({ theme: name, dark: appearanceOf(name) === "dark" }));
+export function storeTheme(storage: Pick<Storage, "setItem">, choice: ThemeChoice): void {
+  storage.setItem(THEME_STORAGE_KEY, JSON.stringify({ theme: choice }));
 }
 
-export function applyTheme(root: HTMLElement, name: ThemeName): void {
-  root.setAttribute("data-theme", name);
-  root.classList.toggle("dark", appearanceOf(name) === "dark");
+export function applyAppearance(root: HTMLElement, appearance: Appearance): void {
+  root.setAttribute("data-theme", appearance);
+  root.classList.toggle("dark", appearance === "dark");
 }

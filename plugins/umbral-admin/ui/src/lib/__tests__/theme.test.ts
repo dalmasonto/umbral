@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  THEMES,
+  THEME_CHOICES,
   THEME_STORAGE_KEY,
-  appearanceOf,
-  applyTheme,
-  isThemeName,
+  applyAppearance,
+  isThemeChoice,
   readStoredTheme,
+  resolveAppearance,
   storeTheme,
-  systemTheme,
 } from "../theme";
 
 function memoryStorage(initial?: string) {
@@ -21,60 +20,54 @@ function memoryStorage(initial?: string) {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe("themes", () => {
-  it("mirrors the design surface: light, dark, cobalt, amber, iris", () => {
-    expect(THEMES.map((t) => t.name)).toEqual(["light", "dark", "cobalt", "amber", "iris"]);
+describe("theme choices", () => {
+  it("ships light, dark and system (Cobalt, Amber and Iris are deferred past 0.0.14)", () => {
+    expect(THEME_CHOICES.map((c) => c.value)).toEqual(["light", "dark", "system"]);
   });
 
-  it("knows which themes are dark (they also carry the .dark class)", () => {
-    expect(THEMES.filter((t) => t.appearance === "dark").map((t) => t.name)).toEqual(["dark", "cobalt", "amber"]);
-    expect(appearanceOf("iris")).toBe("light");
+  it("accepts only those three", () => {
+    expect(isThemeChoice("system")).toBe(true);
+    expect(isThemeChoice("cobalt")).toBe(false);
+    expect(isThemeChoice(undefined)).toBe(false);
   });
 
-  it("follows the operating system when nothing is saved", () => {
-    expect(systemTheme(true)).toBe("dark");
-    expect(systemTheme(false)).toBe("light");
-  });
-
-  it("rejects names that are not themes", () => {
-    expect(isThemeName("cobalt")).toBe(true);
-    expect(isThemeName("solarized")).toBe(false);
-    expect(isThemeName(undefined)).toBe(false);
+  it("resolves system against the operating system, and leaves an explicit choice alone", () => {
+    expect(resolveAppearance("system", true)).toBe("dark");
+    expect(resolveAppearance("system", false)).toBe("light");
+    expect(resolveAppearance("light", true)).toBe("light");
+    expect(resolveAppearance("dark", false)).toBe("dark");
   });
 });
 
 describe("saved theme round trip", () => {
-  it("reads back what storeTheme wrote, including the dark flag the init script relies on", () => {
+  it("reads back what storeTheme wrote", () => {
     const storage = memoryStorage();
-    storeTheme(storage, "cobalt");
-    expect(JSON.parse(storage.getItem(THEME_STORAGE_KEY)!)).toEqual({ theme: "cobalt", dark: true });
-    expect(readStoredTheme(storage)).toBe("cobalt");
-
-    storeTheme(storage, "iris");
-    expect(JSON.parse(storage.getItem(THEME_STORAGE_KEY)!)).toEqual({ theme: "iris", dark: false });
+    storeTheme(storage, "dark");
+    expect(JSON.parse(storage.getItem(THEME_STORAGE_KEY)!)).toEqual({ theme: "dark" });
+    expect(readStoredTheme(storage)).toBe("dark");
   });
 
-  it("returns null when nothing is saved", () => {
+  it("returns null when nothing is saved (the caller defaults to system)", () => {
     expect(readStoredTheme(memoryStorage())).toBeNull();
   });
 
-  it("ignores, and reports, an unknown or unreadable saved value", () => {
+  it("ignores, and reports, an unknown, retired or unreadable saved value", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(readStoredTheme(memoryStorage('{"theme":"solarized","dark":true}'))).toBeNull();
+    expect(readStoredTheme(memoryStorage('{"theme":"cobalt"}'))).toBeNull();
     expect(readStoredTheme(memoryStorage("{not json"))).toBeNull();
     expect(warn).toHaveBeenCalledTimes(2);
   });
 });
 
-describe("applyTheme", () => {
-  it("sets data-theme and toggles .dark to match the appearance", () => {
+describe("applyAppearance", () => {
+  it("sets data-theme and toggles .dark to match", () => {
     const root = document.createElement("html");
-    applyTheme(root, "amber");
-    expect(root.getAttribute("data-theme")).toBe("amber");
+    applyAppearance(root, "dark");
+    expect(root.getAttribute("data-theme")).toBe("dark");
     expect(root.classList.contains("dark")).toBe(true);
 
-    applyTheme(root, "iris");
-    expect(root.getAttribute("data-theme")).toBe("iris");
+    applyAppearance(root, "light");
+    expect(root.getAttribute("data-theme")).toBe("light");
     expect(root.classList.contains("dark")).toBe(false);
   });
 });
