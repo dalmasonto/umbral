@@ -497,7 +497,7 @@ pub mod migrate {
         plugin_order, plugin_order_opt, record_applied, registered_api_endpoints,
         registered_models, registered_models_opt, registered_plugins, render_operation_for, run,
         run_checked, run_checked_in, run_for_schema, run_for_schema_in, run_in, run_shared,
-        run_shared_in, show, show_in, squash_in, table_alias,
+        run_shared_in, show, show_in, squash_in, table_alias, table_is_internal,
     };
 }
 

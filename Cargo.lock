@@ -5261,6 +5261,7 @@ dependencies = [
  "umbral",
  "umbral-auth",
  "umbral-permissions",
+ "umbral-rest",
  "umbral-security",
  "umbral-sessions",
  "uuid",
@@ -5499,6 +5500,7 @@ dependencies = [
  "umbral",
  "umbral-admin",
  "umbral-auth",
+ "umbral-rest",
 ]
 
 [[package]]
@@ -5541,6 +5543,7 @@ dependencies = [
  "tracing",
  "umbral",
  "umbral-auth",
+ "umbral-rest",
  "umbral-sessions",
  "url",
  "uuid",
@@ -5591,6 +5594,7 @@ dependencies = [
  "umbral-permissions",
  "umbral-rest",
  "umbral-sessions",
+ "umbral-tasks",
 ]
 
 [[package]]
@@ -5720,6 +5724,7 @@ dependencies = [
  "tracing",
  "umbral",
  "umbral-auth",
+ "umbral-rest",
  "uuid",
 ]
 
@@ -5770,6 +5775,7 @@ dependencies = [
  "tracing",
  "umbral",
  "umbral-cache",
+ "umbral-rest",
  "uuid",
 ]
 
@@ -5781,6 +5787,7 @@ dependencies = [
  "apalis-core",
  "apalis-cron",
  "async-trait",
+ "axum",
  "chrono",
  "clap",
  "cron 0.12.1",
@@ -5796,6 +5803,7 @@ dependencies = [
  "umbral",
  "umbral-admin",
  "umbral-auth",
+ "umbral-rest",
 ]
 
 [[package]]
@@ -5810,9 +5818,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "tempfile",
  "tokio",
+ "tower",
  "tracing",
  "umbral",
+ "umbral-rest",
 ]
 
 [[package]]

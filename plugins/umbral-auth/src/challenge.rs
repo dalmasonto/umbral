@@ -21,6 +21,11 @@ pub const PURPOSE_PASSWORD_RESET: &str = "password_reset";
 /// never stored — only `base64(sha256(plaintext))`. Single-use (`used_at`),
 /// time-boxed (`expires_at`), and (for codes) attempt-capped (`attempts`).
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+// gaps8 #31: pending verification and password-reset challenges are
+// authentication state, closed to REST by default (`secret_hash` is also
+// `#[umbral(secret)]`, so it never leaves the server even if an operator
+// exposes the table).
+#[umbral(internal)]
 pub struct AuthChallenge {
     pub id: i64,
     #[umbral(on_delete = "cascade")]

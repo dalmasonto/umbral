@@ -53,3 +53,13 @@ umbral-rest = { path = "../umbral-rest", version = "0.0.13" }
 # `rest` module — and the gaps3 #59 regression test for it — would not even compile in
 # `cargo test --workspace`, which is how a total-403 bug survived unnoticed.
 umbral-permissions = { path = ".", features = ["rest"] }
+# gaps8 #31: tests/rest_internal_default.rs boots this plugin next to a default
+# `RestPlugin` and proves, over the real HTTP path, that every model the plugin
+# registers is closed to anonymous readers. Dev-only and path-only (a versioned
+# dev-dep would block `cargo publish`); umbral-rest does not depend on this crate.
+tower = { version = "0.5", features = ["util"] }
+# gaps8 #31: tests/internal_marker_no_migration_churn.rs drives the migration
+# engine over auth + sessions + permissions + tasks to prove the `internal` flag
+# causes no churn. Dev-only and path-only (a versioned dev-dep would block
+# `cargo publish`); umbral-tasks does not depend on umbral-permissions.
+umbral-tasks = { path = "../umbral-tasks" }

@@ -151,8 +151,8 @@ impl OpenApiPlugin {
         self
     }
 
-    /// Add tables to the block-list. The umbral-rest defaults still
-    /// apply.
+    /// Leave these tables out of the spec. Whatever umbral-rest does not serve
+    /// (an `#[umbral(internal)]` model, an `exclude`d table) is already absent.
     pub fn exclude<I, S>(mut self, tables: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -165,9 +165,10 @@ impl OpenApiPlugin {
     }
 
     fn is_exposed(&self, table: &str) -> bool {
-        // The default block-list lives in umbral-rest and is consulted
-        // via `umbral_rest::is_exposed(table)` at spec-build time, so
-        // we don't duplicate it here. Our own opt-out is purely the
+        // What REST serves (including closing `#[umbral(internal)]` models) is
+        // decided in umbral-rest and consulted via
+        // `umbral_rest::is_exposed(table)` at spec-build time, so we don't
+        // duplicate it here. Our own opt-out is purely the
         // `extra_exclude` list — for cases like "served by REST but
         // I don't want it in the public spec."
         !self.extra_exclude.iter().any(|t| t == table)
@@ -192,7 +193,7 @@ impl OpenApiPlugin {
 
 // Configured plugin lives in a OnceLock so the static handlers, which
 // can't capture per-instance state through axum, can read the title /
-// version / block-list at request time.
+// version / exclude list at request time.
 static CONFIG: OnceLock<OpenApiPlugin> = OnceLock::new();
 
 /// Public read of the configured spec URL — the path the JSON

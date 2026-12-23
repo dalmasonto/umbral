@@ -17,11 +17,15 @@
 //!
 //! ## Exposure
 //!
-//! By default the plugin auto-exposes every registered model except the
-//! framework's internal tables (`DEFAULT_BLOCKED_TABLES`: `auth_user`,
-//! `session`, `umbral_migrations`, the `permissions_*` tables, `task_row`,
-//! `admin_audit_log`). Letting `/api/auth_user/` exist would leak password
-//! hashes; the default block-list is the safe shape.
+//! By default the plugin auto-exposes every registered model except the ones
+//! that declare themselves **internal** with `#[umbral(internal)]` (gaps8 #31).
+//! Framework and infrastructure tables (users, bearer tokens, verification
+//! challenges, sessions, the permission tables, the task queue, request logs,
+//! tenants, OAuth accounts, media tracking, the audit trail, ...) carry that
+//! marker, set by the plugin that owns the table, so this crate keeps no list of
+//! other plugins' table names and a third-party plugin protects its own tables the
+//! same way. An internal table is served only when you name it with
+//! `.expose(["auth_user"])`, and then still under the permission class you give it.
 //!
 //! Tighten with `RestPlugin::new().include_only(["article"])` or
 //! loosen with `.exclude(["sensitive_thing"])`. The builder is
@@ -208,15 +212,6 @@ pub mod commands;
 /// touching its `Cargo.toml`. Same reasoning as `umbral::cli::clap`.
 pub use serde_json;
 
-/// The block-list every plugin starts with. Exposing these via REST
-/// would leak password hashes (auth_user), session IDs (session), the
-/// migration tracking table, the authorization model itself (the
-/// `permissions_*` tables), the background-job queue (`task_row`, whose
-/// payloads can carry secrets and where "enqueue" is close to code
-/// execution), or the admin audit trail. A consumer who genuinely wants
-/// one served opts back in explicitly with `RestPlugin::expose(...)`.
-/// WEB-1: keeping framework-internal security/infra tables off the
-/// default surface limits the blast radius of the open-by-default API.
 /// Hard ceiling on rows a single list request can return, even under
 /// `NoPagination` (the default). PERF-1: stops `GET /api/<table>/` from
 /// buffering an unbounded table into memory. A resource that genuinely
@@ -224,18 +219,15 @@ pub use serde_json;
 /// floor that protects the default config.
 const MAX_LIST_ROWS: u64 = 1000;
 
-const DEFAULT_BLOCKED_TABLES: &[&str] = &[
-    "auth_user",
-    "session",
-    "umbral_migrations",
-    "permissions_permission",
-    "permissions_contenttype",
-    "permissions_group",
-    "permissions_usergroup",
-    "permissions_userpermission",
-    "task_row",
-    "admin_audit_log",
-];
+// There is deliberately no list of "framework tables REST must not serve" here.
+// A hard-coded list of other plugins' table names inverts the plugin contract
+// (this crate would have to learn about every plugin that ships a model, and a
+// plugin added tomorrow is exposed until someone remembers to edit it) and was
+// the root cause of gaps8 #31: ten names, and `auth_token`, `auth_challenge`,
+// `umbral_audit` and the rest were served to anonymous readers. Each plugin now
+// marks its OWN tables `#[umbral(internal)]` (`ModelMeta::internal`), and
+// `RestPlugin::allow` reads that flag from the model registry. `umbral_migrations`
+// needs no entry: it is not a registered model, so REST has nothing to route.
 
 /// Field names that are ALWAYS stripped from every serialized response,
 /// on every table, regardless of `.expose(...)` / `.hide(...)` / any
@@ -366,11 +358,11 @@ pub struct RestPlugin {
     cache_controls: HashMap<String, String>,
     include_only: Option<Vec<String>>,
     extra_exclude: Vec<String>,
-    /// Tables that override the `DEFAULT_BLOCKED_TABLES` security
-    /// default. Populated via `RestPlugin::expose([...])`. A name
-    /// here is served via the standard CRUD endpoints even though
-    /// it's normally blocked (the framework's auth_user / session /
-    /// migration tables). The user explicitly opts in per-table —
+    /// Tables that override the `#[umbral(internal)]` default-closed
+    /// policy. Populated via `RestPlugin::expose([...])`. A name here
+    /// is served via the standard CRUD endpoints even though the
+    /// model declared itself internal (the framework's auth_user /
+    /// session / token tables). The user explicitly opts in per-table —
     /// no implicit "expose everything" mode.
     expose: std::collections::HashSet<String>,
     /// `(table, field)` pairs that are stripped from response bodies.
@@ -1472,7 +1464,7 @@ impl RestPlugin {
 
     /// Restrict exposure to exactly this set of tables. Every other
     /// model registered with the framework is hidden, including any
-    /// not on the default block-list.
+    /// that are not `#[umbral(internal)]`.
     pub fn include_only<I, S>(mut self, tables: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -1482,7 +1474,7 @@ impl RestPlugin {
         self
     }
 
-    /// Add tables to the block-list. Defaults still apply.
+    /// Hide these tables too. `#[umbral(internal)]` models stay hidden regardless.
     pub fn exclude<I, S>(mut self, tables: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -2295,13 +2287,16 @@ impl RestPlugin {
         if let Some(allow) = &self.include_only {
             return allow.iter().any(|t| t == table);
         }
-        // Explicit per-table override of the DEFAULT_BLOCKED_TABLES
-        // security default. Lets a user say "yes, please serve
-        // auth_user / session over REST, I know what I'm doing."
+        // Explicit per-table override of the `#[umbral(internal)]` default.
+        // Lets a user say "yes, please serve auth_user / session over REST,
+        // I know what I'm doing."
         if self.expose.contains(table) {
             return !self.extra_exclude.iter().any(|t| t == table);
         }
-        if DEFAULT_BLOCKED_TABLES.contains(&table) {
+        // gaps8 #31: a model that declared itself internal (a plugin marks its
+        // OWN tables) is closed by default. The flag is read from the model
+        // registry, so this crate never names another plugin's table.
+        if umbral::migrate::table_is_internal(table) {
             return false;
         }
         if self.extra_exclude.iter().any(|t| t == table) {
@@ -2329,8 +2324,8 @@ static CONFIG: OnceLock<RestPlugin> = OnceLock::new();
 /// in lockstep with what the API will actually accept.
 ///
 /// `true` when the table is on the `include_only` list (when one
-/// is set) AND not in the default block-list AND not in the
-/// plugin's `extra_exclude`. Default behaviour when CONFIG isn't
+/// is set) AND not `#[umbral(internal)]` (unless named by `expose`) AND not in
+/// the plugin's `extra_exclude`. Default behaviour when CONFIG isn't
 /// populated yet is `true` — the spec-build path takes that
 /// branch before the REST plugin's `routes()` runs in tests.
 pub fn is_exposed(table: &str) -> bool {
@@ -5257,8 +5252,8 @@ async fn bulk_update(
         version: cfg.resolve_version(uri.path(), &headers)?,
     };
     // Blocked-table + bulk opt-in gate. `allowed_model` enforces the
-    // DEFAULT_BLOCKED_TABLES set, so auth_user / session get no bulk
-    // surface either. The route only mounts when `.bulk()` was set, but we
+    // closed set (`#[umbral(internal)]` models, `.exclude(...)`), so
+    // auth_user / session get no bulk surface either. The route only mounts when `.bulk()` was set, but we
     // re-check defensively so a stray request can never bypass it.
     let model = allowed_model(&table)?;
     if !cfg.bulk.contains(&table) {
@@ -5638,9 +5633,9 @@ async fn create_nested(
 /// children are declared by the developer, not exposed as a top-level
 /// resource).
 fn meta_for_table(table: &str) -> Result<ModelMeta, ApiError> {
-    // L-6: a nested child must clear the same block-list its own
+    // L-6: a nested child must clear the same gate its own
     // `/api/<table>/` endpoint would. Without this, a `.nested(...)`
-    // pointing at a DEFAULT_BLOCKED_TABLES entry (auth_user, session, …)
+    // pointing at an `#[umbral(internal)]` model (auth_user, session, …)
     // or an `.exclude(...)`d table becomes writable through the parent's
     // nested payload even though its direct endpoint 404s. `allow`
     // honours `expose`, so an explicitly exposed table still resolves.
@@ -6277,9 +6272,9 @@ async fn custom_action_dispatch(
     let version = cfg.resolve_version(uri.path(), &headers)?;
     let (table, name, pk) = parse_action_route(uri.path(), &cfg.base_path, version.as_deref())?;
 
-    // L-7: re-check the block-list at dispatch, exactly as every CRUD
+    // L-7: re-check exposure at dispatch, exactly as every CRUD
     // handler does via `allowed_model`. An `@action` registered on a
-    // table that is blocked (DEFAULT_BLOCKED_TABLES / `.exclude(...)`)
+    // table that is closed (`#[umbral(internal)]` / `.exclude(...)`)
     // must 404 like its CRUD siblings instead of staying reachable.
     let _ = allowed_model(&table)?;
 
@@ -6433,7 +6428,7 @@ async fn action_by_dispatch(
     headers: umbral::web::HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let cfg = CONFIG.get().expect("RestPlugin::routes was called");
-    // Re-check the block-list at dispatch (L-7), exactly like
+    // Re-check exposure at dispatch (L-7), exactly like
     // `custom_action_dispatch` and every CRUD handler.
     let model = allowed_model(&table)?;
     let Some(def) = cfg.actions.get(&table).and_then(|list| {
@@ -7013,46 +7008,42 @@ async fn count_rows_filtered(model: &ModelMeta, filter: &FilterClause) -> Result
 mod allow_block_unit {
     use super::*;
 
+    /// gaps8 #31: REST keeps NO list of other plugins' table names. A table is
+    /// closed by default only because its own model declared
+    /// `#[umbral(internal)]` (read from the model registry), so with no registry
+    /// in this unit-test binary every name is served, including ones that used to
+    /// be hard-coded. That is the point: a name list is the bug, because a plugin
+    /// added tomorrow is exposed until someone remembers to edit it. The
+    /// registry-backed behaviour (closed by default, `expose` opts back in) is
+    /// proved over real HTTP in `tests/internal_models.rs` and in each framework
+    /// plugin's own `rest_internal_default` test.
     #[test]
-    fn default_plugin_blocks_auth_user_and_session_and_migrations() {
+    fn no_table_is_closed_by_name_alone() {
         let p = RestPlugin::new();
-        assert!(!p.allow("auth_user"));
-        assert!(!p.allow("session"));
-        assert!(!p.allow("umbral_migrations"));
-        assert!(p.allow("article"));
-    }
-
-    /// WEB-1: the default block-list also covers the authorization model
-    /// (`permissions_*`), the background-job queue (`task_row`) and the
-    /// admin audit trail — none should be served unless explicitly
-    /// `expose`d. A normal business table stays served.
-    #[test]
-    fn default_plugin_blocks_permissions_tasks_and_audit_tables() {
-        let p = RestPlugin::new();
-        for blocked in [
-            "permissions_permission",
-            "permissions_contenttype",
-            "permissions_group",
-            "permissions_usergroup",
-            "permissions_userpermission",
+        for name in [
+            "auth_user",
+            "session",
             "task_row",
-            "admin_audit_log",
+            "umbral_audit",
+            "article",
         ] {
-            assert!(!p.allow(blocked), "{blocked} must be blocked by default");
+            assert!(
+                p.allow(name),
+                "`{name}` must not be closed by a hard-coded name; only a model's own \
+                 `#[umbral(internal)]` closes it"
+            );
         }
-        assert!(p.allow("product"), "business tables stay served");
-        // Opt-in still works for the new entries.
-        assert!(RestPlugin::new().expose(["task_row"]).allow("task_row"));
     }
 
     #[test]
-    fn expose_overrides_default_block_for_named_tables() {
+    fn expose_and_exclude_compose_for_named_tables() {
         let p = RestPlugin::new().expose(["auth_user"]);
         assert!(p.allow("auth_user"), "expose should let auth_user through");
-        // Other blocked tables stay blocked unless individually exposed.
-        assert!(!p.allow("session"));
-        assert!(!p.allow("umbral_migrations"));
         // Regular tables unaffected.
+        assert!(p.allow("article"));
+        // An explicit `exclude` closes a table with no registry involved.
+        let p = RestPlugin::new().exclude(["session"]);
+        assert!(!p.allow("session"));
         assert!(p.allow("article"));
     }
 
@@ -7122,9 +7113,11 @@ mod allow_block_unit {
 
     #[test]
     fn allows_anonymous_read_false_for_blocked_tables() {
-        // A blocked table isn't served at all, so it isn't an anonymous
-        // read exposure regardless of the permission.
-        let p = RestPlugin::new();
+        // A closed table isn't served at all, so it isn't an anonymous
+        // read exposure regardless of the permission. (`internal` models are
+        // closed through the registry; `exclude` needs none, so it is what a
+        // registry-free unit test can drive.)
+        let p = RestPlugin::new().exclude(["auth_user", "session"]);
         assert!(!p.allows_anonymous_read("auth_user"));
         assert!(!p.allows_anonymous_read("session"));
     }
@@ -7181,9 +7174,18 @@ mod allow_block_unit {
 
     #[test]
     fn permits_writes_false_for_blocked_tables() {
-        // Even with an open default, a blocked table isn't a write surface.
-        let p = RestPlugin::new().default_permission(crate::AllowAny);
+        // Even with an open default, a closed table isn't a write surface.
+        // `exclude` closes a table without a model registry, which is what this
+        // registry-free unit binary can drive. The same rule for an
+        // `#[umbral(internal)]` model (closed via the registry) is proved over real
+        // HTTP, POST and DELETE under `AllowAny`, in `tests/internal_models.rs`.
+        let p = RestPlugin::new()
+            .default_permission(crate::AllowAny)
+            .exclude(["auth_user"]);
         assert!(!p.permits_writes("auth_user"));
+        // Control: the same plugin still treats an open table as a write surface,
+        // so the assertion above is about the exclusion and not about AllowAny.
+        assert!(p.permits_writes("article"));
     }
 
     // ---- L-8: internal error strings are not echoed to the client ----

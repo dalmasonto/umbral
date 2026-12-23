@@ -73,6 +73,9 @@ pub const TOKEN_PREFIX: &str = "umbral_";
 /// (a failure to write does not fail the auth). Useful for "this
 /// token has not been used in 90 days, prune it" cleanup jobs.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+// gaps8 #31: who holds a credential, its label and when it was last used are
+// credential metadata, closed to REST by default.
+#[umbral(internal)]
 pub struct AuthToken {
     pub id: i64,
     /// Owning user. FK against `auth_user.id`. `ON DELETE CASCADE`

@@ -149,6 +149,11 @@ pub fn audit_meta() -> ModelMeta {
             vec!["scope".to_string()],
         ],
         ordering: vec![("id".to_string(), true)],
+        // gaps8 #31: the audit trail holds field-level before/after values of
+        // every audited model, so it must never be on a generic data API's
+        // default surface. An operator who wants it served says so with
+        // `RestPlugin::expose(["umbral_audit"])` (and a permission class).
+        internal: true,
         ..ModelMeta::default()
     }
 }

@@ -181,7 +181,10 @@ pub const STATUS_FAILED: &str = "failed";
 /// that the migration autodetector diffs model-level `indexes`, an existing
 /// app's `makemigrations` picks this up as an `AddIndex` on both backends.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
-#[umbral(indexes = [["status", "run_at"]])]
+// gaps8 #31 `internal`: the queue is operational state whose payloads can carry
+// secrets and where "enqueue" is close to code execution, so it is closed to
+// REST by default.
+#[umbral(indexes = [["status", "run_at"]], internal)]
 pub struct TaskRow {
     pub id: i64,
     pub name: String,
@@ -1933,6 +1936,10 @@ use std::str::FromStr;
 /// non-nullable identity columns (`name`/`task`/`payload`/`schedule`/
 /// `next_run`) are only ever written by code that fills them.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+// gaps8 #31: the schedule table carries job payloads and decides what runs and
+// when, the same operational state as `task_row`, so it is closed to REST by
+// default.
+#[umbral(internal)]
 pub struct PeriodicTask {
     pub id: i64,
     /// The schedule's stable key. One row per name; re-registering a spec

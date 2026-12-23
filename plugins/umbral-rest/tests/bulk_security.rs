@@ -21,9 +21,11 @@ use tokio::sync::OnceCell;
 use umbral_rest::{ReadOnly, ResourceConfig, RestPlugin};
 
 // A normally-blocked table — opting into `.expose()` lets us serve it, but
-// the bulk write must still inherit the per-table permission.
+// the bulk write must still inherit the per-table permission. It stands in for
+// a framework table, so it declares `internal` the way `AuthUser` does (REST
+// closes a table because the model says so, not because of its name; gaps8 #31).
 #[derive(Debug, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
-#[umbral(table = "auth_user")]
+#[umbral(table = "auth_user", internal)]
 struct AuthUserStub {
     id: i64,
     username: String,
