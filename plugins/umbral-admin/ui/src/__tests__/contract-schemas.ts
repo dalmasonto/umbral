@@ -52,6 +52,8 @@ import type {
   RecordWriteBare,
   RelationOptions,
   RelationResolved,
+  SearchHit,
+  SearchResponse,
   ReverseRelation,
   RunActionResponse,
   SchemaField,
@@ -280,6 +282,11 @@ export const relationOptions: Check = obj<RelationOptions>({
 });
 
 export const relationResolved: Check = obj<RelationResolved>({ items: arr(obj<{ value: string | number; label: string }>({ value: recordId, label: str })) });
+
+export const searchResponse: Check = obj<SearchResponse>({
+  results: arr(obj<SearchHit>({ table: str, id: str, label: str, model_label: str })),
+  truncated: bool,
+});
 
 export const runActionResponse: Check = obj<RunActionResponse>({
   matched: num,

@@ -61,6 +61,8 @@ const CONSUMERS: Record<string, { status: number; check: Check }> = {
   "schema.cpost": { status: 200, check: shape.modelSchema },
   "schema.graph": { status: 200, check: shape.schemaGraph },
   "schema.views": { status: 200, check: shape.schemaViews },
+  "search.results": { status: 200, check: shape.searchResponse },
+  "search.too_short": { status: 200, check: shape.searchResponse },
   "system.databases": { status: 200, check: shape.systemDatabases },
   "system.forbidden": { status: 403, check: shape.errorEnvelope },
   "system.migrations": { status: 200, check: shape.systemMigrations },

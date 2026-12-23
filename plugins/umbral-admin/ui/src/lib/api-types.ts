@@ -441,6 +441,24 @@ export interface RelationResolved {
   items: Array<{ value: RecordId; label: string }>;
 }
 
+/** One record the search found. `id` is always a string (also for an integer key); `model_label` is the sidebar's name for its model. */
+export interface SearchHit {
+  table: string;
+  id: string;
+  label: string;
+  model_label: string;
+}
+
+/**
+ * `GET /search?q=`: records matching a typed query, across the models the viewer may view (at most 8, one model cannot use
+ * them all up). A query under 2 characters answers `{ results: [], truncated: false }`, never an error. `truncated` says there
+ * were more; the palette's "Search in" rows are how a person narrows to one model, so it draws nothing for it.
+ */
+export interface SearchResponse {
+  results: SearchHit[];
+  truncated: boolean;
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // Widgets: a tile is a spec plus a payload typed by its kind. Mirrors `plugins/umbral-admin/src/widgets.rs`
 // (`WidgetPayload` is tagged by `kind`). `GET /dashboard/catalog` and `GET /dashboard/widgets/{key}/data` serve them.

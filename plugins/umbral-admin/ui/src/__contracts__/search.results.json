@@ -1,0 +1,15 @@
+{
+  "body": {
+    "results": [
+      {
+        "id": "1",
+        "label": "Launch day",
+        "model_label": "Notes",
+        "table": "ctnote"
+      }
+    ],
+    "truncated": false
+  },
+  "request": "GET /admin/api/search?q=launch",
+  "status": 200
+}
