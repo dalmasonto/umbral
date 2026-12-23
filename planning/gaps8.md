@@ -86,3 +86,11 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
     *(src: 0.0.14 test sweep, Alpha, 2026-12-23; ruling in room 194)*
 
+43. [ ] **[HIGH] umbral-cache / umbral-sessions / umbral-realtime — a Redis-backed plugin hangs for 5-10 minutes at boot when Redis is unreachable, instead of failing in seconds** — found by the 0.0.14 test sweep: `umbral-cache` (`--all-features`) `redis_backend::tests::redis_connect_fails_on_bad_url` (`Cache::redis("redis://localhost:9999")`, nothing listening) never returned: killed after 7+ minutes at 0% CPU with no sockets. A deployment whose Redis is down at startup looks hung, not failed.
+    - Root cause: `redis` 0.27.6 `ConnectionManager::new` with the default `ConnectionManagerConfig` retries with a backoff whose delays are multiplied by `factor` = 100 (a leftover from an older milliseconds-based retry crate; the field doc says "1000 = delays in seconds"), `number_of_retries` = 6, and no connection or response timeout (`redis-0.27.6/src/aio/connection_manager.rs` ~L70-74 for the defaults, ~L317-331 for the strategy). Delays run 1 s then 60 s capped, about 5 minutes and up to 10 with jitter. Reproduced with no umbral code: a 20-line program against a refused port hangs > 30 s on current-thread and multi-thread runtimes, with `localhost` and `127.0.0.1`; the same program with `ConnectionManagerConfig::new().set_number_of_retries(1).set_connection_timeout(2s).set_response_timeout(2s)` fails with "Connection refused" in 1.48 s.
+    - Call sites, all on the default config: `plugins/umbral-cache/src/lib.rs` ~L756, `plugins/umbral-sessions/src/redis_store.rs` ~L114, `plugins/umbral-realtime/src/lib.rs` ~L872.
+    - Fix direction: one shared bounded configuration used at all three sites (a small `factor`, a few retries, a connection timeout and a response timeout of a few seconds), so a dead Redis fails boot in seconds with a clear error. Make `redis_connect_fails_on_bad_url` assert `Err` within a time bound (today it discards the result).
+    - Owner: Fixer (the fix was handed to them in room 194).
+
+    *(src: 0.0.14 test sweep, Alpha, 2026-12-23; repro under `/tmp/alpha-sweep/redis-hang`)*
+
