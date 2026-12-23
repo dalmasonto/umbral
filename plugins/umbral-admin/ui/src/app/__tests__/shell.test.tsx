@@ -204,6 +204,17 @@ describe("the top bar", () => {
     expect(within(nav).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/staff/app");
   });
 
+  it("on the Dashboard the trail is the word alone: no icon and separator that name the same place twice", async () => {
+    renderApp({ api: signedInServer(), entries: ["/staff/app/"] });
+    const current = await screen.findByText("Dashboard", { selector: '[aria-current="page"]' });
+    const nav = screen.getByRole("navigation", { name: "breadcrumb" });
+    // (The current page is a `role=link` span marked aria-disabled, so it is anchors and the icon that must be absent.)
+    expect(nav.querySelector("a")).toBeNull();
+    expect(within(nav).queryAllByRole("listitem").map((item) => item.textContent)).toEqual(["Dashboard"]);
+    expect(nav.querySelector("svg")).toBeNull();
+    expect(current).toBeInTheDocument();
+  });
+
   describe("the trail on a model's screens", () => {
     const plain = () => postServer();
     const asSuperuser = () => {

@@ -14,19 +14,25 @@ import { cn } from "@/lib/utils";
  * Written out in full so Tailwind can see every class: a tile takes all 12 columns on a phone, spans of 4 or less
  * pair up from `sm`, and the declared span applies from `lg`.
  */
+/**
+ * The developer's span, from the grid's own width and not the window's (D8): a container query on the `grid` container (see
+ * `WidgetGrid`), because the sidebar takes 256px of the window and a tile that is "4 of 12" of a window is far narrower than that of the
+ * room the grid really has. Below 40rem every tile is a full row; from 40rem a tile of span 4 or less is half a row and a wider one is
+ * still a full row; from 56rem (`@4xl`) every tile has the span its developer gave it. Literal class names, so Tailwind sees them.
+ */
 const SPAN: Record<number, string> = {
-  1: "lg:col-span-1",
-  2: "lg:col-span-2",
-  3: "lg:col-span-3",
-  4: "lg:col-span-4",
-  5: "lg:col-span-5",
-  6: "lg:col-span-6",
-  7: "lg:col-span-7",
-  8: "lg:col-span-8",
-  9: "lg:col-span-9",
-  10: "lg:col-span-10",
-  11: "lg:col-span-11",
-  12: "lg:col-span-12",
+  1: "@4xl/grid:col-span-1",
+  2: "@4xl/grid:col-span-2",
+  3: "@4xl/grid:col-span-3",
+  4: "@4xl/grid:col-span-4",
+  5: "@4xl/grid:col-span-5",
+  6: "@4xl/grid:col-span-6",
+  7: "@4xl/grid:col-span-7",
+  8: "@4xl/grid:col-span-8",
+  9: "@4xl/grid:col-span-9",
+  10: "@4xl/grid:col-span-10",
+  11: "@4xl/grid:col-span-11",
+  12: "@4xl/grid:col-span-12",
 };
 
 /**
@@ -76,7 +82,7 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
         arrange?.ring && "ring-2 ring-ring ring-offset-2 ring-offset-background",
         // `@container` lets the tile's contents (the sparkline) answer to the tile's own width, not the window's.
         "@container col-span-12 flex min-w-0 flex-col rounded-lg border border-border bg-card text-card-foreground",
-        cols <= 4 && "sm:col-span-6",
+        cols <= 4 && "@min-[40rem]/grid:col-span-6",
         SPAN[cols],
       )}
     >
@@ -189,7 +195,10 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
   );
 }
 
-/** The dashboard's 12-column grid. Every tile is a `WidgetTile`, whatever its kind. */
+/**
+ * The dashboard's 12-column grid. Every tile is a `WidgetTile`, whatever its kind. It is a named container (`grid`), so the tiles' spans
+ * follow the width the grid really has (see `SPAN`), which a window breakpoint cannot know: it does not see the sidebar, open or collapsed.
+ */
 export function WidgetGrid({ children }: { children: React.ReactNode }) {
-  return <div className="grid grid-cols-12 gap-4">{children}</div>;
+  return <div className="@container/grid grid grid-cols-12 gap-4">{children}</div>;
 }
