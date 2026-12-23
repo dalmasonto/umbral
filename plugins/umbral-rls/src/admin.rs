@@ -7,7 +7,7 @@
 //! - [`admin_card_widget`] — single-stat KPI tile alternative for compact
 //!   dashboards.
 //! - [`admin_view`] — full read-only inspection page mounted at
-//!   `{admin_base}/custom-views/security/rls/` composed of three
+//!   `{admin_base}/views/security/rls` composed of three
 //!   [`WidgetSection`]s: Overview KPIs, Managed Tables & Policy Matrix, and
 //!   Health & Drift Checks.
 //!
@@ -35,17 +35,18 @@
 use serde_json::json;
 use umbral_admin::{
     AdminView, CardPayload, ColumnKind, TableColumn, TablePayload, Widget, WidgetDataFn,
-    WidgetKind, WidgetPayload, WidgetSection, admin_base_path,
+    WidgetKind, WidgetPayload, WidgetSection, admin_view_url,
 };
 
 use crate::status::{RlsBackendState, RlsStatusReport, rls_status};
 
-/// Canonical subpath of the full RLS inspection page under `{admin_base}/custom-views/`.
+/// Canonical path of the full RLS inspection page, as `AdminPlugin::view` registers it.
 pub const ADMIN_VIEW_PATH: &str = "security/rls";
 
-/// Full URL to the RLS inspection page, honoring any custom admin base path.
+/// Full URL to the RLS inspection page, honoring any custom admin base path. The admin
+/// says where a view lives ([`admin_view_url`]), so this follows it if that address moves.
 pub fn admin_rls_url() -> String {
-    format!("{}/custom-views/{}/", admin_base_path(), ADMIN_VIEW_PATH)
+    admin_view_url(ADMIN_VIEW_PATH)
 }
 
 /// Compact read-only dashboard widget summarizing Row-Level Security status,
@@ -86,8 +87,8 @@ pub fn admin_card_widget() -> Widget {
     .superuser_only()
 }
 
-/// Full read-only RLS inspection page for `umbral-admin`, mounted at
-/// `{admin_base}/custom-views/security/rls/`.
+/// Full read-only RLS inspection page for `umbral-admin`, served at
+/// `{admin_base}/views/security/rls`.
 ///
 /// Superuser-only: every section and widget enforces `is_superuser`.
 pub fn admin_view() -> AdminView {
@@ -531,13 +532,13 @@ mod tests {
         };
         let report = reconcile_status(&snap, None);
         let WidgetPayload::Table(table) =
-            build_summary_table_payload(&report, "/admin/custom-views/security/rls/".to_string())
+            build_summary_table_payload(&report, "/admin/views/security/rls".to_string())
         else {
             panic!("expected Table payload");
         };
         assert_eq!(
             table.view_all_url.as_deref(),
-            Some("/admin/custom-views/security/rls/")
+            Some("/admin/views/security/rls")
         );
         let serialized = serde_json::to_string(&table.rows).unwrap();
         assert!(serialized.contains("SQLite (skipped)"));

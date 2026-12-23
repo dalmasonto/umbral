@@ -587,7 +587,9 @@ async fn insert_rows_postgres(
     Ok(count)
 }
 
-fn quoted_ident(name: &str) -> String {
+/// `name` as a quoted SQL identifier, a `"` inside it doubled. The one escaper for identifiers in
+/// hand-built SQL; `transfer` uses it too (gaps8 #105).
+pub(crate) fn quoted_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 

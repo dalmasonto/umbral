@@ -104,26 +104,6 @@ pub(crate) fn unfilterable(model: &ModelMeta, filters: &[ColumnFilter]) -> Vec<S
         .collect()
 }
 
-/// The template admin's filters: each one a comma-joined string, as its URLs
-/// carry them.
-///
-/// Unlike the JSON API's, a filter on a field that cannot be filtered on is left
-/// out here, not refused: the template list only ever acts on rows the user has
-/// explicitly ticked, never on "everything the filters match", so an ignored
-/// filter cannot widen a destructive selection.
-fn apply_active_filters<'a>(
-    qs: DynQuerySet<'a>,
-    model: &ModelMeta,
-    active_filters: &[(String, String)],
-) -> DynQuerySet<'a> {
-    let filters: Vec<ColumnFilter> = active_filters
-        .iter()
-        .map(|(field, raw)| ColumnFilter::from_comma_list(field.clone(), raw))
-        .filter(|f| filterable(model, &f.field))
-        .collect();
-    apply_valid_filters(qs, model, &filters)
-}
-
 /// Apply filters that are ALL [`filterable`] (the caller checked; a filter on
 /// anything else would fail in SQL, never be skipped): a column equals one
 /// value, or is IN several, or (a many-to-many field) is related to any of them.
@@ -189,37 +169,6 @@ pub(crate) fn effective_search_fields_owned(
     candidates
 }
 
-/// COUNT(*) for one filtered changelist query. Returns the total so
-/// the Pagination footer can compute total_pages.
-///
-/// Backed by [`DynQuerySet`] — the search / filter clause comes from
-/// the same builder the row fetch uses, so the count and the page
-/// agree on what "filtered" means.
-pub(crate) async fn count_rows_filtered(
-    model: &ModelMeta,
-    search_term: Option<&str>,
-    cfg: Option<&AdminConfig>,
-    active_filters: &[(String, String)],
-    trash: bool,
-) -> Result<usize, AdminError> {
-    let mut qs = DynQuerySet::for_meta(model);
-    // gaps2 #35: in the trash view, count only soft-deleted rows.
-    // `only_deleted()` is a no-op on a non-soft-delete model.
-    if trash {
-        qs = qs.only_deleted();
-    }
-    if let Some(term) = search_term {
-        let restrict = effective_search_fields_owned(cfg, model);
-        if restrict.is_empty() {
-            return Ok(0);
-        }
-        qs = qs.search(&restrict, term);
-    }
-    qs = apply_active_filters(qs, model, active_filters);
-    let count = qs.count().await?;
-    Ok(count as usize)
-}
-
 /// What the JSON API's list query refused to honour.
 ///
 /// A part of a query the admin cannot honour is REFUSED, never dropped: a
@@ -273,119 +222,6 @@ pub(crate) fn list_queryset<'a>(
         qs = qs.search(&restrict, term);
     }
     Ok(apply_valid_filters(qs, model, filters))
-}
-
-/// Fetch one page of rows for the changelist. Phase 2's paginated
-/// counterpart to `fetch_rows_filtered`.
-///
-/// Backed by [`DynQuerySet`]. `order_clause` carries the same
-/// pre-built ORDER BY string the legacy path used (single
-/// `"col" ASC|DESC` or comma-joined multi-column); we parse it back
-/// out into `(col, descending)` pairs and feed each to
-/// `order_by_col` so the ORM owns the rendering.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn fetch_rows_paged(
-    model: &ModelMeta,
-    display_cols: &[String],
-    order_clause: &str,
-    search_term: Option<&str>,
-    cfg: Option<&AdminConfig>,
-    active_filters: &[(String, String)],
-    limit: usize,
-    offset: usize,
-    trash: bool,
-) -> Result<Vec<HashMap<String, String>>, AdminError> {
-    let mut qs = DynQuerySet::for_meta(model).select_cols(display_cols);
-    // gaps2 #35: trash view shows only soft-deleted rows.
-    if trash {
-        qs = qs.only_deleted();
-    }
-    if let Some(term) = search_term {
-        let restrict = effective_search_fields_owned(cfg, model);
-        if restrict.is_empty() {
-            return Ok(Vec::new());
-        }
-        qs = qs.search(&restrict, term);
-    }
-    qs = apply_active_filters(qs, model, active_filters);
-    for (col, desc) in parse_order_clause(order_clause) {
-        if model
-            .fields
-            .iter()
-            .find(|c| c.name == col)
-            .is_some_and(is_queryable_col)
-        {
-            qs = qs.order_by_col(&col, desc);
-        }
-    }
-    qs = qs.limit(limit as u64).offset(offset as u64);
-    let mut rows = qs.fetch_as_strings().await?;
-    apply_max_length_truncation(model, &mut rows);
-    Ok(rows)
-}
-
-/// Walk every row and truncate cells whose column has a
-/// `max_length > 0` hint. Appends an ellipsis (`…`) when truncation
-/// happens so the user can see something was cut. UTF-8 safe: we step
-/// by char count, not byte count.
-fn apply_max_length_truncation(model: &ModelMeta, rows: &mut [HashMap<String, String>]) {
-    for row in rows.iter_mut() {
-        for col in &model.fields {
-            if col.max_length == 0 {
-                continue;
-            }
-            let limit = col.max_length as usize;
-            if let Some(val) = row.get_mut(&col.name) {
-                if val.chars().count() > limit {
-                    let truncated: String = val.chars().take(limit).collect();
-                    *val = format!("{truncated}…");
-                }
-            }
-        }
-    }
-}
-
-/// Parse the legacy `"col" ASC, "col2" DESC` ORDER BY string back into
-/// `(column_name, descending)` pairs. Whitespace tolerant; segments
-/// that don't parse are silently dropped.
-fn parse_order_clause(clause: &str) -> Vec<(String, bool)> {
-    if clause.trim().is_empty() {
-        return Vec::new();
-    }
-    clause
-        .split(',')
-        .filter_map(|part| {
-            let trimmed = part.trim();
-            if trimmed.is_empty() {
-                return None;
-            }
-            // Format: `"col" ASC` or `"col" DESC`.
-            let (col_part, dir_part) = trimmed.rsplit_once(' ')?;
-            let col = col_part.trim().trim_matches('"');
-            if col.is_empty() {
-                return None;
-            }
-            let descending = dir_part.trim().eq_ignore_ascii_case("DESC");
-            Some((col.to_string(), descending))
-        })
-        .collect()
-}
-
-/// Fetch a single row by primary key, projected over `display_cols`.
-///
-/// Used by the detail / edit / sheet handlers — "one row, every column
-/// the caller asks for." Goes through [`DynQuerySet`].
-pub(crate) async fn fetch_rows_filtered(
-    model: &ModelMeta,
-    where_pk: (&str, &str),
-    display_cols: &[String],
-) -> Result<Vec<HashMap<String, String>>, AdminError> {
-    let (col, val) = where_pk;
-    let qs = DynQuerySet::for_meta(model)
-        .select_cols(display_cols)
-        .filter_eq_string(col, val)
-        .limit(1);
-    Ok(qs.fetch_as_strings().await?)
 }
 
 /// Transaction-aware INSERT of one form submission. Same password-hashing +

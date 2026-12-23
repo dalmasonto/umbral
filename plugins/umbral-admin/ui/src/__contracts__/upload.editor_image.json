@@ -8,7 +8,7 @@
     "preview_kind": "image",
     "size": 29,
     "thumbnail_url": null,
-    "url": "https://cdn.test/uploads/diagram.png",
+    "url": "/admin/api/files/uploads/diagram.png?exp=<exp>&sig=<sig>",
     "width": 300
   },
   "request": "POST /admin/api/uploads (multipart: file)",

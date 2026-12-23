@@ -1,12 +1,9 @@
 //! The staff gate for the JSON API.
 //!
-//! This is the JSON-speaking sibling of `auth::require_staff`. It resolves the
-//! viewer through the same call (`umbral_auth::current_user`) and applies the
-//! same rule (an authenticated staff user), but renders the denial as an
-//! [`ApiError`] envelope instead of a redirect or plain text. The template
-//! gate is deliberately left untouched: it has a caller in every template
-//! handler, and the template admin is removed once the single-page admin
-//! reaches parity.
+//! It resolves the viewer through `umbral_auth::current_user` and applies one
+//! rule (an authenticated staff user), and renders a denial as an [`ApiError`]
+//! envelope: JSON for a `fetch()`, never a redirect to an HTML page or plain
+//! text.
 
 use umbral::web::HeaderMap;
 

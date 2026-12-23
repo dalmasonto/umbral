@@ -106,7 +106,7 @@ pub(crate) async fn schema(
     // create form needs before any record exists.
     let inlines = inline_rows::describe(&state, &cx);
 
-    let resolved_actions = crate::handlers::actions::resolve_actions(cfg, &table);
+    let resolved_actions = crate::config::resolve_actions(cfg, &table);
     let catalog = actions::catalog(&cx.user, &cx.perms, &resolved_actions, false).await;
 
     Ok(Json(json!({
@@ -162,7 +162,7 @@ pub(super) fn field_json(
     let is_readonly = col.primary_key || col.noedit || readonly.iter().any(|n| n == &col.name);
     let is_readonly_on_create =
         col.primary_key || readonly_on_create.iter().any(|n| n == &col.name);
-    // The form's own exclusions (view::form_fields_for): the key, noform
+    // The form's own exclusions (view::form_fields_in): the key, noform
     // columns, framework-stamped timestamps, and the password column (which
     // has its own confirm flow).
     let in_form = !col.primary_key
@@ -185,14 +185,15 @@ pub(super) fn field_json(
         .enumerate()
         .map(|(i, value)| {
             // A choice the model gave no label (a hand-built or introspected
-            // model) is its stored value as words: `pending_review` is "Pending
-            // Review", and a value already in capitals (`USD`) stays as written.
+            // model) is its stored value in sentence case: `pending_review` is
+            // "Pending review", and a value already in capitals (`USD`) stays as
+            // written. An explicit label above is never touched.
             let label = col
                 .choice_labels
                 .get(i)
                 .filter(|label| !label.is_empty())
                 .cloned()
-                .unwrap_or_else(|| labels::humanize(value));
+                .unwrap_or_else(|| labels::sentence_case(value));
             json!({ "value": value, "label": label })
         })
         .collect();
@@ -207,7 +208,7 @@ pub(super) fn field_json(
     };
     json!({
         "name": col.name,
-        "label": labels::humanize(&col.name),
+        "label": labels::sentence_case(&col.name),
         "type": sql_type_name(col.ty),
         "kind": kind,
         "widget": col.widget,
@@ -235,7 +236,7 @@ pub(super) fn field_json(
 fn m2m_field_json(rel: &M2MRelation, filters: &[String]) -> Value {
     json!({
         "name": rel.field_name,
-        "label": labels::humanize(&rel.field_name),
+        "label": labels::sentence_case(&rel.field_name),
         "type": "m2m",
         "kind": "m2m",
         "widget": null,
@@ -256,4 +257,108 @@ fn m2m_field_json(rel: &M2MRelation, filters: &[String]) -> Value {
         "searchable": false,
         "filterable": filters.contains(&rel.field_name),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::field_json;
+    use umbral::migrate::{Column, ModelMeta};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, umbral::orm::Choices)]
+    #[allow(dead_code)]
+    enum Stage {
+        #[umbral(value = "in_progress")]
+        InProgress,
+        #[umbral(value = "done", label = "All done!")]
+        Done,
+    }
+
+    #[derive(Debug, Clone, sqlx::FromRow, umbral::orm::Model)]
+    #[umbral(table = "label_probe")]
+    #[allow(dead_code)]
+    struct LabelProbe {
+        id: i64,
+        compare_at_price: String,
+        external_id: String,
+        sku: String,
+        #[umbral(choices)]
+        stage: Stage,
+    }
+
+    fn column(meta: &ModelMeta, name: &str) -> Column {
+        meta.fields
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap_or_else(|| panic!("no `{name}` column"))
+            .clone()
+    }
+
+    fn label_of(col: &Column) -> String {
+        field_json(col, &[], &[], &[], &[], None)["label"]
+            .as_str()
+            .expect("a label")
+            .to_string()
+    }
+
+    fn choice_labels(col: &Column) -> Vec<(String, String)> {
+        field_json(col, &[], &[], &[], &[], None)["choices"]
+            .as_array()
+            .expect("choices")
+            .iter()
+            .map(|c| {
+                (
+                    c["value"].as_str().expect("value").to_string(),
+                    c["label"].as_str().expect("label").to_string(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_field_label_is_its_column_in_sentence_case_with_acronyms_kept() {
+        let meta = ModelMeta::for_::<LabelProbe>();
+
+        assert_eq!(label_of(&column(&meta, "id")), "ID");
+        assert_eq!(label_of(&column(&meta, "sku")), "SKU");
+        assert_eq!(
+            label_of(&column(&meta, "compare_at_price")),
+            "Compare at price"
+        );
+        assert_eq!(label_of(&column(&meta, "external_id")), "External ID");
+    }
+
+    #[test]
+    fn a_choice_label_the_model_wrote_is_never_touched() {
+        let meta = ModelMeta::for_::<LabelProbe>();
+
+        let labels = choice_labels(&column(&meta, "stage"));
+
+        // `InProgress` is the derive's own label for a variant with none; `All
+        // done!` is the developer's. Neither goes through sentence case.
+        assert_eq!(
+            labels,
+            vec![
+                ("in_progress".to_string(), "InProgress".to_string()),
+                ("done".to_string(), "All done!".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_choice_with_no_label_reads_in_sentence_case() {
+        let meta = ModelMeta::for_::<LabelProbe>();
+        let mut stage = column(&meta, "stage");
+        // A hand-built or introspected model gives its choices no labels.
+        stage.choice_labels.clear();
+
+        let labels = choice_labels(&stage);
+
+        assert_eq!(
+            labels,
+            vec![
+                ("in_progress".to_string(), "In progress".to_string()),
+                ("done".to_string(), "Done".to_string()),
+            ]
+        );
+    }
 }

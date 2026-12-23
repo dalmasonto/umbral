@@ -519,7 +519,7 @@ GET /admin/api/prefs  → { theme, density, sidebar_collapsed, dashboard_layout,
 PUT /admin/api/prefs  ← { theme?, density?, sidebar_collapsed? }
 ```
 
-The `GET` endpoint creates the row with defaults on first hit (theme=dark, density=comfortable, sidebar\_collapsed=false). The `PUT` endpoint accepts a partial JSON object and updates only the fields supplied. Invalid values for `theme` or `density` are silently ignored.
+The `GET` endpoint creates the row with defaults on first hit (theme=system, density=compact, sidebar\_collapsed=false). The `PUT` endpoint accepts a partial JSON object and updates only the fields supplied. Invalid values for `theme` or `density` are silently ignored.
 
 The theme toggle in the topbar still writes `localStorage` as the fast path (no flash on page load), and additionally `PUT`s to `/admin/api/prefs` so the preference survives across browsers and sessions.
 

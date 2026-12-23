@@ -29,7 +29,8 @@ A signed-in staff user needs the `view` permission on the audit trail itself, an
       "scope": null,
       "erased": false,
       "after_unavailable": false,
-      "fields": ["title", "status"]
+      "fields": ["title", "status"],
+      "field_labels": ["Title", "Status"]
     }
   ],
   "page": { "page": 1, "page_size": 25, "total": 1, "total_pages": 1 }
@@ -39,7 +40,7 @@ A signed-in staff user needs the `view` permission on the audit trail itself, an
 - `actor` is `null` when nobody was signed in (a job, the CLI), never a guess. Its `label` is `null` when the viewer may not view users.
 - `target` on `actor`, `model` and `record` says which screen a link to that table opens (see [Where a link goes](/docs/v0.0.1/admin/system-api#where-a-link-goes)).
 - `record.exists` is `false` for a record that has since been deleted, and `null` when the lookup could not be made. `label` is the record's current label.
-- The list names the changed `fields` but carries no values. They are in the detail.
+- The list names the changed `fields` but carries no values. They are in the detail. `field_labels` is the same fields in the same order as a person reads them (`external_id` is "External ID"), from the function that labels the column in the model's schema, so a list cell and the detail's rows cannot name a field differently. A column the model no longer has is its column name.
 - `after_unavailable` is `true` when the write was recorded but the row could not be read back afterwards, so the new values are not known. It is on every event, so a client never has to infer it from a missing key. See [One event](#one-event) for what the detail shows then.
 - `enabled` is `false`, with an empty page, in an app that audits no model (it has no audit table). That is a normal state, not an error.
 
@@ -54,9 +55,11 @@ Filters are exact matches on the query string: `model` (the table), `row` (its p
 `GET /admin/api/audit/{id}` adds `changes`, one entry per field:
 
 ```json
-{ "field": "title", "before": "Draft", "after": "Hello" }
-{ "field": "api_key", "redacted": true }
+{ "field": "title", "label": "Title", "before": "Draft", "after": "Hello" }
+{ "field": "api_key", "label": "API key", "redacted": true }
 ```
+
+`field` is the column name and `label` is what to show a person: the same sentence-case label the model's schema gives that column (`external_id` is "External ID"), so a client heads its rows without a second fetch. A column the model no longer has, or a model that no longer exists, has no label to give, so its `label` is the column name as the event recorded it.
 
 A field marked `#[umbral(secret)]` or `#[umbral(private)]`, or declared `audit = "redact"` or `audit = "skip"`, comes back as `redacted: true` with no values. This is decided from the model as it is **now**, not from what was stored, so history written by an older version that recorded a secret in plaintext still never reaches the response. It fails closed: a field the model no longer has, or a model that no longer exists, is withheld too. An event whose values were erased for privacy (`erase_record_values`) has `erased: true` and no fields.
 

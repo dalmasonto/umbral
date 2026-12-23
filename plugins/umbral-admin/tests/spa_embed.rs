@@ -1,8 +1,9 @@
-//! The embedded admin SPA is served under `<admin_base>/app/` (`src/spa.rs`).
+//! The embedded admin SPA is served at the admin's base path, `<admin_base>/` (`src/spa.rs`).
 //!
 //! Everything goes through the real router built by `App::build`, and the served bytes are
 //! compared with the files in `ui/dist` on disk, so a mismatch between the generated asset table
-//! and the routes cannot hide. The classic admin must keep working next to it.
+//! and the routes cannot hide. The server-rendered admin it replaced is gone: its URLs answer
+//! with a redirect to the page that replaced them, and nothing under the base is a template.
 //!
 //! The non-default admin base lives in `spa_embed_custom_base.rs`: `App::build` seals process-wide
 //! globals, so each base needs its own test binary.
@@ -21,7 +22,7 @@ use umbral_admin::{AdminModel, AdminPlugin};
 use umbral_auth::{AuthPlugin, AuthUser};
 use umbral_sessions::SessionsPlugin;
 
-/// A model so the classic admin has a changelist to prove it is unaffected.
+/// A registered model, so the old `<base>/post/` URLs have something to redirect to.
 #[derive(Debug, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
 struct Post {
     id: i64,
@@ -151,20 +152,20 @@ fn page_bootstrap(html: &str) -> serde_json::Value {
 #[tokio::test]
 async fn shell_is_served_with_the_page_bootstrap_and_no_inline_script() {
     // No session: the shell is public (the login screen has to load before there is one).
-    let r = get("/admin/app/").await;
+    let r = get("/admin/").await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.header(header::CONTENT_TYPE), "text/html; charset=utf-8");
     assert_eq!(r.header(header::CACHE_CONTROL), "no-cache");
 
     let html = r.text();
-    assert!(html.contains("<base href=\"/admin/app/\">"), "{html}");
+    assert!(html.contains("<base href=\"/admin/\">"), "{html}");
     assert!(
         !html.contains("<!--umbral-admin:bootstrap-->"),
         "marker left in: {html}"
     );
     let bootstrap = page_bootstrap(&html);
     assert_eq!(bootstrap["adminBase"], "/admin");
-    assert_eq!(bootstrap["appBase"], "/admin/app");
+    assert_eq!(bootstrap["appBase"], "/admin");
     assert_eq!(bootstrap["apiBase"], "/admin/api");
 
     // Strict CSP (`script-src 'self'`): every <script> loads a file.
@@ -179,20 +180,21 @@ async fn shell_is_served_with_the_page_bootstrap_and_no_inline_script() {
 }
 
 #[tokio::test]
-async fn app_without_trailing_slash_redirects_to_the_shell() {
-    let r = get("/admin/app").await;
+async fn the_base_without_a_trailing_slash_redirects_to_the_shell() {
+    let r = get("/admin").await;
     assert_eq!(r.status, StatusCode::TEMPORARY_REDIRECT);
-    assert_eq!(r.header(header::LOCATION), "/admin/app/");
+    assert_eq!(r.header(header::LOCATION), "/admin/");
 }
 
 #[tokio::test]
 async fn client_side_routes_get_the_shell() {
-    let shell = get("/admin/app/").await.text();
+    let shell = get("/admin/").await.text();
     // A dot in the last segment is a record id (slug, email, uuid-with-dots), not a file.
     for path in [
-        "/admin/app/clients/42/edit",
-        "/admin/app/auth_user/john.doe",
-        "/admin/app/index.html",
+        "/admin/login",
+        "/admin/models/clients/42",
+        "/admin/models/auth_user/john.doe",
+        "/admin/index.html",
     ] {
         let r = get(path).await;
         assert_eq!(r.status, StatusCode::OK, "{path}");
@@ -218,7 +220,7 @@ async fn every_embedded_file_is_served_exactly_as_built() {
 
     for rel in files.iter().filter(|f| f.as_str() != "index.html") {
         let on_disk = std::fs::read(root.join(rel)).expect("read dist file");
-        let r = get(&format!("/admin/app/{rel}")).await;
+        let r = get(&format!("/admin/{rel}")).await;
         assert_eq!(r.status, StatusCode::OK, "{rel}");
         assert_eq!(
             r.body, on_disk,
@@ -253,8 +255,8 @@ async fn every_embedded_file_is_served_exactly_as_built() {
 #[tokio::test]
 async fn a_missing_asset_is_404_never_the_shell() {
     for path in [
-        "/admin/app/assets/nope-AbC123.js",
-        "/admin/app/assets/fonts/missing.woff2",
+        "/admin/assets/nope-AbC123.js",
+        "/admin/assets/fonts/missing.woff2",
     ] {
         let r = get(path).await;
         assert_eq!(r.status, StatusCode::NOT_FOUND, "{path}");
@@ -270,17 +272,94 @@ async fn a_missing_asset_is_404_never_the_shell() {
 }
 
 #[tokio::test]
-async fn the_classic_admin_is_unaffected() {
-    let login = get("/admin/login").await;
-    assert_eq!(login.status, StatusCode::OK);
-    assert!(login.text().contains("<form"), "classic login page is gone");
+async fn an_unknown_path_under_api_is_the_apis_404_never_the_shell() {
+    for path in ["/admin/api/nope", "/admin/api"] {
+        let r = get(path).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{path}");
+        assert!(
+            r.header(header::CONTENT_TYPE)
+                .starts_with("application/json"),
+            "{path} must answer in the API's JSON, not HTML: {}",
+            r.text()
+        );
+        let body: serde_json::Value = serde_json::from_slice(&r.body).expect("JSON body");
+        assert_eq!(body["error"]["code"], "not_found", "{path}: {body}");
+        assert!(
+            !r.text().contains("<base"),
+            "{path} answered with the shell"
+        );
+    }
+}
 
-    // Still gated: no session → redirect to the login page, not the SPA shell.
-    let index = get("/admin/").await;
-    assert!(index.status.is_redirection(), "{}", index.status);
-    assert!(
-        index.header(header::LOCATION).starts_with("/admin/login"),
-        "{}",
-        index.header(header::LOCATION)
-    );
+#[tokio::test]
+async fn the_login_page_the_api_names_is_a_page_the_server_serves() {
+    // Signed out, the API answers 401 and names where to sign in. That has to be the shell, or
+    // an unauthenticated visit to the admin ends on a dead page.
+    let r = get("/admin/api/nav").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let body: serde_json::Value = serde_json::from_slice(&r.body).expect("JSON body");
+    let login = body["error"]["login_url"].as_str().expect("login_url");
+    assert_eq!(login, "/admin/login");
+
+    let page = get(login).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert_eq!(page.text(), get("/admin/").await.text());
+}
+
+#[tokio::test]
+async fn an_old_list_or_record_url_redirects_permanently_to_the_screen_that_replaced_it() {
+    for (old, new) in [
+        ("/admin/post/", "/admin/models/post"),
+        ("/admin/post", "/admin/models/post"),
+        ("/admin/post/7", "/admin/models/post/7"),
+        (
+            "/admin/custom-views/reports/sales/",
+            "/admin/views/reports/sales",
+        ),
+    ] {
+        let r = get(old).await;
+        assert_eq!(r.status, StatusCode::PERMANENT_REDIRECT, "{old}");
+        assert_eq!(r.header(header::LOCATION), new, "{old}");
+    }
+}
+
+#[tokio::test]
+async fn only_a_registered_model_and_only_a_get_are_redirected() {
+    // The control: a GET to a registered model's old URL IS redirected. Without it the checks
+    // below, which only look for the ABSENCE of a redirect, would pass with no redirect layer
+    // at all.
+    let moved = get("/admin/post/7").await;
+    assert_eq!(moved.status, StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(moved.header(header::LOCATION), "/admin/models/post/7");
+
+    // Not a model: the shell answers (its client-side router shows the not-found page).
+    let r = get("/admin/nonsense/").await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.headers.get(header::LOCATION).is_none());
+
+    // A write to the SAME old URL is not silently re-aimed at a different resource.
+    let req = Request::builder()
+        .method("POST")
+        .uri("/admin/post/7")
+        .body(Body::empty())
+        .expect("request");
+    let resp = boot().await.oneshot(req).await.expect("oneshot");
+    assert_ne!(resp.status(), StatusCode::PERMANENT_REDIRECT);
+    assert!(resp.headers().get(header::LOCATION).is_none());
+}
+
+#[tokio::test]
+async fn nothing_under_the_base_is_a_server_rendered_page_any_more() {
+    // The old admin's pages and its static mount no longer exist as such: each answers with the
+    // single-page shell (or a redirect), never a template.
+    let shell = get("/admin/").await.text();
+    for path in ["/admin/login", "/admin/static/admin.css", "/admin/post/new"] {
+        let r = get(path).await;
+        assert_eq!(r.status, StatusCode::OK, "{path}");
+        let text = r.text();
+        assert_eq!(text, shell, "{path} must be the rendered SPA shell");
+        for marker in ["hx-", "htmx", "{{", "{%"] {
+            assert!(!text.contains(marker), "{path} carries `{marker}`");
+        }
+    }
 }

@@ -13,10 +13,14 @@
       {
         "after": "Launch day",
         "before": "Launch",
-        "field": "title"
+        "field": "title",
+        "label": "Title"
       }
     ],
     "erased": false,
+    "field_labels": [
+      "Title"
+    ],
     "fields": [
       "title"
     ],

@@ -50,6 +50,7 @@ mod csrf;
 mod custom_views;
 mod dashboard;
 mod error;
+mod file_url;
 mod gate;
 mod history;
 mod inline_rows;
@@ -70,8 +71,9 @@ pub(crate) mod window;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use axum::routing::{get, patch, post};
+use axum::routing::{any, get, patch, post};
 use umbral::routes::RouteSpec;
+use umbral::web::{IntoResponse, Response};
 
 use crate::AdminState;
 
@@ -148,7 +150,25 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
     let router = audit::mount(router, base);
     let router = palette::mount(router, base);
     let router = custom_views::mount(router, base);
-    system::mount(router, base)
+    let router = file_url::mount(router, base);
+    let router = system::mount(router, base);
+    // Everything else under `<base>/api/` is the API's own 404, in its error envelope, for every
+    // method. Without these the single-page admin's catch-all (`<base>/{*path}`) would answer a
+    // mistyped API URL with the HTML shell and a 200. A more specific route above always wins.
+    router
+        .route(&format!("{base}/api"), any(|| async { unknown_route() }))
+        .route(
+            &format!("{base}/api/{{*rest}}"),
+            any(|| async { unknown_route() }),
+        )
+}
+
+/// The answer for a path under `<base>/api/` that no route claims: the API's own 404 in its one
+/// error envelope. [`mount`] answers with it for the paths it can name; the single-page admin's
+/// catch-all (`spa.rs`) calls it too, as a backstop for any path under `api/` that routing hands
+/// it anyway, so a mistyped API URL never comes back as the HTML shell with a 200.
+pub(crate) fn unknown_route() -> Response {
+    error::ApiError::NotFound("There is no such API route.".to_string()).into_response()
 }
 
 /// The API's routes for the dev-mode route list (the companion of [`mount`]).
@@ -178,6 +198,7 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
     specs.extend(audit::route_specs(base));
     specs.extend(palette::route_specs(base));
     specs.extend(custom_views::route_specs(base));
+    specs.extend(file_url::route_specs(base));
     specs.extend(system::route_specs(base));
     specs
 }
