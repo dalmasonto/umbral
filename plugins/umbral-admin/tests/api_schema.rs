@@ -189,6 +189,10 @@ async fn schema_fields_carry_type_editor_kind_widget_and_flags() {
     let id = field(&s, "id");
     assert_eq!(id["type"], "bigint");
     assert_eq!(id["readonly"], true, "the primary key is never editable");
+    assert_eq!(
+        id["readonly_on_create"], true,
+        "the primary key is server-assigned on a create too"
+    );
     assert_eq!(id["in_form"], false, "the primary key is not on the form");
 
     let title = field(&s, "title");
@@ -200,6 +204,10 @@ async fn schema_fields_carry_type_editor_kind_widget_and_flags() {
     );
     assert_eq!(title["nullable"], false);
     assert_eq!(title["required"], true);
+    assert_eq!(
+        title["readonly_on_create"], false,
+        "an ordinary column is writable on a create"
+    );
     assert_eq!(title["max_length"], 120);
     assert_eq!(title["help"], "Shown in lists");
     assert_eq!(title["in_form"], true);
@@ -232,6 +240,10 @@ async fn schema_fields_carry_type_editor_kind_widget_and_flags() {
         "AdminModel::readonly_fields applies"
     );
     assert_eq!(
+        views["readonly_on_create"], true,
+        "a configured readonly field is read-only on a create too"
+    );
+    assert_eq!(
         views["in_form"], true,
         "a readonly field is shown, disabled"
     );
@@ -239,7 +251,15 @@ async fn schema_fields_carry_type_editor_kind_widget_and_flags() {
     let slug = field(&s, "slug");
     assert_eq!(
         slug["readonly"], true,
-        "#[umbral(noedit)] is readonly in the admin"
+        "#[umbral(noedit)] is readonly in the admin once the record exists"
+    );
+    assert_eq!(
+        slug["readonly_on_create"], false,
+        "#[umbral(noedit)] is a value supplied when the record is created (gaps8 #87)"
+    );
+    assert_eq!(
+        slug["required"], true,
+        "a NOT NULL noedit column is required on the create form"
     );
 }
 

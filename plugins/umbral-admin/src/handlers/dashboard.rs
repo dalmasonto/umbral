@@ -134,11 +134,7 @@ pub fn builtin_recent_users_widget() -> Widget {
             // ModelMeta we already looked up.
             let mut payload = FeedPayload::new(items);
             if let Some((_, meta)) = find_model("auth_user") {
-                payload.view_all_url = Some(format!(
-                    "{}/{}/",
-                    crate::branding::current().base_path,
-                    meta.table,
-                ));
+                payload.view_all_url = Some(crate::urls::admin_model_url(&meta.table, None));
             }
             WidgetPayload::Feed(payload)
         }),

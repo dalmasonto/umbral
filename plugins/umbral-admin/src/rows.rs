@@ -399,6 +399,12 @@ pub(crate) async fn insert_row_in_tx(
     cfg: Option<&AdminConfig>,
     authorize_privileged: bool,
 ) -> Result<String, AdminError> {
+    // gaps8 #91: the write core every admin create passes through, so a model that
+    // opted out of creation (`#[umbral(admin_create = false)]`) is refused here
+    // whatever route, permission or superuser flag got the request this far.
+    if !model.admin_create {
+        return Err(AdminError::Forbidden(NOT_CREATABLE));
+    }
     let form_owned: HashMap<String, String>;
     let form = if let Some(pw_col) = cfg.and_then(|c| c.password_field.as_deref()) {
         if let Some(plaintext) = form.get(pw_col).filter(|v| !v.is_empty()) {
@@ -421,7 +427,7 @@ pub(crate) async fn insert_row_in_tx(
         form
     };
 
-    let mut skip = readonly_set(model, cfg);
+    let mut skip = readonly_set(model, cfg, WriteMode::Create);
     // gaps7 #11 / ADMIN-4: the password hash above is server-produced from the
     // validated plaintext, so retain `pw_col` even though it is marked `noform`.
     if let Some(pw_col) = cfg.and_then(|c| c.password_field.as_deref()) {
@@ -447,7 +453,7 @@ pub(crate) async fn update_row_in_tx(
     cfg: Option<&AdminConfig>,
     authorize_privileged: bool,
 ) -> Result<(), AdminError> {
-    let skip = readonly_set(model, cfg);
+    let skip = readonly_set(model, cfg, WriteMode::Update);
     allow_privileged_if(DynQuerySet::for_meta(model), model, authorize_privileged)
         .filter_eq_string(&pk.name, pk_value)
         .update_form_in_tx(tx, form, &skip)
@@ -482,10 +488,33 @@ fn allow_privileged_if<'a>(
     }
 }
 
+/// The refusal for a create of a model that opted out of creation through the admin
+/// (`#[umbral(admin_create = false)]`, gaps8 #91). One sentence, said by every place
+/// that refuses, so the API, the inline rows and the write core agree.
+pub(crate) const NOT_CREATABLE: &str =
+    "Records of this model are created by the framework, not through the admin.";
+
+/// Whether an admin write CREATES a record or CHANGES an existing one.
+///
+/// `#[umbral(noedit)]` is a value supplied once and not changed afterwards (an
+/// account's `email` or `username`), so the same column is writable on a create and
+/// read-only on an update. Every other read-only rule (`noform`, a configured
+/// `readonly_fields`, the model's own `readonly`) holds in both modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WriteMode {
+    Create,
+    Update,
+}
+
 /// Compute the readonly set (config-supplied + sensitive-column
 /// defaults) for write paths so insert / update reject the same
-/// columns the form-building layer hid.
-pub(crate) fn readonly_set(model: &ModelMeta, cfg: Option<&AdminConfig>) -> Vec<String> {
+/// columns the form-building layer hid. `mode` decides whether `noedit` columns
+/// are in it (see [`WriteMode`]).
+pub(crate) fn readonly_set(
+    model: &ModelMeta,
+    cfg: Option<&AdminConfig>,
+    mode: WriteMode,
+) -> Vec<String> {
     let all_col_names: Vec<&str> = model.fields.iter().map(|c| c.name.as_str()).collect();
     let mut set: Vec<String> = if let Some(c) = cfg {
         c.effective_readonly_fields(&all_col_names)
@@ -515,10 +544,13 @@ pub(crate) fn readonly_set(model: &ModelMeta, cfg: Option<&AdminConfig>) -> Vec<
     // classic mass assignment (gaps: WEB-2). `noform` blocks writes
     // entirely (documented); `noedit` renders disabled in the admin with
     // the promise it "can't change through the admin", so the admin must
-    // enforce that too. REST keeps its own per-field rules (noedit is a
-    // UX hint there by design; noform is stripped in insert/update_json).
+    // enforce that on an UPDATE. On a create it is the value the record is born
+    // with (gaps8 #87: an account's NOT NULL `email` could never be set).
+    // REST keeps its own per-field rules (noedit is a UX hint there by design;
+    // noform is stripped in insert/update_json).
     for col in &model.fields {
-        if (col.noform || col.noedit) && !set.iter().any(|s| s == &col.name) {
+        let blocked = col.noform || (col.noedit && mode == WriteMode::Update);
+        if blocked && !set.iter().any(|s| s == &col.name) {
             set.push(col.name.clone());
         }
     }
@@ -598,29 +630,45 @@ mod readonly_set_tests {
         }
     }
 
-    /// WEB-2 regression: a `noform` or `noedit` column must land in the
-    /// admin write skip-set even with no `AdminConfig`, so a crafted POST
-    /// can't mass-assign a field the form layer only *hid*. A plain
-    /// editable column must NOT be in the set.
+    /// WEB-2 regression: a `noform` column must land in the admin write skip-set
+    /// in BOTH modes even with no `AdminConfig`, so a crafted POST can't
+    /// mass-assign a field the form layer only *hid*. `noedit` is skipped on an
+    /// UPDATE (it can't change through the admin) but written on a CREATE (it is
+    /// the value the record is born with, gaps8 #87). A plain editable column is
+    /// never in the set.
     #[test]
-    fn noform_and_noedit_columns_are_always_readonly() {
+    fn noform_is_always_readonly_and_noedit_only_after_create() {
         let m = meta(vec![
             col("title", false, false),   // editable
             col("locked", true, false),   // noform → hard write block
-            col("username", false, true), // noedit → admin can't change
+            col("username", false, true), // noedit → write once
         ]);
-        let skip = readonly_set(&m, None);
+        let on_update = readonly_set(&m, None, WriteMode::Update);
         assert!(
-            skip.contains(&"locked".to_string()),
-            "noform must be skipped: {skip:?}"
+            on_update.contains(&"locked".to_string()),
+            "noform must be skipped on update: {on_update:?}"
         );
         assert!(
-            skip.contains(&"username".to_string()),
-            "noedit must be skipped: {skip:?}"
+            on_update.contains(&"username".to_string()),
+            "noedit must be skipped on update: {on_update:?}"
         );
         assert!(
-            !skip.contains(&"title".to_string()),
-            "editable col must be writable: {skip:?}"
+            !on_update.contains(&"title".to_string()),
+            "editable col must be writable: {on_update:?}"
+        );
+
+        let on_create = readonly_set(&m, None, WriteMode::Create);
+        assert!(
+            on_create.contains(&"locked".to_string()),
+            "noform must be skipped on create: {on_create:?}"
+        );
+        assert!(
+            !on_create.contains(&"username".to_string()),
+            "noedit must be writable on create: {on_create:?}"
+        );
+        assert!(
+            !on_create.contains(&"title".to_string()),
+            "editable col must be writable: {on_create:?}"
         );
     }
 }

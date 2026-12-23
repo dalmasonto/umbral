@@ -22,6 +22,7 @@ use umbral::orm::SqlType;
 
 use crate::AdminState;
 use crate::config::AdminConfig;
+use crate::rows::WriteMode;
 
 // =========================================================================
 // Sidebar context
@@ -400,6 +401,22 @@ pub(crate) fn form_fields_for(
     prefill: Option<&HashMap<String, String>>,
     cfg: Option<&AdminConfig>,
 ) -> Vec<FormField> {
+    form_fields_in(model, prefill, cfg, WriteMode::Update)
+}
+
+/// [`form_fields_for`] for a form that CREATES a record or one that CHANGES it
+/// (see [`WriteMode`]): a `noedit` column is read-only only when changing.
+///
+/// `form_fields_for` is this with [`WriteMode::Update`], which is what the template
+/// admin has always shown. TODO(gaps8 #91): the template handlers that still call it
+/// are deleted by the admin flip, and the wrapper goes with them; the JSON API and
+/// the inline rows already call this with the mode of the write.
+pub(crate) fn form_fields_in(
+    model: &ModelMeta,
+    prefill: Option<&HashMap<String, String>>,
+    cfg: Option<&AdminConfig>,
+    mode: WriteMode,
+) -> Vec<FormField> {
     let all_col_names: Vec<&str> = model.fields.iter().map(|c| c.name.as_str()).collect();
     let readonly_set: std::collections::HashSet<String> = if let Some(c) = cfg {
         c.effective_readonly_fields(&all_col_names)
@@ -455,7 +472,8 @@ pub(crate) fn form_fields_for(
             } else {
                 String::new()
             };
-            let is_readonly = readonly_set.contains(&c.name) || c.noedit;
+            let is_readonly =
+                readonly_set.contains(&c.name) || (c.noedit && mode == WriteMode::Update);
             let choices: Vec<ChoiceOption> = c
                 .choices
                 .iter()
@@ -545,8 +563,22 @@ pub(crate) fn validate_form(
     form: &HashMap<String, String>,
     cfg: Option<&AdminConfig>,
 ) -> std::collections::BTreeMap<String, String> {
+    validate_form_in(model, form, cfg, WriteMode::Update)
+}
+
+/// [`validate_form`] for a submission that CREATES a record or one that CHANGES it.
+/// A `noedit` column is skipped (it is read-only) only when changing; on a create it
+/// is checked like any other field, so a missing NOT NULL `email` is reported as
+/// required instead of failing in the database. `validate_form` is this with
+/// [`WriteMode::Update`], kept for the template handlers the admin flip deletes.
+pub(crate) fn validate_form_in(
+    model: &ModelMeta,
+    form: &HashMap<String, String>,
+    cfg: Option<&AdminConfig>,
+    mode: WriteMode,
+) -> std::collections::BTreeMap<String, String> {
     let mut errors = std::collections::BTreeMap::new();
-    let fields = form_fields_for(model, Some(form), cfg);
+    let fields = form_fields_in(model, Some(form), cfg, mode);
     for field in &fields {
         // The synthetic password field runs its own confirm flow in
         // `insert_row`; static validation doesn't second-guess it.

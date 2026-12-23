@@ -209,10 +209,8 @@ async fn credential_hash(login: &str) -> String {
         .expect("credential hash")
 }
 
-/// A create goes through a model that is not the user model on purpose: the
-/// user model cannot be created through the admin at all (its `email` is
-/// `noedit`, which the write path treats as read-only on insert too, so the
-/// NOT NULL column is never filled; see the note filed with this test).
+/// A create through a model that is not the user model: the answer says only that
+/// the password changed. (The user model itself is created in the next test.)
 #[tokio::test]
 async fn a_password_sent_on_create_is_hashed_and_never_comes_back() {
     let f = boot().await;
@@ -246,6 +244,42 @@ async fn a_password_sent_on_create_is_hashed_and_never_comes_back() {
             .await
             .expect("verify"),
         "the stored hash accepts a password that was not sent"
+    );
+}
+
+/// The user model can be created through the Data API with a password: its
+/// `email` is `noedit` (supplied once, when the record is created), so a create
+/// writes it, and the account can sign in with the password it was given (gaps8
+/// #87, closed by the write-once rule).
+#[tokio::test]
+async fn the_user_model_is_created_with_a_password_it_can_sign_in_with() {
+    let f = boot().await;
+
+    let r = f
+        .root
+        .send(
+            &f.router,
+            Method::POST,
+            "/admin/api/models/auth_user",
+            Some(json!({
+                "username": "pw_newuser", "email": "pw_newuser@example.com",
+                "is_active": true, "date_joined": "2026-12-23T09:00:00Z",
+                "password": STRONG
+            })),
+        )
+        .await;
+
+    assert_eq!(r.status.as_u16(), 201, "body: {}", r.raw);
+    assert_eq!(r.body["password"], json!({ "changed": true }), "{}", r.raw);
+    assert!(!r.raw.contains(STRONG), "the password is echoed: {}", r.raw);
+    assert_eq!(
+        r.body["record"]["email"], "pw_newuser@example.com",
+        "a `noedit` column is written on create: {}",
+        r.raw
+    );
+    assert!(
+        can_sign_in("pw_newuser", STRONG).await,
+        "the new account cannot sign in with the password it was created with"
     );
 }
 

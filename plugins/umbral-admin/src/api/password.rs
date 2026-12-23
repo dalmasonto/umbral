@@ -287,6 +287,7 @@ pub(super) fn field_json(col: &Column) -> Value {
         "widget": null,
         "nullable": col.nullable,
         "readonly": false,
+        "readonly_on_create": false,
         "in_form": true,
         "required": !col.nullable && col.default.is_empty(),
         "write_only": true,

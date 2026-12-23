@@ -109,8 +109,8 @@ use umbral_casing::to_snake_case;
 ///   `ReverseSet<T>`).
 /// - Struct-level `#[umbral(...)]` attributes include `table`, `plugin`,
 ///   `display`, `str`, `icon`, `database`, `singleton`, `soft_delete`,
-///   `audited`, `internal`, `view`, `materialized_view`, `unique_together`,
-///   `indexes`, and `ordering`. Field-level attributes cover `primary_key`, `max_length`,
+///   `audited`, `internal`, `admin_create`, `view`, `materialized_view`,
+///   `unique_together`, `indexes`, and `ordering`. Field-level attributes cover `primary_key`, `max_length`,
 ///   `index`, `unique`, `default`, `choices`, `on_delete`, `on_update`,
 ///   `noform`, `noedit`, `privileged`, `private`, `secret`, `signal_skip`,
 ///   `auto_now`, `auto_now_add`, `auto_uuid`, `auto_user`, `auto_user_add`,
@@ -582,6 +582,10 @@ struct UmbralStructAttr {
     /// a generic data API (REST) must not serve unless the operator opts in.
     /// Emitted as `Model::INTERNAL = true`.
     internal: bool,
+    /// gaps8 #91 — `#[umbral(admin_create = false)]`. Records of this model are
+    /// created by the framework, so the admin refuses to create them. Defaults to
+    /// `true`. Emitted as `Model::ADMIN_CREATE`.
+    admin_create: bool,
     /// gaps8 #18 — `#[umbral(audited(scope = "club_id"))]`. Optional column
     /// name copied into `umbral_audit.scope` on every audited write.
     audit_scope_field: Option<String>,
@@ -674,7 +678,9 @@ struct UmbralFieldAttr {
     /// `App::build` rejects an un-opted-out cross-DB FK. Defaults to
     /// `true` (emit the constraint). gaps2 #22.
     db_constraint: bool,
-    /// `#[umbral(noedit)]` — show on edit form read-only, never on create.
+    /// `#[umbral(noedit)]` — a value supplied once, when the record is created, and
+    /// shown read-only on the edit form afterwards (an account's `email` or
+    /// `username`). See `Column::noedit`.
     noedit: bool,
     /// `#[umbral(primary_key)]` — explicitly nominate this field as the
     /// model's primary key. Used when the PK field isn't named `id`
@@ -1425,6 +1431,7 @@ fn parse_umbral_struct_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralStruc
         soft_delete: false,
         audited: false,
         internal: false,
+        admin_create: true,
         audit_scope_field: None,
         unique_together: Vec::new(),
         indexes: Vec::new(),
@@ -1517,6 +1524,14 @@ fn parse_umbral_struct_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralStruc
                 // only invite the question "why write it at all".
                 parsed.internal = true;
                 Ok(())
+            } else if meta.path.is_ident("admin_create") {
+                // gaps8 #91 — `admin_create = false` marks a table the framework owns:
+                // the admin may list, edit and delete its rows but never create one.
+                // Unlike `internal` this takes a value, because the default is `true`.
+                let value = meta.value()?;
+                let lit: syn::LitBool = value.parse()?;
+                parsed.admin_create = lit.value;
+                Ok(())
             } else if meta.path.is_ident("materialized_view") {
                 let value = meta.value()?;
                 let lit: syn::LitStr = value.parse()?;
@@ -1572,7 +1587,7 @@ fn parse_umbral_struct_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralStruc
             } else {
                 Err(meta.error(
                     "umbral::Model derive accepts struct-level `table = \"...\"`, `plugin = \"...\"`, \
-                     `display = \"...\"`, `str = \"{field} …\"`, `icon = \"...\"`, `database = \"...\"`, `singleton`, `soft_delete`, `audited`, `internal`, \
+                     `display = \"...\"`, `str = \"{field} …\"`, `icon = \"...\"`, `database = \"...\"`, `singleton`, `soft_delete`, `audited`, `internal`, `admin_create = false`, \
                      `view = \"SELECT ...\"`, `materialized_view = \"SELECT ...\"`, \
                      `unique_together = [[...]]`, `indexes = [[...]]`, `ordering = [\"-col\", \"col\"]` \
                      (field-level attributes such as `max_length`, `index`, `default`, `choices`, `on_delete`, `noform`, `noedit` belong on individual fields)",
@@ -1766,6 +1781,7 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
     };
     let audited_lit = struct_attr.audited;
     let internal_lit = struct_attr.internal;
+    let admin_create_lit = struct_attr.admin_create;
     let view_tokens = match &struct_attr.view {
         Some(sql) => quote! { ::core::option::Option::Some(#sql) },
         None => quote! { ::core::option::Option::None },
@@ -4008,6 +4024,7 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
             const SOFT_DELETE: bool = #soft_delete_lit;
             const AUDITED: bool = #audited_lit;
             const INTERNAL: bool = #internal_lit;
+            const ADMIN_CREATE: bool = #admin_create_lit;
             const AUDIT_SCOPE_FIELD: ::core::option::Option<&'static str> = #audit_scope_tokens;
             const AUDIT_SKIP_FIELDS: &'static [&'static str] = #audit_skip_tokens;
             const AUDIT_REDACT_FIELDS: &'static [&'static str] = #audit_redact_tokens;

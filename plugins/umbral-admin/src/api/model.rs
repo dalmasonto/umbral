@@ -61,7 +61,7 @@ pub(crate) async fn resolve_any(
         )));
     };
     let codenames = viewer_codenames(&user).await;
-    let perms = AdminPerms::for_viewer(codenames.as_ref(), &plugin, table);
+    let perms = AdminPerms::for_model(codenames.as_ref(), &plugin, &meta);
     let allowed = need.iter().any(|action| match action {
         Action::View => perms.can_view,
         Action::Add => perms.can_add,
@@ -69,6 +69,11 @@ pub(crate) async fn resolve_any(
         Action::Delete => perms.can_delete,
     });
     if !allowed {
+        // gaps8 #91: when the MODEL refuses a create, say so. "You do not have
+        // permission" would be a lie to the superuser who holds every permission.
+        if matches!(need, [Action::Add]) && !meta.admin_create {
+            return Err(ApiError::Forbidden(crate::rows::NOT_CREATABLE));
+        }
         return Err(ApiError::Forbidden(match need {
             [Action::View] => "You do not have permission to view this model.",
             [Action::Add] => "You do not have permission to add to this model.",

@@ -144,19 +144,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         .icon("users")
                         .password_field("password_hash"),
                 )
-                // Dashboard layout — named sections, curated model
-                // grid. Widgets live in `src/widgets/`; see that
-                // module's docstring for which file owns each builder.
-                .dashboard_models_title("Data")
-                .dashboard_models_subtitle("Jump straight to a managed table")
-                .dashboard_models_only(&umbral::models![
-                    ecommerce::models::Product,
-                    ecommerce::models::Order,
-                    ecommerce::models::Customer,
-                    ecommerce::models::Brand,
-                    ecommerce::models::Coupon,
-                    content::models::Post,
-                ])
+                // Dashboard layout — named sections. Widgets live in
+                // `src/widgets/`; see that module's docstring for which
+                // file owns each builder. (The curated model grid that
+                // `dashboard_models_*` configured belonged to the template
+                // dashboard; the sidebar lists every model the viewer may
+                // view.)
+                //
                 // Every KPI card comes first, so the cards share their rows
                 // and a small card is never stretched to the height of a
                 // table beside it. A user can still reorder any tile.

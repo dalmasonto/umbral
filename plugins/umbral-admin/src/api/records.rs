@@ -20,7 +20,9 @@
 //!   let it believe the write landed. A secret column gets the same answer as a
 //!   column that does not exist, so a response never confirms one is there.
 //!   Fields the client may legitimately echo back (the primary key, readonly,
-//!   `noedit`, framework-stamped columns) are skipped silently instead.
+//!   framework-stamped columns, and a `noedit` column when changing a record)
+//!   are skipped silently instead. A `noedit` column is the value a record is
+//!   created with, so a create writes it.
 //! - **PATCH is partial.** A key that is absent keeps its value. The form path
 //!   treats an absent checkbox as "unchecked" and an absent many-to-many field
 //!   as "nothing selected"; neither reading is right for JSON, so only the
@@ -50,9 +52,9 @@ use crate::discovery::{discover_models, find_model, pk_column};
 use crate::error::AdminError;
 use crate::handlers::crud;
 use crate::permcheck::{Action as Perm, AdminPerms};
-use crate::rows::readonly_set;
+use crate::rows::{WriteMode, readonly_set};
 use crate::util::{is_unique_violation, parse_unique_violation_column};
-use crate::view::{input_kind, validate_form};
+use crate::view::{input_kind, validate_form_in};
 
 /// `GET /api/models/{table}/{id}`.
 pub(crate) async fn detail(
@@ -82,9 +84,14 @@ pub(crate) async fn create(
     let said = password::take(&mut body, cfg);
     let cleared = cleared_files(&cx.meta, &body);
     let mut plan = prepare(&cx.meta, cfg, &body, false, said.as_ref(), None).await?;
-    let checked = uploads::attach(&cx.meta, cfg, incoming.files, &cleared, |field, message| {
-        plan.reject(field, message)
-    });
+    let checked = uploads::attach(
+        &cx.meta,
+        cfg,
+        WriteMode::Create,
+        incoming.files,
+        &cleared,
+        |field, message| plan.reject(field, message),
+    );
     let uploaded: HashSet<String> = checked.iter().map(|f| f.field.clone()).collect();
     uploads::require_files(&cx.meta, cfg, &uploaded, |field, message| {
         plan.reject(field, message)
@@ -142,9 +149,14 @@ pub(crate) async fn update(
     }
     let cleared = cleared_files(&cx.meta, &body);
     let mut plan = prepare(&cx.meta, cfg, &body, true, said.as_ref(), Some(id.as_str())).await?;
-    let checked = uploads::attach(&cx.meta, cfg, incoming.files, &cleared, |field, message| {
-        plan.reject(field, message)
-    });
+    let checked = uploads::attach(
+        &cx.meta,
+        cfg,
+        WriteMode::Update,
+        incoming.files,
+        &cleared,
+        |field, message| plan.reject(field, message),
+    );
     if let Some(rows) = &inline_body {
         inline_rows::prepare(&cx, cfg, rows, Some(id.as_str()), &mut plan).await?;
     }
@@ -560,9 +572,16 @@ impl WritePlan {
 }
 
 /// Translate `body` for `meta`, deciding per key whether it is written,
-/// silently skipped (a client echoing a record back) or refused.
-fn plan(meta: &ModelMeta, cfg: Option<&AdminConfig>, body: &Map<String, Value>) -> WritePlan {
-    let readonly = readonly_set(meta, cfg);
+/// silently skipped (a client echoing a record back) or refused. `mode` is
+/// whether the body creates a record or changes one: a `noedit` column is
+/// written by the first and skipped by the second.
+fn plan(
+    meta: &ModelMeta,
+    cfg: Option<&AdminConfig>,
+    body: &Map<String, Value>,
+    mode: WriteMode,
+) -> WritePlan {
+    let readonly = readonly_set(meta, cfg, mode);
     let password_field = cfg.and_then(|c| c.password_field.as_deref());
     let mut plan = WritePlan::default();
     for (name, value) in body {
@@ -695,12 +714,17 @@ async fn prepare(
     said: Option<&password::Said>,
     existing: Option<&str>,
 ) -> Result<WritePlan, ApiError> {
-    let mut plan = plan(meta, cfg, body);
+    let mode = if partial {
+        WriteMode::Update
+    } else {
+        WriteMode::Create
+    };
+    let mut plan = plan(meta, cfg, body, mode);
     if let Some(said) = said {
         password::apply(&mut plan, meta, cfg, said, partial, existing).await;
     }
 
-    let mut problems = validate_form(meta, &plan.form, cfg);
+    let mut problems = validate_form_in(meta, &plan.form, cfg, mode);
     // A JSON client sends an instant as RFC 3339 (`…Z`, `…+03:00`), which the
     // write path parses correctly; the form check only knows the
     // `datetime-local` shape a browser input emits.

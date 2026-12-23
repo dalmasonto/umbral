@@ -46,7 +46,7 @@ use super::error::ApiError;
 use super::{csrf, gate, labels};
 use crate::config::AdminConfig;
 use crate::discovery::find_model;
-use crate::rows::readonly_set;
+use crate::rows::{WriteMode, readonly_set};
 use crate::view::input_kind;
 
 /// The largest upload a field takes unless its `AdminModel` says otherwise.
@@ -358,15 +358,20 @@ pub(crate) fn check(rules: &Rules, part: &FilePart) -> Result<String, String> {
 /// each problem on its field in `reject`. Returns the files that passed.
 ///
 /// `cleared` are the fields the JSON body sets to `null`: a field cannot be
-/// both cleared and uploaded.
+/// both cleared and uploaded. `mode` is whether the write creates the record or
+/// changes it: a `noedit` column takes its file on a create only, so a file part
+/// for one on an update is refused by name, not silently dropped (a file is always
+/// a change; the descriptor a read returned, sent back as JSON, is the "unchanged"
+/// form and never reaches here).
 pub(crate) fn attach(
     meta: &ModelMeta,
     cfg: Option<&AdminConfig>,
+    mode: WriteMode,
     files: Vec<FilePart>,
     cleared: &HashSet<String>,
     mut reject: impl FnMut(&str, &str),
 ) -> Vec<Checked> {
-    let readonly = readonly_set(meta, cfg);
+    let readonly = readonly_set(meta, cfg, mode);
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     for part in files {
@@ -381,6 +386,10 @@ pub(crate) fn attach(
         }
         if !is_file_column(col) {
             reject(&field, "This field does not take a file.");
+            continue;
+        }
+        if mode == WriteMode::Update && col.noedit {
+            reject(&field, "This field cannot be changed after it is created.");
             continue;
         }
         if super::records::server_managed(col) || readonly.contains(&field) {
@@ -420,7 +429,7 @@ pub(crate) fn require_files(
     uploaded: &HashSet<String>,
     mut reject: impl FnMut(&str, &str),
 ) {
-    let readonly = readonly_set(meta, cfg);
+    let readonly = readonly_set(meta, cfg, WriteMode::Create);
     for col in &meta.fields {
         if is_file_column(col)
             && !col.nullable

@@ -19,6 +19,7 @@
             "nullable": false,
             "primary_key": false,
             "readonly": false,
+            "readonly_on_create": false,
             "relation": null,
             "required": true,
             "searchable": false,

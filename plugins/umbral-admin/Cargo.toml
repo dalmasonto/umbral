@@ -86,6 +86,8 @@ sha2 = "0.10"
 # dev-dep would block `cargo publish`); umbral-rest does not depend on this crate.
 umbral-rest = { path = "../umbral-rest" }
 # tests/api_uploads_owner.rs boots the real storage plugin to prove an admin upload
-# is tracked and bound to its owner. Dev-only and path-only; umbral-storage does
-# not depend on this crate.
+# is tracked and bound to its owner, and (gaps8 #91) tests/api_admin_create_flag.rs
+# creates a `MediaFile` through the admin API as a superuser and expects a 403.
+# Dev-only and path-only (a versioned dev-dep would block `cargo publish`);
+# umbral-storage does not depend on this crate.
 umbral-storage = { path = "../umbral-storage" }
