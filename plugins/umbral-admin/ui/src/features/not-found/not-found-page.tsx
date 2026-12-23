@@ -1,5 +1,5 @@
-import { Link } from "react-router";
 import { NotFoundState } from "@/components/states";
+import { TextLink } from "@/components/entity-link";
 import { paths } from "@/lib/links";
 
 export function NotFoundPage() {
@@ -7,9 +7,9 @@ export function NotFoundPage() {
     <div className="mx-auto max-w-lg space-y-4">
       <NotFoundState message="There is nothing at this address." />
       <p className="text-center text-sm">
-        <Link to={paths.home} className="text-primary underline-offset-4 hover:underline">
+        <TextLink to={paths.home}>
           Back to the overview
-        </Link>
+        </TextLink>
       </p>
     </div>
   );

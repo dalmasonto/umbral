@@ -1,5 +1,6 @@
 import { useId } from "react";
 import { Icon } from "@/components/icon";
+import { TextLink } from "@/components/entity-link";
 import { Button } from "@/components/ui/button";
 import { describedByFor, errorId } from "@/features/records/fields/field-shell";
 import { rendererFor } from "@/features/records/fields/registry";
@@ -8,7 +9,6 @@ import type { FormValue } from "@/features/records/field-codecs";
 import type { InlineSpec } from "@/lib/api-types";
 import { paths } from "@/lib/links";
 import { cn } from "@/lib/utils";
-import { Link } from "react-router";
 
 interface Props {
   spec: InlineSpec;
@@ -42,9 +42,9 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId 
           {spec.label} <span className="font-normal tabular-nums text-muted-foreground">{rows.filter((row) => row.id !== null && !row.deleted).length}</span>
         </span>
         {parentId !== null && (
-          <Link to={paths.related(spec.model, spec.fk_field, parentId)} className="text-sm text-muted-foreground underline underline-offset-4 decoration-muted-foreground/50 hover:decoration-foreground">
+          <TextLink to={paths.related(spec.model, spec.fk_field, parentId)} className="text-sm text-muted-foreground">
             Open as a list
-          </Link>
+          </TextLink>
         )}
       </div>
 

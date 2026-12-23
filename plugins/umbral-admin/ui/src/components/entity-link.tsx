@@ -9,7 +9,8 @@ import { cn } from "@/lib/utils";
  * ink on hover. Colour and weight are inherited, so the rule holds under any theme and a link is never told apart
  * by colour alone.
  */
-export const TEXT_LINK = "underline decoration-1 underline-offset-4 decoration-muted-foreground/50 hover:decoration-foreground";
+export const TEXT_LINK =
+  "rounded-sm underline decoration-1 underline-offset-4 decoration-muted-foreground/50 hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring";
 
 interface EntityLinkProps extends Omit<ComponentProps<typeof Link>, "to"> {
   to: EntityRef;
@@ -33,7 +34,7 @@ export function EntityLink({ to, deleted = false, className, children, ...props 
   return (
     <Link
       to={entityPath(to)}
-      className={cn(TEXT_LINK, "rounded-sm focus-visible:outline-2 focus-visible:outline-ring", className)}
+      className={cn(TEXT_LINK, className)}
       {...props}
     >
       {children}
@@ -54,4 +55,9 @@ export function RecordLink({
       {record.label || `${record.table} #${record.id}`}
     </EntityLink>
   );
+}
+
+/** A plain-text link to somewhere in the app that is not a named record or model: "Open as a list", "Back to ...". */
+export function TextLink({ to, className, ...props }: ComponentProps<typeof Link>) {
+  return <Link to={to} className={cn(TEXT_LINK, className)} {...props} />;
 }

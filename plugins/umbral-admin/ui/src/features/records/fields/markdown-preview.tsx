@@ -2,6 +2,7 @@ import type { ComponentProps } from "react";
 import Markdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
+import { TEXT_LINK } from "@/components/entity-link";
 import { cn } from "@/lib/utils";
 
 type El<T extends keyof React.JSX.IntrinsicElements> = ComponentProps<T>;
@@ -21,7 +22,7 @@ const components = {
   ul: (props: El<"ul">) => <ul className="mt-2 list-disc space-y-1 pl-5 first:mt-0" {...props} />,
   ol: (props: El<"ol">) => <ol className="mt-2 list-decimal space-y-1 pl-5 first:mt-0" {...props} />,
   blockquote: (props: El<"blockquote">) => <blockquote className="mt-3 border-l-2 border-border pl-3 text-muted-foreground" {...props} />,
-  a: ({ href, ...props }: El<"a">) => <a href={href} target="_blank" rel="noreferrer noopener" className="font-medium text-primary underline underline-offset-4" {...props} />,
+  a: ({ href, ...props }: El<"a">) => <a href={href} target="_blank" rel="noreferrer noopener" className={TEXT_LINK} {...props} />,
   code: (props: El<"code">) => <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs" {...props} />,
   pre: (props: El<"pre">) => <pre className="mt-3 overflow-x-auto rounded-md border border-border bg-muted/40 p-3 font-mono text-xs [&_code]:bg-transparent [&_code]:p-0" {...props} />,
   table: (props: El<"table">) => <table className="mt-3 w-full border-collapse text-left text-sm" {...props} />,
