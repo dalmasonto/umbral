@@ -112,7 +112,8 @@ pub use password_validation::{
 pub use auth_routes::client_ip;
 pub use bearer_auth::{BearerAuthentication, parse_bearer_header};
 pub use challenge::{
-    AuthChallenge, change_password, change_password_keeping, reset_password,
+    AuthChallenge, CredentialRevocation, RevocationOutcome, change_password,
+    change_password_keeping, reset_password, revoke_credentials_after_password_change,
     revoke_on_password_change_enabled, set_revoke_on_password_change, start_email_verification,
     start_password_reset, verify_email,
 };

@@ -162,4 +162,25 @@ async fn password_change_logs_a_warning_naming_a_store_that_cannot_revoke() {
         !revocation_lines.iter().any(|l| l.contains("ERROR")),
         "an unsupported store is a configuration limit, not a failure: {revocation_lines:#?}"
     );
+
+    // The same step, called directly the way an admin reset calls it, reports the
+    // limit instead of claiming sessions ended. (Called after the capture above is
+    // dropped, so it does not add a second WARN to the line count asserted there.)
+    let outcome = umbral_auth::revoke_credentials_after_password_change(
+        alice.id,
+        None,
+        Some("the-callers-session-token"),
+        true,
+    )
+    .await;
+    assert_eq!(
+        outcome.sessions,
+        umbral_auth::RevocationOutcome::Unsupported,
+        "a store that cannot revoke must be reported as Unsupported, not as 0 revoked"
+    );
+    assert_eq!(
+        outcome.tokens,
+        umbral_auth::RevocationOutcome::Revoked(0),
+        "bearer tokens are DB rows, so they are still revoked (here: none exist)"
+    );
 }
