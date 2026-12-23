@@ -1,0 +1,279 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
+import { useState } from "react";
+import { describe, expect, it, vi } from "vitest";
+import type { WidgetPayload, WidgetSpec } from "@/lib/api-types";
+import { WidgetGrid, WidgetTile } from "@/features/widgets/widget-tile";
+import { filterParams, initialFilterStates, type FilterStates } from "@/features/widgets/widget-filters";
+
+// ApexCharts draws SVG with browser layout jsdom does not have. What this app owns is what it HANDS the library,
+// so the library is replaced by a stand-in that exposes exactly that: the chart type, series and options.
+vi.mock("react-apexcharts", () => ({
+  default: (props: { type: string; series: unknown; options: unknown; height: number }) => (
+    <div data-testid="apex" data-type={props.type} data-series={JSON.stringify(props.series)} data-options={JSON.stringify(props.options)} />
+  ),
+}));
+vi.mock("apexcharts/dist/apexcharts.css", () => ({}));
+
+const spec = (over: Partial<WidgetSpec> = {}): WidgetSpec => ({ key: "w", title: "Members", kind: "card", span: { cols: 3, rows: 1 }, filters: [], ...over });
+const show = (ui: React.ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>);
+const chart = async () => {
+  const el = await screen.findByTestId("apex");
+  return { type: el.dataset["type"], series: JSON.parse(el.dataset["series"] ?? "null"), options: JSON.parse(el.dataset["options"] ?? "null") };
+};
+
+describe("a tile's four states", () => {
+  it("loading shows placeholders and says what is loading", () => {
+    show(<WidgetTile spec={spec()} status="loading" />);
+    expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByText("Loading Members…")).toBeInTheDocument();
+  });
+
+  it("an error says so, and Try again asks for the data again", async () => {
+    const retry = vi.fn();
+    show(<WidgetTile spec={spec()} status="error" onRetry={retry} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("This widget could not load");
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("a payload with nothing in it says there is no data for the range, instead of drawing an empty chart", () => {
+    show(<WidgetTile spec={spec({ kind: "line" })} status="ready" payload={{ kind: "line", x_type: "date", series: [{ name: "a", points: [] }] }} />);
+    expect(screen.getByText("No data for this range")).toBeInTheDocument();
+    expect(screen.queryByTestId("apex")).not.toBeInTheDocument();
+  });
+});
+
+describe("a card", () => {
+  const card: WidgetPayload = { kind: "card", value: "6,706", unit: "KES", icon: "users", subtitle: "Active members", delta_percent: 4.2, delta_label: "vs previous 30 days", sparkline: [1, 3, 2, 4] };
+
+  it("shows the value with its unit, the subtitle, and a change in neutral ink with an arrow", () => {
+    show(<WidgetTile spec={spec()} status="ready" payload={card} />);
+    expect(screen.getByText("6,706")).toBeInTheDocument();
+    expect(screen.getByText("KES")).toBeInTheDocument();
+    expect(screen.getByText("Active members")).toBeInTheDocument();
+    const delta = screen.getByLabelText("Up 4.2% vs previous 30 days");
+    expect(delta).toHaveTextContent("+4.2%");
+    // Whether up is good is not in the payload, so the change is never drawn in a success or danger colour.
+    expect(delta.querySelector(".text-success, .text-destructive")).toBeNull();
+  });
+
+  it("the value and its unit sit on one line, never wrapped apart", () => {
+    show(<WidgetTile spec={spec()} status="ready" payload={card} />);
+    expect(screen.getByText("6,706").parentElement).toHaveClass("whitespace-nowrap");
+  });
+
+  it("a fall and a flat reading are described as what they are", () => {
+    const { rerender } = show(<WidgetTile spec={spec()} status="ready" payload={{ kind: "card", value: "9", delta_percent: -12.5 }} />);
+    expect(screen.getByLabelText("Down 12.5%")).toHaveTextContent("-12.5%");
+    rerender(<MemoryRouter><WidgetTile spec={spec()} status="ready" payload={{ kind: "card", value: "9", delta_percent: 0 }} /></MemoryRouter>);
+    expect(screen.getByLabelText("No change 0%")).toBeInTheDocument();
+  });
+
+  it("hands the trend to the sparkline chart", async () => {
+    show(<WidgetTile spec={spec()} status="ready" payload={card} />);
+    const c = await chart();
+    expect(c.type).toBe("area");
+    expect(c.series).toEqual([{ data: [1, 3, 2, 4] }]);
+  });
+});
+
+describe("charts", () => {
+  it("a line chart hands over its series in palette order, with a legend from two series up", async () => {
+    show(
+      <WidgetTile
+        spec={spec({ kind: "line", title: "Signups", span: { cols: 6, rows: 1 } })}
+        status="ready"
+        payload={{ kind: "line", x_type: "category", series: [{ name: "Signups", points: [{ x: "Mon", y: 4 }] }, { name: "Renewals", points: [{ x: "Mon", y: 2 }] }] }}
+      />,
+    );
+    const c = await chart();
+    expect(c.type).toBe("line");
+    expect(c.series.map((s: { name: string }) => s.name)).toEqual(["Signups", "Renewals"]);
+    expect(screen.getByRole("img", { name: "Signups: line chart" })).toBeInTheDocument();
+    expect(screen.getByText("Renewals")).toBeInTheDocument();
+  });
+
+  it("a date axis becomes a real time axis, so the library thins the labels and they never touch", async () => {
+    show(
+      <WidgetTile
+        spec={spec({ kind: "bar", title: "Errors" })}
+        status="ready"
+        payload={{ kind: "bar", x_type: "datetime", series: [{ name: "5xx", points: [{ x: "2026-12-19T08:00:00Z", y: 16 }, { x: "2026-12-19T14:00:00Z", y: 8 }] }] }}
+      />,
+    );
+    const c = await chart();
+    expect(c.options.xaxis.type).toBe("datetime");
+    expect(c.series[0].data[0]).toEqual({ x: Date.parse("2026-12-19T08:00:00Z"), y: 16 });
+  });
+
+  it("a donut and a radial gauge and a heatmap each reach the library as their own chart type", async () => {
+    const donut = show(<WidgetTile spec={spec({ kind: "donut" })} status="ready" payload={{ kind: "donut", slices: [{ label: "Card", value: 62 }, { label: "M-Pesa", value: 38 }] }} />);
+    expect((await chart()).type).toBe("donut");
+    donut.unmount();
+    const radialView = show(<WidgetTile spec={spec({ kind: "radial" })} status="ready" payload={{ kind: "radial", tracks: [{ label: "Goal", value: 73 }] }} />);
+    expect((await chart()).type).toBe("radialBar");
+    radialView.unmount();
+    show(<WidgetTile spec={spec({ kind: "heatmap" })} status="ready" payload={{ kind: "heatmap", rows: [{ name: "Mon", cells: [{ x: "00", y: 1 }, { x: "06", y: 5 }] }] }} />);
+    expect((await chart()).type).toBe("heatmap");
+    expect(screen.getByText("Fewer")).toBeInTheDocument();
+  });
+});
+
+describe("tiles drawn without a chart library", () => {
+  it("progress bars are labelled, and each reports its own fill", () => {
+    show(<WidgetTile spec={spec({ kind: "progress", title: "Seats" })} status="ready" payload={{ kind: "progress", items: [{ label: "Premium", display: "1,902 of 2,400", percent: 79.25 }, { label: "Team", display: "551 of 600", percent: 150 }] }} />);
+    expect(screen.getByRole("progressbar", { name: "Premium" })).toHaveAttribute("aria-valuenow", "79");
+    // A percent past 100 cannot overrun the track.
+    expect(screen.getByRole("progressbar", { name: "Team" })).toHaveAttribute("aria-valuenow", "100");
+    expect(screen.getByText("1,902 of 2,400")).toBeInTheDocument();
+  });
+
+  it("a table right-aligns numeric columns, shows null as a dash, and offers View all only for a local path", () => {
+    const payload = { kind: "table" as const, columns: [{ key: "account", label: "Account" }, { key: "seats", label: "Seats" }], rows: [{ account: "Otieno", seats: 120 }, { account: "Peter", seats: null }], view_all_url: "/staff/invoices/" };
+    const first = show(<WidgetTile spec={spec({ kind: "table", title: "Top accounts", span: { cols: 12, rows: 1 } })} status="ready" payload={payload} />);
+    expect(screen.getByRole("columnheader", { name: "Seats" })).toHaveClass("text-right");
+    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute("href", "/staff/invoices/");
+    first.unmount();
+
+    show(<WidgetTile spec={spec({ kind: "table" })} status="ready" payload={{ ...payload, view_all_url: "javascript:alert(1)" }} />);
+    expect(screen.queryByRole("link", { name: "View all" })).not.toBeInTheDocument();
+  });
+
+  it("a feed names who did what to what, links only local objects, and shows the time", () => {
+    show(
+      <WidgetTile
+        spec={spec({ kind: "feed", title: "Activity" })}
+        status="ready"
+        payload={{
+          kind: "feed",
+          items: [
+            { actor: "Dalmas Ogembo", verb: "updated", object: "MBR-01042", object_link: "/staff/membership/1/", at: "2026-12-22T10:00:00Z" },
+            { actor: "Mary Nyaboga", verb: "created", object: "MBR-01036", object_link: "https://evil.example/", at: "not a date" },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByRole("link", { name: "MBR-01042" })).toHaveAttribute("href", "/staff/membership/1/");
+    expect(screen.queryByRole("link", { name: "MBR-01036" })).not.toBeInTheDocument();
+    expect(screen.getByText("not a date")).toBeInTheDocument();
+    expect(screen.getByText("DO")).toBeInTheDocument();
+  });
+});
+
+describe("the grid", () => {
+  it("every tile takes 12 columns on a phone, pairs up from sm when small, and uses its span from lg", () => {
+    show(
+      <WidgetGrid>
+        <WidgetTile spec={spec({ title: "Small", span: { cols: 3, rows: 1 } })} status="loading" />
+        <WidgetTile spec={spec({ title: "Wide", span: { cols: 8, rows: 1 } })} status="loading" />
+      </WidgetGrid>,
+    );
+    expect(screen.getByRole("region", { name: "Small" })).toHaveClass("col-span-12", "sm:col-span-6", "lg:col-span-3");
+    const wide = screen.getByRole("region", { name: "Wide" });
+    expect(wide).toHaveClass("col-span-12", "lg:col-span-8");
+    expect(wide).not.toHaveClass("sm:col-span-6");
+  });
+});
+
+describe("a tile's filters", () => {
+  function Harness({ specs }: { specs: WidgetSpec["filters"] }) {
+    const [states, setStates] = useState<FilterStates>(() => initialFilterStates(specs));
+    return (
+      <>
+        <WidgetTile spec={spec({ filters: specs })} status="ready" payload={{ kind: "card", value: "1" }} filterStates={states} onFilter={(key, next) => setStates((current) => ({ ...current, [key]: next }))} />
+        <output data-testid="params">{JSON.stringify(filterParams(specs, states))}</output>
+      </>
+    );
+  }
+  const params = () => JSON.parse(screen.getByTestId("params").textContent ?? "{}");
+
+  it("a period is a segmented control, and choosing one changes the request", async () => {
+    show(<Harness specs={[{ key: "period", label: "Period", kind: "period", presets: [{ value: "7d", label: "7d" }, { value: "30d", label: "30d" }], default: "30d" }]} />);
+    expect(params()).toEqual({ period: "30d" });
+    await userEvent.click(screen.getByRole("radio", { name: "7d" }));
+    expect(params()).toEqual({ period: "7d" });
+    // Pressing the chosen one again keeps it: a period is never "none".
+    await userEvent.click(screen.getByRole("radio", { name: "7d" }));
+    expect(params()).toEqual({ period: "7d" });
+  });
+
+  it("a choice is a select, sent under its own key", async () => {
+    show(<Harness specs={[{ key: "tier", label: "Tier", kind: "choice", options: [{ value: "all", label: "All tiers" }, { value: "premium", label: "Premium" }], default: "all" }]} />);
+    await userEvent.click(screen.getByRole("combobox", { name: "Tier" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Premium" }));
+    expect(params()).toEqual({ tier: "premium" });
+  });
+
+  describe("a date and time range", () => {
+    const filters: WidgetSpec["filters"] = [{ key: "when", label: "When", kind: "datetime_range" }];
+    const open = async () => {
+      show(<Harness specs={filters} />);
+      await userEvent.click(screen.getByRole("button", { name: "When" }));
+      return screen.findByRole("dialog");
+    };
+
+    it("states the viewer's zone, and Apply stays off until a valid range is chosen", async () => {
+      const dialog = await open();
+      expect(within(dialog).getByText(/Times are in .+ \(UTC[+-]\d/)).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Apply" })).toBeDisabled();
+    });
+
+    it("a preset fills the range and the time inputs, Apply sends both ends with their offset, and the trigger shows them", async () => {
+      const dialog = await open();
+      await userEvent.click(within(dialog).getByRole("button", { name: "Last 24 hours" }));
+      expect(within(dialog).getByRole("button", { name: "Apply" })).toBeEnabled();
+      await userEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+
+      const sent = params();
+      expect(sent.start).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+      expect(sent.end).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+      expect(new Date(sent.end).getTime()).toBeGreaterThan(new Date(sent.start).getTime());
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(screen.getByRole("button", { name: "When" })).toHaveTextContent("–");
+    });
+
+    it("a range that ends before it starts is refused, with the reason", async () => {
+      const dialog = await open();
+      await userEvent.click(within(dialog).getByRole("button", { name: "Today" }));
+      const end = within(dialog).getByLabelText("End time");
+      const start = within(dialog).getByLabelText("Start time");
+      // Today runs from midnight to now; making the end earlier than the start is backwards.
+      await userEvent.clear(start);
+      await userEvent.type(start, "23:00");
+      await userEvent.clear(end);
+      await userEvent.type(end, "01:00");
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent("The end must be after the start.");
+      expect(within(dialog).getByRole("button", { name: "Apply" })).toBeDisabled();
+    });
+
+    it("Clear removes the range from the request, and Cancel changes nothing", async () => {
+      let dialog = await open();
+      await userEvent.click(within(dialog).getByRole("button", { name: "Last hour" }));
+      await userEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+      expect(Object.keys(params())).toEqual(["start", "end"]);
+
+      await userEvent.click(screen.getByRole("button", { name: "When" }));
+      dialog = await screen.findByRole("dialog");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(Object.keys(params())).toEqual(["start", "end"]);
+
+      await userEvent.click(screen.getByRole("button", { name: "When" }));
+      dialog = await screen.findByRole("dialog");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
+      expect(params()).toEqual({});
+    });
+  });
+
+  it("a date range sends plain days", async () => {
+    show(<Harness specs={[{ key: "range", label: "Date range", kind: "date_range" }]} />);
+    await userEvent.click(screen.getByRole("button", { name: "Date range" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Last 7 days" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    expect(params().start).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(params().end).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+});

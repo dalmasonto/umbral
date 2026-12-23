@@ -85,7 +85,7 @@ export function DateTimeInput({ id, value, onChange, withTime, clearable, invali
           aria-label={`${label}, time`}
           title={day ? undefined : "Pick a date first"}
           onChange={(event) => onChange(join(date, event.target.value))}
-          className="h-9 w-28 px-2 tabular-nums"
+          className="h-9 w-32 px-2 tabular-nums"
         />
       )}
       {clearable && value !== "" && (

@@ -356,3 +356,112 @@ export interface RelationOptions {
   page: number;
   has_more: boolean;
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Widgets: a tile is a spec plus a payload typed by its kind. Mirrors `plugins/umbral-admin/src/widgets.rs`
+// (`WidgetPayload` is tagged by `kind`). The endpoints that serve them are still being pinned (room 194), so the
+// renderer takes a spec and a payload and does not guess a URL.
+// ---------------------------------------------------------------------------------------------------------
+
+export interface ChartPoint {
+  x: string;
+  y: number;
+}
+export interface Series {
+  name: string;
+  points: ChartPoint[];
+}
+export interface CardPayload {
+  kind: "card";
+  value: string;
+  unit?: string | null;
+  icon?: string | null;
+  subtitle?: string | null;
+  delta_percent?: number | null;
+  delta_label?: string | null;
+  sparkline?: number[] | null;
+}
+export interface KpiPayload {
+  kind: "kpi";
+  value: string;
+  unit?: string | null;
+  delta?: number | null;
+  sparkline?: number[] | null;
+}
+export interface LinePayload {
+  kind: "line";
+  series: Series[];
+  x_type: string;
+}
+export interface BarPayload {
+  kind: "bar";
+  series: Series[];
+  x_type: string;
+}
+export interface DonutPayload {
+  kind: "donut";
+  slices: Array<{ label: string; value: number; color?: string | null }>;
+}
+export interface RadialPayload {
+  kind: "radial";
+  tracks: Array<{ label: string; value: number; color?: string | null }>;
+}
+export interface HeatmapPayload {
+  kind: "heatmap";
+  rows: Array<{ name: string; cells: Array<{ x: string; y: number }> }>;
+}
+export interface ProgressPayload {
+  kind: "progress";
+  items: Array<{ label: string; display: string; percent: number; color?: string | null }>;
+}
+export interface TablePayload {
+  kind: "table";
+  columns: Array<{ key: string; label: string }>;
+  rows: Array<Record<string, unknown>>;
+  view_all_url?: string | null;
+}
+export interface FeedPayload {
+  kind: "feed";
+  items: Array<{ actor: string; verb: string; object: string; object_link?: string | null; at: string }>;
+  view_all_url?: string | null;
+}
+export type WidgetPayload =
+  | CardPayload
+  | KpiPayload
+  | LinePayload
+  | BarPayload
+  | DonutPayload
+  | RadialPayload
+  | HeatmapPayload
+  | ProgressPayload
+  | TablePayload
+  | FeedPayload;
+
+export interface FilterOption {
+  value: string;
+  label: string;
+}
+
+/** One control per filter kind. `datetime_range` is new in 0.0.14 (start/end as ISO-8601 with an offset). */
+export type WidgetFilterSpec = {
+  key: string;
+  label: string;
+  default?: string | null;
+  active?: string | null;
+  active_start?: string | null;
+  active_end?: string | null;
+} & (
+  | { kind: "period"; presets: FilterOption[] }
+  | { kind: "choice"; options: FilterOption[] }
+  | { kind: "date_range" }
+  | { kind: "datetime_range" }
+);
+
+export interface WidgetSpec {
+  key: string;
+  title: string;
+  kind: WidgetPayload["kind"];
+  /** Columns (1-12) and rows of the dashboard grid. */
+  span: { cols: number; rows: number };
+  filters: WidgetFilterSpec[];
+}
