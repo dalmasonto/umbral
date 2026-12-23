@@ -11,6 +11,9 @@
  *   SHOTS=/tmp/shots npm run check:csp   also writes a screenshot of each screen there
  *
  * The unit suite (src/__tests__/csp.test.tsx) pins the three known causes; this is the measurement that finds the next one.
+ *
+ * A screen may also carry a layout `check`: an expression run in the page that returns a list of problems (empty is fine). jsdom has
+ * no layout, so a pinned column that clips its buttons can only be seen here. The same exit code covers both.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -38,6 +41,27 @@ const PAYLOADS = {
   table: { kind: "table", columns: [{ key: "a", label: "Name" }, { key: "b", label: "Total" }], rows: [{ a: "Alpha", b: "12" }, { a: "Beta", b: "7" }], view_all_url: null },
 };
 
+/**
+ * Every row's pinned action buttons (the pencil, the "⋯") sit inside the table's visible area and are what a click at their centre
+ * reaches. The clipped column this guards against had the "⋯" at 1240-1276px in a table that ended at 1247px, so a click landed on the
+ * page behind it, and the actions were reachable only after scrolling the table fully right.
+ */
+const ROW_ACTIONS_REACHABLE = `(() => {
+  const problems = [];
+  const table = document.querySelector("[data-slot=table-container]") ?? document.querySelector("table")?.parentElement;
+  const area = table?.getBoundingClientRect();
+  const buttons = [...document.querySelectorAll("tbody td:last-child button, tbody td:last-child a[aria-label^='Edit']")];
+  if (!area || buttons.length === 0) return ["no row action buttons found on the list"];
+  for (const button of buttons.slice(0, 6)) {
+    const box = button.getBoundingClientRect();
+    const label = button.getAttribute("aria-label") ?? button.textContent;
+    if (box.left < area.left - 0.5 || box.right > area.right + 0.5) problems.push(label + " is outside the table: " + Math.round(box.left) + "-" + Math.round(box.right) + "px in " + Math.round(area.left) + "-" + Math.round(area.right) + "px");
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    if (!hit || !(button === hit || button.contains(hit))) problems.push(label + " is covered at its centre by " + (hit?.tagName ?? "nothing"));
+  }
+  return problems;
+})()`;
+
 // -- the screens, and what to do on each --------------------------------------------------------------------------
 const wait = (ms) => ({ wait: ms });
 const press = (key) => ({ keydown: key });
@@ -46,7 +70,7 @@ const SCREENS = [
   { name: "dashboard (every widget kind)", path: "/admin/app/", steps: [wait(3500)] },
   { name: "search dialog open", path: "/admin/app/", steps: [wait(1500), press("k"), wait(1200)] },
   { name: "account menu open", path: "/admin/app/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
-  { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)] },
+  { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], check: ROW_ACTIONS_REACHABLE },
   { name: "record sheet open", path: "/admin/app/models/cpost?record=1", steps: [wait(3000)] },
   { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)] },
 ];
@@ -176,21 +200,23 @@ try {
     }
     const found = JSON.parse((await cdp.call("Runtime.evaluate", { expression: "JSON.stringify(window.__csp)", returnByValue: true })).result.result.value);
     const h1 = (await cdp.call("Runtime.evaluate", { expression: "document.querySelector('h1')?.textContent ?? '(no h1)'", returnByValue: true })).result.result.value;
+    const layout = screen.check ? (await cdp.call("Runtime.evaluate", { expression: screen.check, returnByValue: true })).result.result.value : [];
     if (process.env.SHOTS) {
       const shot = await cdp.call("Page.captureScreenshot", { format: "png" });
       writeFileSync(join(process.env.SHOTS, `${screen.name.split(" ")[0]}-${SCREENS.indexOf(screen)}.png`), Buffer.from(shot.result.data, "base64"));
     }
-    console.log(`\n${found.length === 0 ? "ok " : "FAIL"}  ${screen.name}: ${found.length} violation(s), page h1 ${JSON.stringify(h1)}`);
+    console.log(`\n${found.length === 0 && layout.length === 0 ? "ok " : "FAIL"}  ${screen.name}: ${found.length} violation(s), page h1 ${JSON.stringify(h1)}`);
+    for (const problem of layout) console.log(`   layout  ${problem}`);
     const distinct = new Map();
     for (const v of found) {
       const key = `${v.directive} blocked=${v.blocked} from=${v.source}\n        at ...${snippet(dist, v)}...`;
       distinct.set(key, (distinct.get(key) ?? 0) + 1);
     }
     for (const [key, count] of distinct) console.log(`   x${count}  ${key}`);
-    total += found.length;
+    total += found.length + layout.length;
   }
   failed = total > 0;
-  console.log(failed ? `\n${total} violation(s) under: ${CSP}` : `\nno violations under: ${CSP}`);
+  console.log(failed ? `\n${total} problem(s): violations of ${CSP}, or layout checks above` : `\nno violations under: ${CSP}, and the layout checks hold`);
   cdp.close();
 } catch (error) {
   console.error(String(error?.stack ?? error));

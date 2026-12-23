@@ -133,8 +133,11 @@ const PINNED =
   "sticky z-10 bg-card group-hover/row:bg-[color-mix(in_oklab,var(--card),var(--muted)_50%)] group-data-[state=selected]/row:bg-muted group-aria-[current=true]/row:bg-[color-mix(in_oklab,var(--card),var(--accent)_60%)]";
 /** The checkbox column is this wide, and the first column is pinned right after it. */
 const CHECKBOX_WIDTH = "w-10 min-w-10 max-w-10";
-/** The actions column holds a 36px icon button between two 8px paddings: any narrower and the button overflows the cell. */
-const ACTIONS_WIDTH = "w-13 min-w-13 max-w-13";
+/**
+ * The actions column holds two 28px buttons (the pencil and the "⋯", `ROW_ACTION_BUTTON`) between two 8px paddings: 72px, in 80.
+ * Any narrower and the last button hangs out of the pinned cell, past the table's edge, where a click lands on the page behind.
+ */
+export const ACTIONS_WIDTH = "w-20 min-w-20 max-w-20";
 
 export function DataTable(props: DataTableProps) {
   const { columns, rows, pk, selection, sort, density, stale, activeId, caption } = props;

@@ -12,6 +12,7 @@ import { auditForModel } from "@/features/audit/audit-params";
 import type { ModelAction, ModelSchema } from "@/lib/api-types";
 import { formatNumber } from "@/lib/format";
 import { inProse } from "@/lib/text";
+import { cn } from "@/lib/utils";
 import { RecordSheet } from "@/features/records/record-sheet";
 import { paths, parseSheetState, withSheet } from "@/lib/links";
 import { useModelList, useModelSchema } from "@/features/models/api";
@@ -20,7 +21,7 @@ import { BulkBar } from "@/features/models/bulk-bar";
 import { Cell } from "@/features/models/cells";
 import { DataTable, type Row } from "@/features/models/data-table";
 import { ListToolbar } from "@/features/models/list-toolbar";
-import { RowActions } from "@/features/models/row-actions";
+import { ROW_ACTION_BUTTON, RowActions } from "@/features/models/row-actions";
 import { useConfirmedAction } from "@/features/models/use-confirmed-action";
 import { parseListParams, refusedFilters, withListChange, type ListParams } from "@/features/models/list-params";
 import { isApiError } from "@/lib/api";
@@ -309,7 +310,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
                             <span className="inline-flex items-center">
                               {/* The pencil is the menu's Edit, one click closer: editing is what most rows are opened for. */}
                               {allowed.some((action) => action.key === "edit") && (
-                                <Button asChild variant="ghost" size="icon" className="text-muted-foreground">
+                                <Button asChild variant="ghost" size="icon" className={cn(ROW_ACTION_BUTTON, "text-muted-foreground")}>
                                   <Link to={recordLink(row, "edit")} aria-label={`Edit ${rowLabelOf(row)}`} title="Edit">
                                     <Icon name="pencil" className="size-4" />
                                   </Link>
