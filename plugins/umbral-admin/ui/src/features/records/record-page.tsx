@@ -23,12 +23,13 @@ export function RecordPage() {
 function RecordPageBody({ schema, id }: { schema: ModelSchema; id: string }) {
   const navigate = useNavigate();
   const [search] = useSearchParams();
-  const mode = search.get("mode") === "edit" ? "edit" : "preview";
+  const mode = search.get("mode") === "edit" ? "edit" : search.get("mode") === "history" ? "history" : "preview";
   const table = schema.table;
   const nav = useMemo<RecordNav>(
     () => ({
       toPreview: (to) => void navigate(paths.recordPage(table, to)),
       toEdit: (to) => void navigate(`${paths.recordPage(table, to)}?mode=edit`),
+      toHistory: (to) => void navigate(`${paths.recordPage(table, to)}?mode=history`),
       toCreate: () => void navigate(paths.create(table)),
       close: () => void navigate(paths.model(table)),
     }),

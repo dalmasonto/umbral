@@ -396,6 +396,27 @@ export type RecordWriteAnswer = RecordDoc | RecordWriteBare;
 
 export const isFullRecord = (answer: RecordWriteAnswer): answer is RecordDoc => "record" in answer;
 
+/** One change to a record, as its History endpoint names it. `actor` is null for a change nobody was signed in for. */
+export interface HistoryEntry {
+  id: number | string;
+  /** create | update | delete | action:<key> */
+  action: string;
+  /** The admin's own sentence: "updated Post #3 (via api)". */
+  summary: string;
+  /** An instant with an offset. */
+  at: string;
+  /** A record link; its `label` is null unless the viewer may view users. */
+  actor: RecordRef | null;
+}
+
+/** `GET /models/{table}/{id}/history`: a record's trail, newest first. It needs `view` on the model and nothing more. */
+export interface HistoryPage {
+  table: string;
+  id: string;
+  entries: HistoryEntry[];
+  page: { page: number; page_size: number; total: number; total_pages: number };
+}
+
 /** A page of a relation field's choices, searched on the server (`GET .../{field}/options`). */
 export interface RelationOptions {
   items: Array<{ value: RecordId; label: string }>;

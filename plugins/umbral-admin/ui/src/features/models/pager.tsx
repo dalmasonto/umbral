@@ -27,6 +27,7 @@ export function Pager({
   totalPages,
   onPage,
   onPageSize,
+  sizes: offered = PAGE_SIZES,
 }: {
   page: number;
   pageSize: number;
@@ -34,10 +35,12 @@ export function Pager({
   totalPages: number;
   onPage: (page: number) => void;
   onPageSize: (size: number) => void;
+  /** The page sizes to offer, when the endpoint takes fewer than a list does. */
+  sizes?: number[];
 }) {
   const { from, to } = pageRange(page, pageSize, total);
   // The model's own page size is offered too, even when it is not one of the usual choices.
-  const sizes = PAGE_SIZES.includes(pageSize) ? PAGE_SIZES : [...PAGE_SIZES, pageSize].sort((a, b) => a - b);
+  const sizes = offered.includes(pageSize) ? offered : [...offered, pageSize].sort((a, b) => a - b);
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-sm">
       <p className="text-muted-foreground" aria-live="polite">

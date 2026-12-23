@@ -22,6 +22,7 @@ export function RecordSheet({ schema, state }: { schema: ModelSchema; state: She
     () => ({
       toPreview: (id) => setSearch((current) => withSheet(current, { mode: "preview", record: id })),
       toEdit: (id) => setSearch((current) => withSheet(current, { mode: "edit", record: id })),
+      toHistory: (id) => setSearch((current) => withSheet(current, { mode: "history", record: id })),
       toCreate: () => setSearch((current) => withSheet(current, { mode: "create" })),
       close: () => setSearch((current) => withSheet(current, null)),
     }),

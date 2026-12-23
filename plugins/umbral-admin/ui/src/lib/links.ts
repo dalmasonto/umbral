@@ -10,7 +10,7 @@
  */
 import type { ModelTarget } from "@/lib/api-types";
 
-export type SheetMode = "preview" | "edit" | "create";
+export type SheetMode = "preview" | "edit" | "create" | "history";
 
 export interface SheetState {
   mode: SheetMode;
@@ -59,9 +59,9 @@ export function parseSheetState(search: URLSearchParams): SheetState | null {
   const record = search.get("record");
   const mode = search.get("mode");
   if (mode === "create") return record === null ? { mode: "create" } : null;
-  if (mode !== null && mode !== "edit" && mode !== "preview") return null;
+  if (mode !== null && mode !== "edit" && mode !== "preview" && mode !== "history") return null;
   if (record === null || record === "") return null;
-  return { mode: mode === "edit" ? "edit" : "preview", record };
+  return { mode: mode === "edit" ? "edit" : mode === "history" ? "history" : "preview", record };
 }
 
 /** A reference to something the UI can link to. Servers send `{table, id, label}` for records. */

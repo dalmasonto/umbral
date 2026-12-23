@@ -5,6 +5,7 @@
 export interface RecordNav {
   toPreview: (id: string) => void;
   toEdit: (id: string) => void;
+  toHistory: (id: string) => void;
   toCreate: () => void;
   /** Leave the record: close the Sheet, or go back to the model's list from the full page. */
   close: () => void;

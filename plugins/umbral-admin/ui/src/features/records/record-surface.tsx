@@ -13,6 +13,7 @@ import { useRecord } from "@/features/records/api";
 import { isApiError } from "@/lib/api";
 import { RecordEditor } from "@/features/records/record-editor";
 import type { RecordNav } from "@/features/records/record-nav";
+import { HistoryPane } from "@/features/records/history";
 import { RecordPreview } from "@/features/records/record-preview";
 import { useRecordActions } from "@/features/records/use-record-actions";
 import type { ModelSchema, RecordDoc } from "@/lib/api-types";
@@ -87,6 +88,11 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
               <ToggleGroupItem value="edit">Edit</ToggleGroupItem>
             </ToggleGroup>
           )}
+          {!creating && id && mode !== "history" && doc?.perms.view && (
+            <Button type="button" variant="ghost" size="icon" title="History" aria-label="History" onClick={() => nav.toHistory(id)}>
+              <Icon name="history" className="size-4" />
+            </Button>
+          )}
           {fullPageLink && id && (
             <Button asChild variant="ghost" size="icon" title="Open full page" aria-label="Open full page">
               <Link to={paths.recordPage(schema.table, id)}>
@@ -142,6 +148,8 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
         <Body>
           <EmptyState icon="lock" title="You can't view this record" description="Your role may add or change it, but not read it." />
         </Body>
+      ) : mode === "history" ? (
+        <HistoryView schema={schema} doc={doc} nav={nav} />
       ) : mode === "edit" ? (
         canChange ? (
           // Keyed by the record alone: the form rebases itself on its own saves, and a refetch (the window regaining
@@ -163,6 +171,26 @@ function Body({ children }: { children: ReactNode }) {
   return <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>;
 }
 
+/** Every change to the record, paged, inside the same sheet: the way back is the record. */
+function HistoryView({ schema, doc, nav }: { schema: ModelSchema; doc: RecordDoc; nav: RecordNav }) {
+  const id = String(doc.record[doc.pk]);
+  return (
+    <>
+      <Body>
+        <HistoryPane table={schema.table} id={id} />
+      </Body>
+      <footer className="flex items-center justify-between gap-3 border-t border-border bg-background px-6 py-3">
+        <Button type="button" variant="outline" onClick={() => nav.toPreview(id)}>
+          Back to record
+        </Button>
+        <Button type="button" variant="outline" onClick={nav.close}>
+          Close
+        </Button>
+      </footer>
+    </>
+  );
+}
+
 function PreviewPane({ schema, doc, nav }: { schema: ModelSchema; doc: RecordDoc; nav: RecordNav }) {
   const id = String(doc.record[doc.pk]);
   const actions = useRecordActions({ schema, id, onDeleted: nav.close });
@@ -170,7 +198,7 @@ function PreviewPane({ schema, doc, nav }: { schema: ModelSchema; doc: RecordDoc
   return (
     <>
       <Body>
-        <RecordPreview schema={schema} doc={doc} />
+        <RecordPreview schema={schema} doc={doc} onViewHistory={() => nav.toHistory(id)} />
       </Body>
       <footer className="flex items-center justify-between gap-3 border-t border-border bg-background px-6 py-3">
         <div>

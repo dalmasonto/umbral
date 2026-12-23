@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "@/app/services";
 import type { ApiClient } from "@/lib/api";
-import { isFullRecord, type RecordDoc, type RecordId, type RecordWriteAnswer, type RelationOptions } from "@/lib/api-types";
+import { isFullRecord, type HistoryPage, type RecordDoc, type RecordId, type RecordWriteAnswer, type RelationOptions } from "@/lib/api-types";
 import { modelKeys } from "@/features/models/api";
 
 const modelPath = (table: string) => `/models/${encodeURIComponent(table)}`;
@@ -9,6 +9,8 @@ const recordPath = (table: string, id: RecordId) => `${modelPath(table)}/${encod
 
 export const recordKeys = {
   one: (table: string, id: string) => [...modelKeys.all(table), "record", id] as const,
+  /** Under the record's own key, so anything that refreshes the record refreshes what happened to it. */
+  history: (table: string, id: string, page: number, pageSize: number) => [...modelKeys.all(table), "record", id, "history", page, pageSize] as const,
   options: (table: string, field: string, search: string) => [...modelKeys.all(table), "options", field, search] as const,
 };
 
@@ -41,8 +43,20 @@ export function useSaveRecord(table: string) {
     onSuccess: (answer) => {
       // A viewer who may change but not view gets no record back: there is nothing to cache for them.
       if (isFullRecord(answer)) queryClient.setQueryData(recordKeys.one(table, String(answer.record[answer.pk])), answer);
+      // A save is a new entry in the record's history.
+      void queryClient.invalidateQueries({ queryKey: [...modelKeys.all(table), "record", isFullRecord(answer) ? String(answer.record[answer.pk]) : String(answer.id), "history"] });
       void queryClient.invalidateQueries({ queryKey: [...modelKeys.all(table), "list"] });
     },
+  });
+}
+
+/** A record's trail, newest first and paged: what was done to it, by whom, and when. */
+export function useRecordHistory(table: string, id: string, page: number, pageSize: number) {
+  const api = useApi();
+  return useQuery({
+    queryKey: recordKeys.history(table, id, page, pageSize),
+    queryFn: () => api.get<HistoryPage>(`${recordPath(table, id)}/history`, { page, page_size: pageSize }),
+    placeholderData: keepPreviousData,
   });
 }
 

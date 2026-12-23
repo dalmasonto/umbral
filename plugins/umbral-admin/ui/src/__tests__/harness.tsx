@@ -225,6 +225,9 @@ export function postServer(list: (query: URLSearchParams) => Response = () => js
   return signedInServer({
     "GET /staff/api/models/post/schema": () => json(200, schema),
     "GET /staff/api/models/post": (request) => list(new URL(request.url).searchParams),
+    // A record nobody ever wrote to: an empty trail, not an error. A test about history overrides this.
+    "GET /staff/api/models/post/1/history": () =>
+      json(200, { table: "post", id: "1", entries: [], page: { page: 1, page_size: 5, total: 0, total_pages: 1 } }),
   });
 }
 

@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { Icon } from "@/components/icon";
 import { rendererFor } from "@/features/records/fields/registry";
+import { HistoryBlock } from "@/features/records/history";
 import { InlinePreview } from "@/features/records/inlines/inline-preview";
 import type { ModelSchema, RecordDoc, SchemaField } from "@/lib/api-types";
 import { paths } from "@/lib/links";
@@ -18,7 +19,7 @@ export function previewFields(schema: ModelSchema, doc: RecordDoc): SchemaField[
  * every relation on screen is a link: related records open in their own Sheet, and reverse relations open that
  * model's list filtered to this record.
  */
-export function RecordPreview({ schema, doc }: { schema: ModelSchema; doc: RecordDoc }) {
+export function RecordPreview({ schema, doc, onViewHistory }: { schema: ModelSchema; doc: RecordDoc; onViewHistory: () => void }) {
   const fields = previewFields(schema, doc);
   const inlines = doc.inlines ?? [];
   // A reverse relation that is also an inline is already shown as its table: do not list it twice.
@@ -68,6 +69,9 @@ export function RecordPreview({ schema, doc }: { schema: ModelSchema; doc: Recor
           </ul>
         </section>
       )}
+
+      {/* What was done to this record, newest first: read through the record's own History, which needs only `view`. */}
+      {doc.perms.view && <HistoryBlock table={schema.table} id={String(doc.record[doc.pk])} onViewAll={onViewHistory} />}
     </div>
   );
 }
