@@ -28,7 +28,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::OnceCell;
 use umbral::migrate::ModelMeta;
 use umbral::orm::audit::AUDIT_TABLE;
-use umbral::orm::{DynQuerySet, F, FColExt};
+use umbral::orm::{DynQuerySet, F};
 use umbral::prelude::*;
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, Model)]
