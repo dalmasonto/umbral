@@ -36,7 +36,7 @@ use umbral::routes::RouteSpec;
 use umbral::web::{HeaderMap, Json};
 
 use super::error::ApiError;
-use super::{gate, labels, sidebar};
+use super::{gate, labels};
 use crate::AdminState;
 use crate::discovery::{discover_models, find_model, pk_column};
 use crate::pagination::Pagination;
@@ -68,7 +68,6 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
 
 /// Who is asking and what of the audit trail they may read.
 struct Reader {
-    user: umbral_auth::AuthUser,
     codenames: Option<HashSet<String>>,
     /// The audit table's own metadata, as registered.
     audit: ModelMeta,
@@ -107,7 +106,6 @@ async fn authorize(headers: &HeaderMap) -> Result<Option<Reader>, ApiError> {
             .collect::<HashSet<String>>()
     });
     Ok(Some(Reader {
-        user,
         codenames,
         audit,
         visible,
@@ -389,8 +387,14 @@ impl Context {
             }
         }
 
+        // Named exactly as the sidebar names them: the registry decides labels.
+        let model_labels: HashMap<String, String> = metas
+            .values()
+            .map(|meta| (meta.table.clone(), state.registry.label_for(meta)))
+            .collect();
+
         Self {
-            model_labels: sidebar::labels_by_table(state, &reader.user),
+            model_labels,
             metas,
             records,
             actors,

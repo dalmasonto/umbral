@@ -12,7 +12,7 @@
 //! described: not as a relation, not as a view field, not in the generated
 //! TypeScript.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use axum::Router;
 use axum::extract::{Path, State};
@@ -24,7 +24,7 @@ use umbral::routes::RouteSpec;
 use umbral::web::{HeaderMap, Json};
 
 use super::error::ApiError;
-use super::{gate, labels, model, sidebar};
+use super::{gate, labels, model};
 use crate::AdminState;
 use crate::discovery::{discover_models, pk_column};
 use crate::permcheck::{Action as Perm, AdminPerms, viewer_codenames};
@@ -53,7 +53,6 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
 
 /// The signed-in viewer and what they may open.
 struct Viewer {
-    user: umbral_auth::AuthUser,
     codenames: Option<HashSet<String>>,
 }
 
@@ -61,7 +60,7 @@ impl Viewer {
     async fn load(headers: &HeaderMap) -> Result<Self, ApiError> {
         let user = gate::staff(headers).await?;
         let codenames = viewer_codenames(&user).await;
-        Ok(Self { user, codenames })
+        Ok(Self { codenames })
     }
 
     fn may_view(&self, owner: &str, table: &str) -> bool {
@@ -78,15 +77,6 @@ impl Viewer {
         models.sort_by(|a, b| (&a.0, &a.1.table).cmp(&(&b.0, &b.1.table)));
         models
     }
-}
-
-/// The label the sidebar shows, or the model's own display name for a model the
-/// sidebar has no entry for.
-fn label_of(names: &HashMap<String, String>, meta: &ModelMeta) -> String {
-    names
-        .get(&meta.table)
-        .cloned()
-        .unwrap_or_else(|| labels::humanize(&meta.display))
 }
 
 /// The database a model is declared to live in: its own `database`, else its
@@ -171,7 +161,6 @@ pub(crate) async fn graph(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let viewer = Viewer::load(&headers).await?;
-    let names = sidebar::labels_by_table(&state, &viewer.user);
     let models = viewer.visible_models();
 
     let nodes: Vec<Value> = models
@@ -179,7 +168,7 @@ pub(crate) async fn graph(
         .map(|(owner, meta)| {
             json!({
                 "table": meta.table,
-                "label": label_of(&names, meta),
+                "label": state.registry.label_for(meta),
                 "plugin": owner,
                 "database": database_of(meta),
                 "view": meta.view.is_some(),
@@ -204,7 +193,6 @@ pub(crate) async fn views(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let viewer = Viewer::load(&headers).await?;
-    let names = sidebar::labels_by_table(&state, &viewer.user);
 
     let views: Vec<Value> = viewer
         .visible_models()
@@ -225,7 +213,7 @@ pub(crate) async fn views(
                 .collect();
             json!({
                 "table": meta.table,
-                "label": label_of(&names, meta),
+                "label": state.registry.label_for(meta),
                 "plugin": owner,
                 "database": database_of(meta),
                 "materialized": meta.materialized,

@@ -25,7 +25,7 @@ use umbral::routes::RouteSpec;
 use umbral::web::{HeaderMap, Json};
 
 use super::error::ApiError;
-use super::{catalog, gate, labels, sidebar};
+use super::{catalog, gate};
 use crate::AdminState;
 use crate::discovery::discover_models;
 
@@ -129,18 +129,12 @@ pub(crate) async fn plugins(
     };
     let grouped = report.as_ref().map(by_plugin);
 
-    // Labels exactly as the sidebar shows them (see `sidebar`).
-    let sidebar_labels = sidebar::labels_by_table(&state, &user);
-
     // Models by their TRUE owner (not by who registered them with the admin),
     // sorted by label. Every model is reachable in the admin, so each one is a
     // link target.
     let mut models: HashMap<String, Vec<(String, Value)>> = HashMap::new();
     for (owner, meta) in discover_models() {
-        let label = sidebar_labels
-            .get(&meta.table)
-            .cloned()
-            .unwrap_or_else(|| labels::humanize(&meta.display));
+        let label = state.registry.label_for(&meta);
         let model = json!({ "table": meta.table, "label": label });
         models.entry(owner).or_default().push((label, model));
     }

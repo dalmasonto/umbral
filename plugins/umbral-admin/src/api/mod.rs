@@ -56,7 +56,6 @@ mod nav;
 mod records;
 mod schema;
 mod session;
-mod sidebar;
 mod system;
 
 use axum::Router;
