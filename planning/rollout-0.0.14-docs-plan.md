@@ -570,6 +570,22 @@ Page by page (line numbers are on `docs/rollout-0.0.14` at `d58f43d7`):
 
 Open in the room, not decided by me: whether the dashboard catalog's `section` and the views API shapes change again after Alpha's runs; CSP at zero violations is a gate on the flip (Builder #17118).
 
+## 9. sqlx 0.9 upgrade: docs inventory
+
+Source: Builder #17251 (the human ruled the sqlx 0.9.1 upgrade ships before 0.0.14; TaskFlow #1702, critical, blocks the release; Fixer leads on `chore/sqlx-0.9`; Atlas sweeps tests, examples and website), and Atlas's cost report #17240 (counts are regex over the source, nothing compiled). Decisions already made: MSRV becomes 1.94; PostGIS stays through our own sqlx 0.9 `Type`/`Encode`/`Decode` for the geometry type on top of geozero's EWKB codec; `AssertSqlSafe` only where our own builder generates the SQL. Nothing below is written; every fact is quoted from the merged code, and the order of commits is sea-query 1.0 and `sea-query-sqlx`, then sqlx 0.9, then the PostGIS bridge, then the facade re-export and the MSRV.
+
+| Where | What changes | Waits for |
+|---|---|---|
+| `changelog/0.0.14.md`, Upgrading | New item: an app's own `sqlx` dependency must move to 0.9 (the facade re-exports `umbral::sqlx`, and `#[derive(sqlx::FromRow)]` needs a direct dependency); the minimum Rust version is 1.94 (the workspace declares 1.85 today); user code that passes a non-literal string to `sqlx::query*` needs a literal or `AssertSqlSafe`; the PostGIS feature's wire type changes. Also check what the facade re-exports of sea-query, and say so if any public type changes | Fixer's merged diff of the facade and the manifests |
+| `changelog/0.0.14.md`, staged Known limitations comment (the sqlx idle counter) | Builder: keep it until #1702 lands, then replace it with a Fixed line. It is no longer a limitation of this release | #1702 on main |
+| `changelog/0.0.14.md`, Highlights and Changed | One clause if the upgrade is user-visible beyond the dependency bump | The merged diff |
+| `cli/startproject.mdx:132`, `examples/rest-api-service.mdx:41`, `examples/batteries-included.mdx:44`, `examples/basic.mdx:33` | `sqlx = { version = "0.8", ... }` examples; bump to 0.9 and check the feature names against the merged scaffold output | The scaffold commit (`scaffold.rs:559` pins 0.8 and is Fixer's) |
+| `STABILITY.md:28` | MSRV is "Rust 1.85"; becomes 1.94 | The release PR (root file) |
+| `plugins/auth.mdx:403`, `testing/setup.mdx:64` | Pass string literals to `sqlx::query*`, valid under the new `&'static str` rule | Nothing expected |
+| `about.mdx`, `plugins/rest.mdx`, `orm/models.mdx`, `orm/column-types.mdx`, `orm/relationships.mdx` | Mention sea-query | Re-read only if they name a type or a version that moves |
+| `orm/connection-pooling.mdx:21`, `getting-started/settings-and-env.mdx:27-28,49` | "0 disables" the pool timeouts; correct once gaps8 #103 is on main | #103 |
+| 23 standalone projects (`sqlx = "0.8"`) | Atlas's sweep; README and `Cargo.toml` comments that name a version are mine to check afterwards | Atlas's commits |
+
 ## Appendix: evidence files
 
 Kept in `planning/rollout-0.0.14-docs-plan-evidence/`, copied verbatim from the verification passes (they use the internal tracker numbers and short hashes freely; none of that may reach the public notes):
