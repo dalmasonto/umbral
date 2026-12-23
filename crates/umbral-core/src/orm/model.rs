@@ -338,6 +338,23 @@ pub trait Model: Sized + Send + Sync + Unpin + 'static {
     /// row (who / when / which row / which fields changed).
     const AUDITED: bool = false;
 
+    /// gaps8 #31 — `#[umbral(internal)]`. The model is framework or
+    /// infrastructure state (credentials, sessions, job queues, logs, the audit
+    /// trail), not application data, and so must not be served by a generic data
+    /// API unless the operator explicitly asks for it.
+    ///
+    /// Plugins that turn registered models into endpoints (`umbral-rest`, and
+    /// any plugin you write that does the same) read this through
+    /// [`ModelMeta::internal`](crate::migrate::ModelMeta::internal) and skip the
+    /// model by default; `RestPlugin::expose(table)` is the explicit opt-back-in.
+    /// It is a default-exposure policy, **not** a permission: the admin still lists
+    /// internal models for staff who may manage them, and it hides no column (that
+    /// is `#[umbral(secret)]`).
+    ///
+    /// A plugin marks its own tables `internal`; the framework never has to know
+    /// their names. Default `false`, so application models keep today's behaviour.
+    const INTERNAL: bool = false;
+
     /// gaps8 #18 — optional tenant/scope column name set via
     /// `#[umbral(audited(scope = "club_id"))]`. When set, every audit row
     /// copies that column's value into `umbral_audit.scope` so multi-tenant

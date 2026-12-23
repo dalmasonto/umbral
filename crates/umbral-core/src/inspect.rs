@@ -2142,6 +2142,7 @@ pub fn render_initial_migration(schema: &IntrospectedSchema) -> MigrationFile {
                 .collect(),
             soft_delete: false,
             audited: false,
+            internal: false,
             // inspectdb introspects TABLES; a view it finds becomes a plain model
             // with `view: None`, i.e. the framework will not try to manage it.
             view: None,

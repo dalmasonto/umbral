@@ -1,6 +1,6 @@
 //! End-to-end coverage for umbral-openapi. Boot the App once with
-//! RestPlugin + OpenApiPlugin + AuthPlugin (so the default block-list
-//! test has something to hide) + a Note model, then hit the two
+//! RestPlugin + OpenApiPlugin + AuthPlugin (so the default-closed
+//! `#[umbral(internal)]` test has something to hide) + a Note model, then hit the two
 //! generated routes through axum's `oneshot`.
 
 #![allow(dead_code, private_interfaces)]
@@ -231,7 +231,7 @@ async fn default_block_list_keeps_auth_user_out_of_the_spec() {
     let schemas = v["components"]["schemas"].as_object().expect("schemas");
     assert!(
         !schemas.contains_key("AuthUser"),
-        "AuthUser should be hidden by the default block-list; got {:?}",
+        "AuthUser is `#[umbral(internal)]` and should be hidden by default; got {:?}",
         schemas.keys().collect::<Vec<_>>()
     );
     let paths = v["paths"].as_object().expect("paths");

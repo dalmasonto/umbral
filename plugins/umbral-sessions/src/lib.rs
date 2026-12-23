@@ -174,6 +174,9 @@ pub const DEFAULT_TTL_SECONDS: i64 = 14 * 24 * 60 * 60;
 /// using a custom user model write their own resolver against the
 /// `user_id` text and parse it however their PK type expects.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+// gaps8 #31: session rows (the hashed token as the id, the owner, the session
+// data) are authentication state, closed to REST by default.
+#[umbral(internal)]
 pub struct Session {
     pub id: String,
     /// Indexed: `destroy_user` (audit_2 H7) and `clearsessions` filter on

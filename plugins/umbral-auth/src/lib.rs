@@ -112,7 +112,8 @@ pub use password_validation::{
 pub use auth_routes::client_ip;
 pub use bearer_auth::{BearerAuthentication, parse_bearer_header};
 pub use challenge::{
-    AuthChallenge, change_password, change_password_keeping, reset_password,
+    AuthChallenge, CredentialRevocation, RevocationOutcome, change_password,
+    change_password_keeping, reset_password, revoke_credentials_after_password_change,
     revoke_on_password_change_enabled, set_revoke_on_password_change, start_email_verification,
     start_password_reset, verify_email,
 };
@@ -348,6 +349,10 @@ pub trait UserModel: Model + Send + Sync + 'static {
 /// round-trip is the only way to get a plugin-prefixed table name
 /// until the attribute lands.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+// gaps8 #31: user rows (emails, staff flags, last-login times) are framework
+// state, closed to REST by default. `RestPlugin::expose(["auth_user"])` is the
+// explicit opt-in, and `password_hash` is stripped even then.
+#[umbral(internal)]
 pub struct AuthUser {
     pub id: i64,
     /// `trim` + `lowercase` (gaps3 #34) canonicalize the username on the

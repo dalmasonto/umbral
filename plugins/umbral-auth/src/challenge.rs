@@ -21,13 +21,21 @@ pub const PURPOSE_PASSWORD_RESET: &str = "password_reset";
 /// never stored — only `base64(sha256(plaintext))`. Single-use (`used_at`),
 /// time-boxed (`expires_at`), and (for codes) attempt-capped (`attempts`).
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+// gaps8 #31: pending verification and password-reset challenges are
+// authentication state, closed to REST by default (`secret_hash` is also
+// `#[umbral(secret)]`, so it never leaves the server even if an operator
+// exposes the table).
+#[umbral(internal)]
 pub struct AuthChallenge {
     pub id: i64,
     #[umbral(on_delete = "cascade")]
     pub user_id: ForeignKey<AuthUser>,
     #[umbral(max_length = 32)]
     pub purpose: String,
-    #[umbral(max_length = 64)]
+    /// `secret` (gaps8 #31): for an email-verification challenge this is the
+    /// SHA-256 of a 6-digit code, a space of one million values that falls to an
+    /// offline attack in milliseconds, so it must never reach a client.
+    #[umbral(max_length = 64, secret)]
     pub secret_hash: String,
     pub expires_at: DateTime<Utc>,
     pub attempts: i32,
@@ -469,29 +477,127 @@ pub async fn change_password_keeping(
         .await?;
     // 4. Best-effort revocation of every OTHER bearer token and session so a
     //    stolen credential cannot survive a password change (gaps6 #26).
-    if revoke_on_password_change_enabled() {
-        if let Err(e) = crate::token::AuthToken::revoke_other_for_user(user.id, keep_token_id).await
-        {
+    // The outcome is for callers that report it to a person (the admin); here every
+    // failure is already logged inside, and the password change has succeeded.
+    let _outcome =
+        revoke_credentials_after_password_change(user.id, keep_token_id, keep_session_token, true)
+            .await;
+    Ok(())
+}
+
+/// What one revocation step of [`revoke_credentials_after_password_change`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevocationOutcome {
+    /// That many records were revoked (possibly zero: the user had none to end).
+    Revoked(u64),
+    /// The active session store cannot enumerate a user's sessions (the
+    /// stateless `CookieStore`, or a custom store that only implements
+    /// `destroy_user`), so other sessions stay signed in until they expire. A
+    /// warning naming the store was logged. Only ever reported for sessions.
+    Unsupported,
+    /// Nothing was attempted: the app turned revocation off
+    /// ([`crate::AuthPlugin::revoke_other_sessions_on_password_change`]) and the
+    /// caller asked for that opt-out to be honoured.
+    NotAttempted,
+    /// The store or the database returned an error (logged at ERROR). Some or all
+    /// of the records may still be live.
+    Failed,
+}
+
+/// The outcome of [`revoke_credentials_after_password_change`], one per
+/// credential kind, so a caller can tell the user what actually happened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CredentialRevocation {
+    /// The user's cookie / server-side sessions.
+    pub sessions: RevocationOutcome,
+    /// The user's bearer tokens.
+    pub tokens: RevocationOutcome,
+}
+
+/// Revoke `user_id`'s bearer tokens and sessions after their password changed,
+/// except the ones the caller is still using (gaps6 #26, gaps8 #32).
+///
+/// The single place that policy lives, so the opt-out, the token revocation and
+/// the "this store cannot revoke" warning cannot drift between callers.
+/// [`change_password_keeping`] uses it for a user changing their own password;
+/// an admin resetting a password can share it:
+///
+/// - a user (or admin) changing their OWN password keeps the credential in use:
+///   `revoke_credentials_after_password_change(me.id, current_token_id,
+///   Some(current_session_token), true)`;
+/// - an admin resetting ANOTHER user's password revokes everything that user
+///   holds, and does not let the app-wide opt-out (which is about people
+///   changing their own password) stop a staff reset, as [`reset_password`]
+///   does not either: `revoke_credentials_after_password_change(target.id,
+///   None, None, false)`.
+///
+/// Best-effort by design: the password has already been rotated, so a failure
+/// here must not undo or fail the change. Every failure is logged, never
+/// dropped, and is reported in the returned [`CredentialRevocation`]. With
+/// `honour_opt_out` set and revocation turned off, nothing is revoked and both
+/// outcomes are [`RevocationOutcome::NotAttempted`].
+pub async fn revoke_credentials_after_password_change(
+    user_id: i64,
+    keep_token_id: Option<i64>,
+    keep_session_token: Option<&str>,
+    honour_opt_out: bool,
+) -> CredentialRevocation {
+    if honour_opt_out && !revoke_on_password_change_enabled() {
+        return CredentialRevocation {
+            sessions: RevocationOutcome::NotAttempted,
+            tokens: RevocationOutcome::NotAttempted,
+        };
+    }
+    let tokens = match crate::token::AuthToken::revoke_other_for_user(user_id, keep_token_id).await
+    {
+        Ok(n) => RevocationOutcome::Revoked(n),
+        Err(e) => {
             tracing::error!(
-                user_id = user.id,
+                user_id,
                 error = %e,
                 "change-password: failed to revoke other bearer tokens"
             );
+            RevocationOutcome::Failed
         }
-        if let Err(e) =
-            umbral_sessions::revoke_user_sessions_except(&user.id.to_string(), keep_session_token)
-                .await
-        {
-            if !matches!(e, umbral_sessions::SessionError::RevocationUnsupported) {
-                tracing::error!(
-                    user_id = user.id,
-                    error = %e,
-                    "change-password: failed to revoke other sessions"
-                );
-            }
+    };
+    let sessions = match umbral_sessions::revoke_user_sessions_except(
+        &user_id.to_string(),
+        keep_session_token,
+    )
+    .await
+    {
+        Ok(n) => RevocationOutcome::Revoked(n),
+        // gaps8 #32: a store that cannot enumerate a user's sessions (the
+        // stateless `CookieStore`, or a custom store that only implements
+        // `destroy_user`) answers "unsupported". This used to be matched and
+        // dropped without a trace, so the "a stolen credential cannot survive a
+        // password change" guarantee was silently not delivered. The password
+        // change itself has already succeeded, so this stays a warning, but it
+        // names the store so an operator can see which part of the config to fix.
+        Err(umbral_sessions::SessionError::RevocationUnsupported) => {
+            tracing::warn!(
+                user_id,
+                store = ?umbral_sessions::store::active_store(),
+                concat!(
+                    "change-password: the active session store cannot revoke a user's ",
+                    "other sessions, so this user's other sessions stay signed in until ",
+                    "they expire. Use a server-side store (DbStore, RedisStore, or a ",
+                    "custom store that implements `destroy_user_except`) if a password ",
+                    "change must log other devices out"
+                )
+            );
+            RevocationOutcome::Unsupported
         }
-    }
-    Ok(())
+        Err(e) => {
+            tracing::error!(
+                user_id,
+                error = %e,
+                "change-password: failed to revoke other sessions"
+            );
+            RevocationOutcome::Failed
+        }
+    };
+    CredentialRevocation { sessions, tokens }
 }
 
 pub async fn reset_password(token: &str, new_password: &str) -> Result<(), crate::AuthError> {

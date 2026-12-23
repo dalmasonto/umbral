@@ -93,3 +93,12 @@ http-body-util = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
+# gaps8 #32: tests/change_password_unsupported_store_warns.rs captures the
+# `tracing` output of a password change on a store that cannot revoke.
+tracing-subscriber = "0.3"
+# gaps8 #31: tests/rest_*.rs mount a `RestPlugin` next to AuthPlugin to prove,
+# over the real HTTP path, that the auth tables are closed by default and that
+# their digest columns never reach a response. Dev-only and path-only (a
+# versioned dev-dep would block `cargo publish`); umbral-rest does not depend on
+# umbral-auth, so there is no cycle.
+umbral-rest = { path = "../umbral-rest" }

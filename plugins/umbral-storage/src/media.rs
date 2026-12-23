@@ -917,7 +917,9 @@ async fn record_tracking_row(filename: &str, content_type: &str, stored: &Stored
 /// `media_file` — one row per uploaded file. The admin renders this like
 /// any other model so a developer can browse / delete uploads.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
-#[umbral(display = "Media file", icon = "file")]
+// gaps8 #31 `internal`: the media tracking table maps storage keys to owners and
+// feeds the file access gate, so it is closed to REST by default.
+#[umbral(display = "Media file", icon = "file", internal)]
 pub struct MediaFile {
     pub id: i64,
     /// Storage key — the relative path under the media dir.

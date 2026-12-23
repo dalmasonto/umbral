@@ -727,13 +727,20 @@ impl<T> QuerySet<T> {
 
     /// Snapshot the rows this queryset selects — the pre-image an audited write
     /// records (gaps3 #54). Empty (and free) unless the model is `audited`.
-    async fn audit_pre(&self, backend: &str) -> Vec<serde_json::Map<String, JsonValue>>
+    ///
+    /// **Fails closed (gaps8 #74):** when the pre-image cannot be read the error is returned and
+    /// the caller returns it before any statement runs, because a write that cannot be recorded
+    /// is not made.
+    async fn audit_pre(
+        &self,
+        backend: &str,
+    ) -> Result<Vec<serde_json::Map<String, JsonValue>>, sqlx::Error>
     where
         T: crate::orm::Model,
     {
         let meta = crate::migrate::ModelMeta::for_::<T>();
         if !meta.audited {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let mut conds: Vec<sea_query::Condition> = Vec::new();
         for p in &self.predicates {
@@ -742,14 +749,21 @@ impl<T> QuerySet<T> {
         for e in self.implicit_predicates() {
             conds.push(sea_query::Condition::all().add(e));
         }
-        crate::orm::dynamic::audit_snapshot(&meta, &conds).await
+        crate::orm::dynamic::audit_before_image(&meta, &conds).await
     }
 
     /// Record an audited write against the rows `ids` names.
+    ///
+    /// `written` is the set of columns the write SET (the keys of the map given to
+    /// `update_values`, the column of an `update_expr`; empty for a delete or a
+    /// create). The before/after images come through the client-facing field
+    /// policy, which strips secret columns, so a secret column the write set is
+    /// recorded from this list as `"changed"`, with no value (gaps8 #31).
     async fn audit_post(
         before: Vec<serde_json::Map<String, JsonValue>>,
         ids: &[JsonValue],
         action: &str,
+        written: &[&str],
     ) where
         T: crate::orm::Model,
     {
@@ -757,25 +771,18 @@ impl<T> QuerySet<T> {
         if !meta.audited {
             return;
         }
-        // DELETE has no after-image; for CREATE/UPDATE re-read BY PK — re-running
-        // the caller's filter would miss a row whose filtered column just changed.
-        let after = if action == crate::orm::audit::DELETE {
-            Vec::new()
-        } else {
-            match crate::orm::audit::pk_in_condition(&meta, ids) {
-                Some(c) => crate::orm::dynamic::audit_snapshot(&meta, &[c]).await,
-                None => Vec::new(),
-            }
-        };
-        let pairs = if action == crate::orm::audit::CREATE {
-            after
-                .into_iter()
-                .map(|a| (crate::orm::audit::pk_of(&meta, &a), None, Some(a)))
-                .collect()
-        } else {
-            crate::orm::dynamic::audit_pairs(&meta, before, after)
-        };
-        crate::orm::audit::record_many(&meta, action, pairs).await;
+        if action == crate::orm::audit::DELETE {
+            // DELETE has no after-image: the pre-image IS the record.
+            let pairs = crate::orm::dynamic::audit_pairs(&meta, before, Vec::new());
+            let marked = crate::orm::audit::secret_columns_written(&meta, written.iter().copied());
+            crate::orm::audit::record_many_marked(&meta, action, pairs, &marked).await;
+            return;
+        }
+        // CREATE/UPDATE: re-read BY PK — re-running the caller's filter would miss a row
+        // whose filtered column just changed. gaps8 #74: if the after-image cannot be read
+        // the write still happened, so the helper records "after-image unavailable".
+        let written: Vec<String> = written.iter().map(|w| w.to_string()).collect();
+        crate::orm::dynamic::audit_record_after(&meta, action, before, ids, &written).await;
     }
 
     /// Predicates the ORM adds on its own, independent of what the caller
@@ -1849,6 +1856,29 @@ fn describe_predicate<T>(predicate: &Predicate<T>) -> String {
         .unwrap_or_else(|| "your predicate".to_string())
 }
 
+/// Add one column to a typed-read `SELECT` list (gaps8 #45).
+///
+/// `xml`, `ltree` and `bit varying` columns are Rust `String`s, but sqlx's `String` decode accepts only
+/// text-like Postgres types, so a bare `SELECT "body"` fails on every typed read with
+/// `String (as SQL type TEXT) is not compatible with SQL type xml`. They are read as
+/// `CAST("body" AS text) AS "body"`, the same projection `backup.rs` already uses when dumping these
+/// columns. Every other column is selected as-is.
+pub(crate) fn push_typed_column(
+    sel: &mut sea_query::SelectStatement,
+    name: &str,
+    ty: crate::orm::SqlType,
+) {
+    use crate::orm::SqlType;
+    if matches!(ty, SqlType::Xml | SqlType::Ltree | SqlType::Bit) {
+        sel.expr_as(
+            Expr::col(Alias::new(name)).cast_as(Alias::new("text")),
+            Alias::new(name),
+        );
+    } else {
+        sel.column(Alias::new(name));
+    }
+}
+
 /// Terminal methods for every `QuerySet<T>` where `T: Model`.
 ///
 /// Each terminal that materializes `T` carries a FromRow bound on the
@@ -1906,16 +1936,16 @@ fn prepare_update_field_value(
     field: &crate::orm::FieldSpec,
     val: &serde_json::Value,
     seal_masked: bool,
-) -> Result<Option<sea_query::Value>, crate::orm::write::WriteError> {
+) -> Result<Option<sea_query::SimpleExpr>, crate::orm::write::WriteError> {
     use crate::orm::write::{WriteError, json_to_sea_value, now_for_column, user_for_column};
     if field.primary_key || field.auto_now_add || field.auto_user_add {
         return Ok(None);
     }
     if field.auto_now {
-        return Ok(Some(now_for_column(field.ty)));
+        return Ok(Some(now_for_column(field.ty).into()));
     }
     if field.auto_user {
-        return Ok(Some(user_for_column(field.ty)));
+        return Ok(Some(user_for_column(field.ty).into()));
     }
     let normalized = crate::orm::write::normalize_json(field.trim, field.lowercase, val);
     let val = normalized.as_ref().unwrap_or(val);
@@ -1962,7 +1992,10 @@ fn prepare_update_field_value(
     let val = sealed.as_ref().unwrap_or(val);
     let sea_value =
         json_to_sea_value(field.ty, val, field.nullable, field.name, fk_pk_hint(field))?;
-    Ok(Some(sea_value))
+    // gaps8 #45: xml / ltree / bit varying are bound through `CAST(.. AS <type>)`.
+    Ok(Some(crate::orm::write::bound_value_expr(
+        field.ty, sea_value,
+    )))
 }
 
 impl<T: Model> QuerySet<T> {
@@ -2016,7 +2049,13 @@ impl<T: Model> QuerySet<T> {
         if let Some(cols) = &self.only_cols {
             q.clear_selects();
             for c in cols {
-                q.column(Alias::new(c.as_str()));
+                // A joined alias (`category__name`) is not one of T's own fields: select it plain.
+                match T::FIELDS.iter().find(|f| f.name == c.as_str()) {
+                    Some(f) => push_typed_column(q, f.name, f.ty),
+                    None => {
+                        q.column(Alias::new(c.as_str()));
+                    }
+                }
             }
         }
     }
@@ -2896,7 +2935,9 @@ impl<T: Model> QuerySet<T> {
         let mut q = self.build_query_for(backend);
         q.clear_selects();
         for col in &chosen {
-            q.column(Alias::new(col.name.as_str()));
+            // gaps8 #71: xml / ltree / bit varying are read as `CAST(.. AS text)`; every
+            // other column is selected exactly as before.
+            push_typed_column(&mut q, col.name.as_str(), col.ty);
         }
         match pool {
             DbPool::Sqlite(pool) => {
@@ -3096,10 +3137,18 @@ impl<T: Model> QuerySet<T> {
             );
             for col in &info.child_cols {
                 let alias = format!("{}__{}", info.rel_name, col.name);
-                outer.expr_as(
-                    Expr::col((join_alias.clone(), Alias::new(col.name.as_str()))),
-                    Alias::new(alias),
-                );
+                let child_col = Expr::col((join_alias.clone(), Alias::new(col.name.as_str())));
+                // gaps8 #71: xml / ltree / bit varying are read as `CAST(.. AS text)`.
+                if matches!(
+                    col.ty,
+                    crate::orm::SqlType::Xml
+                        | crate::orm::SqlType::Ltree
+                        | crate::orm::SqlType::Bit
+                ) {
+                    outer.expr_as(child_col.cast_as(Alias::new("text")), Alias::new(alias));
+                } else {
+                    outer.expr_as(child_col, Alias::new(alias));
+                }
             }
         }
 
@@ -4184,7 +4233,7 @@ impl<T: Model> QuerySet<T> {
         let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Write);
         let backend = pool.backend_name();
         // gaps3 #54: the pre-image, read before the write lands. Free unless audited.
-        let audit_before = self.audit_pre(backend).await;
+        let audit_before = self.audit_pre(backend).await?;
         let mut stmt = self.build_delete_for(backend);
         let pk = pk_field::<T>();
         // gaps6 #14: a subscribed `post_delete:<table>` needs the FULL row
@@ -4195,7 +4244,14 @@ impl<T: Model> QuerySet<T> {
         let has_sub =
             pk.is_some() && crate::signals::has_subscribers(&format!("post_delete:{}", T::TABLE));
         if has_sub {
-            stmt.returning_all();
+            match crate::orm::write::typed_returning::<T>() {
+                Some(clause) => {
+                    stmt.returning(clause);
+                }
+                None => {
+                    stmt.returning_all();
+                }
+            }
         } else if let Some(field) = pk {
             stmt.returning_col(Alias::new(field.name));
         }
@@ -4290,7 +4346,7 @@ impl<T: Model> QuerySet<T> {
         };
         let count = ids.len() as u64;
         if !ids.is_empty() {
-            Self::audit_post(audit_before, &ids, crate::orm::audit::DELETE).await;
+            Self::audit_post(audit_before, &ids, crate::orm::audit::DELETE, &[]).await;
 
             // gaps3 #29 / gaps6 #14: PER-ROW `post_delete:<table>`, not only the
             // bulk signal. `save()` and `update_or_create()` emit per-row signals;
@@ -4384,7 +4440,7 @@ impl<T: Model> QuerySet<T> {
         let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Write);
         let backend = pool.backend_name();
         // gaps3 #54: the pre-image, read before the write lands. Free unless audited.
-        let audit_before = self.audit_pre(backend).await;
+        let audit_before = self.audit_pre(backend).await?;
 
         let mut stmt = sea_query::Query::update();
         stmt.table(crate::db::router::schema_qualified_table(T::TABLE));
@@ -4436,7 +4492,7 @@ impl<T: Model> QuerySet<T> {
         };
         let count = ids.len() as u64;
         if !ids.is_empty() {
-            Self::audit_post(audit_before, &ids, crate::orm::audit::UPDATE).await;
+            Self::audit_post(audit_before, &ids, crate::orm::audit::UPDATE, &[col_name]).await;
             crate::signals::emit_bulk_post_save::<T>(ids, false).await;
         }
         Ok(count)
@@ -4491,10 +4547,17 @@ impl<T: Model> QuerySet<T> {
         let atomic = self.should_atomic_wrap();
         let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Write);
         let backend = pool.backend_name();
-        let audit_before = self.audit_pre(backend).await;
+        let audit_before = self.audit_pre(backend).await?;
         let mut stmt = self.build_update_for(backend, &values, true)?;
         let input_values = values;
-        stmt.returning_all();
+        match crate::orm::write::typed_returning::<T>() {
+            Some(clause) => {
+                stmt.returning(clause);
+            }
+            None => {
+                stmt.returning_all();
+            }
+        }
 
         let rows: Vec<T> = match pool {
             DbPool::Sqlite(pool) => {
@@ -4581,7 +4644,13 @@ impl<T: Model> QuerySet<T> {
                 })
                 .unwrap_or_default();
             if !ids.is_empty() {
-                Self::audit_post(audit_before, &ids, crate::orm::audit::UPDATE).await;
+                Self::audit_post(
+                    audit_before,
+                    &ids,
+                    crate::orm::audit::UPDATE,
+                    &input_values.keys().map(String::as_str).collect::<Vec<_>>(),
+                )
+                .await;
                 crate::signals::emit_bulk_post_save::<T>(ids, false).await;
             }
             for row in &rows {
@@ -4612,7 +4681,7 @@ impl<T: Model> QuerySet<T> {
         let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Write);
         let backend = pool.backend_name();
         // gaps3 #54: the pre-image, read before the write lands. Free unless audited.
-        let audit_before = self.audit_pre(backend).await;
+        let audit_before = self.audit_pre(backend).await?;
         let mut stmt = self.build_update_for(backend, &values, seal_masked)?;
         let input_values = values;
         // RETURNING <pk> so bulk_post_save can include the matched ids.
@@ -4712,7 +4781,13 @@ impl<T: Model> QuerySet<T> {
         };
         let count = ids.len() as u64;
         if !ids.is_empty() {
-            Self::audit_post(audit_before, &ids, crate::orm::audit::UPDATE).await;
+            Self::audit_post(
+                audit_before,
+                &ids,
+                crate::orm::audit::UPDATE,
+                &input_values.keys().map(String::as_str).collect::<Vec<_>>(),
+            )
+            .await;
             crate::signals::emit_bulk_post_save::<T>(ids, false).await;
         }
         Ok(count)
@@ -4741,7 +4816,7 @@ impl<T: Model> QuerySet<T> {
         let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Write);
         let backend = pool.backend_name();
         // gaps3 #54: the pre-image, read before the write lands. Free unless audited.
-        let audit_before = self.audit_pre(backend).await;
+        let audit_before = self.audit_pre(backend).await?;
         let now = chrono::Utc::now();
         let mut stmt = sea_query::Query::update();
         stmt.table(crate::db::router::schema_qualified_table(T::TABLE));
@@ -4824,7 +4899,7 @@ impl<T: Model> QuerySet<T> {
         };
         let count = ids.len() as u64;
         if !ids.is_empty() {
-            Self::audit_post(audit_before, &ids, crate::orm::audit::DELETE).await;
+            Self::audit_post(audit_before, &ids, crate::orm::audit::DELETE, &[]).await;
             crate::signals::emit_bulk_post_delete::<T>(ids).await;
         }
         Ok(count)
@@ -5011,9 +5086,11 @@ impl<T: Model> QuerySet<T> {
 /// `T::FIELDS` entry, wraps it in a fresh `QuerySet<T>`, and forwards.
 impl<T: Model> Manager<T> {
     fn queryset(&self) -> QuerySet<T> {
-        let columns: Vec<Alias> = T::FIELDS.iter().map(|f| Alias::new(f.name)).collect();
-        let query = Query::select()
-            .columns(columns)
+        let mut select = Query::select();
+        for f in T::FIELDS {
+            push_typed_column(&mut select, f.name, f.ty);
+        }
+        let query = select
             .from(crate::db::router::schema_qualified_table(T::TABLE))
             .take();
         let mut qs = QuerySet::new(query);
@@ -5802,7 +5879,7 @@ impl<T: Model> Manager<T> {
         };
         let count = ids.len() as u64;
         if !ids.is_empty() {
-            QuerySet::<T>::audit_post(Vec::new(), &ids, crate::orm::audit::CREATE).await;
+            QuerySet::<T>::audit_post(Vec::new(), &ids, crate::orm::audit::CREATE, &[]).await;
             crate::signals::emit_bulk_post_save::<T>(ids, true).await;
         }
         Ok(count)
@@ -6248,7 +6325,7 @@ impl<T: Model> Manager<T> {
                 let mut sel = sea_query::Query::select();
                 sel.from(crate::db::router::schema_qualified_table(T::TABLE));
                 for f in T::FIELDS {
-                    sel.column(Alias::new(f.name));
+                    push_typed_column(&mut sel, f.name, f.ty);
                 }
                 if let Ok(pk_sea) =
                     crate::orm::write::json_to_sea_value(pkf.ty, &pk_val, false, pkf.name, None)
@@ -6260,17 +6337,13 @@ impl<T: Model> Manager<T> {
                             let (sql, values) = sel.build_sqlx(SqliteQueryBuilder);
                             sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
                                 .fetch_optional(p)
-                                .await
-                                .ok()
-                                .flatten()
+                                .await?
                         }
                         DbPool::Postgres(ref p) => {
                             let (sql, values) = sel.build_sqlx(PostgresQueryBuilder);
                             sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
                                 .fetch_optional(p)
-                                .await
-                                .ok()
-                                .flatten()
+                                .await?
                         }
                     };
                     prev_row.and_then(|r| {
@@ -6473,6 +6546,27 @@ impl<T: Model> Manager<T> {
             .collect::<Result<_, _>>()?;
         stmt.and_where(sea_query::Expr::col(Alias::new(pk_name)).is_in(pk_seas));
 
+        // gaps8 #73: an audited model reads the rows it is about to change (by primary key, the
+        // same set the UPDATE targets) so the UPDATE can be recorded with a before-image.
+        let audit_meta = if T::AUDITED {
+            Some(crate::migrate::ModelMeta::for_::<T>())
+        } else {
+            None
+        };
+        let audit_before = match &audit_meta {
+            Some(meta) => {
+                let pks: Vec<serde_json::Value> = serialized
+                    .iter()
+                    .map(|(pk_val, _)| pk_val.clone())
+                    .collect();
+                match crate::orm::audit::pk_in_condition(meta, &pks) {
+                    Some(cond) => crate::orm::dynamic::audit_before_image(meta, &[cond]).await?,
+                    None => Vec::new(),
+                }
+            }
+            None => Vec::new(),
+        };
+
         let pool = resolve_pool::<T>(None, crate::db::RouteOp::Write);
         let affected = match pool {
             DbPool::Sqlite(pool) => {
@@ -6492,6 +6586,14 @@ impl<T: Model> Manager<T> {
                     .rows_affected()
             }
         };
+        // gaps8 #73: every non-PK column is SET by a bulk update, so a secret column is recorded
+        // as "changed" (never by value, gaps8 #31), even where the new value equals the old.
+        if let Some(meta) = &audit_meta
+            && !audit_before.is_empty()
+        {
+            let written: Vec<String> = update_cols.iter().map(|f| f.name.to_string()).collect();
+            crate::orm::dynamic::audit_record_update(meta, audit_before, &written).await;
+        }
         Ok(affected)
     }
 
@@ -6852,7 +6954,7 @@ impl<T: Model> Manager<T> {
                 let mut sel = Query::select();
                 sel.from(crate::db::router::schema_qualified_table(T::TABLE));
                 for field in T::FIELDS {
-                    sel.column(Alias::new(field.name));
+                    push_typed_column(&mut sel, field.name, field.ty);
                 }
                 let pk_sea_sel = crate::orm::write::json_to_sea_value(
                     pk_field.ty,
@@ -6918,7 +7020,14 @@ impl<T: Model> Manager<T> {
             .map_err(SaveError::Write)?;
             stmt.and_where(Expr::col(Alias::new(pk_field.name)).eq(pk_sea));
             // RETURNING * so we can return the updated row.
-            stmt.returning_all();
+            match crate::orm::write::typed_returning::<T>() {
+                Some(clause) => {
+                    stmt.returning(clause);
+                }
+                None => {
+                    stmt.returning_all();
+                }
+            }
 
             let mut row = match pool {
                 DbPool::Sqlite(pool) => {

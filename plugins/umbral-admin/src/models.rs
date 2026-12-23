@@ -39,7 +39,9 @@ use umbral::orm::Model;
 /// last-write-wins semantics. When the macro grows `#[umbral(unique)]`,
 /// `user_id` gets the attribute and the race window closes.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, Model)]
-#[umbral(display = "User preference", icon = "settings-2")]
+// gaps8 #31 `internal`: per-user UI state is the admin's own bookkeeping,
+// closed to REST by default.
+#[umbral(display = "User preference", icon = "settings-2", internal)]
 pub struct AdminUserPref {
     pub id: i64,
     /// FK to `auth_user` (typed FK at the Model level is a follow-on;
@@ -434,7 +436,9 @@ pub async fn upsert(prefs: AdminUserPref) -> Result<AdminUserPref, sqlx::Error> 
 /// every column carries `#[umbral(noedit)]` so the form path can't mutate
 /// rows even if someone navigates directly to the edit URL.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, Model)]
-#[umbral(display = "Audit log", icon = "scroll-text")]
+// gaps8 #31 `internal`: the admin audit trail records who did what to which
+// row, closed to REST by default.
+#[umbral(display = "Audit log", icon = "scroll-text", internal)]
 pub struct AdminAuditLog {
     pub id: i64,
     /// FK to `auth_user`.

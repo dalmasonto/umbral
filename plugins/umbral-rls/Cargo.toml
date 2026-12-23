@@ -19,10 +19,12 @@ tokio = { version = "1", features = ["rt"] }
 tracing = "0.1"
 
 [features]
-default = ["admin"]
-# Expose read-only admin status widget (`admin_widget()`) and full inspection
-# page (`admin_view()`). Turn off (`default-features = false`) for slim builds
-# without `umbral-admin` in the dependency graph.
+# Nothing is on by default: `cargo add umbral-rls` must not add another plugin's
+# crate to the dependency graph (plugins depend on the `umbral` facade, never on
+# each other by default; gaps8 #33). Opt in with `features = ["admin"]`.
+default = []
+# Expose the read-only admin status widget (`admin_widget()`, `admin_card_widget()`)
+# and the full inspection page (`admin_view()`). Pulls `umbral-admin` into the graph.
 admin = ["dep:umbral-admin", "dep:serde_json"]
 
 [dev-dependencies]
@@ -36,4 +38,9 @@ tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
 tower = { version = "0.5", features = ["util"] }
 umbral-auth = { path = "../umbral-auth" }
+# Self dev-dependency: turns the `admin` feature on for this crate's own test
+# build, so `tests/admin_surface.rs` (gated on `feature = "admin"`) still runs
+# under a plain `cargo test -p umbral-rls` now that `admin` is not a default.
+# Path-only on purpose: a version here would block `cargo publish`.
+umbral-rls = { path = ".", features = ["admin"] }
 umbral-sessions = { path = "../umbral-sessions" }

@@ -7,7 +7,7 @@
 //! auto-user nullability, choices/multichoice values, and plugin hygiene.
 
 use crate::backend::DatabaseBackend;
-use crate::settings::{Environment, Settings};
+use crate::settings::{Environment, Settings, redact_url_userinfo};
 
 /// The insecure dev default for `Settings.secret_key`. Kept in sync with
 /// `crate::settings::default_secret_key()`; that function returns an owned
@@ -553,25 +553,6 @@ fn is_sqlite_in_prod(environment: &Environment, database_url: &str) -> bool {
             .split_once(':')
             .map(|(scheme, _)| scheme.eq_ignore_ascii_case("sqlite"))
             .unwrap_or(false)
-}
-
-/// Mask the userinfo of a connection URL for a boot-check message so a
-/// password embedded in `database_url` never lands in the log. Mirrors
-/// `crate::settings`'s own redaction; kept local so `check.rs` needn't reach
-/// into a sibling's private helper.
-fn redact_url_userinfo(url: &str) -> String {
-    let Some(scheme_end) = url.find("://") else {
-        return url.to_string();
-    };
-    let after = scheme_end + 3;
-    let authority_end = url[after..]
-        .find(['/', '?', '#'])
-        .map(|i| after + i)
-        .unwrap_or(url.len());
-    match url[after..authority_end].find('@') {
-        Some(at) => format!("{}***{}", &url[..after], &url[after + at..]),
-        None => url.to_string(),
-    }
 }
 
 /// Warn when `log_level` is `debug` or `trace` in `Environment::Prod`.
@@ -1122,7 +1103,7 @@ pub fn run_all(ctx: &CheckContext<'_>, checks: &[SystemCheck]) -> Vec<SystemChec
 mod tests {
     use super::{
         allowed_hosts_has_wildcard, host_validation_unenforced, is_loopback_bind,
-        is_sqlite_in_prod, prod_secret_key_error, redact_url_userinfo,
+        is_sqlite_in_prod, prod_secret_key_error,
     };
     use crate::settings::Environment;
 
@@ -1209,15 +1190,6 @@ mod tests {
         ));
         // SQLite outside Prod is expected (tests / local dev).
         assert!(!is_sqlite_in_prod(&Environment::Dev, "sqlite::memory:"));
-    }
-
-    #[test]
-    fn redact_url_userinfo_masks_password() {
-        assert_eq!(
-            redact_url_userinfo("postgres://u:p@host/db"),
-            "postgres://***@host/db"
-        );
-        assert_eq!(redact_url_userinfo("sqlite::memory:"), "sqlite::memory:");
     }
 
     /// gaps7 #116: pin `check::is_postgres_only` in exact agreement with

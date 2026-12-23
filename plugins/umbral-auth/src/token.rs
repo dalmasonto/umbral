@@ -73,6 +73,9 @@ pub const TOKEN_PREFIX: &str = "umbral_";
 /// (a failure to write does not fail the auth). Useful for "this
 /// token has not been used in 90 days, prune it" cleanup jobs.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+// gaps8 #31: who holds a credential, its label and when it was last used are
+// credential metadata, closed to REST by default.
+#[umbral(internal)]
 pub struct AuthToken {
     pub id: i64,
     /// Owning user. FK against `auth_user.id`. `ON DELETE CASCADE`
@@ -86,7 +89,12 @@ pub struct AuthToken {
     /// UNIQUE constraint protects against the (cryptographically
     /// negligible) chance of two random keys hashing to the same
     /// digest, and lets the lookup path stop at the first match.
-    #[umbral(max_length = 64, unique)]
+    ///
+    /// `secret` (gaps8 #31): the digest never leaves the server. Every
+    /// serializer (REST, GraphQL, the admin data API, OpenAPI, nested writes)
+    /// strips it, and it cannot be filtered, searched or ordered on, which
+    /// would otherwise leak it one prefix at a time.
+    #[umbral(max_length = 64, unique, secret)]
     pub key_hash: String,
     /// Human label. Shown in admin listings and the management
     /// CLI; never used for lookup. Defaults to "default" when the

@@ -16,6 +16,16 @@ use umbral::auth::{FnAuthentication, Identity};
 use umbral::orm::{ForeignKey, M2M};
 use umbral_rest::{ApiError, IsAuthenticated, ResourceConfig, RestPlugin};
 
+/// A registered model that declared itself `internal` (gaps8 #31): stands in for
+/// a framework table, so the "closed table" assertion below is about a real
+/// registered model rather than a name that simply doesn't exist.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "cv_internal", internal)]
+struct CvInternal {
+    id: i64,
+    note: String,
+}
+
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
 #[umbral(table = "cv_tag")]
 struct CvTag {
@@ -185,6 +195,7 @@ async fn boot() -> axum::Router {
     let app = umbral::App::builder()
         .settings(settings)
         .database("default", pool)
+        .model::<CvInternal>()
         .model::<CvTag>()
         .model::<CvArticle>()
         .model::<CvComment>()
@@ -385,7 +396,20 @@ async fn custom_views_can_call_nested_create_update_bulk_and_in_tx_with_full_sec
     assert_eq!(s_tx_rb, StatusCode::BAD_REQUEST);
     assert_eq!(CvArticle::objects().count().await.unwrap(), count_before);
 
-    // 7. Blocked table (`auth_user`) is rejected even when called directly.
+    // 7. A closed table is rejected even when called directly: an `internal`
+    // model that IS registered (so the rejection is the gate, not "no such
+    // table"), and the framework's `auth_user`.
+    let mut body = Map::new();
+    body.insert("note".to_string(), json!("written through a custom view"));
+    let err = umbral_rest::nested_create("cv_internal", body, Some(&Identity::user("alice")))
+        .await
+        .expect_err("an internal model must be rejected");
+    assert!(matches!(err, ApiError::NotFound(_)), "{err:?}");
+    assert_eq!(
+        CvInternal::objects().count().await.unwrap(),
+        0,
+        "a custom view wrote an internal table"
+    );
     let err = umbral_rest::nested_create("auth_user", Map::new(), Some(&Identity::user("alice")))
         .await
         .expect_err("blocked table must be rejected");

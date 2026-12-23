@@ -354,7 +354,7 @@ pub mod shutdown {
 /// run at route-build time (before boot) and need to check the environment
 /// without forcing the app to be fully initialised.
 pub mod settings {
-    pub use umbral_core::settings::{client_ip, get, get_opt};
+    pub use umbral_core::settings::{client_ip, get, get_opt, redact_url_userinfo};
 }
 
 pub mod db {
@@ -497,7 +497,7 @@ pub mod migrate {
         plugin_order, plugin_order_opt, record_applied, registered_api_endpoints,
         registered_models, registered_models_opt, registered_plugins, render_operation_for, run,
         run_checked, run_checked_in, run_for_schema, run_for_schema_in, run_in, run_shared,
-        run_shared_in, show, show_in, squash_in, table_alias,
+        run_shared_in, show, show_in, squash_in, table_alias, table_is_internal,
     };
 }
 
@@ -526,7 +526,8 @@ pub mod plugin {
     //! prelude so `use umbral::prelude::*;` brings it in.
 
     pub use umbral_core::plugin::{
-        ApiEndpoint, AppContext, Plugin, PluginError, StaticDir, StaticFile, block_on_ready,
+        ApiEndpoint, AppContext, BlockOnReadyError, Plugin, PluginError, StaticDir, StaticFile,
+        block_on_ready, block_on_ready_checked,
     };
 }
 
