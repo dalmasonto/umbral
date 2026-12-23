@@ -1,14 +1,11 @@
-//! Template-facing data shapes — the structs handlers populate before
-//! invoking `render`.
+//! Data shapes the Data API builds its answers from.
 //!
-//! Three concerns live here, all on the "structure the data so
-//! minijinja can iterate it" side:
+//! Two concerns live here, both on the "structure the data so a
+//! response can be built from it" side:
 //!
-//!   - `SidebarApp` / `SidebarModel` — the nav tree.
-//!   - `FormField` + `form_fields_for` — one create/edit row per
+//!   - `view_groups` — the sidebar's groups of custom views.
+//!   - `FormField` + `form_fields_in` — one create/edit row per
 //!     non-hidden column, with the input kind already chosen.
-//!   - `ModelView` / `ColumnView` — the detail / read view's typed
-//!     column list.
 //!
 //! Each function is pure: it reads `ModelMeta` (from the migration
 //! registry) or `AdminConfig` (the developer-supplied per-model
@@ -28,87 +25,15 @@ use crate::rows::WriteMode;
 // Sidebar context
 // =========================================================================
 
-/// Template-facing representation of one sidebar model link.
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct SidebarModel {
-    pub table: String,
-    pub label: String,
-    pub icon: String,
-}
-
-/// Template-facing group of models for one plugin.
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct SidebarApp {
-    pub plugin: String,
-    pub label: String,
-    pub models: Vec<SidebarModel>,
-}
-
-/// Build the per-plugin nav tree. Reads the registry's `apps()` cut
-/// (which already honours `Plugin::admin_register` + the auto-discovered
-/// fallback) and reshapes each entry for direct template consumption.
-///
-/// Permission gating (gaps2 #83): when `PermissionsPlugin` is installed,
-/// loads the viewer's full codename set once and passes it to `apps()` so
-/// each model entry is filtered against `"<plugin>.view_<table>"`. Superusers
-/// and cases where the plugin is absent skip the load (codenames = `None`),
-/// matching the no-op fallback that the rest of the admin uses.
-pub(crate) async fn sidebar_apps(
-    state: &AdminState,
-    user: &umbral_auth::AuthUser,
-) -> Vec<SidebarApp> {
-    // Resolve the viewer's codenames once (one DB round-trip) so the
-    // per-model filter in `apps()` is in-memory. Superusers see everything;
-    // when PermissionsPlugin isn't installed the check is a no-op (None).
-    let viewer_codenames: Option<std::collections::HashSet<String>> =
-        if !crate::permcheck::permissions_installed() || user.is_superuser {
-            None
-        } else {
-            let user_id = user.id.to_string();
-            match umbral_permissions::user_perms(&user_id).await {
-                Ok(set) => Some(set),
-                Err(err) => {
-                    tracing::warn!(
-                        user_id = user_id.as_str(),
-                        error = %err,
-                        "sidebar_apps: failed to load viewer codenames; showing no models"
-                    );
-                    // Deny-by-default: an empty set means no model passes the
-                    // view-codename check. Consistent with permcheck::check's
-                    // "unwrap_or_else(|_| false)" policy.
-                    Some(std::collections::HashSet::new())
-                }
-            }
-        };
-
-    state
-        .registry
-        .apps(user, viewer_codenames.as_ref())
-        .into_iter()
-        .map(|app| SidebarApp {
-            plugin: app.plugin.clone(),
-            label: app.label.clone(),
-            models: app
-                .models
-                .into_iter()
-                .map(|r| SidebarModel {
-                    table: r.model.table.clone(),
-                    label: r.label.clone(),
-                    icon: r.icon.clone().unwrap_or_else(|| "table".to_string()),
-                })
-                .collect(),
-        })
-        .collect()
-}
-
 /// Build the sidebar's custom-view groups: non-hidden views the user may
 /// see (codename-filtered), clustered by `.group()` (default "Pages"),
 /// preserving registration order within a group and first-seen group order.
+/// A view's identity is its `slug` (its normalized path); where it is drawn is
+/// the client's business.
 pub(crate) async fn view_groups(
     state: &AdminState,
     user: &umbral_auth::AuthUser,
 ) -> Vec<serde_json::Value> {
-    let base = crate::branding::current().base_path;
     // Preserve first-seen group order with an explicit order vec +
     // HashMap so insertion order is stable without BTreeMap's sort.
     let mut order: Vec<String> = Vec::new();
@@ -128,7 +53,6 @@ pub(crate) async fn view_groups(
             order.push(group.clone());
         }
         groups.entry(group).or_default().push(serde_json::json!({
-            "href":  format!("{}/custom-views/{}/", base, v.path()),
             "label": v.title(),
             "icon":  v.icon().unwrap_or("file-text"),
             "slug":  v.slug(),
@@ -139,69 +63,6 @@ pub(crate) async fn view_groups(
         .map(|name| {
             let views = groups.remove(&name).unwrap_or_default();
             serde_json::json!({ "label": name, "views": views })
-        })
-        .collect()
-}
-
-/// Build the widget-section JSON for a page, omitting any widget whose
-/// `permission` codename the user lacks. Returns the same JSON shape the
-/// dashboard and custom-view templates consume:
-/// `[{ title, subtitle, widgets: [{ key, title, kind, span:{cols,rows} }] }]`.
-///
-/// A section whose every widget is filtered out still appears with an empty
-/// `widgets` array; the template's `{% if section.widgets | length > 0 %}`
-/// guard skips the heading + grid in that case.
-///
-/// Graceful no-op: `has_codename` returns `true` when `PermissionsPlugin`
-/// is absent, so uninstalled projects see all widgets (staff-only baseline).
-pub(crate) async fn accessible_widget_sections_json(
-    sections: &[crate::widgets::WidgetSection],
-    user: &umbral_auth::AuthUser,
-) -> Vec<serde_json::Value> {
-    // gaps3 #8: resolve every DISTINCT permission codename ONCE and
-    // CONCURRENTLY, rather than one sequential `has_codename` await per
-    // widget. Many widgets share a codename, so the dedup shrinks the work
-    // and `join_all` runs the remaining checks in parallel — the render
-    // stays a single round of concurrent lookups regardless of widget count.
-    let codes: std::collections::HashSet<&'static str> = sections
-        .iter()
-        .flat_map(|s| s.widgets.iter())
-        .filter_map(|w| w.permission)
-        .collect();
-    let results = futures_util::future::join_all(
-        codes
-            .into_iter()
-            .map(|code| async move { (code, crate::permcheck::has_codename(user, code).await) }),
-    )
-    .await;
-    let allowed: std::collections::HashMap<&'static str, bool> = results.into_iter().collect();
-
-    sections
-        .iter()
-        .map(|section| {
-            let widgets_json: Vec<serde_json::Value> = section
-                .widgets
-                .iter()
-                // A widget with no permission is always shown; otherwise it
-                // must be in `allowed` (every widget permission is in `codes`).
-                .filter(|w| {
-                    w.permission
-                        .is_none_or(|code| allowed.get(code).copied().unwrap_or(false))
-                })
-                .map(|w| {
-                    serde_json::json!({
-                        "key":   w.key,
-                        "title": w.title,
-                        "kind":  w.kind.as_str(),
-                        "span":  { "cols": w.default_span.cols, "rows": w.default_span.rows },
-                    })
-                })
-                .collect();
-            serde_json::json!({
-                "title":    section.title,
-                "subtitle": section.subtitle,
-                "widgets":  widgets_json,
-            })
         })
         .collect()
 }
@@ -369,12 +230,10 @@ pub(crate) struct FormField {
     /// backend is wired. Empty string for non-file fields and for an
     /// empty value.
     pub value_url: String,
-    /// Per-field validation message (gaps2 #43). Populated by the
-    /// create / update handlers when `validate_form` rejects the
-    /// submitted value for this field; rendered as a red hint line
-    /// under the input by `form.html`. Empty string = no error (the
-    /// template skips the markup), which is the default on every GET
-    /// render and on a field that validated cleanly.
+    /// Per-field validation message (gaps2 #43). Populated when
+    /// `validate_form_in` rejects the submitted value for this field.
+    /// Empty string = no error, which is the default on a field that
+    /// validated cleanly.
     pub error: String,
 }
 
@@ -385,32 +244,8 @@ pub(crate) struct ChoiceOption {
     pub label: String,
 }
 
-/// Build the form-field list for one model.
-///
-/// Three filters drop a column from the form:
-///   1. it's the primary key (never editable directly);
-///   2. the derive attribute `#[umbral(noform)]` is set;
-///   3. the column is the model's `password_field` (handled separately).
-///
-/// On create forms (`prefill.is_none()`) we append one synthetic
-/// password field so the create flow can capture an initial password.
-/// Edit forms route password changes through the dedicated
-/// `/change-password` endpoint instead.
-pub(crate) fn form_fields_for(
-    model: &ModelMeta,
-    prefill: Option<&HashMap<String, String>>,
-    cfg: Option<&AdminConfig>,
-) -> Vec<FormField> {
-    form_fields_in(model, prefill, cfg, WriteMode::Update)
-}
-
-/// [`form_fields_for`] for a form that CREATES a record or one that CHANGES it
-/// (see [`WriteMode`]): a `noedit` column is read-only only when changing.
-///
-/// `form_fields_for` is this with [`WriteMode::Update`], which is what the template
-/// admin has always shown. TODO(gaps8 #91): the template handlers that still call it
-/// are deleted by the admin flip, and the wrapper goes with them; the JSON API and
-/// the inline rows already call this with the mode of the write.
+/// The fields of a form that CREATES a record or one that CHANGES it (see
+/// [`WriteMode`]): a `noedit` column is read-only only when changing.
 pub(crate) fn form_fields_in(
     model: &ModelMeta,
     prefill: Option<&HashMap<String, String>>,
@@ -542,35 +377,10 @@ pub(crate) fn form_fields_in(
     result
 }
 
-/// Validate one create/edit form submission against the model's
-/// editable fields, returning `field_name → message` for every
-/// failure (gaps2 #43).
-///
-/// We show ALL field errors at once, each below its own input;
-/// this is the server-side pass that produces them. It walks the SAME
-/// `FormField` list the form renders (via `form_fields_for`) so the
-/// exclusion logic — pk / noform / auto_now / auto_now_add / password —
-/// is shared and can't drift from what the user actually sees.
-///
-/// The map is collected exhaustively (never break on the first
-/// failure) so a single re-render surfaces every problem. An empty map
-/// means "submit is clean as far as static validation can tell"; the
-/// handler then proceeds to the DB write, where a UNIQUE / constraint
-/// violation that validation can't predict still surfaces at the top
-/// of the form.
-pub(crate) fn validate_form(
-    model: &ModelMeta,
-    form: &HashMap<String, String>,
-    cfg: Option<&AdminConfig>,
-) -> std::collections::BTreeMap<String, String> {
-    validate_form_in(model, form, cfg, WriteMode::Update)
-}
-
-/// [`validate_form`] for a submission that CREATES a record or one that CHANGES it.
+/// Validate a submission that CREATES a record or one that CHANGES it.
 /// A `noedit` column is skipped (it is read-only) only when changing; on a create it
 /// is checked like any other field, so a missing NOT NULL `email` is reported as
-/// required instead of failing in the database. `validate_form` is this with
-/// [`WriteMode::Update`], kept for the template handlers the admin flip deletes.
+/// required instead of failing in the database.
 pub(crate) fn validate_form_in(
     model: &ModelMeta,
     form: &HashMap<String, String>,
@@ -696,212 +506,6 @@ fn valid_time(value: &str) -> bool {
 fn valid_datetime_local(value: &str) -> bool {
     chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S").is_ok()
         || chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M").is_ok()
-}
-
-// =========================================================================
-// M2M form context
-// =========================================================================
-
-/// Maximum number of selectable-option rows loaded for an M2M picker.
-///
-/// Matches the FK picker's default `page_size` (20 per page, up to
-/// ~10 pages shown before HTMX search kicks in) at the same order of
-/// magnitude. Selected items that fall outside this window are fetched
-/// separately and appended so they always render as pre-checked.
-///
-/// Raise this if the typical catalogue is larger and the HTMX
-/// chip-picker (gaps2 follow-up) hasn't landed yet. Do NOT remove the
-/// cap: without it, a 100k-row target table materialises the whole
-/// table into memory on every form render.
-pub(crate) const M2M_OPTION_CAP: u64 = 200;
-
-/// Template-facing description of one M2M field on the parent form.
-///
-/// The admin's form template loops over `m2m_fields` after the
-/// regular `fields` and renders a checkbox list per entry: every
-/// candidate child row from `candidates`, with the ones in
-/// `selected_values` pre-checked. The form POST handler walks the
-/// same set on submit and calls `set_junction_dynamic` to persist
-/// the new selection.
-///
-/// The chip-picker template branch at `field_editor.html:m2m` is the
-/// future-facing UX for large child sets (HTMX typeahead). The v1
-/// checkbox list rendered against `m2m_fields` works for the
-/// permissions-app shape (tens of permissions per content type).
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct M2MFormField {
-    /// Field ident on the parent struct (`"permissions"` for
-    /// `Group.permissions`). Used as the form input name —
-    /// the POST handler reads `m2m_<field_name>` multi-values.
-    pub name: String,
-    /// Display label — falls back to the field name. Title-cased
-    /// at the template layer for the section heading.
-    pub label: String,
-    /// Junction-table name derived by the migration engine. Carried
-    /// for the form POST so the handler doesn't have to re-look-up.
-    /// The string is internal — application code reaches it via
-    /// the macro-emitted `<Parent>::<field>_junction_table()`.
-    pub junction_table: String,
-    /// Candidate child rows for the picker.
-    ///
-    /// Bounded to [`M2M_OPTION_CAP`] rows so a large target table
-    /// does not materialise into memory on every form render.
-    /// Currently-selected items that fall outside the cap window are
-    /// fetched separately and appended so they always appear as
-    /// pre-checked entries in the list.
-    pub candidates: Vec<M2MCandidate>,
-    /// Currently-selected child PKs, in string form. The template
-    /// pre-checks any candidate whose `value` matches an entry here.
-    pub selected_values: Vec<String>,
-}
-
-/// One row in the M2M candidate list — the value the form binds
-/// (the child's PK string) and a human-readable label.
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct M2MCandidate {
-    pub value: String,
-    pub label: String,
-}
-
-/// Build the per-M2M-field form context for `parent`.
-///
-/// For each entry in `parent.m2m_relations`:
-///   1. Look up the target model's `ModelMeta` from the registry.
-///   2. Fetch every row in the target table (string-shaped via
-///      `DynQuerySet::fetch_as_strings`).
-///   3. If `parent_pk_value` is `Some(pk)` (edit form), query the
-///      auto-generated junction for the current selection and
-///      pre-check those entries; on create forms (`None`), the
-///      selection starts empty.
-///
-/// Async because both queries hit the DB; called from the create /
-/// edit / update handlers right before the template render.
-pub(crate) async fn form_m2m_fields_for(
-    parent: &ModelMeta,
-    parent_pk_value: Option<&str>,
-) -> Vec<M2MFormField> {
-    if parent.m2m_relations.is_empty() {
-        return Vec::new();
-    }
-    let mut out = Vec::with_capacity(parent.m2m_relations.len());
-    // Parent PK column — required to compute the junction
-    // `parent_id` value and to load the current selection.
-    let parent_pk_col = parent.fields.iter().find(|c| c.primary_key);
-    for rel in &parent.m2m_relations {
-        // 1) Find the target ModelMeta in the live registry.
-        let Some(target) = umbral::migrate::registered_models()
-            .into_iter()
-            .find(|m| m.table == rel.target_table)
-        else {
-            // Target model isn't registered — silently skip rather
-            // than panic; the admin shouldn't crash because of a
-            // misconfigured app.
-            continue;
-        };
-        let Some(child_pk_col) = target.fields.iter().find(|c| c.primary_key) else {
-            continue;
-        };
-        // 2) Fetch up to M2M_OPTION_CAP candidate child rows, projected
-        //    to (PK, str).  A second pass below appends any currently-
-        //    selected items that fall outside the cap so they always
-        //    render as pre-checked even when the target table is large.
-        let label_col_name = target
-            .fields
-            .iter()
-            .find(|c| c.is_string_repr)
-            .map(|c| c.name.clone())
-            .unwrap_or_else(|| child_pk_col.name.clone());
-        let select_cols = if label_col_name == child_pk_col.name {
-            vec![child_pk_col.name.clone()]
-        } else {
-            vec![child_pk_col.name.clone(), label_col_name.clone()]
-        };
-        let candidate_rows = umbral::orm::DynQuerySet::for_meta(&target)
-            .select_cols(&select_cols)
-            .limit(M2M_OPTION_CAP)
-            .fetch_as_strings()
-            .await
-            .unwrap_or_default();
-        let mut candidates: Vec<M2MCandidate> = candidate_rows
-            .into_iter()
-            .filter_map(|row| {
-                let value = row.get(&child_pk_col.name).cloned()?;
-                let label = row
-                    .get(&label_col_name)
-                    .cloned()
-                    .unwrap_or_else(|| value.clone());
-                Some(M2MCandidate { value, label })
-            })
-            .collect();
-        // 3) Current selection — only on edit forms (where we have a
-        //    parent PK). Junction queries `SELECT DISTINCT child_id
-        //    FROM <junction> WHERE parent_id = <pk>` via the core
-        //    helper that handles per-side SqlType binding + per-
-        //    backend decoding.
-        let selected_values: Vec<String> = match (parent_pk_col, parent_pk_value) {
-            (Some(pk_col), Some(pk_str)) => {
-                let junction_table = format!("{}_{}", parent.table, rel.field_name);
-                let parent_value = match umbral::orm::write::json_to_sea_value(
-                    pk_col.ty,
-                    &serde_json::Value::String(pk_str.to_string()),
-                    false,
-                    &pk_col.name,
-                    None,
-                ) {
-                    Ok(v) => v,
-                    Err(_) => continue,
-                };
-                umbral::orm::load_junction_selection(
-                    &junction_table,
-                    parent_value,
-                    child_pk_col.ty,
-                    Some(parent.name.as_str()),
-                )
-                .await
-                .unwrap_or_default()
-            }
-            _ => Vec::new(),
-        };
-        // 4) Ensure every currently-selected item appears in the
-        //    candidates list even if it falls beyond M2M_OPTION_CAP.
-        //    Build a set of PKs already in candidates; fetch any
-        //    missing selected rows by their PKs and append them.
-        if !selected_values.is_empty() {
-            let in_candidates: std::collections::HashSet<&str> =
-                candidates.iter().map(|c| c.value.as_str()).collect();
-            let missing: Vec<String> = selected_values
-                .iter()
-                .filter(|v| !in_candidates.contains(v.as_str()))
-                .cloned()
-                .collect();
-            if !missing.is_empty() {
-                let extra_rows = umbral::orm::DynQuerySet::for_meta(&target)
-                    .select_cols(&select_cols)
-                    .filter_in_strings(&child_pk_col.name, &missing)
-                    .fetch_as_strings()
-                    .await
-                    .unwrap_or_default();
-                for row in extra_rows {
-                    let Some(value) = row.get(&child_pk_col.name).cloned() else {
-                        continue;
-                    };
-                    let label = row
-                        .get(&label_col_name)
-                        .cloned()
-                        .unwrap_or_else(|| value.clone());
-                    candidates.push(M2MCandidate { value, label });
-                }
-            }
-        }
-        out.push(M2MFormField {
-            name: rel.field_name.clone(),
-            label: rel.field_name.clone(),
-            junction_table: format!("{}_{}", parent.table, rel.field_name),
-            candidates,
-            selected_values,
-        });
-    }
-    out
 }
 
 /// Coerce a stored DB value into the shape the corresponding HTML input
@@ -1091,36 +695,8 @@ pub(crate) fn editor_kind(col: &umbral::migrate::Column) -> &'static str {
     }
 }
 
-// =========================================================================
-// Model view (detail page columns)
-// =========================================================================
-
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct ModelView {
-    pub name: String,
-    pub table: String,
-    pub fields: Vec<ColumnView>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct ColumnView {
-    pub name: String,
-    pub nullable: bool,
-    pub primary_key: bool,
-    /// Lowercase SQL type name for template filter logic.
-    pub sql_type: String,
-    /// Form/display widget kind for this column, from `input_kind`:
-    /// `"image"` / `"file"` for FileField/ImageField columns, otherwise
-    /// the SqlType-derived kind (`"text"`, `"number"`, …). The
-    /// changelist + preview templates branch on `"image"` / `"file"`
-    /// to render a thumbnail / download link instead of the raw
-    /// storage key.
-    pub kind: String,
-}
-
-/// Lowercase SQL-type label rendered into the detail view's column
-/// chips so templates can branch on type kind without inspecting
-/// `SqlType` directly.
+/// Lowercase SQL-type label the API reports for a column, so a client can branch on
+/// type kind without knowing `SqlType`.
 pub(crate) fn sql_type_name(ty: SqlType) -> &'static str {
     match ty {
         SqlType::SmallInt | SqlType::Integer => "integer",
@@ -1148,63 +724,17 @@ pub(crate) fn sql_type_name(ty: SqlType) -> &'static str {
     }
 }
 
-/// Template-facing model description — every column, in declaration
-/// order. Used by the detail page.
-pub(crate) fn model_for_template(model: &ModelMeta) -> ModelView {
-    ModelView {
-        name: model.name.clone(),
-        table: model.table.clone(),
-        fields: model
-            .fields
-            .iter()
-            .map(|c| ColumnView {
-                name: c.name.clone(),
-                nullable: c.nullable,
-                primary_key: c.primary_key,
-                sql_type: sql_type_name(c.ty).to_string(),
-                kind: input_kind(c).to_string(),
-            })
-            .collect(),
-    }
-}
-
-/// Same as `model_for_template` but filtered to the configured
-/// `display_cols`. Used by the changelist when the admin model
-/// restricts which columns appear in the table.
-pub(crate) fn model_for_template_cols(model: &ModelMeta, display_cols: &[String]) -> ModelView {
-    let valid: std::collections::HashSet<&str> =
-        model.fields.iter().map(|c| c.name.as_str()).collect();
-    let fields: Vec<ColumnView> = display_cols
-        .iter()
-        .filter(|n| valid.contains(n.as_str()))
-        .map(|n| {
-            let col = model.fields.iter().find(|c| &c.name == n).unwrap();
-            ColumnView {
-                name: col.name.clone(),
-                nullable: col.nullable,
-                primary_key: col.primary_key,
-                sql_type: sql_type_name(col.ty).to_string(),
-                kind: input_kind(col).to_string(),
-            }
-        })
-        .collect();
-    ModelView {
-        name: model.name.clone(),
-        table: model.table.clone(),
-        fields,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{editor_kind, form_fields_for, format_for_input, input_kind};
+    use super::{editor_kind, form_fields_in, format_for_input, input_kind};
+    use crate::rows::WriteMode;
     use umbral::migrate::{Column, ModelMeta};
     use umbral::orm::{FkAction, SqlType};
 
     /// Reproduce ShowcaseEntry's `long_content` EXACTLY — Model + Form
     /// derives, `#[form(...)]` before `#[umbral(widget)]`, on an
     /// `Option<String>` — through the real macro → `ModelMeta::for_`
-    /// → `form_fields_for`, and assert the rendered `field.kind` is
+    /// → `form_fields_in`, and assert the rendered `field.kind` is
     /// `markdown` (not a bare `text` input). This is the end-to-end
     /// answer to "what is field.kind?" using the actually-compiled code.
     #[derive(Debug, Clone, Default, sqlx::FromRow, umbral::orm::Model, umbral::forms::Form)]
@@ -1243,7 +773,7 @@ mod tests {
         assert_eq!(input_kind(col), "markdown", "field.kind should be markdown");
 
         // And the full form-field build the template iterates.
-        let fields = form_fields_for(&meta, None, None);
+        let fields = form_fields_in(&meta, None, None, WriteMode::Update);
         let f = fields
             .iter()
             .find(|f| f.name == "long_content")
@@ -1347,7 +877,7 @@ mod tests {
                 col("updated_at", true, false, false),
             ],
         );
-        let fields = form_fields_for(&model, None, None);
+        let fields = form_fields_in(&model, None, None, WriteMode::Update);
         let names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
         assert!(names.contains(&"phone"), "regular fields still surface");
         assert!(
@@ -1372,7 +902,7 @@ mod tests {
         body.help = "Markdown supported — headings, lists, code.".to_string();
 
         let model = meta("post", vec![col("id", false, false, true), body]);
-        let fields = form_fields_for(&model, None, None);
+        let fields = form_fields_in(&model, None, None, WriteMode::Update);
         let f = fields
             .iter()
             .find(|f| f.name == "body")
@@ -1569,7 +1099,7 @@ mod tests {
         form.insert("name".to_string(), "".to_string()); // blank required text
         form.insert("age".to_string(), "abc".to_string()); // not a number
 
-        let errors = super::validate_form(&model, &form, None);
+        let errors = super::validate_form_in(&model, &form, None, WriteMode::Update);
         assert_eq!(errors.len(), 2, "both fields must report, got {errors:?}");
         assert_eq!(
             errors.get("name").map(String::as_str),
@@ -1599,7 +1129,7 @@ mod tests {
         form.insert("name".to_string(), "Ada".to_string());
         form.insert("age".to_string(), "42".to_string());
 
-        let errors = super::validate_form(&model, &form, None);
+        let errors = super::validate_form_in(&model, &form, None, WriteMode::Update);
         assert!(errors.is_empty(), "valid form should pass, got {errors:?}");
     }
 
@@ -1616,7 +1146,7 @@ mod tests {
 
         let mut bad = std::collections::HashMap::new();
         bad.insert("status".to_string(), "archived".to_string());
-        let errors = super::validate_form(&model, &bad, None);
+        let errors = super::validate_form_in(&model, &bad, None, WriteMode::Update);
         assert_eq!(
             errors.get("status").map(String::as_str),
             Some("Select a valid option.")
@@ -1624,7 +1154,7 @@ mod tests {
 
         let mut good = std::collections::HashMap::new();
         good.insert("status".to_string(), "draft".to_string());
-        assert!(super::validate_form(&model, &good, None).is_empty());
+        assert!(super::validate_form_in(&model, &good, None, WriteMode::Update).is_empty());
     }
 
     /// A non-nullable column WITH a DB default is not required (the DB
@@ -1640,7 +1170,7 @@ mod tests {
         let mut form = std::collections::HashMap::new();
         form.insert("flag".to_string(), "".to_string());
         assert!(
-            super::validate_form(&model, &form, None).is_empty(),
+            super::validate_form_in(&model, &form, None, WriteMode::Update).is_empty(),
             "a column with a DEFAULT is not required"
         );
     }

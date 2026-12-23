@@ -1,11 +1,8 @@
 //! `<admin base>/api/dashboard/…`: the dashboard's catalog, layout, widget data
 //! and CSV export.
 //!
-//! These four endpoints predate the Admin Data API and the template admin's
-//! HTMX dashboard still calls them, so they keep their paths and their HTML
-//! behaviour (a request carrying `HX-Request: true` is answered with the
-//! widget's HTML fragment). What this module adds is what a single-page client
-//! needs on top:
+//! These four endpoints predate the Admin Data API, so they keep their paths.
+//! What this module adds is what a single-page client needs on top:
 //!
 //! - the catalog advertises every widget's **filters** (`period`, `date_range`,
 //!   `datetime_range`, `choice`), so a client can draw the controls without
@@ -33,17 +30,16 @@ use super::error::ApiError;
 use super::window::{parse_day_window, parse_window};
 use super::{csrf, gate};
 use crate::AdminState;
-use crate::handlers::dashboard::{can_view_widget, resolve_widget_params, widget_fragment};
+use crate::dashboard::{can_view_widget, resolve_widget_params};
 use crate::models;
-use crate::util::is_htmx;
 use crate::widgets::{
     CatalogEntry, CatalogSection, FilterSpec, Span, Widget, WidgetFilter, WidgetFilterKind,
     WidgetInstance,
 };
 
 /// A filter as the data answer reports it: the declaration plus what is in
-/// force for this request. `carry` / `carry_lead` (query fragments that exist
-/// to drive the HTML templates) are deliberately not part of it.
+/// force for this request. `carry` / `carry_lead` (query fragments for building
+/// a control's URL) are deliberately not part of it: a client builds its own.
 #[derive(Serialize)]
 struct ResolvedFilter {
     #[serde(flatten)]
@@ -149,9 +145,8 @@ async fn visible_groups<'a>(state: &'a AdminState, user: &umbral_auth::AuthUser)
 /// and the list runs section by section in
 /// the order the developer declared them, so a client groups by `section.index`
 /// and draws a heading over each group. The arrangement is the viewer's saved
-/// layout, applied to each section on its own by the SAME function the template
-/// dashboard uses ([`crate::view::apply_saved_layout`]), so the two admins cannot
-/// disagree about where a widget goes: saved widgets first, in saved order and at
+/// layout, applied to each section on its own by
+/// [`crate::view::apply_saved_layout`]: saved widgets first, in saved order and at
 /// their saved size; every other widget after them, in registration order (a newly
 /// installed plugin's widget appears rather than vanishing); an entry naming a
 /// widget that is gone, or that the viewer may not see, is ignored, and so is a
@@ -181,7 +176,7 @@ pub(crate) async fn catalog(
 }
 
 /// The entries of every group, each group ordered and sized by `layout`, through
-/// the template admin's own [`crate::view::apply_saved_layout`] (one rule, no copy).
+/// [`crate::view::apply_saved_layout`] (one rule, no copy).
 ///
 /// The groups reach that function as the section list it takes, one JSON section
 /// per group, and the arranged list is read back onto the entries. A saved span the
@@ -451,8 +446,8 @@ fn check_window(widget: &Widget, query: &str) -> Result<(), ApiError> {
 
 /// `GET /api/dashboard/widgets/{key}/data`: compute one widget.
 ///
-/// JSON for a client; an HTML fragment for an HTMX swap. A `datetime_range` or
-/// `date_range` the server cannot honour is a `422` (see [`check_window`]).
+/// A `datetime_range` or `date_range` the server cannot honour is a `422` (see
+/// [`check_window`]).
 pub(crate) async fn data(
     State(state): State<AdminState>,
     headers: HeaderMap,
@@ -466,14 +461,9 @@ pub(crate) async fn data(
     let query = query.unwrap_or_default();
     check_window(widget, &query)?;
     let (params, filters) = resolve_widget_params(&user, widget.key, widget, &query).await;
-    let payload = widget.data.call(user, params.clone()).await;
+    let payload = widget.data.call(user, params).await;
     let exportable = payload.to_csv().is_some();
 
-    if is_htmx(&headers) {
-        return Ok(widget_fragment(
-            widget, &payload, &params, &filters, exportable, &query,
-        ));
-    }
     let payload = serde_json::to_value(&payload).map_err(|e| {
         tracing::error!(
             error = %e,

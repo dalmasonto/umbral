@@ -703,6 +703,11 @@ export interface AuditRow {
   after_unavailable: boolean;
   /** The NAMES of the changed fields; the values are only in the entry. */
   fields: string[];
+  /**
+   * The same fields in the same order, each as the model's own label ("ID", "Compare at price"): what to show a person, with the column
+   * name in a title. A column the model no longer has keeps its column name. On every event, in the list and in the entry.
+   */
+  field_labels: string[];
 }
 
 export interface AuditList {
@@ -718,9 +723,9 @@ export interface AuditList {
  * was emptied, which is a different fact, so never test `after === null` to mean "not recorded".
  */
 export type AuditChange =
-  | { field: string; before: unknown; after: unknown }
-  | { field: string; before: unknown }
-  | { field: string; redacted: true };
+  | { field: string; label: string; before: unknown; after: unknown }
+  | { field: string; label: string; before: unknown }
+  | { field: string; label: string; redacted: true };
 
 export interface AuditEntry extends AuditRow {
   changes: AuditChange[];

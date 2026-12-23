@@ -60,12 +60,6 @@ function solidPng(width, height, [r, g, b]) {
 }
 const PICK_WIDTH = 24;
 const PICK_HEIGHT = 16;
-/**
- * The contract fixtures keep stored files on `https://cdn.test`, a foreign origin that `default-src 'self'` blocks: a stored image draws as a
- * broken thumbnail (found by the file-row screen; reported to Builder, room 194, as a question of policy, not of this SPA). The file-row screen
- * serves those files from this origin, so that it measures what it is for: the chosen-file canvas.
- */
-const sameOriginMedia = (body) => JSON.parse(JSON.stringify(body).replaceAll("https://cdn.test/", "/media/"));
 const entry = (key, title, kind, cols = 6) => ({ key, title, kind, default_span: { cols, rows: 1 }, span: { cols, rows: 1 }, filters: [] });
 const CATALOG = [
   entry("card", "Revenue", "card", 4),
@@ -75,6 +69,11 @@ const CATALOG = [
   entry("radial", "Goal", "radial", 4),
   entry("heat", "Traffic", "heatmap", 4),
   entry("table", "Recent", "table", 12),
+  // A narrow table (4 of 12 columns, about the 304px card Designer measured): a long title, a short status and a number. D7: a column that
+  // could not shrink made the table wider than this card.
+  entry("posts", "Recent posts", "table", 4),
+  // Half width, shaped like Designer's "Recent orders": a long order and a Total (87px of the Total column was hidden at 1024px).
+  entry("orders", "Recent orders", "table", 6),
   // The "At a glance" variants: a card whose title is its link, two cards that could not be read or counted, a line as an area, a bar
   // running sideways, a gauge with a status line, and a feed with one change nobody made.
   entry("linked", "Users", "card", 3),
@@ -94,7 +93,9 @@ const PAYLOADS = {
   radial: { kind: "radial", tracks: [{ label: "Goal", value: 73 }] },
   heat: { kind: "heatmap", rows: [{ name: "Mon", cells: [{ x: "00", y: 1 }, { x: "06", y: 5 }, { x: "12", y: 3 }] }, { name: "Tue", cells: [{ x: "00", y: 2 }, { x: "06", y: 4 }, { x: "12", y: 6 }] }] },
   // Two long values: an order number that breaks at its hyphen, and a title that is longer than the tile (both wrapped, and made their row taller than the rest).
-  table: { kind: "table", columns: [{ key: "a", label: "Name" }, { key: "b", label: "Total" }], rows: [{ a: "Alpha", b: "12" }, { a: "CANCEL-005", b: "7" }, { a: "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest", b: "3" }, { a: "Beta", b: "7" }], view_all_url: null },
+  table: { kind: "table", columns: [{ key: "a", label: "Name" }, { key: "b", label: "Total" }], rows: [{ a: "Alpha", b: "12" }, { a: "CANCEL-005", b: "7" }, { a: "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest of them, then keep going well past the end of any card this dashboard can draw so that it has to be cut", b: "3" }, { a: "Beta", b: "7" }], view_all_url: null },
+  posts: { kind: "table", columns: [{ key: "title", label: "Title" }, { key: "status", label: "Status" }, { key: "views", label: "Views" }], rows: [{ title: "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest of them, then keep going well past the end of any card this dashboard can draw so that it has to be cut", status: "Published", views: 1204 }, { title: "Launch day", status: "Draft", views: 12 }, { title: "CANCEL-005", status: "Scheduled", views: 87 }, { title: "Hello", status: "Published", views: 3 }], view_all_url: null },
+  orders: { kind: "table", columns: [{ key: "order", label: "Order" }, { key: "total", label: "Total" }], rows: [{ order: "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest of them, then keep going well past the end of any card this dashboard can draw so that it has to be cut", total: 326.84 }, { order: "CANCEL-005", total: 12 }, { order: "INV-2026-0412", total: 1204.5 }, { order: "Hello", total: 3 }], view_all_url: null },
   linked: { kind: "card", value: "1,204", subtitle: "Last 30 days", delta_percent: 8.4, delta_label: "vs previous 30 days", sparkline: [1, 3, 2, 5, 4, 6], href: "/admin/app/models/cpost" },
   unread: { kind: "card", value: "—", state: "unreadable" },
   uncount: { kind: "card", value: "—", state: "uncountable" },
@@ -241,21 +242,43 @@ const FOCUS_BACK_ON_ROW = `(() => {
 })()`;
 
 /**
- * A table widget keeps every row on one line: a long value is cut (and carries its full text in `title`) instead of wrapping, which made
- * some rows 57px and the rest 37px (D6). Measured on the "Recent" tile: all rows are one height, and the long cell is really cut.
+ * Every table widget fits its card, keeps every row on one line, and cuts a long value to its column (D6 and D7). D6 capped a cell at 32
+ * characters, a width the column could not shrink below, so the table grew wider than its card and scrolled sideways (87px of the Total
+ * column hidden at 1024px). One column, the text column, now takes what the card leaves and is cut to it; the others (a status, a number)
+ * keep their content's width and are never cut. So the guarantee is: when the card has room for the columns that are never cut, the table
+ * fits it. A card narrower than those columns scrolls inside its own `overflow-x-auto` wrapper, which is that wrapper's job, so it is not
+ * a failure here; a table with NO column that can shrink is (the flexible cell is found by its computed zero max-width, not by a class
+ * name, so taking `max-w-0` out turns this red). Also measured: every row is 37px, and a value too long for its column is really cut
+ * (its span overflows) and carries its full text in a title.
  */
-const TABLE_ROWS_ONE_LINE = `(() => {
-  const tile = [...document.querySelectorAll("section, [role=region]")].find((el) => el.textContent.includes("Recent") && el.querySelector("table"));
-  const rows = tile ? [...tile.querySelectorAll("tbody tr")] : [];
-  if (rows.length < 4) return ["the Recent table has " + rows.length + " rows, expected the 4 the mock sends"];
-  const heights = rows.map((row) => Math.round(row.getBoundingClientRect().height));
+const TABLE_WIDGETS_FIT = `(() => {
   const problems = [];
-  if (new Set(heights).size !== 1) problems.push("table rows differ in height: " + heights.join("px, ") + "px");
-  const long = rows[2].querySelector("td");
-  if (long && long.scrollWidth <= long.clientWidth && !long.querySelector("[title]")) problems.push("the long value is not cut and carries no title");
-  const cut = long?.querySelector("[title]");
-  if (!cut || !cut.getAttribute("title").startsWith("A post title long enough")) problems.push("the long cell does not hold its full text in a title");
-  else if (cut.scrollWidth <= cut.clientWidth) problems.push("the long value was not cut: it fits its cell");
+  const wrappers = [...document.querySelectorAll("main div.overflow-x-auto")].filter((wrapper) => wrapper.querySelector(":scope > table"));
+  if (wrappers.length < 3) return ["expected the three table tiles (Recent, Recent posts, Recent orders), found " + wrappers.length];
+  for (const wrapper of wrappers) {
+    const name = (wrapper.closest("[role=region]")?.getAttribute("aria-label") ?? "a table tile").trim();
+    const table = wrapper.querySelector(":scope > table");
+    const rows = [...table.querySelectorAll("tbody tr")];
+    const cells = [...rows[0].querySelectorAll("td")];
+    const flexible = cells.find((td) => getComputedStyle(td).maxWidth === "0px");
+    if (!flexible) {
+      problems.push(name + ": no column can shrink to the card (none has a zero max-width), so the table cannot be narrower than its widest value");
+    } else {
+      const style = getComputedStyle(flexible);
+      // The text column cannot go below its padding and its own header word (a table column is never narrower than its header's longest word).
+      const header = table.querySelectorAll("thead th")[cells.indexOf(flexible)];
+      const range = document.createRange();
+      range.selectNodeContents(header);
+      const cannotBeCut = cells.filter((td) => td !== flexible).reduce((sum, td) => sum + td.getBoundingClientRect().width, 0) + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + range.getBoundingClientRect().width;
+      const room = wrapper.clientWidth;
+      if (room >= cannotBeCut + 0.5 && wrapper.scrollWidth > room) problems.push(name + ": there is room for the columns that are never cut (" + Math.round(cannotBeCut) + "px of " + room + "px) but the table is " + (wrapper.scrollWidth - room) + "px wider than its card");
+    }
+    const heights = rows.map((row) => Math.round(row.getBoundingClientRect().height));
+    if (heights.some((height) => height !== 37)) problems.push(name + ": rows are not all 37px: " + heights.join("px, ") + "px");
+    const long = [...table.querySelectorAll("td [title]")].find((el) => el.getAttribute("title").length > 150);
+    if (!long) problems.push(name + ": no value carries its full text in a title");
+    else if (long.scrollWidth <= long.clientWidth) problems.push(name + ": the long value was not cut: it fits its cell");
+  }
   return problems;
 })()`;
 
@@ -280,7 +303,9 @@ const STORED_PICTURE_FAILED = `(() => {
 
 const SCREENS = [
   // Tall, so every tile is on screen (and in the screenshot) at once.
-  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_ROWS_ONE_LINE] },
+  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT] },
+  // The same tiles at the widths Designer measured D7 at: the table must not be wider than its card at any of them.
+  ...[390, 768, 1024, 1280].map((width) => ({ name: `dashboard table widgets fit their cards at ${width}px`, path: "/admin/app/", viewport: [width, 2600], steps: [wait(3500)], checks: [TABLE_WIDGETS_FIT] })),
   { name: "search dialog open", path: "/admin/app/", steps: [wait(1500), press("k"), wait(1200)] },
   { name: "account menu open", path: "/admin/app/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
   { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED] },
@@ -323,7 +348,7 @@ function serve(dist) {
       if (api === "/models/cpost/1/history") return json(res, 200, fixture("history"));
       if (api === "/models/cprofile/schema") return json(res, 200, fixture("schema.file_field"));
       if (api === "/models/cprofile") return json(res, 200, { ...fixture("list.page_1"), rows: [], row_actions: {}, facets: [], searchable: false, page: { page: 1, page_size: 10, total: 0, total_pages: 1 } });
-      if (api === "/models/cprofile/1") return json(res, 200, sameOriginMedia(fixture("record.file_descriptor")));
+      if (api === "/models/cprofile/1") return json(res, 200, fixture("record.file_descriptor"));
       if (api === "/models/cprofile/1/history") return json(res, 200, { ...fixture("history"), entries: [] });
       return json(res, 404, { error: { code: "not_found", message: `mock API has no ${api}` } });
     }

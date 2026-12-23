@@ -5262,7 +5262,6 @@ dependencies = [
  "hmac",
  "http",
  "http-body-util",
- "minijinja",
  "pluralizer",
  "serde",
  "serde_json",

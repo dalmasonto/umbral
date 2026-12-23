@@ -211,7 +211,7 @@ fn default_exclusions_drop_static_and_health() {
     let cfg = LogsPlugin::default().resolved_config();
     assert!(!cfg.should_capture("/health", 200, 0));
     assert!(!cfg.should_capture("/static/app.css", 200, 1));
-    assert!(!cfg.should_capture("/admin/static/x.js", 200, 2));
+    assert!(!cfg.should_capture("/admin/assets/index-AbC123.js", 200, 2));
     assert!(!cfg.should_capture("/favicon.ico", 200, 3));
     assert!(
         cfg.should_capture("/api/things", 200, 4),
