@@ -53,6 +53,19 @@ UMBRAL_ALLOW_DESTRUCTIVE_MIGRATIONS=app/0004_auto umbral migrate
 
 Avoid `*` outside a throwaway environment; it approves drops you have not read. Approved operations still run, and `migrate` prints each one as `[PRE-APPROVED]` so the deploy log shows what was dropped.
 
+## A drop of something the same run creates is not destructive
+
+The gate is about rows that exist. When several migrations are pending, as they all are on a fresh database (a new checkout, a CI database), a drop of a table that an earlier pending migration creates, or renames, has nothing to destroy, so it needs no approval. The same goes for dropping a column of such a table and for dropping a many-to-many junction table that the run created. A history like this applies to a fresh database without `--allow-destructive`:
+
+```text
+0001_create        CreateTable legacy, CreateTable kept
+0002_drop_legacy   DropTable legacy
+```
+
+A drop of anything that existed before the run still needs approval. If `0001_create` is already applied and `legacy` holds rows, `0002_drop_legacy` is refused before any SQL runs, `legacy` keeps its rows and `0002` is not recorded as applied. `checkmigrations` and the auto-migrate on `serve` classify drops the same way.
+
+Two cases stay gated although the data may be gone: a column added and dropped in the same run on a table that already existed, and a table created by raw SQL, which umbral cannot see. Approve them like any other drop.
+
 ## Auto-migrate on serve
 
 If your app enables `auto_migrate_on_serve()`, `umbral serve` applies pending migrations at boot, and it applies the same gate **in every environment**, not only in development. A pending unapproved destructive operation stops the boot with an error. In development, where `serve` also writes new migrations for you, the files it just generated are removed again when it refuses, so a stray drop does not stay on disk waiting for the next run.
