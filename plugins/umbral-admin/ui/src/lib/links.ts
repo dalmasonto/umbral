@@ -66,3 +66,15 @@ export function entityPath(ref: EntityRef): string {
       return paths.view(ref.path);
   }
 }
+
+/**
+ * Where to go after signing in. `next` comes from the URL, so it is untrusted: only an in-app absolute path is
+ * honoured. Anything that could leave the app (`//evil.com`, `https://…`, a backslash trick, control
+ * characters) or bounce straight back to the login screen falls back to the home page.
+ */
+export function safeNext(raw: string | null | undefined): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return paths.home;
+  if (/[\u0000-\u001f\u007f]/.test(raw)) return paths.home;
+  const path = raw.split(/[?#]/)[0];
+  return path === paths.login ? paths.home : raw;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { entityPath, parseSheetState, paths, sheetSearch } from "../links";
+import { entityPath, parseSheetState, paths, safeNext, sheetSearch } from "../links";
 
 describe("path builders", () => {
   it("encode every dynamic segment", () => {
@@ -56,5 +56,26 @@ describe("the Sheet's URL state", () => {
     ] as const) {
       expect(parseSheetState(new URLSearchParams(sheetSearch(state)))).toEqual(state);
     }
+  });
+});
+
+describe("safeNext (the post-login redirect comes from the URL, so it is untrusted)", () => {
+  it("keeps an in-app path, with its query", () => {
+    expect(safeNext("/models/post?record=7&mode=edit")).toBe("/models/post?record=7&mode=edit");
+    expect(safeNext("/views/reports/sales")).toBe("/views/reports/sales");
+  });
+
+  it.each([
+    ["nothing", null],
+    ["an empty string", ""],
+    ["an absolute URL", "https://evil.example/phish"],
+    ["a protocol-relative URL", "//evil.example"],
+    ["a backslash trick", "/\\evil.example"],
+    ["a relative path", "models/post"],
+    ["a control character", "/models/post\r\nSet-Cookie: x=1"],
+    ["the login screen itself", "/login"],
+    ["the login screen with its own next", "/login?next=/models/post"],
+  ])("falls back to home for %s", (_name, raw) => {
+    expect(safeNext(raw)).toBe("/");
   });
 });
