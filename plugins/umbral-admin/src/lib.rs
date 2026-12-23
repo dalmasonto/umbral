@@ -71,6 +71,7 @@ mod rows;
 mod static_assets;
 mod util;
 mod view;
+mod write_scope;
 
 pub mod files;
 
@@ -985,7 +986,11 @@ impl Plugin for AdminPlugin {
         // under `{base}/api/…`, where a static `api` segment wins over the
         // template admin's `/{table}/{id}` param routes.
         router = api::mount(router, &self.base_path);
-        router.with_state(state)
+        // Every request that can change data runs as the signed-in user, from the
+        // admin, so an audit row says who and where (gaps8 #82).
+        router
+            .with_state(state)
+            .layer(axum::middleware::from_fn(write_scope::scope_writes))
     }
 
     fn route_paths(&self) -> Vec<umbral::routes::RouteSpec> {
