@@ -144,8 +144,9 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
         </Body>
       ) : mode === "edit" ? (
         canChange ? (
-          // Keyed by what was last fetched, so a save (or a refetch) starts the form again from the saved values.
-          <RecordEditor key={`${String(doc.record[doc.pk])}:${query.dataUpdatedAt}`} schema={schema} doc={doc} nav={nav} />
+          // Keyed by the record alone: the form rebases itself on its own saves, and a refetch (the window regaining
+          // focus) must not restart it and lose what is being typed.
+          <RecordEditor key={String(doc.record[doc.pk])} schema={schema} doc={doc} nav={nav} />
         ) : (
           <Body>
             <ForbiddenState message={`You can view this ${singular.toLowerCase()} but not change it.`} />

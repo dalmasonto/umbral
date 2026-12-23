@@ -32,6 +32,11 @@ interface Props {
 const describeChanges = (fields: number, childRows: boolean) =>
   [fields > 0 && `${fields} ${fields === 1 ? "field" : "fields"}`, childRows && "its child rows"].filter(Boolean).join(" and ");
 
+function baselineFor(schema: ModelSchema, doc: RecordDoc | null) {
+  const specs = (doc ? (doc.inlines ?? []) : (schema.inlines ?? [])).filter((spec) => spec.perms.add || spec.perms.change || spec.perms.delete || (spec.rows?.length ?? 0) > 0);
+  return { values: initialValues(schema, doc), specs, inline: initialInlines(specs) };
+}
+
 const idOf = (answer: RecordWriteAnswer) => String(isFullRecord(answer) ? answer.record[answer.pk] : answer.id);
 
 /**
@@ -43,16 +48,30 @@ export function RecordEditor({ schema, doc, nav }: Props) {
   const creating = doc === null;
   const formId = useId();
   const fields = useMemo(() => editableFields(schema), [schema]);
-  const initial = useMemo(() => initialValues(schema, doc), [schema, doc]);
-  const [values, setValues] = useState<FormValues>(initial);
   const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
   const save = useSaveRecord(schema.table);
 
-  // Child rows edited with the record. A new record's descriptors come with the schema, without rows.
-  const specs = useMemo(() => (doc ? (doc.inlines ?? []) : (schema.inlines ?? [])).filter((spec) => spec.perms.add || spec.perms.change || spec.perms.delete || (spec.rows?.length ?? 0) > 0), [doc, schema]);
-  const initialInline = useMemo(() => initialInlines(specs), [specs]);
+  // The form's baseline: what it opened with, then what its own last save answered. It does NOT follow the record
+  // being read again (the window regaining focus, a reconnect): that must never throw away what is being typed, and
+  // what is sent is only the fields that differ from this baseline, so a change someone else made in the meantime is
+  // never written back as a stale copy. Child rows are edited with the record; a new record's descriptors come with
+  // the schema, without rows.
+  const [baseline, setBaseline] = useState(() => baselineFor(schema, doc));
+  const { values: initial, specs, inline: initialInline } = baseline;
+  const [values, setValues] = useState<FormValues>(initial);
   const [inlines, setInlines] = useState<InlineValues>(initialInline);
   const [inlineErrors, setInlineErrors] = useState<InlineErrors["byRow"]>({});
+  // Bumped when a save rebases the form, so every control starts again from the saved values (and a field that keeps
+  // its own state, such as a password's "open" row, closes).
+  const [formVersion, setFormVersion] = useState(0);
+  const rebase = (saved: RecordDoc) => {
+    const next = baselineFor(schema, saved);
+    setBaseline(next);
+    setValues(next.values);
+    setInlines(next.inline);
+    setInlineErrors({});
+    setFormVersion((version) => version + 1);
+  };
 
   const dirty = changedFields(fields, initial, values).length > 0 || inlinesChanged(specs, initialInline, inlines);
   // JSON that does not parse cannot be saved: the field says where it stops (its own live line), and Save waits.
@@ -126,6 +145,9 @@ export function RecordEditor({ schema, doc, nav }: Props) {
           } else if (creating) {
             guard.allow();
             nav.toEdit(id);
+          } else if (isFullRecord(answer)) {
+            // "Save and continue editing": the form carries on from what the server saved.
+            rebase(answer);
           }
         },
         onError: (error) => {
@@ -154,7 +176,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
           }
         }}
       >
-        <RecordForm formId={formId} schema={schema} doc={doc} fields={fields} values={values} onChange={change} errors={errors} disabled={save.isPending} onSubmit={() => submit("view")}>
+        <RecordForm key={formVersion} formId={formId} schema={schema} doc={doc} fields={fields} values={values} onChange={change} errors={errors} disabled={save.isPending} onSubmit={() => submit("view")}>
           {specs.length > 0 && (
             <div className="space-y-6">
               {specs.map((spec) => (
