@@ -293,36 +293,28 @@ pub(crate) async fn resolve_widget_params(
 
     for filter in &mut filters {
         match &filter.kind {
-            WidgetFilterKind::DateRange => {
-                // A date range is two params, and a half-specified range is not
-                // a range — only persist and apply it when both ends are given.
-                if let (Some(s), Some(e)) = (params.start.clone(), params.end.clone()) {
-                    let _ = models::set_widget_filter(user.id, &key, "start", &s).await;
-                    let _ = models::set_widget_filter(user.id, &key, "end", &e).await;
-                } else {
-                    if params.start.is_none() {
-                        params.start = saved.get("start").cloned();
+            WidgetFilterKind::DateRange | WidgetFilterKind::DateTimeRange => {
+                // A range is two params, `start` and `end`, and it is a pick
+                // when EITHER is in the request. The API has already refused a
+                // pick that is not a whole, valid window (`check_window`), so
+                // what arrives here is a window or a deliberate clear (both ends
+                // sent empty), and only those are remembered: a refused value can
+                // never become the sticky choice, and half a pick is never
+                // completed from an older one. A request that names neither end
+                // lands on the window this user last picked.
+                let by_day = matches!(filter.kind, WidgetFilterKind::DateRange);
+                let in_force = |p: &WidgetParams| {
+                    if by_day {
+                        p.date_range().is_some()
+                    } else {
+                        p.datetime_range().is_some()
                     }
-                    if params.end.is_none() {
-                        params.end = saved.get("end").cloned();
-                    }
-                }
-                filter.active_start = params.start.clone();
-                filter.active_end = params.end.clone();
-            }
-            WidgetFilterKind::DateTimeRange => {
-                // `start` / `end` are a pick when EITHER is in the request. The
-                // API has already refused a pick that is not a whole, valid
-                // window (`check_window`), so what arrives here is a window or a
-                // deliberate clear (both ends sent empty), and only those are
-                // remembered: a refused value can never become the sticky choice.
-                // A request that names neither end lands on the window this user
-                // last picked.
+                };
                 let blank = |v: &Option<String>| v.as_deref().is_none_or(str::is_empty);
                 let sent = params.start.is_some() || params.end.is_some();
                 if sent {
                     let cleared = blank(&params.start) && blank(&params.end);
-                    if params.datetime_range().is_some() || cleared {
+                    if in_force(&params) || cleared {
                         for (name, value) in [("start", &params.start), ("end", &params.end)] {
                             let value = value.clone().unwrap_or_default();
                             if let Err(e) =
@@ -343,7 +335,7 @@ pub(crate) async fn resolve_widget_params(
                     }
                 }
                 // Report only a window that is actually in force.
-                if params.datetime_range().is_some() {
+                if in_force(&params) {
                     filter.active_start = params.start.clone();
                     filter.active_end = params.end.clone();
                 }

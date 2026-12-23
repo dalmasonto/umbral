@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use umbral::web::{HeaderMap, IntoResponse, Json, Response, StatusCode};
 
 use super::error::ApiError;
-use super::window::parse_window;
+use super::window::{parse_day_window, parse_window};
 use super::{csrf, gate};
 use crate::AdminState;
 use crate::handlers::dashboard::{can_view_widget, resolve_widget_params, widget_fragment};
@@ -145,33 +145,43 @@ pub(crate) async fn save_layout(headers: HeaderMap, body: Bytes) -> Result<Json<
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Refuse a window the widget cannot honour, before anything is computed or
+/// Refuse a range the widget cannot honour, before anything is computed or
 /// remembered.
 ///
-/// A widget that declares a `datetime_range` filter takes its window as `?start=`
-/// and `?end=`, read by the same parser `GET audit` uses (see [`super::window`]),
-/// so a time with no offset, an unparseable value or an `end` that is not after
-/// the `start` is the usual `422` keyed `start` or `end`, never a silent
-/// fallback to "no window" that would draw every row as if it were the answer.
-/// A widget's window is a pair, so one end alone is refused too; both empty is
-/// the deliberate "cleared". Because this runs first, a refused value is never
-/// saved as the user's sticky pick.
+/// A widget that declares a `datetime_range` or a `date_range` filter takes its
+/// window as `?start=` and `?end=`, read by the same rules the audit trail uses
+/// (see [`super::window`]): instants with an offset for the first, calendar days
+/// for the second. A time with no offset, a day that is not `YYYY-MM-DD`, an
+/// unparseable value or an `end` that is not after the `start` is the usual `422`
+/// keyed `start` or `end`, never a silent fallback to "no window" that would draw
+/// every row as if it were the answer. A widget's range is a pair, so one end
+/// alone is refused too; both empty is the deliberate "cleared". Because this
+/// runs first, a refused value is never saved as the user's sticky pick.
+///
+/// A widget with neither filter ignores `start` and `end`, as it always has.
 fn check_window(widget: &Widget, query: &str) -> Result<(), ApiError> {
-    let windowed = widget
-        .effective_filters()
-        .iter()
-        .any(|f| matches!(f.kind, WidgetFilterKind::DateTimeRange));
-    if !windowed {
+    let filters = widget.effective_filters();
+    let has = |kind: fn(&WidgetFilterKind) -> bool| filters.iter().any(|f| kind(&f.kind));
+    let instants = has(|k| matches!(k, WidgetFilterKind::DateTimeRange));
+    let days = has(|k| matches!(k, WidgetFilterKind::DateRange));
+    if !instants && !days {
         return Ok(());
     }
     let params: HashMap<String, String> = serde_urlencoded::from_str(query)
         .map_err(|e| ApiError::BadRequest(format!("The query string is malformed: {e}")))?;
     let mut problems: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let window = parse_window(&params, &mut problems);
+    // A widget declares one range filter (see `Widget::filter`), so it is one or the other.
+    let (has_start, has_end) = if instants {
+        let w = parse_window(&params, &mut problems);
+        (w.start.is_some(), w.end.is_some())
+    } else {
+        let w = parse_day_window(&params, &mut problems);
+        (w.start.is_some(), w.end.is_some())
+    };
     if problems.is_empty() {
-        let lone = match (window.start, window.end) {
-            (Some(_), None) => Some(("end", "start")),
-            (None, Some(_)) => Some(("start", "end")),
+        let lone = match (has_start, has_end) {
+            (true, false) => Some(("end", "start")),
+            (false, true) => Some(("start", "end")),
             _ => None,
         };
         if let Some((missing, given)) = lone {
@@ -195,8 +205,8 @@ fn check_window(widget: &Widget, query: &str) -> Result<(), ApiError> {
 
 /// `GET /api/dashboard/widgets/{key}/data`: compute one widget.
 ///
-/// JSON for a client; an HTML fragment for an HTMX swap. A `datetime_range`
-/// window the server cannot honour is a `422` (see [`check_window`]).
+/// JSON for a client; an HTML fragment for an HTMX swap. A `datetime_range` or
+/// `date_range` the server cannot honour is a `422` (see [`check_window`]).
 pub(crate) async fn data(
     State(state): State<AdminState>,
     headers: HeaderMap,

@@ -17,6 +17,8 @@
 //!   one end alone is a `422` keyed `start` / `end`, on the data and on the
 //!   export: never "no window", which would draw every row as if it were the
 //!   answer;
+//! - the same holds for a `date_range` widget's whole days: a day that is not
+//!   `YYYY-MM-DD`, an end not after the start, or one end alone is a `422`;
 //! - a refused value is not remembered, and both ends empty is a deliberate
 //!   clear;
 //! - a widget declares one range filter, not two.
@@ -80,8 +82,7 @@ fn carried() -> Widget {
     .filter(WidgetFilter::datetime_range())
 }
 
-/// A whole-days range, whose `start` / `end` are plain dates: the strict window
-/// rules must not reach it.
+/// A whole-days range, whose `start` / `end` are plain days.
 fn dated() -> Widget {
     Widget::new(
         "dated",
@@ -352,12 +353,81 @@ async fn a_window_can_be_cleared_and_the_clear_is_remembered() {
 async fn a_whole_days_range_keeps_its_plain_dates() {
     let who = browser("dt_dated").await;
 
-    // The strict rules belong to `datetime_range`; a `date_range` widget's
-    // `start` / `end` are still bare dates.
+    // A `date_range` widget's `start` / `end` are bare days, not instants.
     let r = data_of(&who, "dated", "start=2026-01-01&end=2026-01-31").await;
 
     assert_eq!(r.status.as_u16(), 200, "body: {}", r.raw);
     assert_eq!(window(&r), "days=2026-01-01..2026-01-31", "{}", r.raw);
+}
+
+#[tokio::test]
+async fn a_day_that_is_not_a_calendar_day_is_refused() {
+    let who = browser("dt_day_bad").await;
+
+    for bad in [
+        "2026-13-01",
+        "2026-02-30",
+        "2026-1-5",
+        "23/12/2026",
+        "2026-03-01T00:00:00Z",
+        "yesterday",
+    ] {
+        let r = data_of(&who, "dated", &format!("start={bad}&end=2026-12-31")).await;
+
+        let fields = refused(&r, bad);
+        let message = fields["start"][0].as_str().unwrap_or_default();
+        assert!(message.contains("YYYY-MM-DD"), "{bad}: {message}");
+        assert!(fields.get("end").is_none(), "{bad}: {fields}");
+    }
+}
+
+#[tokio::test]
+async fn a_day_range_that_ends_early_or_has_one_end_is_refused() {
+    let who = browser("dt_day_order").await;
+
+    for (query, field) in [
+        // An end before the start, and the same day (an empty half-open window:
+        // one whole day is `start=2026-01-31&end=2026-02-01`).
+        ("start=2026-02-01&end=2026-01-01", "end"),
+        ("start=2026-01-31&end=2026-01-31", "end"),
+        // One end alone is half a range.
+        ("start=2026-01-01", "end"),
+        ("end=2026-01-31", "start"),
+    ] {
+        let r = data_of(&who, "dated", query).await;
+
+        let fields = refused(&r, query);
+        assert!(
+            fields[field].as_array().is_some_and(|m| !m.is_empty()),
+            "{query}: expected a problem with `{field}`, got {fields}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_day_range_can_be_cleared_and_a_refused_one_is_not_remembered() {
+    let who = browser("dt_day_clear").await;
+    data_of(&who, "dated", "start=2026-05-01&end=2026-05-31").await;
+
+    // A refused pick leaves the earlier one in force.
+    let bad = data_of(&who, "dated", "start=nope&end=2026-05-31").await;
+    refused(&bad, "refused");
+    let kept = data_of(&who, "dated", "").await;
+    assert_eq!(window(&kept), "days=2026-05-01..2026-05-31", "{}", kept.raw);
+
+    // Both ends empty is a deliberate clear, and nothing is then reported as in
+    // force.
+    let cleared = data_of(&who, "dated", "start=&end=").await;
+    assert_eq!(cleared.status.as_u16(), 200, "body: {}", cleared.raw);
+    assert_eq!(window(&cleared), "days=none", "{}", cleared.raw);
+    let range = cleared.body["filters"]
+        .as_array()
+        .and_then(|all| all.iter().find(|f| f["kind"] == "date_range"))
+        .unwrap_or_else(|| panic!("no date_range filter: {}", cleared.raw));
+    assert!(range.get("active_start").is_none(), "{range}");
+    assert!(range.get("active_end").is_none(), "{range}");
+    let again = data_of(&who, "dated", "").await;
+    assert_eq!(window(&again), "days=none", "{}", again.raw);
 }
 
 #[test]

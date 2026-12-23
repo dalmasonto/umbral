@@ -1,9 +1,11 @@
 //! One date window for the whole admin API.
 //!
 //! `GET audit` and a widget's `datetime_range` filter take a time window the
-//! same way, as `?start=` and `?end=`, and read it through [`parse_window`]. The
-//! two endpoints cannot disagree about what a window is because there is one
-//! parser, not two that happen to match.
+//! same way, as `?start=` and `?end=`, and read it through [`parse_window`]. A
+//! widget's `date_range` filter takes whole days the same way, through
+//! [`parse_day_window`]. The endpoints cannot disagree about what a window is
+//! because there is one set of rules, not several that happen to match: both
+//! functions are the same few lines over a different notion of "a bound".
 //!
 //! The rules, which hold wherever a window is read:
 //!
@@ -19,6 +21,11 @@
 //!   `start=&end=` is the deliberate "no window" a client sends to clear one.
 //! - **`end` must be later than `start`.** An `end` at or before the `start`
 //!   (the same instant written in two offsets included) is a problem with `end`.
+//! - **A day window follows the same rules with a day as the bound**: a calendar
+//!   day written `YYYY-MM-DD` (`2026-12-23`; `2026-02-30`, `2026-1-5`, a time of
+//!   day and plain text are refused), half-open like the rest, so one whole day is
+//!   `start=2026-01-31&end=2026-02-01`, and an `end` that is not later than the
+//!   `start` is a problem with `end`.
 //! - **Every problem is reported at once**, keyed by parameter name, into the
 //!   caller's map, so a client fixing a request is not walked through its
 //!   mistakes one at a time, and a caller with problems of its own (audit's
@@ -31,7 +38,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 
 /// The time window a request asks for: rows at or after `start` and strictly
 /// before `end`, either bound optional.
@@ -54,36 +61,37 @@ pub(crate) fn parse_instant(raw: &str) -> Option<DateTime<Utc>> {
         .map(|at| at.with_timezone(&Utc))
 }
 
-/// One bound from the query string. A value that is not an RFC 3339 instant WITH
-/// an offset (a bare date, a time with no zone, text) is recorded in `problems`
-/// under the parameter's name, never guessed at: a time with no offset names no
-/// instant.
-fn parse_bound(
+/// One bound from the query string, read by `parse`. A value `parse` refuses is
+/// recorded in `problems` under the parameter's name with `hint`, never guessed
+/// at.
+fn bound<T>(
     params: &HashMap<String, String>,
     name: &str,
     problems: &mut BTreeMap<String, Vec<String>>,
-) -> Option<DateTime<Utc>> {
+    parse: impl Fn(&str) -> Option<T>,
+    hint: &str,
+) -> Option<T> {
     let raw = params.get(name).filter(|v| !v.is_empty())?;
-    let at = parse_instant(raw);
+    let at = parse(raw);
     if at.is_none() {
         problems
             .entry(name.to_string())
             .or_default()
-            .push(WINDOW_HINT.to_string());
+            .push(hint.to_string());
     }
     at
 }
 
-/// `start` and `end` from the query string, by the rules in the module
-/// documentation. Problems go into `problems` (keyed `start` or `end`); the
-/// returned [`Window`] holds whatever bounds were valid, and is only to be used
-/// when `problems` is still empty.
-pub(crate) fn parse_window(
+/// `start` and `end` by the rules in the module documentation: each bound read
+/// by `parse`, then `end` checked to be later than `start`.
+fn bounds<T: PartialOrd + Copy>(
     params: &HashMap<String, String>,
     problems: &mut BTreeMap<String, Vec<String>>,
-) -> Window {
-    let start = parse_bound(params, "start", problems);
-    let end = parse_bound(params, "end", problems);
+    parse: impl Fn(&str) -> Option<T> + Copy,
+    hint: &str,
+) -> (Option<T>, Option<T>) {
+    let start = bound(params, "start", problems, parse, hint);
+    let end = bound(params, "end", problems, parse, hint);
     if let (Some(start), Some(end)) = (start, end) {
         if end <= start {
             problems
@@ -92,7 +100,54 @@ pub(crate) fn parse_window(
                 .push("`end` must be later than `start`.".to_string());
         }
     }
+    (start, end)
+}
+
+/// `start` and `end` from the query string, as instants. Problems go into
+/// `problems` (keyed `start` or `end`); the returned [`Window`] holds whatever
+/// bounds were valid, and is only to be used when `problems` is still empty.
+pub(crate) fn parse_window(
+    params: &HashMap<String, String>,
+    problems: &mut BTreeMap<String, Vec<String>>,
+) -> Window {
+    let (start, end) = bounds(params, problems, parse_instant, WINDOW_HINT);
     Window { start, end }
+}
+
+/// A whole-day window: rows on or after the `start` day and before the `end` day,
+/// either bound optional.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct DayWindow {
+    pub(crate) start: Option<NaiveDate>,
+    pub(crate) end: Option<NaiveDate>,
+}
+
+/// What a client is told when a day is refused.
+pub(crate) const DAY_HINT: &str = "Use a calendar day written YYYY-MM-DD, such as 2026-12-23.";
+
+/// A calendar day written exactly `YYYY-MM-DD`; anything else is `None`. The
+/// shape is checked before the calendar so `2026-1-5` (which chrono would read)
+/// is refused: the same day must not have two spellings on the wire.
+pub(crate) fn parse_day(raw: &str) -> Option<NaiveDate> {
+    let shaped = raw.len() == 10
+        && raw.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        });
+    if !shaped {
+        return None;
+    }
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()
+}
+
+/// `start` and `end` from the query string, as whole days, by the same rules as
+/// [`parse_window`] (see the module documentation).
+pub(crate) fn parse_day_window(
+    params: &HashMap<String, String>,
+    problems: &mut BTreeMap<String, Vec<String>>,
+) -> DayWindow {
+    let (start, end) = bounds(params, problems, parse_day, DAY_HINT);
+    DayWindow { start, end }
 }
 
 #[cfg(test)]
@@ -208,5 +263,71 @@ mod tests {
         );
         parse_window(&params(&[("start", "nope")]), &mut problems);
         assert_eq!(keys(&problems), vec!["actor", "start"]);
+    }
+
+    fn read_days(pairs: &[(&str, &str)]) -> (DayWindow, BTreeMap<String, Vec<String>>) {
+        let mut problems = BTreeMap::new();
+        let window = parse_day_window(&params(pairs), &mut problems);
+        (window, problems)
+    }
+
+    fn day(text: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(text, "%Y-%m-%d").expect("a valid day in the test")
+    }
+
+    #[test]
+    fn a_day_is_written_yyyy_mm_dd_and_nothing_else() {
+        let (window, problems) = read_days(&[("start", "2026-12-23"), ("end", "2026-12-24")]);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(window.start, Some(day("2026-12-23")));
+        assert_eq!(window.end, Some(day("2026-12-24")));
+
+        for bad in [
+            "2026-13-01",
+            "2026-02-30",
+            "2026-1-5",
+            "23/12/2026",
+            "2026-12-23T00:00:00Z",
+            "yesterday",
+            "２０２６-12-23",
+        ] {
+            let (window, problems) = read_days(&[("start", bad)]);
+            assert_eq!(keys(&problems), vec!["start"], "{bad}");
+            assert!(problems["start"][0].contains("YYYY-MM-DD"), "{bad}");
+            assert_eq!(window.start, None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_absent_or_empty_day_is_no_bound() {
+        for pairs in [
+            &[][..],
+            &[("start", ""), ("end", "")][..],
+            &[("start", "2026-12-23"), ("end", "")][..],
+        ] {
+            let (window, problems) = read_days(pairs);
+            assert!(problems.is_empty(), "{pairs:?}: {problems:?}");
+            assert_eq!(window.end, None, "{pairs:?}");
+        }
+    }
+
+    #[test]
+    fn a_day_range_must_end_after_it_starts() {
+        for (start, end) in [
+            ("2026-12-24", "2026-12-23"),
+            // The same day is an empty half-open window; one whole day is
+            // `start=2026-12-23&end=2026-12-24`.
+            ("2026-12-23", "2026-12-23"),
+        ] {
+            let (_, problems) = read_days(&[("start", start), ("end", end)]);
+            assert_eq!(keys(&problems), vec!["end"], "{start} {end}");
+            assert!(problems["end"][0].contains("later than"), "{problems:?}");
+        }
+    }
+
+    #[test]
+    fn day_problems_are_reported_at_once() {
+        let (_, problems) = read_days(&[("start", "nope"), ("end", "2026-02-30")]);
+        assert_eq!(keys(&problems), vec!["end", "start"]);
     }
 }

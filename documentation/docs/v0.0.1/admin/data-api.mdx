@@ -337,7 +337,9 @@ A time window is `?start=` and `?end=`, and every endpoint that takes one reads 
 - **`end` must be later than `start`.** An `end` at or before the `start`, including the same instant written in two offsets, is a problem with `end`.
 - **Every problem is reported at once**, keyed by parameter, in the usual `422`: `{ "error": { "code": "validation_failed", "fields": { "start": ["…"], "end": ["…"] } } }`. A refused window is never silently dropped (which would draw every row as if it were the answer) and never remembered.
 
-A widget's window is a pair, so one end alone is refused too (a `422` on the missing end). The parser is `parse_window` in `plugins/umbral-admin/src/api/window.rs`.
+A widget's `date_range` is the same window with whole days as its bounds: a calendar day written exactly `YYYY-MM-DD` (`2026-02-30`, `2026-1-5`, a time of day and plain text are refused), half-open like the rest, so one whole day is `start=2026-01-31&end=2026-02-01` and `start=2026-01-31&end=2026-01-31` is an empty window and a `422`.
+
+A widget's window is a pair, so one end alone is refused too (a `422` on the missing end). The parsers are `parse_window` (instants) and `parse_day_window` (days) in `plugins/umbral-admin/src/api/window.rs`: the same rules over a different notion of a bound.
 
 ## Dashboard
 
@@ -363,7 +365,7 @@ The widgets this viewer may see, each with the filters it declares, so a client 
 | Filter `kind` | Query it writes | Notes |
 |---|---|---|
 | `period` | `?period=7d` | `presets` lists the chips. |
-| `date_range` | `?start=2026-01-01&end=2026-01-31` | Whole days. Both ends or neither; half a range is no range. |
+| `date_range` | `?start=2026-01-01&end=2026-01-31` | Whole days written `YYYY-MM-DD`, read by the same rules as the audit trail's window: see [Date windows](#date-windows). Both ends or neither (both empty clears it); a day that is not a calendar day, an `end` that is not after the `start`, or one end alone is a `422`. |
 | `datetime_range` | `?start=2026-03-01T08:00:00%2B03:00&end=2026-03-01T17:30:00%2B03:00` | The same `start` and `end` as `date_range` (one control, one pair of names), read by the same parser as the audit trail: see [Date windows](#date-windows). Both ends or neither (both empty clears it). A widget declares one range filter, not both: they share the parameters, and declaring two panics when the widget is built. |
 | `choice` | `?<key>=<value>` | `options` lists the values. |
 
@@ -386,7 +388,7 @@ Computes one widget. Each filter is read from the query string, else from what t
 }
 ```
 
-`filters` is what is in force for this request, so a client draws the controls from the answer rather than guessing which default won: `active` for a period or a choice, `active_start` / `active_end` for a range (as the client sent them). A field with nothing in force is absent. A `datetime_range` the server cannot honour (see [Date windows](#date-windows)) is a `422` with `fields.start` and/or `fields.end`, on this endpoint and on the export, before anything is computed; the refused value is not saved as the user's pick. `exportable` says whether the widget has rows to export (a KPI, a card and a feed do not). The `payload` shape depends on the widget's `kind`; see [Dashboard widgets](/docs/v0.0.1/admin/widgets).
+`filters` is what is in force for this request, so a client draws the controls from the answer rather than guessing which default won: `active` for a period or a choice, `active_start` / `active_end` for a range (as the client sent them). A field with nothing in force is absent. A `datetime_range` or `date_range` the server cannot honour (see [Date windows](#date-windows)) is a `422` with `fields.start` and/or `fields.end`, on this endpoint and on the export, before anything is computed; the refused value is not saved as the user's pick. `exportable` says whether the widget has rows to export (a KPI, a card and a feed do not). The `payload` shape depends on the widget's `kind`; see [Dashboard widgets](/docs/v0.0.1/admin/widgets).
 
 ### `GET /api/dashboard/widgets/{key}/export.csv`
 
