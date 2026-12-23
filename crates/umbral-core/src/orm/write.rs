@@ -600,6 +600,12 @@ pub fn seal_masked_json(
     Ok(Some(JsonValue::String(sealed)))
 }
 
+/// `true` for a column that holds a file or an image: a `Text` column with the
+/// `file` or `image` widget (what `FileField` and `ImageField` derive).
+pub(crate) fn is_file_col(col: &crate::migrate::Column) -> bool {
+    col.ty == SqlType::Text && matches!(col.widget.as_deref(), Some("file") | Some("image"))
+}
+
 /// Validate a `FileField` / `ImageField` value on the dynamic write path
 /// (gaps7 #5 / CORE-4). Mirrors `FileField`'s serde `Deserialize` guard so REST
 /// and admin writes cannot store absolute paths, `..` traversal, backslashes,
@@ -609,9 +615,7 @@ pub fn validate_file_field_json(
     col: &crate::migrate::Column,
     value: &JsonValue,
 ) -> Result<(), WriteError> {
-    let is_file =
-        col.ty == SqlType::Text && matches!(col.widget.as_deref(), Some("file") | Some("image"));
-    if !is_file || value.is_null() {
+    if !is_file_col(col) || value.is_null() {
         return Ok(());
     }
     let stored = coerce_string(value, &col.name)?;

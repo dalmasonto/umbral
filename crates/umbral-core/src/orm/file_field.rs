@@ -113,7 +113,7 @@ const OPAQUE_SCHEMES: &[&str] = &["javascript", "vbscript", "data", "blob", "fil
 /// a bare `token:` prefix does not make a value a link; only a scheme that a
 /// browser would treat as a location does. Everything else is a key, validated
 /// exactly as before by [`validate_storage_key`].
-fn is_link_shaped(value: &str) -> bool {
+pub(crate) fn is_link_shaped(value: &str) -> bool {
     let Some((scheme, rest)) = value.split_once(':') else {
         return false;
     };
@@ -173,6 +173,17 @@ fn parse_link(link: &str) -> Result<url::Url, &'static str> {
         return Err("This is not a link.");
     }
     Ok(parsed)
+}
+
+/// Why `value` is refused as a link, when it is shaped like one: `None` for a key,
+/// an empty value and a valid link. For the write paths that already know a column
+/// holds a file and only need to know whether a link it was given is acceptable.
+pub(crate) fn link_refusal(value: &str) -> Option<&'static str> {
+    if is_link_shaped(value) {
+        parse_link(value).err()
+    } else {
+        None
+    }
 }
 
 /// Validate a value a file or image column holds: empty, a storage key

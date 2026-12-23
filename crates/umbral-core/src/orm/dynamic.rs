@@ -3420,6 +3420,19 @@ impl<'a> DynQuerySet<'a> {
         value_errors.extend(crate::orm::validation::validate_text_format(
             self.meta, body,
         ));
+        // A link for a column that takes none is judged against what the rows hold now:
+        // sending the stored link back unchanged is not a new link. The rows are read
+        // (through the tx) only when the body carries such a link.
+        let stored_links = if crate::orm::validation::links_need_stored_rows(self.meta, body) {
+            Some(audit_snapshot_in_tx(self.meta, &self.live_where_clauses(), tx).await?)
+        } else {
+            None
+        };
+        value_errors.extend(crate::orm::validation::validate_file_links(
+            self.meta,
+            body,
+            stored_links.as_deref(),
+        ));
         let skip = errored_field_names(&structural, &value_errors);
 
         let mut q = Query::update();
@@ -3711,6 +3724,19 @@ impl<'a> DynQuerySet<'a> {
         let mut value_errors = crate::orm::validation::validate_numeric_bounds(self.meta, body);
         value_errors.extend(crate::orm::validation::validate_text_format(
             self.meta, body,
+        ));
+        // A link for a column that takes none is judged against what the rows hold now:
+        // sending the stored link back unchanged is not a new link. The rows are read
+        // only when the body carries such a link.
+        let stored_links = if crate::orm::validation::links_need_stored_rows(self.meta, body) {
+            Some(audit_snapshot(self.meta, &self.live_where_clauses()).await?)
+        } else {
+            None
+        };
+        value_errors.extend(crate::orm::validation::validate_file_links(
+            self.meta,
+            body,
+            stored_links.as_deref(),
         ));
         let skip = errored_field_names(&structural, &value_errors);
 

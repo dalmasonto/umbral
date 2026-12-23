@@ -37,6 +37,65 @@ use crate::migrate::{Column, ModelMeta};
 use crate::orm::model::SqlType;
 use crate::orm::write::WriteError;
 
+/// What a write puts in a file or image column that is wrong as a LINK: a value shaped
+/// like a URL that is not a valid `https://` link, and any link at all in a column
+/// marked `#[umbral(nolink)]` ("This field does not take a link.").
+///
+/// `stored` is `None` on a create. On an update it is the rows the write would change:
+/// a `nolink` column that already holds this very link is not being given a new one, so
+/// a client that sends the stored link back with the rest of the record still saves. A
+/// value that is not link-shaped (a key, an empty string, `null`) is never judged here.
+pub fn validate_file_links(
+    meta: &ModelMeta,
+    body: &Map<String, Value>,
+    stored: Option<&[Map<String, Value>]>,
+) -> Vec<WriteError> {
+    let mut errors = Vec::new();
+    for col in meta
+        .fields
+        .iter()
+        .filter(|c| crate::orm::write::is_file_col(c))
+    {
+        let Some(Value::String(value)) = body.get(&col.name) else {
+            continue;
+        };
+        if !crate::orm::file_field::is_link_shaped(value) {
+            continue;
+        }
+        let message = if col.nolink {
+            let unchanged = stored.is_some_and(|rows| {
+                !rows.is_empty()
+                    && rows
+                        .iter()
+                        .all(|row| row.get(&col.name).and_then(Value::as_str) == Some(value))
+            });
+            if unchanged {
+                continue;
+            }
+            "This field does not take a link."
+        } else if let Some(message) = crate::orm::file_field::link_refusal(value) {
+            message
+        } else {
+            continue;
+        };
+        errors.push(WriteError::Validator {
+            field: col.name.clone(),
+            message: message.to_string(),
+        });
+    }
+    errors
+}
+
+/// Whether an update's body gives a link to a column that takes none, which is the one
+/// case that needs the rows it would change to be read before the write is judged.
+pub fn links_need_stored_rows(meta: &ModelMeta, body: &Map<String, Value>) -> bool {
+    meta.fields.iter().any(|col| {
+        col.nolink
+            && crate::orm::write::is_file_col(col)
+            && matches!(body.get(&col.name), Some(Value::String(v)) if crate::orm::file_field::is_link_shaped(v))
+    })
+}
+
 /// Run every pre-DB check the ORM owns for a create-shaped body.
 /// Returns the merged list of errors so the caller's response can
 /// surface required + FK problems in the same round-trip.
@@ -48,6 +107,7 @@ pub async fn validate_on_create(meta: &ModelMeta, body: &Map<String, Value>) -> 
     let mut errors = validate_required_create(meta, body);
     errors.extend(validate_choices(meta, body));
     errors.extend(validate_text_lengths(meta, body));
+    errors.extend(validate_file_links(meta, body, None));
     errors.extend(validate_m2m_relations(meta, body).await);
     let mut fk_errors = validate_fk_references(meta, body).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
@@ -84,6 +144,7 @@ pub async fn validate_on_create_in_tx(
     let mut errors = validate_required_create(meta, body);
     errors.extend(validate_choices(meta, body));
     errors.extend(validate_text_lengths(meta, body));
+    errors.extend(validate_file_links(meta, body, None));
     errors.extend(validate_m2m_relations_in_tx(meta, body, tx).await);
     let mut fk_errors = validate_fk_references_in_tx(meta, body, tx).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
@@ -117,6 +178,7 @@ pub async fn validate_on_typed_create(
     let mut errors = Vec::new();
     errors.extend(validate_choices(meta, body));
     errors.extend(validate_text_lengths(meta, body));
+    errors.extend(validate_file_links(meta, body, None));
     errors.extend(validate_m2m_relations(meta, body).await);
     let mut fk_errors = validate_fk_references(meta, body).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
@@ -145,6 +207,7 @@ pub async fn validate_on_typed_create_in_tx(
     let mut errors = Vec::new();
     errors.extend(validate_choices(meta, body));
     errors.extend(validate_text_lengths(meta, body));
+    errors.extend(validate_file_links(meta, body, None));
     errors.extend(validate_m2m_relations_in_tx(meta, body, tx).await);
     let mut fk_errors = validate_fk_references_in_tx(meta, body, tx).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
