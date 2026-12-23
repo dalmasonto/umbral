@@ -11,6 +11,7 @@ import {
   signedInServer,
   unauthenticated,
 } from "@/__tests__/harness";
+import { SHELL_HEADER_HEIGHT } from "@/app/shell-metrics";
 import type { NavPayload } from "@/lib/api-types";
 
 afterEach(() => {
@@ -174,6 +175,20 @@ describe("the ⌘K palette", () => {
     renderApp({ api: signedInServer() });
     await userEvent.click(await screen.findByRole("button", { name: "Search" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+describe("the shell's two headers", () => {
+  it("the sidebar's header and the top bar are one height, from one definition, with nothing in the sidebar's adding to it", async () => {
+    renderApp({ api: signedInServer(), entries: ["/staff/app/"] });
+    const sidebar = await findSidebar();
+    const sidebarHeader = sidebar.querySelector<HTMLElement>('[data-slot="sidebar-header"]')!;
+    const topBar = screen.getByRole("banner");
+    // jsdom has no layout, so this pins the definition both share (`h-14`, border included) rather than pixels; the design
+    // draws them as one band. Padding on the sidebar's header would add to its height, so it carries none vertically.
+    expect(sidebarHeader).toHaveClass(SHELL_HEADER_HEIGHT);
+    expect(topBar).toHaveClass(SHELL_HEADER_HEIGHT);
+    expect(sidebarHeader.className).not.toMatch(/(^|\s)(p|py|pt|pb)-(?!0(\s|$))\d/);
   });
 });
 

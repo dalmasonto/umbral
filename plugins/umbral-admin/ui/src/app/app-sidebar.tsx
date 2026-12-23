@@ -39,6 +39,8 @@ import type { Capabilities, NavApp, NavModel, NavViewGroup } from "@/lib/api-typ
 import { paths } from "@/lib/links";
 import { isThemeChoice } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-provider";
+import { cn } from "@/lib/utils";
+import { SHELL_HEADER_HEIGHT } from "@/app/shell-metrics";
 
 function NavItem({ to, active, icon, fallback, label }: { to: string; active: boolean; icon: string | null; fallback: string; label: string }) {
   return (
@@ -247,7 +249,7 @@ export function AppSidebar() {
 
   return (
     <Sidebar collapsible="icon">
-      <SidebarHeader className="border-b border-sidebar-border p-3">
+      <SidebarHeader className={cn("shrink-0 flex-row items-center gap-0 border-b border-sidebar-border p-0 px-3", SHELL_HEADER_HEIGHT)}>
         <Link to={paths.home} aria-label="Home" className="flex items-center gap-2.5 px-1">
           <span className="grid size-8 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground">
             <Icon name="layers" className="size-4" />

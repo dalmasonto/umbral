@@ -5,13 +5,15 @@ import { Button } from "@/components/ui/button";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/app/app-sidebar";
 import { Breadcrumbs } from "@/app/breadcrumbs";
+import { cn } from "@/lib/utils";
 import { PaletteProvider, usePalette } from "@/app/palette";
+import { SHELL_HEADER_HEIGHT } from "@/app/shell-metrics";
 import { useBootstrapData } from "@/app/session";
 
 function TopBar() {
   const { setOpen } = usePalette();
   return (
-    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-border bg-background/95 px-5 lg:px-8">
+    <header className={cn("sticky top-0 z-30 flex shrink-0 items-center gap-3 border-b border-border bg-background/95 px-5 lg:px-8", SHELL_HEADER_HEIGHT)}>
       <SidebarTrigger className="-ml-1" />
       <Breadcrumbs />
       <div className="ml-auto flex items-center gap-2">
