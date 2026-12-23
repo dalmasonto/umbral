@@ -27,14 +27,11 @@
 
 mod api_support;
 
-use api_support::{Browser, Reply, get, session_for, signed_in, sqlite_pool};
-use axum::body::Body;
-use axum::http::{Method, Request, StatusCode, header};
-use http_body_util::BodyExt;
+use api_support::{Browser, Reply, signed_in, sqlite_pool};
+use axum::http::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
-use tower::ServiceExt;
 
 use umbral::orm::ForeignKey;
 use umbral_admin::{AdminModel, AdminPlugin, InlineKind, InlineModel};
@@ -70,7 +67,7 @@ struct E2eLine {
     qty: i64,
 }
 
-/// Audited, with a secret column the admin sets through its password dialog.
+/// Audited, with a secret column the admin sets through the record's `password` key.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
 #[umbral(table = "e2eaccount", audited)]
 struct E2eAccount {
@@ -87,10 +84,6 @@ struct Fixture {
     alice_id: i64,
     bob: Browser,
     bob_id: i64,
-    /// A third person, signed in for the template admin (HTML forms).
-    carol_session: String,
-    carol_csrf: String,
-    carol_id: i64,
 }
 
 static BOOT: OnceCell<Fixture> = OnceCell::const_new();
@@ -135,22 +128,12 @@ async fn boot() -> &'static Fixture {
         let alice_id = user_id(&alice, &router).await;
         let bob_id = user_id(&bob, &router).await;
 
-        let (carol_id, carol_session) = session_for("e2e_carol", true, true).await;
-        let grant = get(&router, "/admin/api/bootstrap", None).await;
-        let carol_csrf = grant.body["error"]["csrf"]["token"]
-            .as_str()
-            .unwrap_or_else(|| panic!("no csrf grant: {}", grant.raw))
-            .to_string();
-
         Fixture {
             router,
             alice,
             alice_id,
             bob,
             bob_id,
-            carol_session,
-            carol_csrf,
-            carol_id,
         }
     })
     .await
@@ -422,31 +405,12 @@ async fn a_refused_save_leaves_no_audit_row() {
 }
 
 // ---------------------------------------------------------------------------
-// The password dialog: a server-set secret column
+// A password set through the record's own `PATCH`: a server-set secret column
 // ---------------------------------------------------------------------------
 
-/// One request as the template admin's browser sends it, with a form body.
-async fn form_post(uri: &str, cookie: &str, csrf: &str, form: &str) -> (StatusCode, String) {
-    let f = boot().await;
-    let resp = f
-        .router
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri(uri)
-                .header(header::COOKIE, cookie)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .header("X-CSRF-Token", csrf)
-                .body(Body::from(form.to_string()))
-                .expect("request"),
-        )
-        .await
-        .expect("oneshot");
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.expect("body").to_bytes();
-    (status, String::from_utf8_lossy(&bytes).into_owned())
-}
+/// A password the policy accepts. The test looks for it in the Audit log, so it
+/// is a constant rather than a literal in two places.
+const NEW_PASSWORD: &str = "Correct-Horse-9-Battery!";
 
 #[tokio::test]
 async fn a_password_change_is_recorded_as_changed_and_the_hash_is_never_shown() {
@@ -458,17 +422,18 @@ async fn a_password_change_is_recorded_as_changed_and_the_hash_is_never_shown() 
             .expect("seed account")
             .last_insert_rowid();
 
-    let cookie = format!("{}; umbral_csrf_token={}", f.carol_session, f.carol_csrf);
-    let (status, body) = form_post(
-        &format!("/admin/e2eaccount/{account}/change-password"),
-        &cookie,
-        &f.carol_csrf,
-        "new_password=correct-horse-battery&confirm_password=correct-horse-battery",
+    let changed = patch_as(
+        &f.alice,
+        "e2eaccount",
+        account,
+        json!({ "password": NEW_PASSWORD, "password_confirm": NEW_PASSWORD }),
     )
     .await;
-    assert!(
-        status.is_success() || status.is_redirection(),
-        "change password: {status} {body}"
+    assert_eq!(
+        changed.status.as_u16(),
+        200,
+        "change password: {}",
+        changed.raw
     );
     let stored: String = sqlx::query_scalar("SELECT pw FROM e2eaccount WHERE id = ?")
         .bind(account)
@@ -479,7 +444,7 @@ async fn a_password_change_is_recorded_as_changed_and_the_hash_is_never_shown() 
 
     let events = history("e2eaccount", account).await;
     assert_eq!(actions(&events), vec!["update"], "{events:?}");
-    assert_admin_event(&events[0], "update", f.carol_id);
+    assert_admin_event(&events[0], "update", f.alice_id);
 
     let detail = event_detail(&events[0]).await;
     assert_eq!(
@@ -489,7 +454,7 @@ async fn a_password_change_is_recorded_as_changed_and_the_hash_is_never_shown() 
     );
     // Neither the new password nor its hash reaches the Audit log.
     let raw = detail.to_string();
-    assert!(!raw.contains("correct-horse-battery"), "{raw}");
+    assert!(!raw.contains(NEW_PASSWORD), "{raw}");
     assert!(
         !raw.contains(&stored),
         "the hash is in the audit log: {raw}"

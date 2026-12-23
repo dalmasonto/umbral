@@ -188,16 +188,21 @@ async fn bootstrap_reflects_preferences_saved_through_the_prefs_endpoint() {
     let router = boot().await;
     let cookie = session_cookie("bs_prefs_user", true, false).await;
 
-    let put = call(
+    let saved = call(
         router,
-        Method::PUT,
+        Method::PATCH,
         "/admin/api/prefs",
         Some(&cookie),
         &[],
         Some(serde_json::json!({ "theme": "light", "density": "compact", "sidebar_collapsed": true })),
     )
     .await;
-    assert_eq!(put.status.as_u16(), 200, "prefs save; body: {}", put.raw);
+    assert_eq!(
+        saved.status.as_u16(),
+        200,
+        "prefs save; body: {}",
+        saved.raw
+    );
 
     let r = get(router, "/admin/api/bootstrap", Some(&cookie)).await;
 
