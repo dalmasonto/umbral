@@ -212,7 +212,7 @@ describe("one entry", () => {
     return screen.findByText("3 fields changed");
   };
 
-  it("opens beside the list with its fields, before and after, and who and when", async () => {
+  it("shows its fields, before and after, and who and when", async () => {
     const { router } = renderApp({ api: server(), entries: open });
     await detail();
     expect(router.state.location.search).toBe("?entry=1");
@@ -224,6 +224,60 @@ describe("one entry", () => {
     expect(within(changes).getByText("14")).toBeInTheDocument();
     expect(screen.getByText("Through")).toBeInTheDocument();
     expect(screen.getByText("admin")).toBeInTheDocument();
+  });
+
+  describe("in the wide right sheet the records open in", () => {
+    const rowOfEntry = () => screen.getByRole("row", { name: /update Memberships/ });
+
+    it("opens as a dialog headed by the model and the record, with the address in the URL, over a list that is still there", async () => {
+      const { router } = renderApp({ api: server(), entries: open });
+      await userEvent.click(await screen.findByRole("row", { name: /update Memberships/ }));
+      const dialog = await screen.findByRole("dialog");
+
+      expect(router.state.location.search).toBe("?entry=1");
+      const heading = await within(dialog).findByRole("heading", { level: 2 });
+      expect(heading).toHaveTextContent("Memberships");
+      expect(heading).toHaveTextContent("MBR-01042");
+      // The list is behind the sheet, not replaced by it and not squeezed beside it: its rows are still in the page.
+      expect(document.querySelector('tr[aria-label^="update Memberships"]')).not.toBeNull();
+      expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["Esc", async () => userEvent.keyboard("{Escape}")],
+      ["the Close button in the footer", async () => userEvent.click(within(await screen.findByRole("dialog")).getAllByRole("button", { name: "Close" }).at(-1)!)],
+      ["the X in the corner", async () => userEvent.click(within(await screen.findByRole("dialog")).getAllByRole("button", { name: "Close" })[0]!)],
+    ])("closes with %s, leaves the list as it was, and puts focus back on the row that was opened", async (_way, close) => {
+      const { router } = renderApp({ api: server(), entries: [`${open[0]}?search=x`] });
+      await userEvent.click(await screen.findByRole("row", { name: /update Memberships/ }));
+      await screen.findByRole("dialog");
+      await close();
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(new URLSearchParams(router.state.location.search).get("entry")).toBeNull();
+      await waitFor(() => expect(rowOfEntry()).toHaveFocus());
+    });
+
+    it("marks a record that no longer exists as Deleted, struck through and not a link, and offers no Open record", async () => {
+      const gone = entry({ record: { table: "membership", id: 1042, label: "MBR-01042", exists: false } });
+      renderApp({ api: server([row()], { "1": gone }), entries: ["/staff/app/system/audit?entry=1"] });
+      const dialog = await screen.findByRole("dialog");
+      const name = await within(dialog).findByText("MBR-01042");
+
+      expect(name).toHaveClass("line-through");
+      expect(name.closest("a")).toBeNull();
+      expect(within(dialog).getByText("Deleted")).toBeInTheDocument();
+      expect(within(dialog).queryByRole("link", { name: /Open record/ })).not.toBeInTheDocument();
+    });
+
+    it("a record with no name left shows its id, struck through, with Deleted beside it", async () => {
+      const gone = entry({ record: { table: "membership", id: 99, label: null, exists: false } });
+      renderApp({ api: server([row()], { "1": gone }), entries: ["/staff/app/system/audit?entry=1"] });
+      const dialog = await screen.findByRole("dialog");
+
+      expect(await within(dialog).findByText("#99")).toHaveClass("line-through");
+      expect(within(dialog).getByText("Deleted")).toBeInTheDocument();
+    });
   });
 
   it("an entry with no user reads 'No user' in By, and 'Through' says the source or, when there is none, a muted 'Not recorded'", async () => {
@@ -433,7 +487,7 @@ describe("a date range the server refuses", () => {
   });
 });
 
-describe("what the list and the panel say was changed", () => {
+describe("what the list and the sheet say was changed", () => {
   const fields = (n: number) => Array.from({ length: n }, (_, i) => `field_${i + 1}`);
 
   it("names up to three changed fields in the Changes column and counts the rest", async () => {
@@ -460,7 +514,7 @@ describe("what the list and the panel say was changed", () => {
     expect(await screen.findByRole("columnheader", { name: "Changes" })).toBeInTheDocument();
   });
 
-  it("heads the panel with the same words: a create sets fields, an update changes them", async () => {
+  it("heads the sheet with the same words: a create sets fields, an update changes them", async () => {
     const created = entry({ id: 5, action: "create", changes: fields(19).map((field) => ({ field, label: labelOf(field), before: null, after: "x" })) });
     const api = server([row({ id: 5, action: "create", fields: fields(19) })], { "5": created });
     renderApp({ api, entries: ["/staff/app/system/audit?entry=5"] });

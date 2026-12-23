@@ -149,18 +149,31 @@ const AUDIT_ENTRY = {
   ],
 };
 
-/** The audit entry's change table stays inside its panel, and the page does not scroll sideways (it ran 62px past the panel at 1280px). */
-const AUDIT_PANEL_FITS = `(() => {
+/**
+ * The audit entry opens in the wide right sheet the records use, and the list keeps its full width behind it (it was squeezed to two
+ * thirds by a panel beside it). The sheet is wide enough to read, its change table stays inside it with no cell cut off, and the page
+ * does not scroll sideways (a table ran 62px past its panel at 1280px).
+ */
+const AUDIT_SHEET_FITS = `(() => {
   const problems = [];
   const page = document.documentElement;
   if (page.scrollWidth > page.clientWidth + 1) problems.push("the page scrolls sideways: " + page.scrollWidth + "px of content in " + page.clientWidth + "px");
-  const table = [...document.querySelectorAll("table")].find((t) => t.querySelector("th")?.textContent === "Field");
-  const panel = table?.closest(".rounded-lg");
-  if (!table || !panel) return problems.concat(["the change table or its panel was not found"]);
+  const sheet = document.querySelector("[role=dialog]");
+  if (!sheet) return problems.concat(["the entry did not open in a sheet"]);
+  const box = sheet.getBoundingClientRect();
+  if (box.width < 600) problems.push("the sheet is only " + Math.round(box.width) + "px wide: it should be as wide as the record sheet");
+  const table = [...sheet.querySelectorAll("table")].find((t) => t.querySelector("th")?.textContent === "Field");
+  if (!table) return problems.concat(["the change table was not found in the sheet"]);
   const t = table.getBoundingClientRect();
-  const p = panel.getBoundingClientRect();
-  if (t.right > p.right + 0.5) problems.push("the change table runs " + Math.round(t.right - p.right) + "px past its panel");
+  if (t.right > box.right + 0.5) problems.push("the change table runs " + Math.round(t.right - box.right) + "px past its sheet");
   for (const cell of table.querySelectorAll("td")) if (cell.scrollWidth > cell.clientWidth + 1) problems.push("a value is cut off in its cell: " + JSON.stringify(cell.textContent.slice(0, 40)));
+  const main = document.querySelector("main");
+  const list = main && [...main.querySelectorAll("table")].find((t) => t.querySelector("th")?.textContent?.startsWith("When"));
+  if (!main || !list) problems.push("the list behind the sheet was not found");
+  else {
+    const inner = main.getBoundingClientRect().width;
+    if (list.getBoundingClientRect().width < inner * 0.9) problems.push("the list is " + Math.round(list.getBoundingClientRect().width) + "px of " + Math.round(inner) + "px: it should keep its full width behind the sheet");
+  }
   return problems;
 })()`;
 
@@ -310,7 +323,7 @@ const SCREENS = [
   { name: "account menu open", path: "/admin/app/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
   { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED] },
   { name: "record sheet open", path: "/admin/app/models/cpost?record=1", steps: [wait(3000)] },
-  { name: "audit log, entry open, at 1280px", path: "/admin/app/system/audit?entry=1", viewport: [1280, 800], steps: [wait(2500)], checks: [AUDIT_PANEL_FITS] },
+  { name: "audit log, entry open in the sheet, at 1280px", path: "/admin/app/system/audit?entry=1", viewport: [1280, 800], steps: [wait(2500)], checks: [AUDIT_SHEET_FITS] },
   { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)], checks: [MENU_LABELS_QUIET] },
   { name: "record sheet closed with Esc, focus back on its row", path: "/admin/app/models/cpost", steps: [wait(2500), realClick("a[href$='?record=1']"), wait(2500), realKey("Escape"), wait(1500)], checks: [FOCUS_BACK_ON_ROW] },
   // `cprofile` is the contract fixtures' model with image columns (`schema.file_field`, `record.file_descriptor`).
