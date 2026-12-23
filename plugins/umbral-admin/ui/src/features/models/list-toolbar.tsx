@@ -56,24 +56,28 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (value: strin
   );
 }
 
-/** A facet the server lists without values but with a related model: chosen by searching that model, not by ticking. */
-const isRelationFacet = (facet: Facet) => facet.relation !== undefined && !(facet.values && facet.values.length > 0);
+/** A facet that carries a related model instead of values: chosen by searching that model, not by ticking. */
+const isRelationFacet = (facet: Facet) => facet.relation !== undefined && facet.values === undefined;
 
 function FilterMenu({
   table,
   facets,
   filters,
   relatedOf,
+  valueLabel,
   onChange,
 }: {
   table: string;
   facets: Facet[];
   filters: ListParams["filters"];
   relatedOf: (field: string) => string | undefined;
+  /** How a stored value reads: the model's own label for a choice, else the value itself. */
+  valueLabel: (field: string, value: string) => string;
   onChange: (filters: ListParams["filters"]) => void;
 }) {
-  // A facet with neither values to tick nor a related model to search has nothing to offer: do not draw it.
-  const offered = facets.filter((facet) => isRelationFacet(facet) || (facet.values && facet.values.length > 0));
+  // A facet with neither values to tick nor a related model to search has nothing to offer: do not draw it. One whose
+  // values could not be read (`null`) is drawn and says so: unknown is not the same as none.
+  const offered = facets.filter((facet) => isRelationFacet(facet) || facet.values === null || (facet.values && facet.values.length > 0));
   if (offered.length === 0) return null;
   const applied = Object.values(filters).reduce((count, values) => count + values.length, 0);
 
@@ -112,16 +116,13 @@ function FilterMenu({
           ) : (
             <fieldset key={facet.field} className="space-y-2">
               <legend className="text-xs font-medium text-muted-foreground">{facet.label}</legend>
-              {facet.values!.map((entry) => {
-                const value = String(entry.value);
-                return (
-                  <label key={value} className="flex cursor-pointer items-center gap-2 text-sm">
-                    <Checkbox checked={(filters[facet.field] ?? []).includes(value)} onCheckedChange={() => toggle(facet.field, value)} />
-                    <span className="flex-1 truncate">{entry.label}</span>
-                    {entry.count !== undefined && <span className="text-xs tabular-nums text-muted-foreground">{entry.count}</span>}
-                  </label>
-                );
-              })}
+              {facet.values === null && <p className="text-xs text-muted-foreground">The values could not be loaded.</p>}
+              {(facet.values ?? []).map((value) => (
+                <label key={value} className="flex cursor-pointer items-center gap-2 text-sm">
+                  <Checkbox checked={(filters[facet.field] ?? []).includes(value)} onCheckedChange={() => toggle(facet.field, value)} />
+                  <span className="flex-1 truncate">{valueLabel(facet.field, value)}</span>
+                </label>
+              ))}
               {facet.truncated && <p className="text-xs text-muted-foreground">More values exist than are listed here.</p>}
             </fieldset>
           ),
@@ -137,8 +138,10 @@ function FilterChips({
   refused,
   relatedOf,
   fieldOf,
+  valueLabel,
   onChange,
 }: {
+  valueLabel: (field: string, value: string) => string;
   facets: Facet[];
   filters: ListParams["filters"];
   /** Filters the server refused, by field: drawn as refused, never as if they had worked. */
@@ -172,7 +175,7 @@ function FilterChips({
               {named ? (
                 <RelationNames table={related} ids={values} />
               ) : (
-                values.map((value) => facet?.values?.find((entry) => String(entry.value) === value)?.label ?? own?.choices.find((choice) => String(choice.value) === value)?.label ?? value).join(", ")
+                values.map((value) => valueLabel(field, value)).join(", ")
               )}
             </span>
             <button
@@ -227,6 +230,8 @@ function ColumnsMenu({ columns, hidden, onChange }: { columns: ListColumn[]; hid
 }
 
 export interface ListToolbarProps {
+  /** How a stored filter value reads (a choice's label, else the value): the schema's, not the list's. */
+  valueLabel: (field: string, value: string) => string;
   /** The model being listed: a relation filter searches `/models/{table}/{field}/options`. */
   table: string;
   /** The model's own field by name: where a filter's label, choices and related model come from when the list has not answered. */
@@ -255,8 +260,8 @@ export function ListToolbar(props: ListToolbarProps) {
   return (
     <div className="flex flex-wrap items-center gap-2 p-3">
       {props.searchable && <SearchBox value={params.search} onSearch={props.onSearch} />}
-      <FilterMenu table={props.table} facets={facets} filters={params.filters} relatedOf={relatedOf} onChange={props.onFilters} />
-      <FilterChips facets={facets} filters={params.filters} refused={props.refused} relatedOf={relatedOf} fieldOf={props.fieldOf} onChange={props.onFilters} />
+      <FilterMenu table={props.table} facets={facets} filters={params.filters} relatedOf={relatedOf} valueLabel={props.valueLabel} onChange={props.onFilters} />
+      <FilterChips facets={facets} filters={params.filters} refused={props.refused} relatedOf={relatedOf} fieldOf={props.fieldOf} valueLabel={props.valueLabel} onChange={props.onFilters} />
       {active && (
         <Button variant="ghost" size="sm" onClick={props.onClear}>
           Clear

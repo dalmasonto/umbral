@@ -97,13 +97,8 @@ describe("the search box", () => {
     expect(await screen.findByRole("searchbox", { name: "Search this list" })).toBeInTheDocument();
   });
 
-  it("is absent, not disabled, when the schema names nothing searchable", async () => {
-    const base = modelSchema();
-    const schema = modelSchema({
-      list: { ...base.list, search_fields: [] },
-      fields: base.fields.map((field) => ({ ...field, searchable: false })),
-    });
-    renderApp({ api: postServer(undefined, schema), entries: ["/staff/app/models/post"] });
+  it("is absent, not disabled, when the schema says nothing can be searched", async () => {
+    renderApp({ api: postServer(undefined, modelSchema({ searchable: false })), entries: ["/staff/app/models/post"] });
     await screen.findByRole("table", { name: "Posts" });
     expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText("Search…")).not.toBeInTheDocument();

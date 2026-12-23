@@ -66,6 +66,9 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
 
   const fields = useMemo(() => new Map(schema.fields.map((field) => [field.name, field])), [schema]);
   const facets = list.data?.facets ?? [];
+  // A stored value reads as the model's own label for it (a choice, or a badge's label), else as it was stored.
+  const valueLabel = (field: string, value: string) =>
+    fields.get(field)?.choices.find((choice) => String(choice.value) === value)?.label ?? schema.badges[field]?.[value]?.label ?? value;
   const pluginLabel = nav.data?.apps.find((app) => app.plugin === schema.plugin)?.label ?? schema.plugin;
   const noun = schema.label.toLowerCase();
   const filtering = params.search !== "" || Object.keys(params.filters).length > 0;
@@ -90,8 +93,6 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
   if (refusal && (refusal.fields["search"]?.length ?? 0) > 0 && params.search !== "") {
     refusals.push({ message: "This list cannot be searched.", action: "Clear the search", run: () => changeList({ search: "" }) });
   }
-  // Whether the model can be searched at all is what its schema says; a box that could only ever answer "nothing" is not drawn.
-  const searchable = schema.list.search_fields.length > 0 || schema.fields.some((field) => field.searchable);
   const total = list.data?.page.total;
 
   const onSort = (key: string) => {
@@ -204,9 +205,10 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
         <ListToolbar
           table={table}
           fieldOf={(name) => fields.get(name)}
+          valueLabel={valueLabel}
           params={params}
           refused={refusedByField}
-          searchable={searchable}
+          searchable={schema.searchable}
           facets={facets}
           columns={list.data?.columns ?? []}
           hidden={prefs.hidden}

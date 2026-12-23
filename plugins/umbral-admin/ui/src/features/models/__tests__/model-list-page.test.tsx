@@ -190,6 +190,27 @@ describe("searching, filtering, sorting and paging all go through the URL", () =
     expect(screen.queryByRole("button", { name: "Remove the Status filter" })).not.toBeInTheDocument();
   });
 
+  it("reads a facet's values as the server sends them (the stored text), labelled from the model's own choices", async () => {
+    const api = postServer(() => json(200, listPayload({ facets: [{ field: "status", label: "Status", type: "text", values: ["draft", "published", "archived"] }] })));
+    renderApp({ api, entries: [open()] });
+    await findTable();
+    await userEvent.click(screen.getByRole("button", { name: /^Filter/ }));
+    // A choice reads as its label; a value the model has no label for reads as it is stored.
+    expect(await screen.findByRole("checkbox", { name: "Draft" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Published" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "archived" })).toBeInTheDocument();
+  });
+
+  it("says when a facet's values could not be read, rather than showing none", async () => {
+    const api = postServer(() => json(200, listPayload({ facets: [{ field: "status", label: "Status", type: "text", values: null }] })));
+    renderApp({ api, entries: [open()] });
+    await findTable();
+    await userEvent.click(screen.getByRole("button", { name: /^Filter/ }));
+    expect(await screen.findByText("The values could not be loaded.")).toBeInTheDocument();
+    // (The table's own row checkboxes are outside the menu.)
+    expect(within(screen.getByRole("dialog")).queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
   it("clicking a column header sorts ascending, then descending, then not at all", async () => {
     const api = postServer();
     const { router } = renderApp({ api, entries: [open()] });

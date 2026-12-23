@@ -208,6 +208,8 @@ export interface ModelSchema {
   label_singular?: string;
   pk: string;
   soft_delete: boolean;
+  /** Whether a search can find anything: a model with nothing searchable refuses a `search`, so the box is left out. */
+  searchable: boolean;
   perms: ModelPerms;
   password_field: string | null;
   fields: SchemaField[];
@@ -239,10 +241,13 @@ export interface Facet {
   field: string;
   label: string;
   type: string;
-  /** For choice-like fields: the values present, with how many rows have each. */
-  values?: Array<{ value: string | number | boolean; label: string; count?: number }>;
+  /**
+   * For a plain column: the distinct values present, as the stored text (a choice's label is the schema's, not
+   * here). `null` means the server could not read them: unknown, not "none". Absent for a relation.
+   */
+  values?: string[] | null;
   /** For relations: the model to search for options. */
-  relation?: { table: string };
+  relation?: { kind?: "fk" | "m2m"; table: string };
   /** More values exist than are listed here. */
   truncated?: boolean;
 }

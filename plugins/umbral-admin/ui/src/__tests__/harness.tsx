@@ -150,6 +150,7 @@ export function modelSchema(overrides: Partial<ModelSchema> = {}): ModelSchema {
     icon: "file-text",
     pk: "id",
     soft_delete: false,
+    searchable: true,
     perms: FULL_ACCESS,
     password_field: null,
     fields: [
@@ -200,10 +201,8 @@ export function listPayload(overrides: Partial<ListResponse> = {}): ListResponse
         field: "status",
         label: "Status",
         type: "text",
-        values: [
-          { value: "published", label: "Published", count: 1 },
-          { value: "draft", label: "Draft", count: 1 },
-        ],
+        // What the server sends: the distinct stored values, as text. Their labels are the schema's choices.
+        values: ["draft", "published"],
       },
     ],
     page: { page: 1, page_size: 25, total: 2, total_pages: 1 },
