@@ -357,3 +357,57 @@ async fn text_pg_fields_round_trip_through_postgres() {
     assert_eq!(rows[0].title, "hello");
     assert_eq!(rows[0].note.as_deref(), Some("<n/>"));
 }
+
+// ── gaps8 #45: typed READS of xml / ltree / bit varying ─────────────────────────────────────────────
+//
+// sqlx's `String` decode accepts only text-like Postgres types, so a bare `SELECT "body"` failed every
+// typed read of an `#[umbral(xml)]` / `ltree` / `bit` field: `String (as SQL type TEXT) is not
+// compatible with SQL type xml`. The typed SELECT now casts those columns to text (the two tests below
+// pin the projection, the live round-trip above reads real rows). WRITING these types through the ORM is
+// a separate, still-open half of gaps8 #45: `json_to_sea_value` binds them as text, which Postgres
+// refuses for an xml/ltree/bit column (SQLSTATE 42804), so there is no write test here until that lands.
+// `TextDoc` derives `Serialize` so a future `create()` test can take it.
+
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize, serde::Deserialize, umbral::orm::Model)]
+#[umbral(table = "umbral_f4_textdoc")]
+pub struct TextDoc {
+    pub id: i64,
+    #[umbral(xml)]
+    pub body: String,
+    #[umbral(ltree)]
+    pub path: String,
+    #[umbral(bit)]
+    pub flags: String,
+    #[umbral(xml)]
+    pub note: Option<String>,
+    pub title: String,
+}
+
+/// The typed SELECT projects the three text-backed types through `CAST(.. AS text)` and leaves every
+/// other column alone. (SQL text on its own proves little, so the live round-trip below is the real
+/// proof; this pins the exact projection so a refactor of the select builder cannot drop it quietly.)
+#[test]
+fn typed_select_reads_xml_ltree_bit_as_text() {
+    let sql = TextDoc::objects().all().to_sql_pg();
+    for col in ["body", "path", "flags", "note"] {
+        let cast = format!("CAST(\"{col}\" AS text) AS \"{col}\"");
+        assert!(sql.contains(&cast), "`{col}` must be read as text; got {sql}");
+    }
+    for col in ["id", "title"] {
+        assert!(
+            !sql.contains(&format!("CAST(\"{col}\"")),
+            "`{col}` is a plain column and must not be cast; got {sql}"
+        );
+    }
+}
+
+/// `only(...)` rebuilds the select list; it must keep the cast for a text-backed column.
+#[test]
+fn only_projection_keeps_the_text_cast() {
+    let sql = TextDoc::objects().only(&["id", "body", "title"]).to_sql_pg();
+    assert!(
+        sql.contains("CAST(\"body\" AS text) AS \"body\""),
+        "only() must still cast `body`; got {sql}"
+    );
+    assert!(!sql.contains("\"path\""), "only() drops unrequested columns; got {sql}");
+}
