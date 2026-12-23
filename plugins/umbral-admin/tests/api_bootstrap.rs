@@ -10,7 +10,7 @@
 
 mod api_support;
 
-use api_support::{Reply, call, get, session_cookie, sqlite_pool};
+use api_support::{Reply, get, session_cookie, signed_in, sqlite_pool};
 use axum::http::Method;
 use tokio::sync::OnceCell;
 
@@ -186,17 +186,17 @@ async fn bootstrap_issues_the_csrf_cookie_when_nothing_else_has() {
 #[tokio::test]
 async fn bootstrap_reflects_preferences_saved_through_the_prefs_endpoint() {
     let router = boot().await;
-    let cookie = session_cookie("bs_prefs_user", true, false).await;
+    // A write needs the CSRF header the SPA sends; `signed_in` hands one back with the session.
+    let who = signed_in(router, "bs_prefs_user", true, false).await;
 
-    let saved = call(
-        router,
-        Method::PATCH,
-        "/admin/api/prefs",
-        Some(&cookie),
-        &[],
-        Some(serde_json::json!({ "theme": "light", "density": "compact", "sidebar_collapsed": true })),
-    )
-    .await;
+    let saved = who
+        .send(
+            router,
+            Method::PATCH,
+            "/admin/api/prefs",
+            Some(serde_json::json!({ "theme": "light", "density": "compact", "sidebar_collapsed": true })),
+        )
+        .await;
     assert_eq!(
         saved.status.as_u16(),
         200,
@@ -204,7 +204,7 @@ async fn bootstrap_reflects_preferences_saved_through_the_prefs_endpoint() {
         saved.raw
     );
 
-    let r = get(router, "/admin/api/bootstrap", Some(&cookie)).await;
+    let r = who.get(router, "/admin/api/bootstrap").await;
 
     assert_eq!(r.status.as_u16(), 200, "body: {}", r.raw);
     assert_eq!(r.body["prefs"]["theme"], "light");

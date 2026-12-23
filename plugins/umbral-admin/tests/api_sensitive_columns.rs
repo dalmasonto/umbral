@@ -1,15 +1,18 @@
-//! A column with a sensitive NAME is hidden and unwritable, with no attribute.
+//! A column with a sensitive NAME is protected by default, with no attribute.
 //!
-//! `password_hash`, `password`, `salt` and anything starting `secret` are treated as
-//! secrets by name, so a model that forgot `#[umbral(secret)]` still cannot leak or
-//! be mass-assigned through the admin. `api_records.rs`, `api_schema.rs` and
+//! A model that forgot `#[umbral(secret)]` still cannot leak or be mass-assigned
+//! through the admin, in two tiers. `api_records.rs`, `api_schema.rs` and
 //! `api_list_filters.rs` pin the attribute (`#[umbral(secret)]`); this pins the
 //! default, which the template admin's tests used to cover only by rendering the
 //! edit form with the field disabled:
 //!
-//! - the schema and the list never describe or return such a column;
-//! - a search or a filter cannot reach it, so it is never an extraction oracle;
-//! - a write that names it is refused as an unknown field, and nothing is written.
+//! - `password_hash` is a secret to the core: the schema and the list never describe
+//!   or return it, and a write that names it is refused as an unknown field, in the
+//!   same words as a column that does not exist;
+//! - `password`, `salt` and anything starting `secret` are read-only by default
+//!   (`AdminModel::effective_readonly_fields`): the schema says `readonly`, and a
+//!   write that names one is skipped, so it cannot be mass-assigned;
+//! - a search or a filter cannot reach any of them, so none is an extraction oracle.
 
 #![allow(dead_code, private_interfaces)]
 
@@ -32,8 +35,10 @@ struct SenAccount {
     id: i64,
     #[umbral(string)]
     name: String,
-    password_hash: String,
-    secret_token: String,
+    // Both are nullable so a create can succeed without them: the admin can write
+    // neither, and a NOT NULL column it cannot write would make every create a 500.
+    password_hash: Option<String>,
+    secret_token: Option<String>,
 }
 
 struct Fixture {
@@ -107,26 +112,30 @@ async fn stored(column: &str) -> String {
 }
 
 #[tokio::test]
-async fn the_schema_and_the_list_never_carry_such_a_column() {
+async fn the_hash_is_never_described_and_a_sensitive_name_is_read_only() {
     let schema = get("/admin/api/models/sencol_account/schema").await;
     assert_eq!(schema.status.as_u16(), 200, "{}", schema.raw);
-    let fields: Vec<&str> = schema.body["fields"]
-        .as_array()
-        .expect("fields")
-        .iter()
-        .filter_map(|f| f["name"].as_str())
-        .collect();
-    assert!(fields.contains(&"name"), "{fields:?}");
-    for hidden in ["password_hash", "secret_token"] {
-        assert!(
-            !fields.contains(&hidden),
-            "{hidden} was described: {fields:?}"
-        );
-    }
+    let fields = schema.body["fields"].as_array().expect("fields");
+    let field = |name: &str| fields.iter().find(|f| f["name"] == name);
+
+    // An ordinary column is writable; a column named like a secret is described, and read-only.
+    assert_eq!(field("name").map(|f| &f["readonly"]), Some(&json!(false)));
+    assert_eq!(
+        field("secret_token").map(|f| &f["readonly"]),
+        Some(&json!(true)),
+        "{}",
+        schema.raw
+    );
+    // The hash is a secret to the core: not described at all.
+    assert!(
+        field("password_hash").is_none(),
+        "password_hash was described: {}",
+        schema.raw
+    );
 
     let list = get("/admin/api/models/sencol_account").await;
     assert_eq!(list.status.as_u16(), 200, "{}", list.raw);
-    for leak in [HASH, TOKEN, "password_hash", "secret_token"] {
+    for leak in [HASH, "password_hash"] {
         assert!(
             !list.raw.contains(leak),
             "`{leak}` reached the list: {}",
@@ -166,7 +175,7 @@ async fn a_search_or_a_filter_cannot_reach_it() {
 }
 
 #[tokio::test]
-async fn a_write_that_names_it_is_refused_and_writes_nothing() {
+async fn a_write_that_names_them_changes_nothing() {
     let id: i64 = {
         boot().await;
         sqlx::query_scalar("SELECT id FROM sencol_account WHERE name = 'Ada'")
@@ -194,17 +203,34 @@ async fn a_write_that_names_it_is_refused_and_writes_nothing() {
     );
     assert_eq!(stored("password_hash").await, HASH, "nothing was written");
 
-    let created = write(
-        Method::POST,
-        "/admin/api/models/sencol_account",
-        json!({ "name": "Mallory", "secret_token": "owned" }),
+    // A column named like a secret is read-only, so a save skips it: naming it is a
+    // no-op, not a way to overwrite it.
+    let skipped = write(
+        Method::PATCH,
+        &format!("/admin/api/models/sencol_account/{id}"),
+        json!({ "name": "Ada", "secret_token": "owned" }),
     )
     .await;
-    assert_eq!(created.status.as_u16(), 422, "{}", created.raw);
+    assert_eq!(skipped.status.as_u16(), 200, "{}", skipped.raw);
+    assert_eq!(
+        stored("secret_token").await,
+        TOKEN,
+        "a read-only column is not overwritten"
+    );
+
+    // A create cannot set either. The hash is refused as an unknown field and no row is
+    // made; the read-only column is skipped, so the row is made without it.
+    let refused = write(
+        Method::POST,
+        "/admin/api/models/sencol_account",
+        json!({ "name": "Mallory", "password_hash": "owned" }),
+    )
+    .await;
+    assert_eq!(refused.status.as_u16(), 422, "{}", refused.raw);
     assert!(
-        created.body["error"]["fields"]["secret_token"][0].is_string(),
+        refused.body["error"]["fields"]["password_hash"][0].is_string(),
         "{}",
-        created.raw
+        refused.raw
     );
     let mallory: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM sencol_account WHERE name = 'Mallory'")
@@ -212,4 +238,18 @@ async fn a_write_that_names_it_is_refused_and_writes_nothing() {
             .await
             .expect("count");
     assert_eq!(mallory, 0, "a refused create leaves no row");
+
+    let created = write(
+        Method::POST,
+        "/admin/api/models/sencol_account",
+        json!({ "name": "Eve", "secret_token": "owned" }),
+    )
+    .await;
+    assert_eq!(created.status.as_u16(), 201, "{}", created.raw);
+    let token: Option<String> =
+        sqlx::query_scalar("SELECT secret_token FROM sencol_account WHERE name = 'Eve'")
+            .fetch_one(&umbral::db::pool())
+            .await
+            .expect("read back");
+    assert_eq!(token, None, "a create cannot set a read-only column");
 }
