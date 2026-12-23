@@ -271,10 +271,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .paginate(PageNumberPagination::new(50).with_max_page_size(200))
                 .resource(project_resource())
                 .resource(task_resource())
-                // The bearer-token table carries secrets - add it to the
-                // block-list so /api/api_token/ never exists. (`auth_user`,
-                // `session`, `task_row`, the migration + permissions tables,
-                // and the admin audit log are already blocked by default.)
+                // The bearer-token table carries secrets - exclude it so
+                // /api/api_token/ never exists. (The framework's own tables,
+                // such as `auth_user`, `session` and `task_row`, are marked
+                // internal and already closed by default; `api_token` is this
+                // app's own model, so it needs the explicit exclude.)
                 .exclude(["api_token"]),
         )
         // OpenAPI schema + Swagger UI. `.at("/")` mounts the UI at the
@@ -348,7 +349,7 @@ curl http://localhost:8000/openapi.json | jq '.paths | keys'
 | Soft delete via `@action` | `archive` detail action flips `archived = true` |
 | "Mine" filter via `@action` | `mine` collection action reads `ctx.identity.user_id` |
 | Workflow transition | `done` detail action sets `status = "done"` |
-| Hiding internal tables | `RestPlugin::exclude(["api_token"])` - on top of the 10 framework tables blocked by default (`auth_user`, `session`, `task_row`, …) |
+| Hiding internal tables | `RestPlugin::exclude(["api_token"])` - on top of the framework tables that are internal and closed by default (`auth_user`, `session`, `task_row`, …) |
 | OpenAPI document | `umbral_openapi::OpenApiPlugin::new().title(...).version(...)` |
 | Per-route security headers + CSRF defaults | On by default. See [Web error pages](../web/error-pages) |
 
