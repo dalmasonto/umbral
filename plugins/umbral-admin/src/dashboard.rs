@@ -19,6 +19,13 @@ use crate::widgets::{
 /// `Models by plugin` bar chart — counts every model the migration
 /// registry knows about, grouped by plugin. Cheap to compute and
 /// always present.
+///
+/// Deprecated: the dashboard now shows this chart on its own, in the default "At a glance"
+/// section. Use [`crate::defaults::models_by_plugin`] to place it yourself.
+#[deprecated(
+    since = "0.0.14",
+    note = "use `defaults::models_by_plugin().into_widget()`; the default \"At a glance\" section already shows it"
+)]
 pub fn builtin_total_models_widget() -> Widget {
     Widget {
         key: "umbral_total_models",
@@ -89,6 +96,14 @@ fn models_by_plugin_points() -> Vec<ChartPoint> {
 /// `AuthPlugin::<U>` registers, not just the built-in `AuthUser`. If
 /// the registry doesn't know about an `auth_user` table (the
 /// degraded-install case), the widget returns an empty feed.
+///
+/// Deprecated: the dashboard now shows recent signups on its own, in the default "At a glance"
+/// section. [`crate::defaults::recent_signups`] is its replacement, and it is a table with the
+/// username, email and join time, where this one is a feed.
+#[deprecated(
+    since = "0.0.14",
+    note = "use `defaults::recent_signups().into_widget()` (a table, not a feed); the default \"At a glance\" section already shows it"
+)]
 pub fn builtin_recent_users_widget() -> Widget {
     Widget {
         key: "umbral_recent_users",

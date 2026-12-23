@@ -7,6 +7,9 @@
 //! 5. PUT + GET /admin/api/dashboard/layout round-trips.
 
 #![allow(dead_code)]
+// `builtin_total_models_widget` and `builtin_recent_users_widget` are deprecated since 0.0.14. This
+// file keeps using them as ready-made sample widgets, which also keeps them covered until removal.
+#![allow(deprecated)]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};

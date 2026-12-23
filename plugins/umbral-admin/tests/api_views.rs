@@ -8,6 +8,10 @@
 //! open is a 403, and inside an open view a widget they may not see (and a section
 //! left empty by that) is ABSENT, never an error.
 
+// `builtin_total_models_widget` and `builtin_recent_users_widget` are deprecated since 0.0.14. This
+// file keeps using them as ready-made sample widgets, which also keeps them covered until removal.
+#![allow(deprecated)]
+
 mod api_support;
 
 use api_support::{Browser, Reply, get, grant_perm, signed_in, sqlite_pool};

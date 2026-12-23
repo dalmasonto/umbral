@@ -78,6 +78,11 @@ pub use registry::{AdminRegistration, AdminRegistry, App as AdminApp};
 // register them at the position they want and resize via
 // `.with_span(cols, rows)`. See `AdminPlugin::register_widget`
 // for the wiring shape.
+//
+// Deprecated since 0.0.14 in favour of `defaults::models_by_plugin` and `defaults::recent_signups`
+// (the dashboard now shows both on its own). Re-exported until they are removed, so the `use` itself
+// must not warn.
+#[allow(deprecated)]
 pub use dashboard::{builtin_recent_users_widget, builtin_total_models_widget};
 pub use permcheck::SUPERUSER_ONLY_PERMISSION;
 pub use views::AdminView;
@@ -572,7 +577,7 @@ impl AdminPlugin {
     ///           .widget(shop_orders_widget()))
     ///   .dashboard_section(
     ///       WidgetSection::new("Engagement")
-    ///           .widget(umbral_admin::builtin_recent_users_widget()))
+    ///           .widget(shop_new_customers_widget()))
     /// ```
     ///
     /// Widgets registered via the legacy `register_widget(...)`

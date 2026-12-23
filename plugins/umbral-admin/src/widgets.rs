@@ -1615,8 +1615,8 @@ impl Widget {
     /// without having to re-construct the whole struct literal:
     ///
     /// ```rust,ignore
-    /// .register_widget(builtin_total_models_widget().with_span(6, 2))
-    /// .register_widget(builtin_recent_users_widget().with_span(6, 2))
+    /// .register_widget(shop_total_sales_widget().with_span(6, 2))
+    /// .register_widget(shop_new_customers_widget().with_span(6, 2))
     /// ```
     ///
     /// `cols` is clamped at the 12-col grid; `rows` is whatever
