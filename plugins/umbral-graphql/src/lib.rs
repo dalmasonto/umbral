@@ -706,6 +706,10 @@ impl Plugin for GraphqlPlugin {
         "graphql"
     }
 
+    fn title(&self) -> String {
+        "GraphQL".to_string()
+    }
+
     /// `security.object_scope` — flag every `mutable` model left without an
     /// `owned_by` row scope and without an acknowledgement marker (the IDOR
     /// design spec, gaps5 #101). A GraphQL mutation with no row scope lets any

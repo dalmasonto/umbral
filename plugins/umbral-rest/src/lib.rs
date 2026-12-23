@@ -2656,6 +2656,10 @@ impl Plugin for RestPlugin {
         "rest"
     }
 
+    fn title(&self) -> String {
+        "REST".to_string()
+    }
+
     /// `security.object_scope` — flag every write-enabled REST resource left
     /// without an object scope and without an acknowledgement marker (the IDOR
     /// design spec, gaps5 #101). A write endpoint whose only guard is a

@@ -245,6 +245,22 @@ pub trait Plugin: Send + Sync + 'static {
     /// pick the name `"app"`.
     fn name(&self) -> &'static str;
 
+    /// The name a person reads for this plugin: the title of its group in the
+    /// admin's sidebar and of its row on the System plugins page.
+    ///
+    /// [`Self::name`] is a key, not a title, so the default is the key in title
+    /// case ([`default_title`]: `"plugin_directory"` is `"Plugin Directory"`).
+    /// A key that is an acronym or a house spelling reads wrong that way
+    /// (`"rest"` becomes `"Rest"`, `"oauth"` becomes `"Oauth"`), so such a
+    /// plugin returns its own spelling here (`"REST"`, `"OAuth"`). Nothing
+    /// else, the admin included, keeps a table of how plugins are written.
+    ///
+    /// Read once when the app is built and published with the rest of what
+    /// the plugin declared ([`PluginInfo::title`]); it must not do I/O.
+    fn title(&self) -> String {
+        default_title(self.name())
+    }
+
     /// Names of plugins that must load before this one. The
     /// `App::builder()` topological sort uses this; cycles surface as
     /// `BuildError::PluginCycle`. The default is no dependencies.
@@ -719,8 +735,32 @@ pub struct ApiEndpoint {
     pub label: String,
 }
 
-/// What a built app knows about one installed plugin: its name, the plugins
-/// it declared a dependency on, and the management commands it contributes.
+/// A plugin key written for a person: split on `_`, `-` and spaces, each word
+/// capitalized, joined with a space (`"plugin_directory"` is `"Plugin Directory"`,
+/// `"umbral-oauth"` is `"Umbral Oauth"`). A word already in capitals keeps them.
+///
+/// This is only the default of [`Plugin::title`]. It cannot know that `"rest"`
+/// is `"REST"`: nothing in a key says so, so a plugin that needs a spelling of
+/// its own states it. It is public so that a key with no plugin behind it, such
+/// as the implicit `"app"` plugin or the owner of a model registered by hand,
+/// is written by the same rule.
+pub fn default_title(key: &str) -> String {
+    key.split(['_', '-', ' '])
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// What a built app knows about one installed plugin: its name and title, the
+/// plugins it declared a dependency on, and the management commands it
+/// contributes.
 ///
 /// Published once by `App::build()` (in the order the migration engine walks
 /// plugins) and read back through [`crate::migrate::plugin_info`]. The
@@ -737,6 +777,8 @@ pub struct ApiEndpoint {
 pub struct PluginInfo {
     /// The plugin's [`Plugin::name`].
     pub name: String,
+    /// The plugin's [`Plugin::title`]: how a person reads its name.
+    pub title: String,
     /// The plugin's [`Plugin::dependencies`], in declaration order.
     pub dependencies: Vec<String>,
     /// The plugin's [`Plugin::commands`], in declaration order.
@@ -759,6 +801,7 @@ impl PluginInfo {
     pub(crate) fn of_plugin(plugin: &dyn Plugin) -> Self {
         Self {
             name: plugin.name().to_string(),
+            title: plugin.title(),
             dependencies: plugin
                 .dependencies()
                 .iter()
@@ -773,6 +816,7 @@ impl PluginInfo {
     pub(crate) fn of_app(name: &str, commands: &[Box<dyn crate::cli::PluginCommand>]) -> Self {
         Self {
             name: name.to_string(),
+            title: default_title(name),
             dependencies: Vec::new(),
             commands: Self::command_infos(commands),
         }

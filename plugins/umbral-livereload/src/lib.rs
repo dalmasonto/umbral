@@ -129,6 +129,10 @@ impl Plugin for LiveReloadPlugin {
         "livereload"
     }
 
+    fn title(&self) -> String {
+        "Live reload".to_string()
+    }
+
     fn routes(&self) -> Router {
         if !is_dev() {
             return Router::new();

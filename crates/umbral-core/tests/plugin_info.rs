@@ -1,5 +1,5 @@
 //! `migrate::plugin_info()` — what a built app knows about each installed
-//! plugin: its declared dependencies and the commands it contributes.
+//! plugin: its title, its declared dependencies and the commands it contributes.
 //!
 //! `App::build()` consumes the `Box<dyn Plugin>` list, so a running app (an
 //! admin "Plugins" screen, a doctor command) could not otherwise say which
@@ -20,8 +20,10 @@
 use tokio::sync::OnceCell;
 
 use umbral::cli::{CliError, PluginCommand, clap};
-use umbral::migrate::{APP_PLUGIN_NAME, plugin_info, plugin_order, registered_plugins};
-use umbral::plugin::{Plugin, PluginCommandInfo, PluginInfo};
+use umbral::migrate::{
+    APP_PLUGIN_NAME, plugin_info, plugin_order, plugin_title, registered_plugins,
+};
+use umbral::plugin::{Plugin, PluginCommandInfo, PluginInfo, default_title};
 use umbral::{App, Settings};
 use umbral_core::orm::Post;
 
@@ -46,9 +48,11 @@ impl PluginCommand for Cmd {
     }
 }
 
-/// A plugin that declares dependencies and commands and nothing else.
+/// A plugin that declares dependencies and commands and nothing else. `title` is
+/// `None` for a plugin that states no title of its own.
 struct Declared {
     name: &'static str,
+    title: Option<&'static str>,
     deps: &'static [&'static str],
     commands: &'static [(&'static str, Option<&'static str>)],
 }
@@ -56,6 +60,11 @@ struct Declared {
 impl Plugin for Declared {
     fn name(&self) -> &'static str {
         self.name
+    }
+
+    fn title(&self) -> String {
+        self.title
+            .map_or_else(|| default_title(self.name), str::to_string)
     }
 
     fn dependencies(&self) -> &'static [&'static str] {
@@ -86,6 +95,7 @@ async fn boot() {
             .model::<Post>()
             .plugin(Declared {
                 name: "info_child",
+                title: Some("The child"),
                 deps: &["info_base"],
                 commands: &[
                     ("child-plain", None),
@@ -94,6 +104,7 @@ async fn boot() {
             })
             .plugin(Declared {
                 name: "info_base",
+                title: None,
                 deps: &[],
                 commands: &[("base-cmd", Some("Run the base."))],
             })
@@ -129,8 +140,8 @@ async fn plugin_order_is_unchanged() {
     );
 }
 
-/// Every plugin reports exactly what it declared: dependencies in declaration
-/// order, commands with their `about` text (empty when the command has none),
+/// Every plugin reports exactly what it declared: its title (its own, or the key in
+/// title case when it states none), dependencies in declaration order, commands with their `about` text (empty when the command has none),
 /// and the implicit `app` plugin carries the project's own commands.
 #[tokio::test]
 async fn plugin_info_carries_dependencies_and_commands() {
@@ -140,11 +151,13 @@ async fn plugin_info_carries_dependencies_and_commands() {
         vec![
             PluginInfo {
                 name: "info_base".to_string(),
+                title: "Info Base".to_string(),
                 dependencies: vec![],
                 commands: vec![cmd("base-cmd", "Run the base.")],
             },
             PluginInfo {
                 name: "info_child".to_string(),
+                title: "The child".to_string(),
                 dependencies: vec!["info_base".to_string()],
                 commands: vec![
                     cmd("child-plain", ""),
@@ -153,6 +166,7 @@ async fn plugin_info_carries_dependencies_and_commands() {
             },
             PluginInfo {
                 name: APP_PLUGIN_NAME.to_string(),
+                title: "App".to_string(),
                 dependencies: vec![],
                 commands: vec![cmd("app-cmd", "A project command.")],
             },
@@ -184,4 +198,33 @@ async fn model_less_plugin_is_listed_by_plugin_info_only() {
         plugin_info().iter().any(|p| p.name == "info_base"),
         "plugin_info() must list every installed plugin, model-less ones included",
     );
+}
+
+/// `plugin_title` answers from what the installed plugin states: a plugin's own title
+/// wins, a plugin that states none is its key in title case, and the implicit `app`
+/// plugin is written by the same rule. A key no plugin stands behind (the owner of a
+/// model registered by hand) is still written, not refused: the caller names owners,
+/// and an owner is not always a plugin.
+#[tokio::test]
+async fn plugin_title_follows_what_the_plugin_states_and_falls_back_to_the_key() {
+    boot().await;
+    assert_eq!(plugin_title("info_child"), "The child");
+    assert_eq!(plugin_title("info_base"), "Info Base");
+    assert_eq!(plugin_title(APP_PLUGIN_NAME), "App");
+    assert_eq!(plugin_title("not_installed"), "Not Installed");
+    assert_eq!(plugin_title(""), "");
+}
+
+/// The default of `Plugin::title`: the key split on `_`, `-` and spaces, each word
+/// capitalized. It does not guess spellings (`rest` is `Rest`: a plugin that is an
+/// acronym states its own), and a word already in capitals keeps them.
+#[test]
+fn the_default_title_is_the_key_in_title_case() {
+    assert_eq!(default_title("plugin_directory"), "Plugin Directory");
+    assert_eq!(default_title("umbral-oauth"), "Umbral Oauth");
+    assert_eq!(default_title("ecommerce"), "Ecommerce");
+    assert_eq!(default_title("rest"), "Rest");
+    assert_eq!(default_title("USD_rates"), "USD Rates");
+    assert_eq!(default_title("a__b - c"), "A B C");
+    assert_eq!(default_title(""), "");
 }
