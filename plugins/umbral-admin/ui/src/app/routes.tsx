@@ -34,6 +34,8 @@ export const routes: RouteObject[] = [
           { path: ":id", element: <RecordPage />, handle: { crumb: (match) => `#${String(match.params.id)}` } satisfies RouteHandle },
         ],
       },
+      // Not linked from anywhere: a page for the browser check of the content security policy (see its docs).
+      { path: "csp-probe", lazy: async () => ({ Component: (await import("@/features/csp-probe/csp-probe-page")).default }), handle: { crumb: "CSP probe" } satisfies RouteHandle },
       { path: "*", element: <NotFoundPage />, handle: { crumb: "Not found" } satisfies RouteHandle },
     ],
   },
