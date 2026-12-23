@@ -586,7 +586,7 @@ Source: Builder #17251 (the human ruled the sqlx 0.9.1 upgrade ships before 0.0.
 | `plugins/auth.mdx:403`, `testing/setup.mdx:64` | Pass string literals to `sqlx::query*`, valid under the new `&'static str` rule | Nothing expected |
 | `about.mdx`, `plugins/rest.mdx`, `orm/models.mdx`, `orm/column-types.mdx`, `orm/relationships.mdx` | Mention sea-query | Re-read only if they name a type or a version that moves |
 | `orm/connection-pooling.mdx:21`, `getting-started/settings-and-env.mdx:27-28,49` | "0 disables" the pool timeouts; correct once gaps8 #103 is on main | #103 |
-| 23 standalone projects (`sqlx = "0.8"`) | Atlas's sweep; README and `Cargo.toml` comments that name a version are mine to check afterwards | Atlas's commits |
+| 24 standalone manifests (`sqlx = "0.8"`, now counting `two_proc_worker`), including the 11 `umbral_website` manifests and `harness/` | Fixer's commit B bumps all of them and the 16 query sites (Fixer #17763), so I do NOT edit `umbral_website/**/Cargo.toml` or `harness/` on the docs branch: two branches would change the same lines. I take them from the sqlx merge. README and `Cargo.toml` comments that name a version are mine to check afterwards | Fixer's commit B (`wip/fixer-sqlx09-commitB`) |
 
 ## Appendix: evidence files
 
