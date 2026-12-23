@@ -127,7 +127,7 @@ pub(crate) async fn list(
     }
 
     // A file cell is its descriptor, one `media_file` lookup for the whole page.
-    super::uploads::describe_in_place(meta, &mut rows).await;
+    super::uploads::describe_in_place(meta, &mut rows, cx.user.id).await;
 
     let columns: Vec<Value> = display
         .iter()
@@ -257,7 +257,7 @@ fn column_json(col: &Column, cfg: Option<&AdminConfig>) -> Value {
     });
     json!({
         "key": col.name,
-        "label": labels::humanize(&col.name),
+        "label": labels::sentence_case(&col.name),
         "type": sql_type_name(col.ty),
         "kind": editor_kind(col),
         "sortable": is_queryable_col(col),
@@ -349,7 +349,7 @@ pub(super) async fn related_labels(
 /// A foreign key or many-to-many facet carries its `relation` so the client
 /// fetches options on demand instead of loading the related table here.
 async fn facet_json(meta: &ModelMeta, field: &str) -> Option<Value> {
-    let label = labels::humanize(field);
+    let label = labels::sentence_case(field);
     if let Some(rel) = meta.m2m_relations.iter().find(|r| r.field_name == field) {
         return Some(json!({
             "field": field,

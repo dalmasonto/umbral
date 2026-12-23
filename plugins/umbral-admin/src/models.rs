@@ -97,12 +97,17 @@ pub struct AdminUserPref {
 impl AdminUserPref {
     /// Default prefs for a brand-new admin user. The struct is returned
     /// with `id = 0` so a subsequent `.save()` becomes an INSERT.
+    ///
+    /// The theme follows the device (`system`) and rows are `compact`: the
+    /// defaults the single-page admin was designed with. A person who has
+    /// already saved a row keeps what they chose; only a person with no row
+    /// gets these.
     pub fn default_for(user_id: i64) -> Self {
         Self {
             id: 0,
             user_id,
-            theme: "dark".to_string(),
-            density: "comfortable".to_string(),
+            theme: "system".to_string(),
+            density: "compact".to_string(),
             sidebar_collapsed: false,
             dashboard_layout: "[]".to_string(),
             preferences: None,

@@ -4,20 +4,26 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { AuditEntry, AuditList, AuditRow } from "@/lib/api-types";
 import { bootstrapPayload, superuserBootstrap, envelope, json, modelSchema, renderApp, schemaField, signedInServer } from "@/__tests__/harness";
 
-const row = (over: Partial<AuditRow> = {}): AuditRow => ({
-  id: 1,
-  at: "2026-12-20T06:14:07Z",
-  action: "update",
-  actor: { id: 3, table: "auth_user", label: "Dalmas Ogembo" },
-  model: { table: "membership", label: "Memberships" },
-  record: { table: "membership", id: 1042, label: "MBR-01042", exists: true },
-  source: "admin",
-  scope: null,
-  erased: false,
-  after_unavailable: false,
-  fields: ["tier", "seats", "api_token"],
-  ...over,
-});
+/** The label the server gives a column: its name in sentence case, with an acronym kept (what the real `field_labels` carry). */
+const labelOf = (field: string) => field.replace(/^id$/, "ID").replace(/^api_/, "API ").replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+const row = (over: Partial<AuditRow> = {}): AuditRow => {
+  const fields = over.fields ?? ["tier", "seats", "api_token"];
+  return {
+    id: 1,
+    at: "2026-12-20T06:14:07Z",
+    action: "update",
+    actor: { id: 3, table: "auth_user", label: "Dalmas Ogembo" },
+    model: { table: "membership", label: "Memberships" },
+    record: { table: "membership", id: 1042, label: "MBR-01042", exists: true },
+    source: "admin",
+    scope: null,
+    erased: false,
+    after_unavailable: false,
+    ...over,
+    fields,
+    field_labels: over.field_labels ?? fields.map(labelOf),
+  };
+};
 const list = (rows: AuditRow[], over: Partial<AuditList> = {}): AuditList => ({
   enabled: true,
   rows,
@@ -27,9 +33,9 @@ const list = (rows: AuditRow[], over: Partial<AuditList> = {}): AuditList => ({
 const entry = (over: Partial<AuditEntry> = {}): AuditEntry => ({
   ...row(),
   changes: [
-    { field: "tier", before: "Pro", after: "Premium" },
-    { field: "seats", before: 10, after: 14 },
-    { field: "api_token", redacted: true },
+    { field: "tier", label: labelOf("tier"), before: "Pro", after: "Premium" },
+    { field: "seats", label: labelOf("seats"), before: 10, after: 14 },
+    { field: "api_token", label: labelOf("api_token"), redacted: true },
   ],
   ...over,
 });
@@ -259,7 +265,7 @@ describe("one entry", () => {
   });
 
   describe("whose new values were not recorded", () => {
-    const unrecorded = (over: Partial<AuditEntry> = {}) => entry({ after_unavailable: true, changes: [{ field: "tier", before: "Pro" }, { field: "seats", before: 10 }, { field: "api_token", redacted: true }], ...over });
+    const unrecorded = (over: Partial<AuditEntry> = {}) => entry({ after_unavailable: true, changes: [{ field: "tier", label: labelOf("tier"), before: "Pro" }, { field: "seats", label: labelOf("seats"), before: 10 }, { field: "api_token", label: labelOf("api_token"), redacted: true }], ...over });
     const open1 = ["/staff/app/system/audit?entry=1"];
 
     it("says so once above the changes, and each change keeps its before with 'Not recorded' in place of the after", async () => {
@@ -286,7 +292,7 @@ describe("one entry", () => {
 
     it("a create lists the fields that were set, each with 'Not recorded' and no before value", async () => {
       renderApp({
-        api: server([row({ action: "create", after_unavailable: true })], { "1": unrecorded({ action: "create", changes: [{ field: "tier", before: null }] }) }),
+        api: server([row({ action: "create", after_unavailable: true })], { "1": unrecorded({ action: "create", changes: [{ field: "tier", label: labelOf("tier"), before: null }] }) }),
         entries: open1,
       });
       await screen.findByText("The new values were not recorded for this change.");
@@ -304,7 +310,7 @@ describe("one entry", () => {
 
     it("a real null after is a field that was emptied, not an unknown one", async () => {
       renderApp({
-        api: server([row()], { "1": entry({ changes: [{ field: "tier", before: "Pro", after: null }] }) }),
+        api: server([row()], { "1": entry({ changes: [{ field: "tier", label: labelOf("tier"), before: "Pro", after: null }] }) }),
         entries: open1,
       });
       const tier = (await screen.findByText("tier")).closest("tr")!;
@@ -455,7 +461,7 @@ describe("what the list and the panel say was changed", () => {
   });
 
   it("heads the panel with the same words: a create sets fields, an update changes them", async () => {
-    const created = entry({ id: 5, action: "create", changes: fields(19).map((field) => ({ field, before: null, after: "x" })) });
+    const created = entry({ id: 5, action: "create", changes: fields(19).map((field) => ({ field, label: labelOf(field), before: null, after: "x" })) });
     const api = server([row({ id: 5, action: "create", fields: fields(19) })], { "5": created });
     renderApp({ api, entries: ["/staff/app/system/audit?entry=5"] });
     expect(await screen.findByText("19 fields set")).toBeInTheDocument();
@@ -472,9 +478,9 @@ describe("values in the change table", () => {
   const withDates = (): AuditEntry =>
     entry({
       changes: [
-        { field: "started_at", before: null, after: stored },
-        { field: "birthday", before: "1990-05-01", after: "1990-06-02" },
-        { field: "note", before: null, after: stored },
+        { field: "started_at", label: labelOf("started_at"), before: null, after: stored },
+        { field: "birthday", label: labelOf("birthday"), before: "1990-05-01", after: "1990-06-02" },
+        { field: "note", label: labelOf("note"), before: null, after: stored },
       ],
     });
   const schema = () =>

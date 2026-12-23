@@ -26,6 +26,46 @@ pub(crate) fn humanize(name: &str) -> String {
         .join(" ")
 }
 
+/// Words a label writes in capitals wherever they appear, whatever case the
+/// column name had: a column `external_id` is "External ID", `ip_address` is
+/// "IP address". An explicit table, because nothing in the letters says `id` is
+/// an acronym and `bid` is not. A word that is already in capitals in the name
+/// (`USD`) is kept without being listed.
+const LABEL_ACRONYMS: &[&str] = &[
+    "api", "cdn", "css", "csv", "gps", "html", "id", "ip", "json", "otp", "pdf", "sku", "sms",
+    "sql", "ssl", "tls", "uri", "url", "uuid", "vat", "xml",
+];
+
+/// A column name or a stored choice value as a label: `"compare_at_price"` is
+/// "Compare at price", `"external_id"` is "External ID", `"pending_review"` is
+/// "Pending review". Sentence case, built the way [`model_label`] builds a model's
+/// title: the first word is capitalised, the rest are lower case, and an acronym
+/// (a word in [`LABEL_ACRONYMS`], or one already written in capitals) keeps its
+/// capitals. This is the one function for a field's label and for a choice that
+/// has no label of its own, so the two cannot drift apart; an explicit label a
+/// developer wrote is never run through it.
+pub(crate) fn sentence_case(name: &str) -> String {
+    name.split(['_', ' '])
+        .filter(|word| !word.is_empty())
+        .enumerate()
+        .map(|(i, word)| {
+            if LABEL_ACRONYMS
+                .iter()
+                .any(|acronym| acronym.eq_ignore_ascii_case(word))
+            {
+                word.to_ascii_uppercase()
+            } else if is_acronym(word) {
+                word.to_string()
+            } else if i == 0 {
+                capitalize(word)
+            } else {
+                word.to_lowercase()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// A model's display name as words: `"OrderLine"` becomes `"Order Line"`,
 /// `"order_line"` becomes `"Order Line"`. The display name defaults to the Rust
 /// struct name, which is already singular, so this is how the API names ONE
@@ -142,7 +182,7 @@ pub(crate) fn label_for_row(model: &ModelMeta, row: &Map<String, Value>) -> Opti
 
 #[cfg(test)]
 mod tests {
-    use super::{display_words, humanize, model_label};
+    use super::{display_words, humanize, model_label, sentence_case};
 
     #[test]
     fn humanize_title_cases_snake_case() {
@@ -158,6 +198,43 @@ mod tests {
         assert_eq!(humanize("USD"), "USD");
         assert_eq!(humanize("sku_code"), "Sku Code");
         assert_eq!(humanize("SKU_code"), "SKU Code");
+    }
+
+    #[test]
+    fn a_field_label_is_sentence_case() {
+        assert_eq!(sentence_case("title"), "Title");
+        assert_eq!(sentence_case("created_at"), "Created at");
+        assert_eq!(sentence_case("compare_at_price"), "Compare at price");
+        assert_eq!(sentence_case("is_staff"), "Is staff");
+        assert_eq!(sentence_case("last_login"), "Last login");
+        assert_eq!(sentence_case("__odd__name_"), "Odd name");
+        assert_eq!(sentence_case(""), "");
+    }
+
+    #[test]
+    fn a_field_label_keeps_its_acronyms_in_capitals() {
+        assert_eq!(sentence_case("id"), "ID");
+        assert_eq!(sentence_case("sku"), "SKU");
+        assert_eq!(sentence_case("external_id"), "External ID");
+        assert_eq!(sentence_case("user_id"), "User ID");
+        assert_eq!(sentence_case("ip_address"), "IP address");
+        assert_eq!(sentence_case("avatar_url"), "Avatar URL");
+        assert_eq!(sentence_case("public_uuid"), "Public UUID");
+        assert_eq!(sentence_case("api_key"), "API key");
+        // Only a whole word is an acronym: `bid` and `video` are not `ID`.
+        assert_eq!(sentence_case("bid"), "Bid");
+        assert_eq!(sentence_case("video_id_count"), "Video ID count");
+        // A word already in capitals is kept, listed or not.
+        assert_eq!(sentence_case("USD"), "USD");
+        assert_eq!(sentence_case("price_USD"), "Price USD");
+    }
+
+    #[test]
+    fn a_choice_with_no_label_reads_in_sentence_case() {
+        assert_eq!(sentence_case("pending_review"), "Pending review");
+        assert_eq!(sentence_case("in_progress"), "In progress");
+        assert_eq!(sentence_case("USD"), "USD");
+        assert_eq!(sentence_case("KES"), "KES");
     }
 
     #[test]

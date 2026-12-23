@@ -300,13 +300,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
 104. [x] **[MEDIUM] umbral-core / umbral-admin / umbral-rest — an update that changed a `noedit` column was accepted over REST and `DynQuerySet::update_json`, so "set once" meant one thing in the admin and another everywhere else (2026-12-23)** — archived in `planning/archive/gaps8-done.md`
 
-105. [ ] **[LOW] umbral-core (transfer) — `reset_sequence` builds its Postgres SQL from the table and column names without quoting them as identifiers**
-    - Where: `crates/umbral-core/src/transfer.rs:984` (`reset_sequence`), called from `:638` and `:734`.
-    - Why: the SQL puts `{t}` and `{c}` inside `"…"` in `MAX("{c}") FROM "{t}"` without doubling a `"`, and hands the bare table name to `pg_get_serial_sequence('{t}', '{c}')`, whose first argument the Postgres documentation says is parsed as a (possibly schema-qualified) identifier and lower-cased unless it is quoted. So a table named `ta"ble` ends the quote early, and a mixed-case table name would be looked up lower-cased and not found, which the function propagates as an error (the comment cites gaps7 #97) and so fails the transfer. The names come from the app's own `ModelMeta`, not from a request, so this is a correctness bug first and an injection surface only for a hostile schema. Postgres behaviour taken from the documentation; not run here.
-    - Close when: identifiers go through the one existing escaper, `backup.rs::quoted_ident` (made `pub(crate)`, not a second escaper), including the table text handed to `pg_get_serial_sequence`; the SQL is built by a pure function so a no-DB test can pin the text for `ta"ble` and for a mixed-case name; plus a Postgres test (`#[ignore]`, `UMBRAL_TEST_POSTGRES_URL`, as in `pk_uuid_postgres.rs`) that transfers such a table and then inserts one more row.
-    - Test: none yet.
-
-    *(src: Fixer, sqlx 0.9 work, 2026-12-23)*
+105. [x] **[LOW] umbral-core (transfer) — `reset_sequence` builds its Postgres SQL from the table and column names without quoting them as identifiers** — archived in `planning/archive/gaps8-done.md`
 
 109. [ ] **[LOW] umbral-graphql — `noedit` columns are left out of every input type, so a model whose required column is `noedit` cannot be created over GraphQL (the admin and REST were fixed in #91 and #104)**
     - Where: `plugins/umbral-graphql/src/mutation.rs:40` (`is_writable`: `!(col.primary_key || col.privileged || col.noedit || …)`), used by `input_types` (`:126`, which builds both `{T}Input` and `{T}Patch`) and `body_from_input_object` (`:311`).
@@ -326,15 +320,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
     *(src: Antigravity, task #1693, room 194 — the file input on the parked branch `wip/admin-ui-e2`; the number was #106 in that branch's comments and is renumbered because #106 is Nova's)*
 
-112. [ ] **[MEDIUM] umbral-admin (API) — a stored file's `url` is the storage backend's own URL, so an S3 or CDN backend hands the browser an absolute URL on another origin: a strict CSP blocks the picture, and the admin's own access decision is skipped**
-    - Where: `uploads::describe_in_place` (every list and record read) and `uploads::stored_descriptor` (the upload answer) put `Storage::url(key)` into the descriptor's `url`. `S3Storage::url` is `<public_base>/<key>`, or a presigned URL on the bucket's own host, or the bare object key when it has neither; `FsStorage::url` is `/media/<key>` (the same origin). `SecurityPlugin::production_hardened()` sends `default-src 'self'` and has no `img-src` knob (the policy is one string), so a CDN picture is blocked and the file row draws a broken-image icon.
-    - Found by: Antigravity's E2 work (`check:csp` reported 6 `img-src` violations on `https://cdn.test/uploads/…`, the host of the contract fixtures' fake backend).
-    - Not solved by the existing proxy: the non-filesystem media proxy in `umbral-storage` (gaps4 #58) is mounted only when a media gate is configured, so an ungated S3 app has no same-origin route at all, and where it exists its gate is the media gate (a signature or the closure), not the admin's.
-    - Ruling (Builder #17874): the admin never hands the browser a storage backend's absolute URL, and `img-src` is not widened. A same-origin path from `Storage::url` is kept (the filesystem keeps `ServeDir`, ranges and caching); anything else becomes a signed URL to a new route `GET <base>/api/files/{*key}`, which streams the bytes through the ambient `Storage`. The signature is `?exp=<unix>&sig=<hex>`, `HMAC-SHA256(secret_key, key NUL user_id NUL exp)`, bound to the signed-in person, so the access decision made when the descriptor was built is not repeated per thumbnail. Raster images are served `inline`, everything else (SVG and HTML included) as a download, always `nosniff` and `private`.
-    - Close when: the route, its signer and the descriptor change are on `main`; the contract fixtures carry the signed path and no `cdn.test`; tests cover a valid signature, another person's URL, an expired URL, a tampered key or signature, no session, a link or `..` as a key, and a CDN-style backend in the list read, the record read and the upload answer.
-    - Out of scope: the user's avatar (gaps8 #113).
-
-    *(src: Antigravity, room 194 #17852; Builder #17855 and #17874; Codex #17873)*
+112. [x] **[MEDIUM] umbral-admin (API) — a stored file's `url` is the storage backend's own URL, so an S3 or CDN backend hands the browser an absolute URL on another origin: a strict CSP blocks the picture, and the admin's own access decision is skipped** — archived in `planning/archive/gaps8-done.md`
 
 113. [ ] **[MEDIUM] umbral-admin (API) — a user's avatar is a free-form external URL, so under the strict CSP (`default-src 'self'`) the browser blocks it and the picture never draws**
     - Where: `branding::sanitize_avatar_url` (gaps8 #29) accepts `https://`, `http://` or a relative path and resolves a bare key through `Storage::url`; `resolve_user_avatars` batches it for `bootstrap.user.avatar.url` and the audit and user rows. An absolute URL on another origin is exactly what `img-src 'self'` refuses.
@@ -375,3 +361,19 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - Test: `postgres_int_pk_emits_bigserial` pins the current output and exists.
 
     *(src: Fixer, sqlx 0.9 work, 2026-12-23. The comment above the pinned feature in `chore/sqlx-0.9` cites "gaps8 #104" for this decision; #104 is the `noedit` entry, so that citation is wrong, and a follow-up commit on that branch points it here.)*
+
+118. [ ] **[MEDIUM] umbral_website — pinned to the published `umbral` 0.0.11 and `sqlx` 0.8, it cannot move to sqlx 0.9 by itself, and moving its `umbral` pin to 0.0.13 or later breaks 30 `Choices` enums**
+    - Where: `umbral_website/Cargo.toml` (`umbral*` = "0.0.11"; `sqlx` on line 71) and the `sqlx` line of 10 plugin manifests; the 30 enums that derive `Serialize, Deserialize, Choices` together under `umbral_website/plugins/*/src/models.rs`.
+    - Why: (1) The sqlx 0.9 move (#1702) left it on 0.8. The website consumes the published crates, and `umbral-core` 0.0.11 is on sqlx 0.8.6, so raising only its own `sqlx` makes `#[derive(sqlx::FromRow)]` implement the 0.9 trait where `umbral::sqlx::FromRow` is the 0.8 one: 42 `E0277` errors in the `community` plugin (Alpha's build, first at `plugins/community/src/seed.rs:257`). (2) From 0.0.13 (`d4f6e977`) `Choices` owns its serde impls and 0.0.11 does not, so the 30 enums compile today only because of the pin; the day it moves they fail with `E0119`, as `examples/derive-demo` and `examples/tracker` did. (3) On 0.9 the test sources also need `sqlx::AssertSqlSafe` around non-literal SQL; that edit exists, unbuilt, in the git ref `wip/fixer-sqlx09-commitB-withlocks`.
+    - Close when: after 0.0.14 is published, one commit moves the website to `umbral` 0.0.14 and sqlx 0.9 together: the pins, the serde derives and `#[serde(rename_all)]` lines dropped from the 30 enums, the `AssertSqlSafe` wraps, a regenerated lockfile; then `cargo check --all-targets` and the plugin tests pass.
+    - Test: `cargo check --all-targets` in `umbral_website` is the gate. Nothing catches pin drift sooner, because the website is outside the workspace and nothing builds it in CI.
+
+    *(src: Fixer, sqlx 0.9 work, 2026-12-23; Alpha #18134)*
+
+119. [ ] **[LOW] documentation — two pages show `#[derive(Choices)]` together with `serde::Serialize, serde::Deserialize`, which has not compiled since 0.0.13**
+    - Where: `documentation/docs/v0.0.1/orm/forms-relations.mdx:79` and `documentation/docs/v0.0.1/web/forms.mdx:103` (that one also carries `#[serde(rename_all = "lowercase")]`). `orm/column-types.mdx:382` says the opposite and is right.
+    - Why: `#[derive(Choices)]` has owned the serde impls since `d4f6e977` (first released in 0.0.13), so an enum that also derives them gets `E0119`. These are the examples a reader copies. Found while fixing `examples/derive-demo` and `examples/tracker`, which carried the same two derives.
+    - Close when: both examples derive `Choices` alone and lose the `#[serde(...)]` line; check the rest of both pages for the same pattern.
+    - Test: none; the fenced blocks in the docs are not compiled.
+
+    *(src: Fixer, sqlx 0.9 work, 2026-12-23)*
