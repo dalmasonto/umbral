@@ -60,6 +60,31 @@ describe("the list", () => {
   });
 });
 
+describe("the header's buttons", () => {
+  const as = (capabilities: { audit_log: boolean; system: boolean }) => {
+    const api = postServer();
+    api.handlers["GET /staff/api/bootstrap"] = () => json(200, bootstrapPayload({ capabilities }));
+    return api;
+  };
+  // The header's last child holds its actions (the first holds the title and its subtitle, which names the plugin).
+  const labels = () => [...screen.getByRole("heading", { name: /Posts/ }).closest("header")!.lastElementChild!.querySelectorAll("a, button")].map((control) => control.textContent);
+
+  it("are Schema, History and New, in that order, for someone who may use all three", async () => {
+    renderApp({ api: as({ audit_log: true, system: true }), entries: [open()] });
+    await findTable();
+    expect(labels()).toEqual(["Schema", "History", "New record"]);
+    // (The sidebar's System group has a Schema link of its own: this is the one in the page's header.)
+    const actions = screen.getByRole("heading", { name: /Posts/ }).closest("header")!.lastElementChild as HTMLElement;
+    expect(within(actions).getByRole("link", { name: "Schema" })).toHaveAttribute("href", "/staff/app/system/schema?model=post");
+  });
+
+  it("leave out Schema for someone who may not open the System screens, and keep the rest", async () => {
+    renderApp({ api: as({ audit_log: true, system: false }), entries: [open()] });
+    await findTable();
+    expect(labels()).toEqual(["History", "New record"]);
+  });
+});
+
 describe("the History button", () => {
   const viewing = (audit_log: boolean) => {
     const api = postServer();

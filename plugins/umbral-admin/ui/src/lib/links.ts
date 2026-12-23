@@ -43,6 +43,8 @@ export const paths = {
   databases: "/system/databases",
   /** How the registered models link to each other. */
   schema: "/system/schema",
+  /** The Schema screen with one model in focus. */
+  schemaOf: (table: string) => `/system/schema?model=${encodeURIComponent(table)}`,
   /** The models backed by a SQL view. */
   databaseViews: "/system/views",
   view: (path: string) => `/views/${path.split("/").map(enc).join("/")}`,

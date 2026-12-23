@@ -191,19 +191,27 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
             plugin
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          {/* Only for a viewer who may read the audit log: a link that ends in "not allowed" is a dead end. */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Each of these is drawn only for a viewer who may open where it leads: a link that ends in "not allowed" is a dead end. */}
+          {capabilities.system && (
+            <Button asChild variant="outline">
+              <Link to={paths.schemaOf(table)}>
+                <Icon name="workflow" className="size-3.5" />
+                Schema
+              </Link>
+            </Button>
+          )}
           {capabilities.audit_log && (
             <Button asChild variant="outline">
               <Link to={auditForModel(table)}>
-                <Icon name="history" className="size-4" />
+                <Icon name="history" className="size-3.5" />
                 History
               </Link>
             </Button>
           )}
           {schema.perms.add && (
             <Button onClick={() => setSearch((current) => withSheet(current, { mode: "create" }))}>
-              <Icon name="plus" className="size-4" />
+              <Icon name="plus" className="size-3.5" />
               New {(schema.label_singular ?? "record").toLowerCase()}
             </Button>
           )}
