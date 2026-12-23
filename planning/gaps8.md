@@ -88,13 +88,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
     *(src: 0.0.14 test sweep, Alpha, 2026-12-23; ruling in room 194)*
 
-43. [ ] **[HIGH] umbral-cache / umbral-sessions / umbral-realtime — a Redis-backed plugin hangs for 5-10 minutes at boot when Redis is unreachable, instead of failing in seconds** — found by the 0.0.14 test sweep: `umbral-cache` (`--all-features`) `redis_backend::tests::redis_connect_fails_on_bad_url` (`Cache::redis("redis://localhost:9999")`, nothing listening) never returned: killed after 7+ minutes at 0% CPU with no sockets. A deployment whose Redis is down at startup looks hung, not failed.
-    - Root cause: `redis` 0.27.6 `ConnectionManager::new` with the default `ConnectionManagerConfig` retries with a backoff whose delays are multiplied by `factor` = 100 (a leftover from an older milliseconds-based retry crate; the field doc says "1000 = delays in seconds"), `number_of_retries` = 6, and no connection or response timeout (`redis-0.27.6/src/aio/connection_manager.rs` ~L70-74 for the defaults, ~L317-331 for the strategy). Delays run 1 s then 60 s capped, about 5 minutes and up to 10 with jitter. Reproduced with no umbral code: a 20-line program against a refused port hangs > 30 s on current-thread and multi-thread runtimes, with `localhost` and `127.0.0.1`; the same program with `ConnectionManagerConfig::new().set_number_of_retries(1).set_connection_timeout(2s).set_response_timeout(2s)` fails with "Connection refused" in 1.48 s.
-    - Call sites, all on the default config: `plugins/umbral-cache/src/lib.rs` ~L756, `plugins/umbral-sessions/src/redis_store.rs` ~L114, `plugins/umbral-realtime/src/lib.rs` ~L872.
-    - Fix direction: one shared bounded configuration used at all three sites (a small `factor`, a few retries, a connection timeout and a response timeout of a few seconds), so a dead Redis fails boot in seconds with a clear error. Make `redis_connect_fails_on_bad_url` assert `Err` within a time bound (today it discards the result).
-    - Owner: Fixer (the fix was handed to them in room 194).
-
-    *(src: 0.0.14 test sweep, Alpha, 2026-12-23; repro under `/tmp/alpha-sweep/redis-hang`)*
+43. [x] **[HIGH] umbral-cache / umbral-sessions / umbral-realtime — a Redis-backed plugin hangs for 5-10 minutes at boot when Redis is unreachable, instead of failing in seconds** — archived in `planning/archive/gaps8-done.md` (2026-12-23)
 
 44. [x] **[HIGH] umbral-core (orm) — `ArrayCol` operators (`contains`, `contains_all`, `contained_by`, `overlaps`) bound none of their values on Postgres** — archived in `planning/archive/gaps8-done.md` (2026-12-23).
 
@@ -301,6 +295,24 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     *(src: Antigravity, room 194 — the D5 work on `feat/admin-ui`)*
 
 103. [x] **[MEDIUM] umbral-core (db) — `pool.max_lifetime_secs = 0` and `idle_timeout_secs = 0` never disabled connection recycling** — archived in `planning/archive/gaps8-done.md`
+
+104. [x] **[MEDIUM] umbral-core / umbral-admin / umbral-rest — an update that changed a `noedit` column was accepted over REST and `DynQuerySet::update_json`, so "set once" meant one thing in the admin and another everywhere else (2026-12-23)** — archived in `planning/archive/gaps8-done.md`
+
+105. [ ] **[LOW] umbral-core (transfer) — `reset_sequence` builds its Postgres SQL from the table and column names without quoting them as identifiers**
+    - Where: `crates/umbral-core/src/transfer.rs:984` (`reset_sequence`), called from `:638` and `:734`.
+    - Why: the SQL puts `{t}` and `{c}` inside `"…"` in `MAX("{c}") FROM "{t}"` without doubling a `"`, and hands the bare table name to `pg_get_serial_sequence('{t}', '{c}')`, whose first argument the Postgres documentation says is parsed as a (possibly schema-qualified) identifier and lower-cased unless it is quoted. So a table named `ta"ble` ends the quote early, and a mixed-case table name would be looked up lower-cased and not found, which the function propagates as an error (the comment cites gaps7 #97) and so fails the transfer. The names come from the app's own `ModelMeta`, not from a request, so this is a correctness bug first and an injection surface only for a hostile schema. Postgres behaviour taken from the documentation; not run here.
+    - Close when: identifiers go through the one existing escaper, `backup.rs::quoted_ident` (made `pub(crate)`, not a second escaper), including the table text handed to `pg_get_serial_sequence`; the SQL is built by a pure function so a no-DB test can pin the text for `ta"ble` and for a mixed-case name; plus a Postgres test (`#[ignore]`, `UMBRAL_TEST_POSTGRES_URL`, as in `pk_uuid_postgres.rs`) that transfers such a table and then inserts one more row.
+    - Test: none yet.
+
+    *(src: Fixer, sqlx 0.9 work, 2026-12-23)*
+
+109. [ ] **[LOW] umbral-graphql — `noedit` columns are left out of every input type, so a model whose required column is `noedit` cannot be created over GraphQL (the admin and REST were fixed in #91 and #104)**
+    - Where: `plugins/umbral-graphql/src/mutation.rs:40` (`is_writable`: `!(col.primary_key || col.privileged || col.noedit || …)`), used by `input_types` (`:126`, which builds both `{T}Input` and `{T}Patch`) and `body_from_input_object` (`:311`).
+    - Why: `is_writable` answers "can a client set this?" with one rule and no create/update mode, and says no for `noedit`. Since #91 `noedit` means "supplied once, when the record is created", so the create input should carry it and only the patch input should leave it out (an update that names one is refused by the write path since #104). As it stands a NOT NULL `noedit` column (an account's `handle`) can never be set over GraphQL, and the module doc's "mass-assignment defence (… `noedit`)" describes the old meaning.
+    - Close when: `is_writable` takes a mode (as `rows::WriteMode` does in the admin); `{T}Input` includes `noedit` columns and `required_on_create` counts them; `{T}Patch` still omits them; tests cover a create that sets one, a patch that cannot name one, and the module doc is corrected.
+    - Test: none today; `plugins/umbral-graphql/tests` has no `noedit` case.
+
+    *(src: Fixer, #104 follow-up, 2026-12-23)*
 
 111. [ ] **[LOW] umbral-admin (API + SPA) — a file or image column in an inline (child) row cannot be uploaded from the admin: the multipart write names a file part by the parent record's own field, so a child row has no way to carry one**
     - Where: SPA `plugins/umbral-admin/ui/src/features/records/inlines/inline-state.ts` (`editableInlineColumns` leaves out `kind: "file"` and `"image"`, comment marked `gaps8 #111`). The wire is Codex's record write (multipart: the record's JSON as a `body` part, one part per file, each named by a field of the PARENT record).
