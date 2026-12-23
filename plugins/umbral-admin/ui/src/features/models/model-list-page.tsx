@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { useParams, useSearchParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import { Icon } from "@/components/icon";
 import { QueryBoundary } from "@/components/query-boundary";
 import { EmptyState } from "@/components/states";
@@ -200,13 +200,22 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
                   )}
                   renderRowActions={
                     data.rows.some((row) => rowActionsFor(schema.actions, data.row_actions[String(row[schema.pk])]).length > 0)
-                      ? (row) => (
-                          <RowActions
-                            label={rowLabelOf(row)}
-                            actions={rowActionsFor(schema.actions, data.row_actions[String(row[schema.pk])])}
-                            onRun={(action) => runRowAction(action, row)}
-                          />
-                        )
+                      ? (row) => {
+                          const allowed = rowActionsFor(schema.actions, data.row_actions[String(row[schema.pk])]);
+                          return (
+                            <span className="inline-flex items-center">
+                              {/* The pencil is the menu's Edit, one click closer: editing is what most rows are opened for. */}
+                              {allowed.some((action) => action.key === "edit") && (
+                                <Button asChild variant="ghost" size="icon" className="text-muted-foreground">
+                                  <Link to={paths.record(table, String(row[schema.pk]), "edit")} aria-label={`Edit ${rowLabelOf(row)}`} title="Edit">
+                                    <Icon name="pencil" className="size-4" />
+                                  </Link>
+                                </Button>
+                              )}
+                              <RowActions label={rowLabelOf(row)} actions={allowed} onRun={(action) => runRowAction(action, row)} />
+                            </span>
+                          );
+                        }
                       : undefined
                   }
                   rowHref={(row) => paths.record(table, String(row[schema.pk]))}

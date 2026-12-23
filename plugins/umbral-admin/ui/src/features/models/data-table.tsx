@@ -1,9 +1,11 @@
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { Link } from "react-router";
 import { Icon } from "@/components/icon";
+import { TEXT_LINK } from "@/components/entity-link";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ListColumn } from "@/lib/api-types";
+import { MD_UP, useMediaQuery } from "@/lib/use-media-query";
 import { cn } from "@/lib/utils";
 import { isSelected, type Selection } from "@/features/models/selection";
 import type { Density } from "@/features/models/table-prefs";
@@ -52,8 +54,78 @@ function SortIcon({ active, order }: { active: boolean; order: "asc" | "desc" })
   return <Icon name={order === "asc" ? "arrow-up" : "arrow-down"} className="size-3" />;
 }
 
+/** Below `md` a row is a card: the same checkbox and actions menu, the first column as its title, one choice as a badge, then a few details. */
+function CardList(props: DataTableProps & { pageSelected: boolean; someSelected: boolean; onOpenRow: (row: Row) => (event: MouseEvent) => void; onKeyRow: (row: Row) => (event: KeyboardEvent) => void }) {
+  const { columns, rows, pk, selection, stale, activeId, caption } = props;
+  const [first, ...others] = columns;
+  const badge = others.find((column) => column.kind === "select");
+  const details = others.filter((column) => column !== badge && column.kind !== "json").slice(0, 4);
+  return (
+    <div className={cn("transition-opacity", stale && "opacity-60")} aria-busy={stale || undefined}>
+      <label className="flex items-center gap-2.5 bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground">
+        <Checkbox
+          aria-label="Select all rows on this page"
+          checked={props.pageSelected ? true : props.someSelected ? "indeterminate" : false}
+          onCheckedChange={() => props.onTogglePage()}
+        />
+        {caption}
+      </label>
+      <ul aria-label={caption}>
+        {rows.map((row) => {
+          const id = String(row[pk]);
+          const selected = isSelected(selection, id);
+          const href = props.rowHref?.(row);
+          const title = first ? props.renderCell(row, first) : null;
+          const link = first && href !== undefined && LINKABLE_KINDS.has(first.kind) && row[first.key] != null;
+          return (
+            <li
+              key={id}
+              tabIndex={0}
+              data-state={selected ? "selected" : undefined}
+              aria-current={activeId === id ? "true" : undefined}
+              aria-label={props.rowLabel(row)}
+              onClick={props.onOpenRow(row)}
+              onKeyDown={props.onKeyRow(row)}
+              className={cn(
+                "cursor-pointer space-y-2 border-t border-border p-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                (selected || activeId === id) && "bg-muted/60",
+              )}
+            >
+              <div className="flex items-center gap-2.5">
+                <Checkbox aria-label={`Select ${props.rowLabel(row)}`} checked={selected} onCheckedChange={() => props.onToggleRow(id)} />
+                <div className="min-w-0 flex-1 text-sm font-medium">
+                  {link ? (
+                    <Link to={href} className={TEXT_LINK}>
+                      {title}
+                    </Link>
+                  ) : (
+                    title
+                  )}
+                </div>
+                {badge && <div className="shrink-0">{props.renderCell(row, badge)}</div>}
+                {props.renderRowActions?.(row)}
+              </div>
+              {details.length > 0 && (
+                <dl className="grid grid-cols-2 gap-x-3 gap-y-1 pl-6 text-xs">
+                  {details.map((column) => (
+                    <div key={column.key} className="min-w-0">
+                      <dt className="text-muted-foreground">{column.label}</dt>
+                      <dd className="truncate text-sm">{props.renderCell(row, column)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function DataTable(props: DataTableProps) {
   const { columns, rows, pk, selection, sort, density, stale, activeId, caption } = props;
+  const wide = useMediaQuery(MD_UP);
   const pageSelected = props.pageIds.length > 0 && props.pageIds.every((id) => isSelected(selection, id));
   const someSelected = !pageSelected && props.pageIds.some((id) => isSelected(selection, id));
   const cellPad = density === "compact" ? "py-1.5" : "py-3";
@@ -73,6 +145,10 @@ export function DataTable(props: DataTableProps) {
       props.onOpen(row, "edit");
     }
   };
+
+  if (!wide) {
+    return <CardList {...props} pageSelected={pageSelected} someSelected={someSelected} onOpenRow={openFromClick} onKeyRow={openFromKey} />;
+  }
 
   return (
     <div className={cn("overflow-x-auto transition-opacity", stale && "opacity-60")} aria-busy={stale || undefined}>
@@ -149,7 +225,7 @@ export function DataTable(props: DataTableProps) {
                   return (
                     <TableCell key={column.key} className={cn(cellPad, ALIGN[column.align])}>
                       {wrap ? (
-                        <Link to={href} className="font-medium underline-offset-4 hover:underline">
+                        <Link to={href} className={cn(TEXT_LINK, "font-medium")}>
                           {content}
                         </Link>
                       ) : (

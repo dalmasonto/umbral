@@ -245,3 +245,12 @@ export function recordDoc(overrides: Partial<RecordDoc> = {}): RecordDoc {
     ...overrides,
   };
 }
+
+/** Make the window narrow (a phone) for the rest of a test: `min-width` queries stop matching, `max-width` ones match. */
+export function setNarrowViewport() {
+  const original = window.matchMedia;
+  window.matchMedia = (query: string) => ({ ...original(query), matches: /\(max-width/.test(query) } as MediaQueryList);
+  return () => {
+    window.matchMedia = original;
+  };
+}

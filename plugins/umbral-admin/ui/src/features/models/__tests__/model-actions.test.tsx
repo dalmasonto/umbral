@@ -256,3 +256,17 @@ describe("what an action answers", () => {
     expect(await screen.findByText("Archive failed: You may not archive posts.")).toBeInTheDocument();
   });
 });
+
+describe("the pencil", () => {
+  it("is one click to edit a row, and only on rows the server says may be edited", async () => {
+    const api = postServer(() => json(200, listPayload({ row_actions: { "1": ["view", "edit"], "2": ["view"] } })), modelSchema({ actions: ACTIONS }));
+    const { router } = renderApp({ api, entries: ["/staff/app/models/post"] });
+    await table();
+
+    const pencil = screen.getByRole("link", { name: "Edit Hello world" });
+    expect(pencil).toHaveAttribute("href", "/staff/app/models/post?record=1&mode=edit");
+    expect(screen.queryByRole("link", { name: "Edit Second post" })).not.toBeInTheDocument();
+    await userEvent.click(pencil);
+    await waitFor(() => expect(router.state.location.search).toBe("?record=1&mode=edit"));
+  });
+});

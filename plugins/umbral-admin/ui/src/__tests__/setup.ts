@@ -9,10 +9,14 @@ import { afterEach, vi } from "vitest";
 
 afterEach(() => cleanup());
 
+/**
+ * A desktop-sized window by default: `min-width` queries match, `max-width` ones do not. A test of the narrow layout
+ * replaces `window.matchMedia` (see `setNarrowViewport` in the harness).
+ */
 Object.defineProperty(window, "matchMedia", {
   writable: true,
   value: (query: string): MediaQueryList => ({
-    matches: false,
+    matches: /\(min-width/.test(query),
     media: query,
     onchange: null,
     addEventListener: () => {},
