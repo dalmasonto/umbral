@@ -89,7 +89,13 @@ impl Reader {
 /// lacks `view` on the audit model.
 async fn authorize(headers: &HeaderMap) -> Result<Option<Reader>, ApiError> {
     let user = gate::staff(headers).await?;
-    let Some((plugin, audit)) = find_model(AUDIT_TABLE) else {
+    // The audit table is read from the full registry, not through `find_model`:
+    // the generic model screens do not serve it, but this endpoint is the one
+    // sanctioned reader, and it must not depend on how they decide that.
+    let Some((plugin, audit)) = discover_models()
+        .into_iter()
+        .find(|(_, meta)| meta.table == AUDIT_TABLE)
+    else {
         return Ok(None);
     };
     let codenames = viewer_codenames(&user).await;
