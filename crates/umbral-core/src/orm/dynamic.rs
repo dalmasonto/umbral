@@ -1249,7 +1249,7 @@ impl<'a> DynQuerySet<'a> {
         // gaps3 #54: once the DELETE runs the row is gone — the pre-image IS the
         // record. Snapshot before, not after.
         let audit_before = if self.meta.audited {
-            audit_snapshot(self.meta, &where_clauses).await
+            audit_before_image(self.meta, &where_clauses).await?
         } else {
             Vec::new()
         };
@@ -1383,7 +1383,7 @@ impl<'a> DynQuerySet<'a> {
         // anyone reading the log. Record it as one, or the audit trail will not
         // say what a human means by "deleted".
         let audit_before = if self.meta.audited {
-            audit_snapshot(self.meta, &where_clauses).await
+            audit_before_image(self.meta, &where_clauses).await?
         } else {
             Vec::new()
         };
@@ -1626,7 +1626,7 @@ impl<'a> DynQuerySet<'a> {
         // change through `update_server_column`) is a write like any other, so an audited
         // model reads its before-image first and records the UPDATE afterwards.
         let audit_before = if self.meta.audited {
-            audit_snapshot(self.meta, &where_clauses).await
+            audit_before_image(self.meta, &where_clauses).await?
         } else {
             Vec::new()
         };
@@ -1667,7 +1667,7 @@ impl<'a> DynQuerySet<'a> {
         // gaps8 #73 / #80: the admin's edit forms write through here, and an audited model
         // records every edit: before-image first, UPDATE row afterwards.
         let audit_before = if self.meta.audited {
-            audit_snapshot(self.meta, &self.effective_where_clauses()).await
+            audit_before_image(self.meta, &self.effective_where_clauses()).await?
         } else {
             Vec::new()
         };
@@ -1812,7 +1812,7 @@ impl<'a> DynQuerySet<'a> {
         // gaps8 #73 / #80: read through the open `tx`, record through it too, so the audit
         // row commits or rolls back with the write.
         let audit_before = if self.meta.audited {
-            audit_snapshot_in_tx(self.meta, &self.effective_where_clauses(), tx).await
+            audit_before_image_in_tx(self.meta, &self.effective_where_clauses(), tx).await?
         } else {
             Vec::new()
         };
@@ -3350,7 +3350,7 @@ impl<'a> DynQuerySet<'a> {
         // gaps8 #73: an audited update reads the rows it is about to change, through the
         // open tx (the same pre-image `update_json` reads on the pool).
         let audit_before = if self.meta.audited {
-            audit_snapshot_in_tx(self.meta, &self.live_where_clauses(), tx).await
+            audit_before_image_in_tx(self.meta, &self.live_where_clauses(), tx).await?
         } else {
             Vec::new()
         };
@@ -3541,7 +3541,7 @@ impl<'a> DynQuerySet<'a> {
         // gaps8 #73: once the DELETE (or the soft-delete UPDATE) runs the row's old state is
         // gone, so an audited model reads its pre-image first, through the open tx.
         let audit_before = if self.meta.audited {
-            audit_snapshot_in_tx(self.meta, &where_clauses, tx).await
+            audit_before_image_in_tx(self.meta, &where_clauses, tx).await?
         } else {
             Vec::new()
         };
@@ -3645,7 +3645,7 @@ impl<'a> DynQuerySet<'a> {
         // gaps3 #54: the ORM keeps no pre-image, so an audited update reads the
         // rows it is about to change. Paid only by `#[umbral(audited)]` models.
         let audit_before = if self.meta.audited {
-            audit_snapshot(self.meta, &self.live_where_clauses()).await
+            audit_before_image(self.meta, &self.live_where_clauses()).await?
         } else {
             Vec::new()
         };
@@ -3844,26 +3844,19 @@ impl<'a> DynQuerySet<'a> {
         // title='a'`) would find nothing the second time, and the audit row would
         // claim the update wiped the data.
         if self.meta.audited && !audit_before.is_empty() {
-            let pks: Vec<serde_json::Value> = parent_pks.clone();
-            let after = match crate::orm::audit::pk_in_condition(self.meta, &pks) {
-                Some(cond) => audit_snapshot(self.meta, &[cond]).await,
-                None => Vec::new(),
-            };
-            let pairs = audit_pairs(self.meta, audit_before, after);
-            // gaps8 #31: both images above come through the client-facing field
-            // policy, which strips secret columns, so `diff` cannot see them. Mark
-            // the secret columns this update SET (from the post-normalisation body,
-            // never by reading a value back); an unchanged value written again
-            // still records "changed", which is the honest answer for an audit trail.
-            let marked = crate::orm::audit::secret_columns_written(
-                self.meta,
-                body.keys().map(String::as_str),
-            );
-            crate::orm::audit::record_many_marked(
+            // gaps8 #31: both images come through the client-facing field policy, which
+            // strips secret columns, so `diff` cannot see them. The helper marks the secret
+            // columns this update SET (from the post-normalisation body, never by reading a
+            // value back); an unchanged value written again still records "changed", which
+            // is the honest answer for an audit trail. gaps8 #74: if the after-image cannot
+            // be read the row is recorded as "after-image unavailable", not as a wipe.
+            let written: Vec<String> = body.keys().cloned().collect();
+            audit_record_after(
                 self.meta,
                 crate::orm::audit::UPDATE,
-                pairs,
-                &marked,
+                audit_before,
+                &parent_pks,
+                &written,
             )
             .await;
         }
@@ -5288,39 +5281,136 @@ fn read_junction_id_pg(
     Ok(serde_json::Value::String(s))
 }
 
-/// Run `SELECT <pk> FROM <table> WHERE <conds>` to find every
-/// row the dynamic UPDATE would touch. Returns each matched PK
-/// as the raw JSON value the parent table holds — number for
-/// integer PKs, string for UUID / String PKs. Used by
-/// `update_json` so we know which junction-table parent_ids
-/// to write to even when the body has no regular column changes.
-/// Snapshot the rows `clauses` selects — the before/after image an audited write
-/// records (gaps3 #54). Best-effort: a failed snapshot must not fail the write.
-pub(crate) async fn audit_snapshot(
+/// Read the rows `clauses` selects, as the client-facing JSON image an audit row diffs
+/// (gaps3 #54). The raw building block of [`audit_before_image`] and [`audit_after_image`],
+/// which are its only callers: each decides what a FAILED read means (gaps8 #74).
+async fn audit_snapshot(
     meta: &crate::migrate::ModelMeta,
     clauses: &[Condition],
-) -> Vec<serde_json::Map<String, serde_json::Value>> {
+) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, sqlx::Error> {
     let mut qs = DynQuerySet::for_meta(meta);
     for c in clauses {
         qs = qs.filter_condition(c.clone());
     }
-    qs.fetch_as_json().await.unwrap_or_default()
+    qs.fetch_as_json().await.map_err(audit_read_error)
 }
 
-/// Transaction-bound sibling of [`audit_snapshot`] (gaps6 #16): reads the
-/// matched rows through the open `tx`, so an audited write inside `on_tx()`
-/// snapshots its pre-image (and re-reads its after-image) against the tx's own
-/// uncommitted state — the correct image for a change made inside the tx.
-pub(crate) async fn audit_snapshot_in_tx(
+/// Transaction-bound sibling of [`audit_snapshot`] (gaps6 #16): reads the matched rows
+/// through the open `tx`, so an audited write inside `on_tx()` snapshots its pre-image (and
+/// re-reads its after-image) against the tx's own uncommitted state, which is the correct
+/// image for a change made inside the tx.
+async fn audit_snapshot_in_tx(
     meta: &crate::migrate::ModelMeta,
     clauses: &[Condition],
     tx: &mut crate::db::Transaction,
-) -> Vec<serde_json::Map<String, serde_json::Value>> {
+) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, sqlx::Error> {
     let mut qs = DynQuerySet::for_meta(meta);
     for c in clauses {
         qs = qs.filter_condition(c.clone());
     }
-    qs.fetch_all_json_in_tx(tx).await.unwrap_or_default()
+    qs.fetch_all_json_in_tx(tx).await.map_err(audit_read_error)
+}
+
+/// A snapshot SELECT's [`DynError`] as the driver error it is. A plain read does not produce
+/// a validator error; if one ever did, its text is kept (as `Protocol`) rather than dropped.
+fn audit_read_error(e: DynError) -> sqlx::Error {
+    match e {
+        DynError::Sqlx(e) => e,
+        DynError::Write(crate::orm::write::WriteError::Sqlx(e)) => e,
+        DynError::Write(other) => sqlx::Error::Protocol(other.to_string()),
+    }
+}
+
+/// The BEFORE image of an audited write: the rows it is about to change, read before it runs.
+///
+/// **Fails closed (gaps8 #74).** `audited` is a guarantee, so a write whose before-image
+/// cannot be read is not made: the caller propagates this error before any statement runs,
+/// and inside a transaction the transaction rolls back. This read used to end in
+/// `unwrap_or_default()`, so a dropped connection or a missing column let the write through
+/// with no audit row and nothing in the log. The error returned is the driver's own, so the
+/// chain names the cause; it is also logged at ERROR with the table.
+pub(crate) async fn audit_before_image(
+    meta: &crate::migrate::ModelMeta,
+    clauses: &[Condition],
+) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, sqlx::Error> {
+    audit_snapshot(meta, clauses)
+        .await
+        .inspect_err(|e| log_before_image_refused(meta, e))
+}
+
+/// Transaction-bound [`audit_before_image`]: the caller's `?` rolls the transaction back.
+pub(crate) async fn audit_before_image_in_tx(
+    meta: &crate::migrate::ModelMeta,
+    clauses: &[Condition],
+    tx: &mut crate::db::Transaction,
+) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, sqlx::Error> {
+    audit_snapshot_in_tx(meta, clauses, tx)
+        .await
+        .inspect_err(|e| log_before_image_refused(meta, e))
+}
+
+fn log_before_image_refused(meta: &crate::migrate::ModelMeta, e: &sqlx::Error) {
+    tracing::error!(
+        table = %meta.table,
+        "umbral: audited write REFUSED: the before-image of the rows it would change could not \
+         be read, and a write that cannot be recorded is not made: {e}",
+    );
+}
+
+/// The AFTER image of an audited write that has ALREADY run.
+pub(crate) enum AuditAfter {
+    /// The rows as they are now (empty when the model has no primary key to re-read by, or
+    /// nothing matched).
+    Rows(Vec<serde_json::Map<String, serde_json::Value>>),
+    /// The write happened but the rows could not be read back. Never diffed as an empty
+    /// image, which would read as "this update wiped the row" (gaps8 #74).
+    Unavailable,
+}
+
+/// Re-read the rows `pks` names BY PRIMARY KEY, after the write (re-running the caller's
+/// filter would miss a row whose filtered column just changed). The write has already
+/// happened, so a failed read cannot refuse it: it is logged at ERROR and reported as
+/// [`AuditAfter::Unavailable`].
+pub(crate) async fn audit_after_image(
+    meta: &crate::migrate::ModelMeta,
+    pks: &[serde_json::Value],
+) -> AuditAfter {
+    let Some(cond) = crate::orm::audit::pk_in_condition(meta, pks) else {
+        return AuditAfter::Rows(Vec::new());
+    };
+    match audit_snapshot(meta, &[cond]).await {
+        Ok(rows) => AuditAfter::Rows(rows),
+        Err(e) => {
+            log_after_image_unavailable(meta, &e);
+            AuditAfter::Unavailable
+        }
+    }
+}
+
+/// Transaction-bound [`audit_after_image`].
+pub(crate) async fn audit_after_image_in_tx(
+    meta: &crate::migrate::ModelMeta,
+    pks: &[serde_json::Value],
+    tx: &mut crate::db::Transaction,
+) -> AuditAfter {
+    let Some(cond) = crate::orm::audit::pk_in_condition(meta, pks) else {
+        return AuditAfter::Rows(Vec::new());
+    };
+    match audit_snapshot_in_tx(meta, &[cond], tx).await {
+        Ok(rows) => AuditAfter::Rows(rows),
+        Err(e) => {
+            log_after_image_unavailable(meta, &e);
+            AuditAfter::Unavailable
+        }
+    }
+}
+
+fn log_after_image_unavailable(meta: &crate::migrate::ModelMeta, e: &sqlx::Error) {
+    tracing::error!(
+        table = %meta.table,
+        "umbral: the after-image of an audited write could not be read back (the write already \
+         happened); its audit row is recorded as `_after_unavailable`: {e}",
+    );
 }
 
 /// The primary-key values of the rows in an audit snapshot, for re-reading the AFTER image by
@@ -5337,9 +5427,111 @@ fn audit_pks_of(
         .collect()
 }
 
+/// A primary-key value as the text `umbral_audit.row_pk` stores (what `audit::pk_of` produces
+/// for the same row).
+fn audit_pk_text(pk: &serde_json::Value) -> String {
+    match pk {
+        serde_json::Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// Pair the images of a write that has run: a CREATE has no before-image, anything else pairs
+/// each before-row with its after-row by primary key.
+#[allow(clippy::type_complexity)]
+pub(crate) fn audit_after_pairs(
+    meta: &crate::migrate::ModelMeta,
+    action: &str,
+    before: Vec<serde_json::Map<String, serde_json::Value>>,
+    after: Vec<serde_json::Map<String, serde_json::Value>>,
+) -> Vec<(
+    String,
+    Option<serde_json::Map<String, serde_json::Value>>,
+    Option<serde_json::Map<String, serde_json::Value>>,
+)> {
+    if action == crate::orm::audit::CREATE {
+        after
+            .into_iter()
+            .map(|a| (crate::orm::audit::pk_of(meta, &a), None, Some(a)))
+            .collect()
+    } else {
+        audit_pairs(meta, before, after)
+    }
+}
+
+/// The rows to record when the after-image is unavailable: each affected row's primary key and
+/// (for an update) its before-image.
+fn audit_unavailable_rows(
+    meta: &crate::migrate::ModelMeta,
+    action: &str,
+    before: Vec<serde_json::Map<String, serde_json::Value>>,
+    pks: &[serde_json::Value],
+) -> Vec<(String, Option<serde_json::Map<String, serde_json::Value>>)> {
+    if action == crate::orm::audit::CREATE {
+        pks.iter().map(|p| (audit_pk_text(p), None)).collect()
+    } else {
+        before
+            .into_iter()
+            .map(|b| (crate::orm::audit::pk_of(meta, &b), Some(b)))
+            .collect()
+    }
+}
+
+/// Record the audit rows of a dynamic write that has ALREADY run (gaps8 #73 / #74).
+///
+/// `action` is `UPDATE` or `CREATE`; `pks` names the rows to re-read the after-image of;
+/// `written` is the columns the write SET: a secret column among them is recorded as
+/// `"changed"` with no value (gaps8 #31). If the after-image cannot be read back the write
+/// still happened, so the rows say so (`"_after_unavailable": true`) instead of diffing an
+/// empty image. Pool path; the transaction path is [`audit_record_after_in_tx`].
+pub(crate) async fn audit_record_after(
+    meta: &crate::migrate::ModelMeta,
+    action: &str,
+    before: Vec<serde_json::Map<String, serde_json::Value>>,
+    pks: &[serde_json::Value],
+    written: &[String],
+) {
+    match audit_after_image(meta, pks).await {
+        AuditAfter::Rows(after) => {
+            let pairs = audit_after_pairs(meta, action, before, after);
+            let marked =
+                crate::orm::audit::secret_columns_written(meta, written.iter().map(String::as_str));
+            crate::orm::audit::record_many_marked(meta, action, pairs, &marked).await;
+        }
+        AuditAfter::Unavailable => {
+            let rows = audit_unavailable_rows(meta, action, before, pks);
+            crate::orm::audit::record_after_unavailable_many(meta, action, rows, written).await;
+        }
+    }
+}
+
+/// Transaction-bound [`audit_record_after`]: the after-image is read, and the audit rows are
+/// inserted, through the caller's open transaction, so they commit or roll back with the write.
+pub(crate) async fn audit_record_after_in_tx(
+    meta: &crate::migrate::ModelMeta,
+    action: &str,
+    before: Vec<serde_json::Map<String, serde_json::Value>>,
+    pks: &[serde_json::Value],
+    written: &[String],
+    tx: &mut crate::db::Transaction,
+) {
+    match audit_after_image_in_tx(meta, pks, tx).await {
+        AuditAfter::Rows(after) => {
+            let pairs = audit_after_pairs(meta, action, before, after);
+            let marked =
+                crate::orm::audit::secret_columns_written(meta, written.iter().map(String::as_str));
+            crate::orm::audit::record_many_in_tx_marked(meta, action, pairs, &marked, tx).await;
+        }
+        AuditAfter::Unavailable => {
+            let rows = audit_unavailable_rows(meta, action, before, pks);
+            crate::orm::audit::record_after_unavailable_many_in_tx(meta, action, rows, written, tx)
+                .await;
+        }
+    }
+}
+
 /// The `UPDATE` audit rows for a dynamic write whose before-image was read first (gaps8 #73 /
-/// #80). `written` are the columns the write SET: a secret column among them is recorded as
-/// `"changed"`, never by value (gaps8 #31). Pool path; the transaction path is
+/// #80). `written` are the columns the write SET. Pool path; the transaction path is
 /// [`audit_record_update_in_tx`].
 pub(crate) async fn audit_record_update(
     meta: &crate::migrate::ModelMeta,
@@ -5347,18 +5539,10 @@ pub(crate) async fn audit_record_update(
     written: &[String],
 ) {
     let pks = audit_pks_of(meta, &before);
-    let after = match crate::orm::audit::pk_in_condition(meta, &pks) {
-        Some(cond) => audit_snapshot(meta, &[cond]).await,
-        None => Vec::new(),
-    };
-    let pairs = audit_pairs(meta, before, after);
-    let marked =
-        crate::orm::audit::secret_columns_written(meta, written.iter().map(String::as_str));
-    crate::orm::audit::record_many_marked(meta, crate::orm::audit::UPDATE, pairs, &marked).await;
+    audit_record_after(meta, crate::orm::audit::UPDATE, before, &pks, written).await;
 }
 
-/// Transaction-bound [`audit_record_update`]: the after-image is read, and the audit rows are
-/// inserted, through the caller's open transaction, so they commit or roll back with the write.
+/// Transaction-bound [`audit_record_update`].
 async fn audit_record_update_in_tx(
     meta: &crate::migrate::ModelMeta,
     before: Vec<serde_json::Map<String, serde_json::Value>>,
@@ -5366,21 +5550,7 @@ async fn audit_record_update_in_tx(
     tx: &mut crate::db::Transaction,
 ) {
     let pks = audit_pks_of(meta, &before);
-    let after = match crate::orm::audit::pk_in_condition(meta, &pks) {
-        Some(cond) => audit_snapshot_in_tx(meta, &[cond], tx).await,
-        None => Vec::new(),
-    };
-    let pairs = audit_pairs(meta, before, after);
-    let marked =
-        crate::orm::audit::secret_columns_written(meta, written.iter().map(String::as_str));
-    crate::orm::audit::record_many_in_tx_marked(
-        meta,
-        crate::orm::audit::UPDATE,
-        pairs,
-        &marked,
-        tx,
-    )
-    .await;
+    audit_record_after_in_tx(meta, crate::orm::audit::UPDATE, before, &pks, written, tx).await;
 }
 
 /// The primary key an [`InsertedPk`] reports, as the JSON value the audit helpers key on.
@@ -5399,22 +5569,12 @@ async fn audit_record_create(
     pk: &serde_json::Value,
     written: &[String],
 ) {
-    let after = match crate::orm::audit::pk_in_condition(meta, std::slice::from_ref(pk)) {
-        Some(cond) => audit_snapshot(meta, &[cond]).await,
-        None => Vec::new(),
-    };
-    let Some(after) = after.into_iter().next() else {
-        return;
-    };
-    let marked =
-        crate::orm::audit::secret_columns_written(meta, written.iter().map(String::as_str));
-    crate::orm::audit::record_marked(
+    audit_record_after(
         meta,
-        &crate::orm::audit::pk_of(meta, &after),
         crate::orm::audit::CREATE,
-        None,
-        Some(&after),
-        &marked,
+        Vec::new(),
+        std::slice::from_ref(pk),
+        written,
     )
     .await;
 }
@@ -5426,22 +5586,12 @@ async fn audit_record_create_in_tx(
     written: &[String],
     tx: &mut crate::db::Transaction,
 ) {
-    let after = match crate::orm::audit::pk_in_condition(meta, std::slice::from_ref(pk)) {
-        Some(cond) => audit_snapshot_in_tx(meta, &[cond], tx).await,
-        None => Vec::new(),
-    };
-    let Some(after) = after.into_iter().next() else {
-        return;
-    };
-    let marked =
-        crate::orm::audit::secret_columns_written(meta, written.iter().map(String::as_str));
-    crate::orm::audit::record_in_tx_marked(
+    audit_record_after_in_tx(
         meta,
-        &crate::orm::audit::pk_of(meta, &after),
         crate::orm::audit::CREATE,
-        None,
-        Some(&after),
-        &marked,
+        Vec::new(),
+        std::slice::from_ref(pk),
+        written,
         tx,
     )
     .await;
@@ -5495,6 +5645,12 @@ fn row_to_full_json<R>(
     Ok(serde_json::Value::Object(map))
 }
 
+/// Run `SELECT <pk> FROM <table> WHERE <conds>` to find every
+/// row the dynamic UPDATE would touch. Returns each matched PK
+/// as the raw JSON value the parent table holds — number for
+/// integer PKs, string for UUID / String PKs. Used by
+/// `update_json` so we know which junction-table parent_ids
+/// to write to even when the body has no regular column changes.
 async fn collect_parent_pks(
     meta: &crate::migrate::ModelMeta,
     pk_col: &crate::migrate::Column,

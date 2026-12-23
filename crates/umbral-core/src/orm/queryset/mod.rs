@@ -727,13 +727,20 @@ impl<T> QuerySet<T> {
 
     /// Snapshot the rows this queryset selects — the pre-image an audited write
     /// records (gaps3 #54). Empty (and free) unless the model is `audited`.
-    async fn audit_pre(&self, backend: &str) -> Vec<serde_json::Map<String, JsonValue>>
+    ///
+    /// **Fails closed (gaps8 #74):** when the pre-image cannot be read the error is returned and
+    /// the caller returns it before any statement runs, because a write that cannot be recorded
+    /// is not made.
+    async fn audit_pre(
+        &self,
+        backend: &str,
+    ) -> Result<Vec<serde_json::Map<String, JsonValue>>, sqlx::Error>
     where
         T: crate::orm::Model,
     {
         let meta = crate::migrate::ModelMeta::for_::<T>();
         if !meta.audited {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let mut conds: Vec<sea_query::Condition> = Vec::new();
         for p in &self.predicates {
@@ -742,7 +749,7 @@ impl<T> QuerySet<T> {
         for e in self.implicit_predicates() {
             conds.push(sea_query::Condition::all().add(e));
         }
-        crate::orm::dynamic::audit_snapshot(&meta, &conds).await
+        crate::orm::dynamic::audit_before_image(&meta, &conds).await
     }
 
     /// Record an audited write against the rows `ids` names.
@@ -764,26 +771,18 @@ impl<T> QuerySet<T> {
         if !meta.audited {
             return;
         }
-        // DELETE has no after-image; for CREATE/UPDATE re-read BY PK — re-running
-        // the caller's filter would miss a row whose filtered column just changed.
-        let after = if action == crate::orm::audit::DELETE {
-            Vec::new()
-        } else {
-            match crate::orm::audit::pk_in_condition(&meta, ids) {
-                Some(c) => crate::orm::dynamic::audit_snapshot(&meta, &[c]).await,
-                None => Vec::new(),
-            }
-        };
-        let pairs = if action == crate::orm::audit::CREATE {
-            after
-                .into_iter()
-                .map(|a| (crate::orm::audit::pk_of(&meta, &a), None, Some(a)))
-                .collect()
-        } else {
-            crate::orm::dynamic::audit_pairs(&meta, before, after)
-        };
-        let marked = crate::orm::audit::secret_columns_written(&meta, written.iter().copied());
-        crate::orm::audit::record_many_marked(&meta, action, pairs, &marked).await;
+        if action == crate::orm::audit::DELETE {
+            // DELETE has no after-image: the pre-image IS the record.
+            let pairs = crate::orm::dynamic::audit_pairs(&meta, before, Vec::new());
+            let marked = crate::orm::audit::secret_columns_written(&meta, written.iter().copied());
+            crate::orm::audit::record_many_marked(&meta, action, pairs, &marked).await;
+            return;
+        }
+        // CREATE/UPDATE: re-read BY PK — re-running the caller's filter would miss a row
+        // whose filtered column just changed. gaps8 #74: if the after-image cannot be read
+        // the write still happened, so the helper records "after-image unavailable".
+        let written: Vec<String> = written.iter().map(|w| w.to_string()).collect();
+        crate::orm::dynamic::audit_record_after(&meta, action, before, ids, &written).await;
     }
 
     /// Predicates the ORM adds on its own, independent of what the caller
@@ -4234,7 +4233,7 @@ impl<T: Model> QuerySet<T> {
         let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Write);
         let backend = pool.backend_name();
         // gaps3 #54: the pre-image, read before the write lands. Free unless audited.
-        let audit_before = self.audit_pre(backend).await;
+        let audit_before = self.audit_pre(backend).await?;
         let mut stmt = self.build_delete_for(backend);
         let pk = pk_field::<T>();
         // gaps6 #14: a subscribed `post_delete:<table>` needs the FULL row
@@ -4441,7 +4440,7 @@ impl<T: Model> QuerySet<T> {
         let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Write);
         let backend = pool.backend_name();
         // gaps3 #54: the pre-image, read before the write lands. Free unless audited.
-        let audit_before = self.audit_pre(backend).await;
+        let audit_before = self.audit_pre(backend).await?;
 
         let mut stmt = sea_query::Query::update();
         stmt.table(crate::db::router::schema_qualified_table(T::TABLE));
@@ -4548,7 +4547,7 @@ impl<T: Model> QuerySet<T> {
         let atomic = self.should_atomic_wrap();
         let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Write);
         let backend = pool.backend_name();
-        let audit_before = self.audit_pre(backend).await;
+        let audit_before = self.audit_pre(backend).await?;
         let mut stmt = self.build_update_for(backend, &values, true)?;
         let input_values = values;
         match crate::orm::write::typed_returning::<T>() {
@@ -4682,7 +4681,7 @@ impl<T: Model> QuerySet<T> {
         let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Write);
         let backend = pool.backend_name();
         // gaps3 #54: the pre-image, read before the write lands. Free unless audited.
-        let audit_before = self.audit_pre(backend).await;
+        let audit_before = self.audit_pre(backend).await?;
         let mut stmt = self.build_update_for(backend, &values, seal_masked)?;
         let input_values = values;
         // RETURNING <pk> so bulk_post_save can include the matched ids.
@@ -4817,7 +4816,7 @@ impl<T: Model> QuerySet<T> {
         let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Write);
         let backend = pool.backend_name();
         // gaps3 #54: the pre-image, read before the write lands. Free unless audited.
-        let audit_before = self.audit_pre(backend).await;
+        let audit_before = self.audit_pre(backend).await?;
         let now = chrono::Utc::now();
         let mut stmt = sea_query::Query::update();
         stmt.table(crate::db::router::schema_qualified_table(T::TABLE));
@@ -6338,17 +6337,13 @@ impl<T: Model> Manager<T> {
                             let (sql, values) = sel.build_sqlx(SqliteQueryBuilder);
                             sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
                                 .fetch_optional(p)
-                                .await
-                                .ok()
-                                .flatten()
+                                .await?
                         }
                         DbPool::Postgres(ref p) => {
                             let (sql, values) = sel.build_sqlx(PostgresQueryBuilder);
                             sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
                                 .fetch_optional(p)
-                                .await
-                                .ok()
-                                .flatten()
+                                .await?
                         }
                     };
                     prev_row.and_then(|r| {
@@ -6565,7 +6560,7 @@ impl<T: Model> Manager<T> {
                     .map(|(pk_val, _)| pk_val.clone())
                     .collect();
                 match crate::orm::audit::pk_in_condition(meta, &pks) {
-                    Some(cond) => crate::orm::dynamic::audit_snapshot(meta, &[cond]).await,
+                    Some(cond) => crate::orm::dynamic::audit_before_image(meta, &[cond]).await?,
                     None => Vec::new(),
                 }
             }

@@ -158,6 +158,57 @@ pub fn audit_meta() -> ModelMeta {
     }
 }
 
+/// `#[umbral(audit = "skip")]`: the field never appears in an audit row.
+fn is_skip_field(meta: &ModelMeta, k: &str) -> bool {
+    meta.audit_skip_fields.iter().any(|f| f == k)
+}
+
+/// gaps8 #31: a column that is secret everywhere else must not be copied into
+/// the audit trail either. `#[umbral(secret)]`, a `Masked<T>` (secret by
+/// construction) and the hard-denied `password_hash` name are recorded as
+/// `"changed"` with no old or new value, exactly like an explicit
+/// `audit = "redact"`. Requiring the second annotation next to `secret` is how
+/// the first one ends up leaking: nobody remembers to write both.
+fn is_redact_field(meta: &ModelMeta, k: &str) -> bool {
+    meta.audit_redact_fields.iter().any(|f| f == k)
+        || meta
+            .fields
+            .iter()
+            .any(|c| c.name == k && crate::orm::secrets::is_secret_column(c))
+}
+
+/// The `changes` of an audit row for a write that HAPPENED but whose after-image could not be
+/// read back (gaps8 #74).
+///
+/// An after-image of nothing, diffed against the before-image, would read as "this update
+/// wiped the row". Instead the row says what is true: `"_after_unavailable": true` (the same
+/// underscore convention as `{"_erased": true}`), and for each column the write SET, its old
+/// value and `"to": "unavailable"`; a redacted or secret column is `"changed"` with no value,
+/// a skipped one is omitted, exactly as in [`diff`]. No schema change: `changes` is free JSON.
+fn unavailable_changes(
+    meta: &ModelMeta,
+    before: Option<&Map<String, Value>>,
+    written: &[String],
+) -> Value {
+    let mut out = Map::new();
+    out.insert("_after_unavailable".into(), json!(true));
+    for col in written {
+        if is_skip_field(meta, col) {
+            continue;
+        }
+        if is_redact_field(meta, col) {
+            out.insert(col.clone(), json!("changed"));
+        } else {
+            let from = before
+                .and_then(|b| b.get(col))
+                .cloned()
+                .unwrap_or(Value::Null);
+            out.insert(col.clone(), json!({ "from": from, "to": "unavailable" }));
+        }
+    }
+    Value::Object(out)
+}
+
 /// The fields that actually changed, respecting per-field privacy policies
 /// (`#[umbral(audit = "skip" | "redact")]`, gaps8 #19):
 /// - normal fields: `{"from": <old>, "to": <new>}`
@@ -168,20 +219,8 @@ fn diff(
     before: Option<&Map<String, Value>>,
     after: Option<&Map<String, Value>>,
 ) -> Value {
-    let is_skip = |k: &str| meta.audit_skip_fields.iter().any(|f| f == k);
-    // gaps8 #31: a column that is secret everywhere else must not be copied into
-    // the audit trail either. `#[umbral(secret)]`, a `Masked<T>` (secret by
-    // construction) and the hard-denied `password_hash` name are recorded as
-    // `"changed"` with no old or new value, exactly like an explicit
-    // `audit = "redact"`. Requiring the second annotation next to `secret` is how
-    // the first one ends up leaking: nobody remembers to write both.
-    let is_redact = |k: &str| {
-        meta.audit_redact_fields.iter().any(|f| f == k)
-            || meta
-                .fields
-                .iter()
-                .any(|c| c.name == k && crate::orm::secrets::is_secret_column(c))
-    };
+    let is_skip = |k: &str| is_skip_field(meta, k);
+    let is_redact = |k: &str| is_redact_field(meta, k);
     let mut out = Map::new();
     match (before, after) {
         (None, Some(a)) => {
@@ -317,6 +356,12 @@ pub(crate) async fn record_marked(
     let Some(body) = audit_body(meta, row_pk, action, before, after, marked) else {
         return;
     };
+    insert_audit_body(meta, row_pk, action, body).await;
+}
+
+/// Insert one finished audit row through the ambient pool. A failure is logged at ERROR with
+/// the table, row and action, never returned: the write it describes has already happened.
+async fn insert_audit_body(meta: &ModelMeta, row_pk: &str, action: &str, body: Map<String, Value>) {
     let audit = audit_meta();
     if let Err(e) = crate::orm::dynamic::DynQuerySet::for_meta(&audit)
         .insert_json(&body)
@@ -360,6 +405,20 @@ pub(crate) async fn record_in_tx_marked(
     let Some(body) = audit_body(meta, row_pk, action, before, after, marked) else {
         return;
     };
+    insert_audit_body_in_tx(meta, row_pk, action, body, tx).await;
+}
+
+/// Insert one finished audit row through the caller's open transaction, inside a savepoint
+/// (see below). Every way this can DROP the row is logged at ERROR with the table, row,
+/// action and cause (gaps8 #74 / #75): it used to `return` silently when the savepoint could
+/// not be opened.
+async fn insert_audit_body_in_tx(
+    meta: &ModelMeta,
+    row_pk: &str,
+    action: &str,
+    body: Map<String, Value>,
+    tx: &mut crate::db::Transaction,
+) {
     let audit = audit_meta();
 
     // gaps6 #18: isolate the audit insert in a savepoint. On Postgres a failed
@@ -374,9 +433,16 @@ pub(crate) async fn record_in_tx_marked(
     const RELEASE: &str = "RELEASE SAVEPOINT umbral_audit_sp";
     const ROLLBACK: &str = "ROLLBACK TO SAVEPOINT umbral_audit_sp";
 
-    if tx.exec_control(SP).await.is_err() {
+    if let Err(e) = tx.exec_control(SP).await {
         // Couldn't even open the savepoint — skip auditing rather than risk
-        // leaving the caller's transaction in an unknown state.
+        // leaving the caller's transaction in an unknown state. The row is DROPPED, so
+        // say so (gaps8 #75): this used to be a silent `return`.
+        tracing::error!(
+            table = %meta.table,
+            row_pk = %row_pk,
+            action = %action,
+            "umbral: audit row DROPPED (in tx): could not open the audit savepoint: {e}",
+        );
         return;
     }
     match crate::orm::dynamic::DynQuerySet::for_meta(&audit)
@@ -384,19 +450,35 @@ pub(crate) async fn record_in_tx_marked(
         .await
     {
         Ok(_) => {
-            let _ = tx.exec_control(RELEASE).await;
+            if let Err(e) = tx.exec_control(RELEASE).await {
+                tracing::warn!(
+                    table = %meta.table,
+                    row_pk = %row_pk,
+                    action = %action,
+                    "umbral: audit row written, but releasing its savepoint failed: {e}",
+                );
+            }
         }
         Err(e) => {
             // Undo only the failed audit statement; the business write in the
             // same transaction stays intact and committable.
-            let _ = tx.exec_control(ROLLBACK).await;
-            let _ = tx.exec_control(RELEASE).await;
+            let rolled_back = tx.exec_control(ROLLBACK).await;
+            let released = tx.exec_control(RELEASE).await;
             tracing::error!(
                 table = %meta.table,
                 row_pk = %row_pk,
                 action = %action,
-                "umbral: failed to write audit row (in tx); rolled back to savepoint: {e:?}",
+                "umbral: audit row DROPPED (in tx): failed to write it; rolled back to savepoint: {e:?}",
             );
+            if let Err(r) = rolled_back.and(released) {
+                tracing::error!(
+                    table = %meta.table,
+                    row_pk = %row_pk,
+                    action = %action,
+                    "umbral: could not roll back / release the audit savepoint after a failed \
+                     audit insert; the surrounding transaction may be unusable: {r}",
+                );
+            }
         }
     }
 }
@@ -433,7 +515,22 @@ fn audit_body(
     if action == UPDATE && changes.as_object().is_some_and(Map::is_empty) {
         return None;
     }
+    Some(audit_envelope(
+        meta, row_pk, action, before, after, &changes,
+    ))
+}
 
+/// The `umbral_audit` row around one `changes` value: table, row, action, the ambient actor,
+/// scope and source, and the time. Shared by the diffed row ([`audit_body`]) and the
+/// after-image-unavailable row ([`record_after_unavailable_many`]) so they cannot drift.
+fn audit_envelope(
+    meta: &ModelMeta,
+    row_pk: &str,
+    action: &str,
+    before: Option<&Map<String, Value>>,
+    after: Option<&Map<String, Value>>,
+    changes: &Value,
+) -> Map<String, Value> {
     let mut body = Map::new();
     body.insert("table_name".into(), json!(meta.table));
     body.insert("row_pk".into(), json!(row_pk));
@@ -461,7 +558,46 @@ fn audit_body(
     );
     body.insert("at".into(), json!(chrono::Utc::now()));
     body.insert("changes".into(), json!(changes.to_string()));
-    Some(body)
+    body
+}
+
+/// Record one row per write whose AFTER image could not be read back (gaps8 #74): the write
+/// HAPPENED, so the trail must say so. `rows` is each affected row's primary key and, for an
+/// update, its before-image; `written` is the columns the write SET. The row carries
+/// `"_after_unavailable": true` and those columns as `{"from": <old>, "to": "unavailable"}`
+/// (see [`unavailable_changes`]), never an empty after-image that reads as "wiped".
+pub(crate) async fn record_after_unavailable_many(
+    meta: &ModelMeta,
+    action: &str,
+    rows: Vec<(String, Option<Map<String, Value>>)>,
+    written: &[String],
+) {
+    if !meta.audited {
+        return;
+    }
+    for (pk, before) in rows {
+        let changes = unavailable_changes(meta, before.as_ref(), written);
+        let body = audit_envelope(meta, &pk, action, before.as_ref(), None, &changes);
+        insert_audit_body(meta, &pk, action, body).await;
+    }
+}
+
+/// Transaction-bound sibling of [`record_after_unavailable_many`].
+pub(crate) async fn record_after_unavailable_many_in_tx(
+    meta: &ModelMeta,
+    action: &str,
+    rows: Vec<(String, Option<Map<String, Value>>)>,
+    written: &[String],
+    tx: &mut crate::db::Transaction,
+) {
+    if !meta.audited {
+        return;
+    }
+    for (pk, before) in rows {
+        let changes = unavailable_changes(meta, before.as_ref(), written);
+        let body = audit_envelope(meta, &pk, action, before.as_ref(), None, &changes);
+        insert_audit_body_in_tx(meta, &pk, action, body, tx).await;
+    }
 }
 
 /// Record one entry per affected row, for a write that matched several.
@@ -674,5 +810,40 @@ pub async fn erase_record_values_in_tx(
             .rows_affected())
     } else {
         Ok(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_changes_name_the_columns_the_write_set_and_never_a_value_read_back() {
+        let meta = ModelMeta {
+            audit_redact_fields: vec!["token".into()],
+            audit_skip_fields: vec!["noise".into()],
+            ..ModelMeta::default()
+        };
+        let mut before = Map::new();
+        before.insert("label".into(), json!("old"));
+        before.insert("token".into(), json!("s3cret"));
+        let written = ["label", "token", "noise", "extra"].map(String::from);
+
+        let got = unavailable_changes(&meta, Some(&before), &written);
+
+        assert_eq!(
+            got,
+            json!({
+                "_after_unavailable": true,
+                "label": {"from": "old", "to": "unavailable"},
+                "token": "changed",
+                "extra": {"from": null, "to": "unavailable"},
+            }),
+            "the written columns, the marker, a redacted column as \"changed\", a skipped one omitted"
+        );
+        assert!(
+            !got.to_string().contains("s3cret"),
+            "a redacted column's old value must not reach the trail"
+        );
     }
 }
