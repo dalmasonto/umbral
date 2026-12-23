@@ -983,18 +983,23 @@ async fn upsert_state_in_tx(
 /// auto-track max(rowid), so an explicit reset is only needed for Postgres.
 async fn reset_sequence(target: &DbPool, table: &str, pk_col: &str) -> Result<(), TransferError> {
     if let DbPool::Postgres(p) = target {
-        let sql = format!(
-            "SELECT setval(pg_get_serial_sequence('{t}', '{c}'), \
-             COALESCE((SELECT MAX(\"{c}\") FROM \"{t}\"), 1)) \
-             WHERE pg_get_serial_sequence('{t}', '{c}') IS NOT NULL",
-            t = table.replace('\'', "''"),
-            c = pk_col.replace('\'', "''"),
-        );
+        let sql = reset_sequence_sql(table, pk_col);
         // A non-integer PK has no serial sequence; the WHERE guard makes this a
         // no-op, so any error here is genuine and must propagate (gaps7 #97).
         sqlx::query(&sql).execute(p).await?;
     }
     Ok(())
+}
+
+/// The Postgres statement behind [`reset_sequence`], on its own so a test can read it.
+fn reset_sequence_sql(table: &str, pk_col: &str) -> String {
+    format!(
+        "SELECT setval(pg_get_serial_sequence('{t}', '{c}'), \
+         COALESCE((SELECT MAX(\"{c}\") FROM \"{t}\"), 1)) \
+         WHERE pg_get_serial_sequence('{t}', '{c}') IS NOT NULL",
+        t = table.replace('\'', "''"),
+        c = pk_col.replace('\'', "''"),
+    )
 }
 
 /// Decode a checkpoint `[parent_id, child_id]` JSON array back into a pair.
@@ -1139,6 +1144,79 @@ async fn insert_junction_in_tx(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backup::quoted_ident;
+
+    /// gaps8 #105, the text half. The behaviour is pinned by the Postgres round trips below; this
+    /// one needs no database and pins the layering: identifiers are quoted (a `"` doubled), the
+    /// table is a QUOTED identifier inside the string literal `pg_get_serial_sequence` parses, and
+    /// only that literal layer doubles a `'`.
+    #[test]
+    fn reset_sequence_sql_quotes_every_identifier_and_the_literal_layer() {
+        assert_eq!(
+            reset_sequence_sql("ta\"ble", "id"),
+            "SELECT setval(pg_get_serial_sequence('\"ta\"\"ble\"', 'id'), \
+             COALESCE((SELECT MAX(\"id\") FROM \"ta\"\"ble\"), 1)) \
+             WHERE pg_get_serial_sequence('\"ta\"\"ble\"', 'id') IS NOT NULL"
+        );
+        // A mixed-case table keeps its case: an unquoted argument would be lower-cased.
+        assert!(reset_sequence_sql("MixedCase", "id").contains("'\"MixedCase\"'"));
+        // A `'` is doubled in the literal layer, and left alone inside a quoted identifier.
+        let sql = reset_sequence_sql("o'brien", "i'd");
+        assert!(sql.contains("'\"o''brien\"'"), "{sql}");
+        assert!(sql.contains(", 'i''d')"), "{sql}");
+        assert!(sql.contains("MAX(\"i'd\") FROM \"o'brien\""), "{sql}");
+    }
+
+    /// gaps8 #105, the behaviour half. Fill `table` with explicit ids the way a transfer writes
+    /// them (so its serial never moved), reset the sequence, then insert without an id and return
+    /// the id Postgres hands out. Postgres only: `UMBRAL_TEST_POSTGRES_URL`, run with `--ignored`.
+    async fn next_id_after_reset(table: &str) -> i32 {
+        let url = std::env::var("UMBRAL_TEST_POSTGRES_URL").expect("UMBRAL_TEST_POSTGRES_URL");
+        let pool = sqlx::PgPool::connect(&url).await.expect("connect");
+        let ident = quoted_ident(table);
+        sqlx::query(&format!("DROP TABLE IF EXISTS {ident}"))
+            .execute(&pool)
+            .await
+            .expect("drop");
+        sqlx::query(&format!(
+            "CREATE TABLE {ident} (id SERIAL PRIMARY KEY, note TEXT)"
+        ))
+        .execute(&pool)
+        .await
+        .expect("create");
+        sqlx::query(&format!(
+            "INSERT INTO {ident} (id, note) VALUES (1, 'a'), (2, 'b'), (5, 'c')"
+        ))
+        .execute(&pool)
+        .await
+        .expect("insert with explicit ids");
+        reset_sequence(&DbPool::Postgres(pool.clone()), table, "id")
+            .await
+            .unwrap_or_else(|e| panic!("{table}: reset_sequence failed: {e}"));
+        let next: i32 = sqlx::query_scalar(&format!(
+            "INSERT INTO {ident} (note) VALUES ('d') RETURNING id"
+        ))
+        .fetch_one(&pool)
+        .await
+        .expect("insert without an id");
+        sqlx::query(&format!("DROP TABLE {ident}"))
+            .execute(&pool)
+            .await
+            .expect("cleanup");
+        next
+    }
+
+    #[tokio::test]
+    #[ignore = "needs UMBRAL_TEST_POSTGRES_URL"]
+    async fn reset_sequence_works_for_a_table_whose_name_has_a_double_quote() {
+        assert_eq!(next_id_after_reset("ta\"ble").await, 6);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs UMBRAL_TEST_POSTGRES_URL"]
+    async fn reset_sequence_works_for_a_mixed_case_table() {
+        assert_eq!(next_id_after_reset("MixedCase").await, 6);
+    }
 
     #[test]
     fn custom_map_prefers_table_over_global_and_falls_back() {
