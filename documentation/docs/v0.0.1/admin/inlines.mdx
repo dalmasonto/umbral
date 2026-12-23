@@ -5,7 +5,7 @@ sidebar_position: 2
 icon: rows
 ---
 
-An **inline** lets you edit a child model's rows directly on its parent's change form. Open a `Post`, and right below its fields you get its `Comment`s - add new ones, edit existing ones, tick a box to delete. When you hit Save, the parent and all its children are written in **one transaction**: if any child fails to save, the whole thing rolls back and nothing changes. Inlines come in tabular and stacked layouts.
+An **inline** lets you edit a child model's rows directly on its parent's change form. Open a `Post`, and right below its fields you get its `Comment`s - add new ones, edit existing ones, remove one (undoable until you save). When you hit Save, the parent and all its children are written in **one transaction**: if any child fails to save, the whole thing rolls back and nothing changes. The app draws them as a table inside the record's form.
 
 ## When you'd reach for it
 
@@ -33,32 +33,14 @@ The struct-literal form still works - `InlineModel { model, fk_field, list_displ
 The FK column is set to the parent automatically on every child write. You never put it in `list_display`, and a crafted POST can't reassign it.
 </Callout>
 
-## Tabular vs stacked
+## Tabular and stacked
 
-Two layouts:
-
-<Tabs defaultValue="Tabular (default)">
-<Tab label="Tabular (default)">
-
-Children render as a table - one column per field, one row per child. Best when a child has a few short fields.
-
-  ```rust
-  InlineModel::new("comment", "post", &["text", "rating"])
-      .kind(InlineKind::Tabular) // the default
-  ```
-
-</Tab>
-<Tab label="Stacked">
-
-Each child renders as a vertical sub-form. Best when a child has many fields that wouldn't fit a table row.
+`InlineModel` has a `kind`, `InlineKind::Tabular` (the default) or `InlineKind::Stacked`, and the model's schema carries it. In 0.0.14 the app draws every inline as a table, one column per field and one row per child, whichever kind you set: `Stacked` changes nothing on screen yet.
 
 ```rust
-InlineModel::new("comment", "post", &["text", "rating", "body"])
-    .kind(InlineKind::Stacked)
+InlineModel::new("comment", "post", &["text", "rating"])
+    .kind(InlineKind::Tabular) // the default; Stacked is carried but drawn the same
 ```
-
-</Tab>
-</Tabs>
 
 ## Knobs
 
@@ -66,12 +48,12 @@ InlineModel::new("comment", "post", &["text", "rating", "body"])
 InlineModel::new("comment", "post", &["text", "rating"])
     .kind(InlineKind::Tabular)  // Tabular (default) | Stacked
     .extra(2)                   // blank "add a child" rows (default 1)
-    .can_delete(true)           // per-row DELETE checkbox (default true)
+    .can_delete(true)           // a Remove button on each saved row (default true)
     .readonly_fields(&["rating"]) // columns rendered, never written
 ```
 
-- **`extra`** - how many empty rows to render for adding new children. An "Add another" button clones a blank row for more, with no JS framework dependency.
-- **`can_delete`** - whether each existing child row gets a DELETE checkbox. Tick it and Save to remove that child.
+- **`extra`** - how many empty rows to show for adding new children (when the user may add). An **Add** button under the table adds more.
+- **`can_delete`** - whether each existing child row gets a **Remove** button. A removed row can be brought back with **Undo** until you save; saving deletes it. The user also needs the delete permission on the child model.
 - **`readonly_fields`** - child columns shown but never written back, even if the submitted body tries.
 
 ## Atomic save
