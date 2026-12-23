@@ -67,7 +67,7 @@ The sidebar's **System** group lists what you are allowed to open, and is absent
 
 A change made with no signed-in user (a background task, a command) shows **No user** where the person would be, with where it came from ("cli", "task") as a small chip beside it, and the open entry says "Not recorded" when even that is unknown.
 
-A column marked `#[umbral(secret)]` is recorded as changed without its values, and the entry says so ("Changed. Value not recorded.") instead of showing an empty before and after. An entry whose values were erased on request says "Values erased." In an app that audits nothing the screen says how to start.
+A column marked `#[umbral(secret)]` is recorded as changed without its values, and the entry says so ("Changed. Value not recorded.") instead of showing an empty before and after. An entry whose values were erased on request says "Values erased." In an app that audits nothing the screen says how to start. When a write happened but the row could not be read back afterwards, so the new values were not recorded, a note above the changes says "The new values were not recorded for this change." and each field shows what it was before with "Not recorded" in place of the new value (never a dash, which would read as emptied); a change that really emptied a field still shows as that. An entry that is both erased and unrecorded shows only the erasure.
 
 ## Plugins
 

@@ -584,6 +584,11 @@ export interface AuditRow {
   scope: string | null;
   /** The values were erased on request (privacy): the entry is kept, its before/after are gone. */
   erased: boolean;
+  /**
+   * The write happened but the row could not be read back afterwards, so the NEW values were not recorded. Never absent
+   * (`false` for an ordinary event); an erased event is `false`. Unknown is not empty: see `AuditChange`.
+   */
+  after_unavailable: boolean;
   /** The NAMES of the changed fields; the values are only in the entry. */
   fields: string[];
 }
@@ -595,8 +600,15 @@ export interface AuditList {
   page: { page: number; page_size: number; total: number; total_pages: number };
 }
 
-/** One changed field: its values, or just the fact that it changed when the column is secret. */
-export type AuditChange = { field: string; before: unknown; after: unknown } | { field: string; redacted: true };
+/**
+ * One changed field: its values, or just the fact that it changed when the column is secret. When the new value was not
+ * recorded (`after_unavailable`) the change has a `before` and NO `after` key at all: a real `after: null` is a field that
+ * was emptied, which is a different fact, so never test `after === null` to mean "not recorded".
+ */
+export type AuditChange =
+  | { field: string; before: unknown; after: unknown }
+  | { field: string; before: unknown }
+  | { field: string; redacted: true };
 
 export interface AuditEntry extends AuditRow {
   changes: AuditChange[];

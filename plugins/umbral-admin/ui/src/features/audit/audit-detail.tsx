@@ -77,7 +77,7 @@ export function AuditDetail({ id }: { id: string }) {
         </dl>
       </div>
       <div className="p-4">
-        <ChangesTable changes={row.changes} erased={row.erased} />
+        <ChangesTable changes={row.changes} erased={row.erased} afterUnavailable={row.after_unavailable} />
       </div>
       <div className="flex flex-wrap gap-2 border-t border-border p-4">
         {!recordGone && (

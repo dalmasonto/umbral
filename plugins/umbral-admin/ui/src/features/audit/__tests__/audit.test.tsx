@@ -14,6 +14,7 @@ const row = (over: Partial<AuditRow> = {}): AuditRow => ({
   source: "admin",
   scope: null,
   erased: false,
+  after_unavailable: false,
   fields: ["tier", "seats", "api_token"],
   ...over,
 });
@@ -253,6 +254,68 @@ describe("one entry", () => {
 
     renderApp({ api: server([row()], { "1": entry({ changes: [], fields: [] }) }), entries: ["/staff/app/system/audit?entry=1"] });
     expect(await screen.findByText("This entry has no field-level changes.")).toBeInTheDocument();
+  });
+
+  describe("whose new values were not recorded", () => {
+    const unrecorded = (over: Partial<AuditEntry> = {}) => entry({ after_unavailable: true, changes: [{ field: "tier", before: "Pro" }, { field: "seats", before: 10 }, { field: "api_token", redacted: true }], ...over });
+    const open1 = ["/staff/app/system/audit?entry=1"];
+
+    it("says so once above the changes, and each change keeps its before with 'Not recorded' in place of the after", async () => {
+      renderApp({ api: server([row({ after_unavailable: true })], { "1": unrecorded() }), entries: open1 });
+      const note = await screen.findByText("The new values were not recorded for this change.");
+      expect(screen.getAllByText("The new values were not recorded for this change.")).toHaveLength(1);
+      // The warning mark is the warning token; the sentence itself is in ink.
+      expect(note.querySelector("svg")).toHaveClass("text-warning");
+      expect(note).not.toHaveClass("text-muted-foreground");
+
+      const changes = screen.getByRole("table", { name: "" });
+      const tier = within(changes).getByText("tier").closest("tr")!;
+      expect(within(tier).getByText("Pro")).toBeInTheDocument();
+      const unknown = within(tier).getByText("Not recorded");
+      expect(unknown).toHaveClass("text-muted-foreground");
+      // Unknown is not empty: no dash, no "null", no "empty" in that row.
+      expect(within(tier).queryByText("—")).not.toBeInTheDocument();
+      expect(within(tier).queryByText(/null|empty/i)).not.toBeInTheDocument();
+      expect(within(within(changes).getByText("seats").closest("tr")!).getByText("Not recorded")).toBeInTheDocument();
+      // A secret column is unchanged: its one muted cell, not "Not recorded".
+      const secret = screen.getByText("Changed. Value not recorded.").closest("tr")!;
+      expect(within(secret).queryByText("Not recorded")).not.toBeInTheDocument();
+    });
+
+    it("a create lists the fields that were set, each with 'Not recorded' and no before value", async () => {
+      renderApp({
+        api: server([row({ action: "create", after_unavailable: true })], { "1": unrecorded({ action: "create", changes: [{ field: "tier", before: null }] }) }),
+        entries: open1,
+      });
+      await screen.findByText("The new values were not recorded for this change.");
+      const tier = within(screen.getByRole("table", { name: "" })).getByText("tier").closest("tr")!;
+      expect(within(tier).getByText("Not recorded")).toBeInTheDocument();
+    });
+
+    it("an event with only the marker and no fields is the note alone, with no empty table under it", async () => {
+      renderApp({ api: server([row({ after_unavailable: true, fields: [] })], { "1": unrecorded({ changes: [], fields: [] }) }), entries: open1 });
+      expect(await screen.findByText("The new values were not recorded for this change.")).toBeInTheDocument();
+      // The list's own table is named; the changes table is not, and there is none here.
+      expect(screen.queryByRole("table", { name: "" })).not.toBeInTheDocument();
+      expect(screen.queryByText("This entry has no field-level changes.")).not.toBeInTheDocument();
+    });
+
+    it("a real null after is a field that was emptied, not an unknown one", async () => {
+      renderApp({
+        api: server([row()], { "1": entry({ changes: [{ field: "tier", before: "Pro", after: null }] }) }),
+        entries: open1,
+      });
+      const tier = (await screen.findByText("tier")).closest("tr")!;
+      expect(within(tier).getByText("—")).toBeInTheDocument();
+      expect(within(tier).queryByText("Not recorded")).not.toBeInTheDocument();
+      expect(screen.queryByText("The new values were not recorded for this change.")).not.toBeInTheDocument();
+    });
+
+    it("an erased entry shows no note, whatever else it carries", async () => {
+      renderApp({ api: server([row()], { "1": entry({ erased: true, after_unavailable: false, changes: [] }) }), entries: open1 });
+      expect(await screen.findByText("Values erased.")).toBeInTheDocument();
+      expect(screen.queryByText("The new values were not recorded for this change.")).not.toBeInTheDocument();
+    });
   });
 
   it("links to the record, and to every change to that record; a deleted record offers only the history", async () => {

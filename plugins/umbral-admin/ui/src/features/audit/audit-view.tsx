@@ -37,52 +37,71 @@ export function AuditValue({ value }: { value: unknown }) {
 }
 
 /**
+ * Said once above the changes of an event whose new values were not recorded: a gap in the audit trail the reader should
+ * see, but not an error they can fix, so a warning mark with the text in ink.
+ */
+export function AfterUnavailableNote() {
+  return (
+    <p className="flex items-start gap-2 text-sm text-foreground">
+      <Icon name="triangle-alert" className="mt-0.5 size-4 shrink-0 text-warning" />
+      The new values were not recorded for this change.
+    </p>
+  );
+}
+
+/**
  * The field / before / after table of one entry. A secret column was recorded as changed with no values (`redacted`):
  * its row is the field name and ONE muted cell across Before and After, never a dash in each (which would read as
- * "was empty, is empty"). An erased entry (a privacy erasure) keeps no values at all and says so.
+ * "was empty, is empty"). An erased entry (a privacy erasure) keeps no values at all and says so. When the new values
+ * were not recorded (`afterUnavailable`) a note says so once and each change shows its Before as usual with "Not
+ * recorded" in place of the After, never a dash, "null" or "empty": the value is unknown, not empty. A change with no
+ * `after` key is that, whatever the flag says, and a real `after: null` still shows as the emptied field it is.
  */
-export function ChangesTable({ changes, erased }: { changes: AuditChange[]; erased: boolean }) {
+export function ChangesTable({ changes, erased, afterUnavailable = false }: { changes: AuditChange[]; erased: boolean; afterUnavailable?: boolean }) {
   if (erased) return <p className="text-sm text-muted-foreground">Values erased.</p>;
-  if (changes.length === 0) return <p className="text-sm text-muted-foreground">This entry has no field-level changes.</p>;
+  if (changes.length === 0) return afterUnavailable ? <AfterUnavailableNote /> : <p className="text-sm text-muted-foreground">This entry has no field-level changes.</p>;
   return (
-    <table className="w-full text-left">
-      <thead className="text-xs font-medium text-muted-foreground">
-        <tr>
-          <th scope="col" className="pb-2 pr-3 font-medium">
-            Field
-          </th>
-          <th scope="col" className="pb-2 pr-3 font-medium">
-            Before
-          </th>
-          <th scope="col" className="pb-2 font-medium">
-            After
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        {changes.map((change) => (
-          <tr key={change.field} className="border-t border-border align-top">
-            <td className="py-2 pr-3 font-mono text-xs text-muted-foreground">{change.field}</td>
-            {"redacted" in change ? (
-              <td colSpan={2} className="py-2 text-sm text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5">
-                  <Icon name="lock" className="size-3.5" />
-                  Changed. Value not recorded.
-                </span>
-              </td>
-            ) : (
-              <>
-                <td className="py-2 pr-3 text-sm">
-                  <AuditValue value={change.before} />
-                </td>
-                <td className="py-2 text-sm font-medium">
-                  <AuditValue value={change.after} />
-                </td>
-              </>
-            )}
+    <div className="space-y-3">
+      {afterUnavailable && <AfterUnavailableNote />}
+      <table className="w-full text-left">
+        <thead className="text-xs font-medium text-muted-foreground">
+          <tr>
+            <th scope="col" className="pb-2 pr-3 font-medium">
+              Field
+            </th>
+            <th scope="col" className="pb-2 pr-3 font-medium">
+              Before
+            </th>
+            <th scope="col" className="pb-2 font-medium">
+              After
+            </th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {changes.map((change) => (
+            <tr key={change.field} className="border-t border-border align-top">
+              <td className="py-2 pr-3 font-mono text-xs text-muted-foreground">{change.field}</td>
+              {"redacted" in change ? (
+                <td colSpan={2} className="py-2 text-sm text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Icon name="lock" className="size-3.5" />
+                    Changed. Value not recorded.
+                  </span>
+                </td>
+              ) : (
+                <>
+                  <td className="py-2 pr-3 text-sm">
+                    <AuditValue value={change.before} />
+                  </td>
+                  <td className="py-2 text-sm font-medium">
+                    {"after" in change ? <AuditValue value={change.after} /> : <span className="font-normal text-muted-foreground">Not recorded</span>}
+                  </td>
+                </>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
