@@ -905,7 +905,8 @@ pub mod orm {
         escape_like_literal, import_table_rows, load_junction_selection, mask_keyring_configured,
         never_matches, pk_key, set_junction_dynamic, set_junction_dynamic_in_tx, set_mask_keyring,
         set_unbounded_fetch_warn_threshold, typed_cmp_condition, typed_eq_condition, typed_eq_expr,
-        typed_json_value, unbounded_fetch_warn_threshold, validate_text_format, write,
+        typed_json_value, typed_timestamp_window, unbounded_fetch_warn_threshold,
+        validate_text_format, write,
     };
 
     /// PostGIS spatial value type (`postgis` feature). `umbral::orm::gis::Geometry`
