@@ -453,9 +453,17 @@ The two usually agree (`#[default] Draft` + `default = "draft"`), but they may d
 
 This composes with `#[derive(Form)]` if you have additional request-shape rules beyond the variant list (e.g. `published` only allowed when the row is `noform`-immutable elsewhere): use the Form derive at the boundary, the `Choices`-typed field on the model.
 
+A nullable choice is an `Option<T>` of the enum:
+
+```rust
+#[umbral(choices)]
+pub priority: Option<Priority>,
+```
+
+The column is nullable, `None` round-trips, and `#[derive(Form)]` treats the field as not required. The `CHECK` constraint still lists the enum's variants.
+
 #### Limits at v1
 
-- `Option<T>` of a `Choices` enum isn't accepted by the derive yet. For a nullable choice, add a `None` variant to the enum and use the non-Option field. (Tracked.)
 - Adding a new variant to the enum doesn't auto-rewrite the existing Postgres `CHECK` constraint - re-running `make` after adding a variant generates a migration that drops + re-adds the constraint, which is fine but requires the migration step.
 - Removing a variant is a data migration the user owns: existing rows that hold the dropped variant become invalid; clean up the data first, then drop the variant.
 
