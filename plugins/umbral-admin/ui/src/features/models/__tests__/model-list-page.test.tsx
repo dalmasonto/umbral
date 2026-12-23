@@ -140,9 +140,25 @@ describe("states", () => {
     expect(await screen.findByText("No posts match these filters")).toBeInTheDocument();
     expect(screen.getByText("Remove a filter or change the search to see more.")).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    // It names what it clears: here only a search is on.
+    // (The search box has its own × with the same name: this is the one with words in it, under the message.)
+    await userEvent.click(screen.getAllByRole("button", { name: "Clear search" }).find((button) => button.textContent === "Clear search")!);
     expect(await findTable()).toBeInTheDocument();
     expect(listRequests(api).at(-1)!.has("search")).toBe(false);
+  });
+
+  it("the empty state's button names what it clears: the filters, the search, or both", async () => {
+    const nothing = () => json(200, listPayload({ rows: [], page: { page: 1, page_size: 25, total: 0, total_pages: 0 } }));
+    const filters = renderApp({ api: postServer(nothing), entries: [open("/staff/app/models/post?filter_status%5B%5D=draft")] });
+    await screen.findByText("No posts match these filters");
+    expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
+    filters.unmount();
+
+    const both = renderApp({ api: postServer(nothing), entries: [open("/staff/app/models/post?filter_status%5B%5D=draft&search=zzz")] });
+    await screen.findByText("No posts match these filters");
+    const clear = screen.getByRole("button", { name: "Clear search and filters" });
+    await userEvent.click(clear);
+    await waitFor(() => expect(both.router.state.location.search).toBe(""));
   });
 
   it("a failing list is an error with a retry, and the toolbar stays usable", async () => {
@@ -209,7 +225,7 @@ describe("searching, filtering, sorting and paging all go through the URL", () =
     expect(router.state.location.search).toContain("search=ada");
   });
 
-  it("a filter ticked in the Filter menu becomes a chip, and Clear removes it", async () => {
+  it("a filter ticked in the Filter menu becomes a chip, and its × removes it", async () => {
     const api = postServer();
     const { router } = renderApp({ api, entries: [open()] });
     await findTable();
@@ -224,7 +240,9 @@ describe("searching, filtering, sorting and paging all go through the URL", () =
     expect(new URLSearchParams(router.state.location.search).getAll("filter_status[]")).toEqual(["draft"]);
 
     await userEvent.keyboard("{Escape}");
-    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+    // One chip: its × is the way to remove it, and there is no "Clear filters" beside a single one.
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+    await userEvent.click(chip);
     // The unfiltered list is still cached, so going back to it asks the server nothing: check what the user sees.
     await waitFor(() => expect(router.state.location.search).not.toContain("filter_status"));
     expect(screen.queryByRole("button", { name: "Remove the Status filter" })).not.toBeInTheDocument();
@@ -406,5 +424,62 @@ describe("opening a record", () => {
     expect(router.state.location.search).toContain("search=hello");
     // The Sheet is modal, so the list behind it is hidden from assistive tech while it is open: query it as hidden.
     expect(within(table).getByRole("row", { name: "Second post", hidden: true })).toHaveAttribute("aria-current", "true");
+  });
+});
+
+describe("the toolbar's two lines", () => {
+  const FILTERED = "/staff/app/models/post?filter_status%5B%5D=draft&filter_author%5B%5D=7&search=hello";
+  const chipsLine = () => screen.getByRole("button", { name: "Remove the Status filter" }).closest("div")!;
+
+  it("with nothing applied it is one line: search, Filter and View, and no second line", async () => {
+    renderApp({ api: postServer(), entries: [open()] });
+    await findTable();
+    expect(screen.getByRole("button", { name: "View options" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+    expect(document.querySelector('[class*="px-3"][class*="pb-3"][class*="flex-wrap"]')).toBeNull();
+  });
+
+  it("puts the applied filters on a line of their own, so the controls never wrap and the chips wrap from the left", async () => {
+    renderApp({ api: postServer(), entries: [open(FILTERED)] });
+    await findTable();
+    const line = chipsLine();
+    expect(line).toHaveClass("flex-wrap");
+    expect(line.className).not.toMatch(/ml-auto|justify-between/);
+    // The controls line holds search, Filter and View and does not wrap.
+    const first = screen.getByRole("searchbox", { name: "Search this list" }).closest("div[class*='gap-2']")!;
+    expect(first.className).not.toContain("flex-wrap");
+    expect(first).toContainElement(screen.getByRole("button", { name: "View options" }));
+    expect(first).not.toContainElement(screen.getByRole("button", { name: "Remove the Status filter" }));
+  });
+
+  it("counts filtered fields on the Filter button, which is how many chips there are", async () => {
+    renderApp({ api: postServer(), entries: [open("/staff/app/models/post?filter_status%5B%5D=draft&filter_status%5B%5D=published&filter_author%5B%5D=7")] });
+    await findTable();
+    // Two values in one field are one filter; with the author that is two chips.
+    expect(screen.getByRole("button", { name: /^Filter/ })).toHaveTextContent("2");
+    expect(screen.getAllByRole("button", { name: /^Remove the .* filter$/ })).toHaveLength(2);
+  });
+
+  it("offers 'Clear filters' from two chips, which clears the filters and leaves the search alone", async () => {
+    const { router } = renderApp({ api: postServer(), entries: [open(FILTERED)] });
+    await findTable();
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(router.state.location.search).not.toContain("filter_"));
+    expect(new URLSearchParams(router.state.location.search).get("search")).toBe("hello");
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+  });
+
+  it("the search box clears itself with its own ×, now, and keeps focus", async () => {
+    const api = postServer();
+    const { router } = renderApp({ api, entries: [open("/staff/app/models/post?search=hello")] });
+    await findTable();
+    const box = screen.getByRole("searchbox", { name: "Search this list" });
+    expect(box).toHaveValue("hello");
+    await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(box).toHaveValue("");
+    expect(box).toHaveFocus();
+    await waitFor(() => expect(new URLSearchParams(router.state.location.search).has("search")).toBe(false));
+    // With nothing typed there is nothing to clear.
+    expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
   });
 });

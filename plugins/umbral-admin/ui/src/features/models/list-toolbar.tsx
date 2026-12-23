@@ -43,15 +43,19 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (value: strin
     }
   }, [debounced, onSearch]);
 
+  const input = useRef<HTMLInputElement>(null);
   return (
-    <div className="relative w-full max-w-xs">
+    // The one part of the line that gives way when space is short: it grows to 320px and shrinks before anything else does.
+    <div className="relative min-w-0 flex-1 sm:max-w-xs">
       <Icon name="search" className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
       <Input
+        ref={input}
         type="search"
         value={text}
         placeholder="Search…"
         aria-label="Search this list"
-        className="pl-8"
+        // The browser's own clear control would sit under ours.
+        className={cn("pl-8 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-cancel-button]:appearance-none", text !== "" && "pr-9")}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter") {
@@ -60,6 +64,22 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (value: strin
           }
         }}
       />
+      {text !== "" && (
+        <button
+          type="button"
+          aria-label="Clear search"
+          className="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+          onClick={() => {
+            // Now, not after the pause: clearing is a decision, not typing.
+            sent.current = "";
+            setText("");
+            onSearch("");
+            input.current?.focus();
+          }}
+        >
+          <Icon name="x" className="size-3.5" />
+        </button>
+      )}
     </div>
   );
 }
@@ -85,7 +105,8 @@ function FilterMenu({
   // values could not be read (`null`) is drawn and says so: unknown is not the same as none.
   const offered = facets.filter((facet) => isRelationFacet(facet) || facet.values === null || (facet.values && facet.values.length > 0));
   if (offered.length === 0) return null;
-  const applied = Object.values(filters).reduce((count, values) => count + values.length, 0);
+  // The badge counts the fields that are filtered, which is how many chips there are: a field with two values ticked is one filter.
+  const applied = Object.keys(filters).length;
 
   const toggle = (field: string, value: string) => {
     const current = filters[field] ?? [];
@@ -285,7 +306,6 @@ export interface ListToolbarProps {
   density: Density;
   onSearch: (search: string) => void;
   onFilters: (filters: ListParams["filters"]) => void;
-  onClear: () => void;
   onHiddenChange: (hidden: string[]) => void;
   onDensityChange: (density: Density) => void;
 }
@@ -294,18 +314,27 @@ export function ListToolbar(props: ListToolbarProps) {
   const { params, facets } = props;
   // The related model of a field, from the schema, else from the facet the list advertised for it.
   const relatedOf = (field: string) => props.fieldOf(field)?.relation?.table ?? facets.find((facet) => facet.field === field)?.relation?.table;
-  const active = params.search !== "" || Object.keys(params.filters).length > 0;
+  const filtered = Object.keys(params.filters).length;
+  // Each line has one job, so nothing can land alone under a gap: the controls never wrap, and the applied filters wrap from
+  // the left on a line of their own that exists only while something is applied.
   return (
-    <div className="flex flex-wrap items-center gap-2 p-3">
-      {props.searchable && <SearchBox value={params.search} onSearch={props.onSearch} />}
-      <FilterMenu table={props.table} facets={facets} filters={params.filters} valueLabel={props.valueLabel} onChange={props.onFilters} />
-      <FilterChips table={props.table} facets={facets} filters={params.filters} refused={props.refused} relatedOf={relatedOf} fieldOf={props.fieldOf} valueLabel={props.valueLabel} onChange={props.onFilters} />
-      {active && (
-        <Button variant="ghost" size="sm" onClick={props.onClear}>
-          Clear
-        </Button>
+    <div>
+      <div className="flex items-center gap-2 p-3">
+        {props.searchable && <SearchBox value={params.search} onSearch={props.onSearch} />}
+        <FilterMenu table={props.table} facets={facets} filters={params.filters} valueLabel={props.valueLabel} onChange={props.onFilters} />
+        <ViewMenu columns={props.columns} hidden={props.hidden} density={props.density} onHiddenChange={props.onHiddenChange} onDensityChange={props.onDensityChange} />
+      </div>
+      {filtered > 0 && (
+        <div className="-mt-1 flex flex-wrap items-center gap-1.5 px-3 pb-3">
+          <FilterChips table={props.table} facets={facets} filters={params.filters} refused={props.refused} relatedOf={relatedOf} fieldOf={props.fieldOf} valueLabel={props.valueLabel} onChange={props.onFilters} />
+          {/* From two chips: with one, its × does the same thing. It clears the filters and leaves the search to its own ×. */}
+          {filtered > 1 && (
+            <Button variant="ghost" size="sm" className="h-8 px-2 text-[0.8125rem] text-muted-foreground hover:bg-accent hover:text-foreground sm:h-7" onClick={() => props.onFilters({})}>
+              Clear filters
+            </Button>
+          )}
+        </div>
       )}
-      <ViewMenu columns={props.columns} hidden={props.hidden} density={props.density} onHiddenChange={props.onHiddenChange} onDensityChange={props.onDensityChange} />
     </div>
   );
 }

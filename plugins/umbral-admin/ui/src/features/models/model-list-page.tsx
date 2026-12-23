@@ -132,6 +132,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
   // Two different empties: a model with nothing in it yet (offer to create the first), and a list whose search or
   // filters match nothing (offer to clear them). The sheet that fixes this copy is the design's /admin/states.
   const singular = inProse(schema.label_singular ?? "record");
+  const filtersApplied = Object.keys(params.filters).length > 0;
   const emptyBody = params.trash ? (
     <EmptyState icon="trash-2" title="Trash is empty" description="Deleted records show up here." />
   ) : filtering ? (
@@ -140,8 +141,9 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
       title={`No ${noun} match these filters`}
       description="Remove a filter or change the search to see more."
       action={
+        // It names what it clears: the search, the filters, or both, so nobody wonders what is left on afterwards.
         <Button variant="outline" onClick={clearSearchAndFilters}>
-          Clear filters
+          {params.search !== "" && filtersApplied ? "Clear search and filters" : params.search !== "" ? "Clear search" : "Clear filters"}
         </Button>
       }
     />
@@ -242,7 +244,6 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
           density={prefs.density}
           onSearch={(value) => changeList({ search: value }, { replace: true })}
           onFilters={(filters) => changeList({ filters })}
-          onClear={clearSearchAndFilters}
           onHiddenChange={(hidden) => updatePrefs({ ...prefs, hidden })}
           onDensityChange={(density) => updatePrefs({ ...prefs, density })}
         />
