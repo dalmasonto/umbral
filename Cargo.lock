@@ -3248,6 +3248,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pluralizer"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "04ce2d0ba56221e6c35e611c313f5cdff3686691d59ff212a042256cc0b93c37"
+dependencies = [
+ "once_cell",
+ "regex",
+]
+
+[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5251,6 +5261,7 @@ dependencies = [
  "http",
  "http-body-util",
  "minijinja",
+ "pluralizer",
  "serde",
  "serde_json",
  "serde_urlencoded",
@@ -5266,6 +5277,7 @@ dependencies = [
  "umbral-rest",
  "umbral-security",
  "umbral-sessions",
+ "umbral-storage",
  "uuid",
 ]
 
