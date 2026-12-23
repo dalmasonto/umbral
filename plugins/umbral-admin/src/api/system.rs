@@ -103,8 +103,8 @@ fn by_plugin(report: &DriftReport) -> HashMap<&str, Vec<&MigrationEntry>> {
 /// engine walks them (dependencies first, the implicit `app` plugin last).
 ///
 /// Each plugin carries the plugins it depends on, the models it owns (as
-/// `{ table, label }`, the label the sidebar shows; every model is reachable
-/// in the admin, so each is a link target), the commands it adds, and its
+/// `{ table, target, label }`: the label the sidebar shows, and what opening it
+/// leads to, see [`catalog::target_of`]), the commands it adds, and its
 /// migration state. Custom views are one top-level list: the framework records
 /// no owning plugin for a view, so none is claimed.
 ///
@@ -130,12 +130,15 @@ pub(crate) async fn plugins(
     let grouped = report.as_ref().map(by_plugin);
 
     // Models by their TRUE owner (not by who registered them with the admin),
-    // sorted by label. Every model is reachable in the admin, so each one is a
-    // link target.
+    // sorted by label. The `target` says where a link to one should go.
     let mut models: HashMap<String, Vec<(String, Value)>> = HashMap::new();
     for (owner, meta) in discover_models() {
         let label = state.registry.label_for(&meta);
-        let model = json!({ "table": meta.table, "label": label });
+        let model = json!({
+            "table": meta.table,
+            "target": catalog::target_of(&meta.table),
+            "label": label,
+        });
         models.entry(owner).or_default().push((label, model));
     }
 

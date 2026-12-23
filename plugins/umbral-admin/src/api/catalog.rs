@@ -19,6 +19,7 @@ use axum::extract::{Path, State};
 use axum::routing::get;
 use serde_json::{Value, json};
 use umbral::migrate::ModelMeta;
+use umbral::orm::audit::AUDIT_TABLE;
 use umbral::orm::{FkAction, SqlType};
 use umbral::routes::RouteSpec;
 use umbral::web::{HeaderMap, Json};
@@ -86,6 +87,19 @@ pub(super) fn database_of(meta: &ModelMeta) -> String {
     umbral::migrate::model_alias(&meta.name).unwrap_or_else(|| "default".to_string())
 }
 
+/// What a reference to `table` opens in the admin, so a client can link it
+/// without guessing: `"model"` is the generic model screens, `"audit"` is the
+/// audit log screen (`GET audit`), because the core audit table is not served as
+/// an ordinary model (gaps8 #68). Every endpoint that names a table builds its
+/// `target` here, so the answer cannot differ between them.
+pub(super) fn target_of(table: &str) -> &'static str {
+    if table == AUDIT_TABLE {
+        "audit"
+    } else {
+        "model"
+    }
+}
+
 fn fk_action_key(action: FkAction) -> &'static str {
     match action {
         FkAction::NoAction => "no_action",
@@ -98,8 +112,8 @@ fn fk_action_key(action: FkAction) -> &'static str {
 /// The relation edges among `models` (the models the viewer may view).
 ///
 /// One edge per foreign-key or one-to-one column and per many-to-many field,
-/// `{ from, field, to, kind, nullable, on_delete }`, ordered by `from` then
-/// `field`. An edge whose target is not among `models` is dropped, and so is a
+/// `{ from, from_target, field, to, to_target, kind, nullable, on_delete }`,
+/// ordered by `from` then `field`. An edge whose target is not among `models` is dropped, and so is a
 /// column the API hides (secret or private).
 fn relation_edges(models: &[(String, ModelMeta)]) -> Vec<Value> {
     let visible: HashSet<&str> = models.iter().map(|(_, m)| m.table.as_str()).collect();
@@ -120,8 +134,10 @@ fn relation_edges(models: &[(String, ModelMeta)]) -> Vec<Value> {
                 col.name.clone(),
                 json!({
                     "from": meta.table,
+                    "from_target": target_of(&meta.table),
                     "field": col.name,
                     "to": target,
+                    "to_target": target_of(target),
                     // A unique foreign key is a one-to-one.
                     "kind": if col.unique { "o2o" } else { "fk" },
                     "nullable": col.nullable,
@@ -138,8 +154,10 @@ fn relation_edges(models: &[(String, ModelMeta)]) -> Vec<Value> {
                 rel.field_name.clone(),
                 json!({
                     "from": meta.table,
+                    "from_target": target_of(&meta.table),
                     "field": rel.field_name,
                     "to": rel.target_table,
+                    "to_target": target_of(&rel.target_table),
                     "kind": "m2m",
                     "nullable": null,
                     "on_delete": null,
@@ -153,9 +171,11 @@ fn relation_edges(models: &[(String, ModelMeta)]) -> Vec<Value> {
 
 /// `GET schema/graph` — the models the viewer may open and how they relate.
 ///
-/// `nodes` are `{ table, label, plugin, database, view, primary_key }` and
-/// `edges` are `{ from, field, to, kind, nullable, on_delete }` with `kind` one
-/// of `fk`, `o2o` or `m2m` (`nullable` and `on_delete` are `null` for `m2m`).
+/// `nodes` are `{ table, target, label, plugin, database, view, primary_key }`
+/// and `edges` are `{ from, from_target, field, to, to_target, kind, nullable,
+/// on_delete }` with `kind` one of `fk`, `o2o` or `m2m` (`nullable` and
+/// `on_delete` are `null` for `m2m`). Every `target` is `"model"` or `"audit"`
+/// (see [`target_of`]).
 pub(crate) async fn graph(
     State(state): State<AdminState>,
     headers: HeaderMap,
@@ -168,6 +188,7 @@ pub(crate) async fn graph(
         .map(|(owner, meta)| {
             json!({
                 "table": meta.table,
+                "target": target_of(&meta.table),
                 "label": state.registry.label_for(meta),
                 "plugin": owner,
                 "database": database_of(meta),
@@ -184,7 +205,8 @@ pub(crate) async fn graph(
 
 /// `GET schema/views` — the models that are database views, read-only.
 ///
-/// Each is `{ table, label, plugin, database, materialized, definition, fields }`:
+/// Each is `{ table, target, label, plugin, database, materialized, definition,
+/// fields }`:
 /// `definition` is the view's `SELECT`, as the developer wrote it, and `fields`
 /// are its visible columns. Only views the viewer may view are listed. Nothing
 /// here refreshes or changes a view.
@@ -213,6 +235,7 @@ pub(crate) async fn views(
                 .collect();
             json!({
                 "table": meta.table,
+                "target": target_of(&meta.table),
                 "label": state.registry.label_for(meta),
                 "plugin": owner,
                 "database": database_of(meta),
@@ -305,8 +328,10 @@ mod tests {
             relation_edges(&models),
             vec![json!({
                 "from": "post",
+                "from_target": "model",
                 "field": "author",
                 "to": "author",
+                "to_target": "model",
                 "kind": "fk",
                 "nullable": true,
                 "on_delete": "set_null",
@@ -345,8 +370,10 @@ mod tests {
             relation_edges(&models),
             vec![json!({
                 "from": "post",
+                "from_target": "model",
                 "field": "tags",
                 "to": "tag",
+                "to_target": "model",
                 "kind": "m2m",
                 "nullable": null,
                 "on_delete": null,
@@ -410,6 +437,36 @@ mod tests {
                 ("b".to_string(), "z".to_string()),
             ],
         );
+    }
+
+    /// The core audit table is opened through the audit log screen, so every
+    /// reference to it, on either end of an edge, says so.
+    #[test]
+    fn a_reference_to_the_audit_table_targets_the_audit_screen() {
+        assert_eq!(target_of(AUDIT_TABLE), "audit");
+        assert_eq!(target_of("post"), "model");
+        // A look-alike is an ordinary model, not the audit table.
+        assert_eq!(target_of("umbral_audit_note"), "model");
+
+        let models = vec![
+            model(AUDIT_TABLE, vec![column("id")]),
+            model("post", vec![column("id"), fk("trail", AUDIT_TABLE)]),
+        ];
+        let edges = relation_edges(&models);
+        let edge = &edges[0];
+        assert_eq!(edge["from"], "post");
+        assert_eq!(edge["from_target"], "model");
+        assert_eq!(edge["to"], AUDIT_TABLE);
+        assert_eq!(edge["to_target"], "audit");
+
+        let reverse = vec![
+            model("post", vec![column("id")]),
+            model(AUDIT_TABLE, vec![column("id"), fk("post", "post")]),
+        ];
+        let edges = relation_edges(&reverse);
+        let edge = &edges[0];
+        assert_eq!(edge["from_target"], "audit");
+        assert_eq!(edge["to_target"], "model");
     }
 
     #[test]

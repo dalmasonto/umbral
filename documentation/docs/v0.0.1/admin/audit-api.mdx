@@ -22,9 +22,9 @@ A signed-in staff user needs the `view` permission on the audit trail itself, an
       "id": 42,
       "at": "2026-12-23T01:05:11.204+00:00",
       "action": "update",
-      "actor": { "id": "7", "table": "auth_user", "label": "alice" },
-      "model": { "table": "post", "label": "Post" },
-      "record": { "table": "post", "id": "9", "label": "Hello", "exists": true },
+      "actor": { "id": "7", "table": "auth_user", "target": "model", "label": "alice" },
+      "model": { "table": "post", "target": "model", "label": "Post" },
+      "record": { "table": "post", "target": "model", "id": "9", "label": "Hello", "exists": true },
       "source": "web",
       "scope": null,
       "erased": false,
@@ -36,6 +36,7 @@ A signed-in staff user needs the `view` permission on the audit trail itself, an
 ```
 
 - `actor` is `null` when nobody was signed in (a job, the CLI), never a guess. Its `label` is `null` when the viewer may not view users.
+- `target` on `actor`, `model` and `record` says which screen a link to that table opens (see [Where a link goes](/docs/v0.0.1/admin/system-api#where-a-link-goes)).
 - `record.exists` is `false` for a record that has since been deleted, and `null` when the lookup could not be made. `label` is the record's current label.
 - The list names the changed `fields` but carries no values. They are in the detail.
 - `enabled` is `false`, with an empty page, in an app that audits no model (it has no audit table). That is a normal state, not an error.

@@ -212,6 +212,15 @@ async fn the_graph_lists_every_model_with_its_owner_and_database() {
     };
     assert_eq!(node("catpost")["plugin"], "app");
     assert_eq!(node("auth_user")["plugin"], "auth");
+    // This app audits nothing, so there is no audit table and every node opens
+    // the ordinary model screens.
+    for n in body["nodes"].as_array().expect("nodes") {
+        assert_eq!(n["target"], "model", "{n}");
+    }
+    for e in body["edges"].as_array().expect("edges") {
+        assert_eq!(e["from_target"], "model", "{e}");
+        assert_eq!(e["to_target"], "model", "{e}");
+    }
     assert_eq!(node("catpost")["database"], "default");
     assert_eq!(node("catpost")["view"], false);
     assert_eq!(node("catauthorstats")["view"], true);
@@ -249,8 +258,10 @@ async fn the_graph_describes_each_kind_of_relation() {
         tags,
         &json!({
             "from": "catpost",
+            "from_target": "model",
             "field": "tags",
             "to": "cattag",
+            "to_target": "model",
             "kind": "m2m",
             "nullable": null,
             "on_delete": null,
@@ -294,6 +305,7 @@ async fn views_lists_database_views_with_their_definition() {
     assert_eq!(views.len(), 1, "only the view model is listed: {}", r.raw);
     let view = &views[0];
     assert_eq!(view["table"], "catauthorstats");
+    assert_eq!(view["target"], "model");
     assert_eq!(view["plugin"], "app");
     assert_eq!(view["database"], "default");
     assert_eq!(view["materialized"], false);

@@ -303,9 +303,15 @@ async fn events_come_newest_first_with_links_to_what_they_describe() {
     let legacy = &rows(&r)[1];
     assert_eq!(
         legacy["actor"],
-        json!({ "id": f.superuser_id.to_string(), "table": "auth_user", "label": "audit_super" }),
+        json!({
+            "id": f.superuser_id.to_string(),
+            "table": "auth_user",
+            "target": "model",
+            "label": "audit_super",
+        }),
     );
     assert_eq!(legacy["model"]["table"], "auditnote");
+    assert_eq!(legacy["model"]["target"], "model");
     assert!(
         legacy["model"]["label"]
             .as_str()
@@ -315,7 +321,13 @@ async fn events_come_newest_first_with_links_to_what_they_describe() {
     // The record still exists, and is named by its CURRENT label.
     assert_eq!(
         legacy["record"],
-        json!({ "table": "auditnote", "id": f.note.to_string(), "label": "Renamed", "exists": true }),
+        json!({
+            "table": "auditnote",
+            "target": "model",
+            "id": f.note.to_string(),
+            "label": "Renamed",
+            "exists": true,
+        }),
     );
     // An event nobody was signed in for has no actor, not an invented one.
     assert_eq!(rows(&r)[0]["actor"], Value::Null);
@@ -725,4 +737,156 @@ async fn permission_is_decided_before_the_window_is_validated() {
     assert_eq!(anonymous.status.as_u16(), 401, "{}", anonymous.raw);
     let blind = get(&f.router, "/admin/api/audit?start=garbage", Some(&f.blind)).await;
     assert_eq!(blind.status.as_u16(), 403, "{}", blind.raw);
+}
+
+// ---------------------------------------------------------------------------
+// `target`: what a reference to a table opens (gaps8 #68).
+//
+// The core audit table is not an ordinary model: it is read through the audit
+// log screen. Every endpoint that names a table therefore says, per reference,
+// whether it opens the model screens (`"model"`) or the audit log (`"audit"`),
+// so a client links without guessing and without a dead end.
+// ---------------------------------------------------------------------------
+
+/// Every `{ table, target }` model entry `system/plugins` lists, across plugins.
+async fn plugin_model_targets(f: &Fixture) -> Vec<(String, String)> {
+    let r = get(&f.router, "/admin/api/system/plugins", Some(&f.superuser)).await;
+    assert_eq!(r.status.as_u16(), 200, "{}", r.raw);
+    r.body["plugins"]
+        .as_array()
+        .expect("plugins array")
+        .iter()
+        .flat_map(|p| p["models"].as_array().expect("models array").iter())
+        .map(|m| {
+            (
+                m["table"].as_str().expect("table").to_string(),
+                m["target"].as_str().expect("target").to_string(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_plugin_list_sends_the_audit_table_to_the_audit_screen() {
+    let f = boot().await;
+    let models = plugin_model_targets(f).await;
+
+    let audit: Vec<_> = models
+        .iter()
+        .filter(|(table, _)| table == "umbral_audit")
+        .collect();
+    assert_eq!(
+        audit,
+        vec![&("umbral_audit".to_string(), "audit".to_string())],
+        "the audit table is listed once, as an audit target: {models:?}"
+    );
+    // Every other model opens the model screens: the audit target is the
+    // exception, not a default that other tables slide into.
+    for (table, target) in models.iter().filter(|(table, _)| table != "umbral_audit") {
+        assert_eq!(target, "model", "{table}");
+    }
+    assert!(
+        models.iter().any(|(table, _)| table == "auditnote"),
+        "an ordinary audited model is still listed: {models:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_graph_sends_the_audit_table_to_the_audit_screen() {
+    let f = boot().await;
+    let r = get(&f.router, "/admin/api/schema/graph", Some(&f.superuser)).await;
+    assert_eq!(r.status.as_u16(), 200, "{}", r.raw);
+
+    let nodes = r.body["nodes"].as_array().expect("nodes");
+    for node in nodes {
+        let expected = if node["table"] == "umbral_audit" {
+            "audit"
+        } else {
+            "model"
+        };
+        assert_eq!(node["target"], expected, "{node}");
+    }
+    assert!(
+        nodes.iter().any(|n| n["table"] == "umbral_audit"),
+        "the audit table is a real table and stays on the schema screen: {}",
+        r.raw
+    );
+
+    // An edge says the same for each end, from the same decision.
+    for edge in r.body["edges"].as_array().expect("edges") {
+        for (end, target) in [("from", "from_target"), ("to", "to_target")] {
+            let expected = if edge[end] == "umbral_audit" {
+                "audit"
+            } else {
+                "model"
+            };
+            assert_eq!(edge[target], expected, "{edge}");
+        }
+    }
+}
+
+/// Three endpoints, one decision: the plugin list, the schema graph and the
+/// database counts describe the same set of models, and the plugin list and the
+/// graph give each table the same target.
+#[tokio::test]
+async fn the_system_and_schema_screens_describe_the_same_models() {
+    let f = boot().await;
+    let mut from_plugins = plugin_model_targets(f).await;
+    from_plugins.sort();
+
+    let graph = get(&f.router, "/admin/api/schema/graph", Some(&f.superuser)).await;
+    let mut from_graph: Vec<(String, String)> = graph.body["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .map(|n| {
+            (
+                n["table"].as_str().expect("table").to_string(),
+                n["target"].as_str().expect("target").to_string(),
+            )
+        })
+        .collect();
+    from_graph.sort();
+    assert_eq!(
+        from_plugins, from_graph,
+        "the plugin list and the graph disagree about a table or its target"
+    );
+
+    let databases = get(&f.router, "/admin/api/system/databases", Some(&f.superuser)).await;
+    let counted: u64 = databases.body["databases"]
+        .as_array()
+        .expect("databases")
+        .iter()
+        .map(|d| d["models"].as_u64().expect("model count"))
+        .sum();
+    assert_eq!(
+        counted as usize,
+        from_graph.len(),
+        "the database counts must cover exactly the models the graph lists: {}",
+        databases.raw
+    );
+}
+
+/// The audit endpoint's own references: the audited model, the record and the
+/// actor are all ordinary models, even though the events live in the audit
+/// table.
+#[tokio::test]
+async fn an_event_points_at_models_not_at_the_audit_screen() {
+    let f = boot().await;
+    let r = get(&f.router, "/admin/api/audit", Some(&f.superuser)).await;
+    let found = rows(&r);
+    assert!(!found.is_empty(), "{}", r.raw);
+    for event in found {
+        assert_eq!(event["model"]["target"], "model", "{event}");
+        assert_eq!(event["record"]["target"], "model", "{event}");
+        if !event["actor"].is_null() {
+            assert_eq!(event["actor"]["target"], "model", "{event}");
+        }
+    }
+
+    let id = event_id(f, "model=auditnote&action=delete").await;
+    let one = detail(f, id, &f.superuser).await;
+    assert_eq!(one.status.as_u16(), 200, "{}", one.raw);
+    assert_eq!(one.body["model"]["target"], "model");
+    assert_eq!(one.body["record"]["target"], "model");
 }

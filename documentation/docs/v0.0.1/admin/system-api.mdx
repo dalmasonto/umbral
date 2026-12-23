@@ -19,7 +19,7 @@ These endpoints show how your app is assembled, so they are **superuser-only**: 
       "name": "sessions",
       "order": 2,
       "depends_on": [],
-      "models": [{ "table": "session", "label": "Session" }],
+      "models": [{ "table": "session", "target": "model", "label": "Session" }],
       "commands": [
         { "name": "clearsessions", "about": "Delete all expired session rows from the database." }
       ],
@@ -34,10 +34,19 @@ These endpoints show how your app is assembled, so they are **superuser-only**: 
 }
 ```
 
-- `models` are the models the plugin owns, as `{ table, label }` with the label the sidebar shows. Every registered model is reachable in the admin, so each one is a link target (`/admin/<table>`).
+- `models` are the models the plugin owns, as `{ table, target, label }` with the label the sidebar shows. `target` says which screen a link to the table opens, see [Where a link goes](#where-a-link-goes).
 - `commands` are the management commands the plugin adds. The `app` entry carries the commands you registered with `App::builder().command(..)`.
 - `migrations` is `null` and `migrations_available` is `false` when the migration report could not be built (the cause is logged on the server). The rest of the response is still served.
 - `views` is one list for the whole admin, not per plugin: a custom view is registered on the admin, and the framework records no owning plugin for it. Hidden views, and views the signed-in user may not open, are left out.
+
+### Where a link goes
+
+Every place these endpoints name a table (`models[]` here, the schema graph's nodes and edges, the schema views, and the model, record and actor of an [audit event](/docs/v0.0.1/admin/audit-api)) carries a `target`, so a client can build the link without guessing:
+
+- `"model"`: the ordinary model screens for that table.
+- `"audit"`: the audit log. The framework's own `umbral_audit` table is read through the audit endpoints, not served as an ordinary model, so a link to it belongs on the audit log screen.
+
+An edge carries one for each end, as `from_target` and `to_target`.
 
 ## Migrations
 

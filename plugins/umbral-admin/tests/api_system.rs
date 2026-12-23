@@ -255,7 +255,10 @@ async fn models_are_listed_under_their_owning_plugin() {
         .find(|m| m["table"] == "sysnote")
         .expect("sysnote listed")
         .clone();
-    assert_eq!(note, json!({ "table": "sysnote", "label": "Field notes" }));
+    assert_eq!(
+        note,
+        json!({ "table": "sysnote", "target": "model", "label": "Field notes" })
+    );
 
     // Each model has exactly one owner.
     let mut all: Vec<String> = body["plugins"]

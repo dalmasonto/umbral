@@ -4,7 +4,9 @@
 //!
 //! The list answers "who changed what, when": one row per event with its actor,
 //! model and record as link targets, and the NAMES of the fields that changed.
-//! The detail adds the field-by-field before and after.
+//! The detail adds the field-by-field before and after. Every table reference
+//! carries a `target` saying which screen it opens (see
+//! [`catalog::target_of`](super::catalog::target_of)).
 //!
 //! What a viewer may read is decided on the server:
 //!
@@ -35,6 +37,7 @@ use umbral::orm::{DynQuerySet, Model, typed_timestamp_window};
 use umbral::routes::RouteSpec;
 use umbral::web::{HeaderMap, Json};
 
+use super::catalog::target_of;
 use super::error::ApiError;
 use super::{gate, labels};
 use crate::AdminState;
@@ -455,9 +458,11 @@ fn shape(row: &Map<String, Value>, ctx: &Context, with_changes: bool) -> Value {
     let (erased, changes) = parse_changes(row.get("changes"), ctx.metas.get(&table));
 
     let actor = text_opt(row, "actor").map(|id| {
+        let user_table = <umbral_auth::AuthUser as Model>::TABLE;
         json!({
             "id": id,
-            "table": <umbral_auth::AuthUser as Model>::TABLE,
+            "table": user_table,
+            "target": target_of(user_table),
             "label": ctx.actors.get(&id).cloned().flatten(),
         })
     });
@@ -475,8 +480,18 @@ fn shape(row: &Map<String, Value>, ctx: &Context, with_changes: bool) -> Value {
         "at": row.get("at").cloned().unwrap_or(Value::Null),
         "action": row.get("action").cloned().unwrap_or(Value::Null),
         "actor": actor,
-        "model": { "table": table, "label": ctx.model_labels.get(&table) },
-        "record": { "table": table, "id": pk, "label": label, "exists": exists },
+        "model": {
+            "table": table,
+            "target": target_of(&table),
+            "label": ctx.model_labels.get(&table),
+        },
+        "record": {
+            "table": table,
+            "target": target_of(&table),
+            "id": pk,
+            "label": label,
+            "exists": exists,
+        },
         "source": row.get("source").cloned().unwrap_or(Value::Null),
         "scope": row.get("scope").cloned().unwrap_or(Value::Null),
         "erased": erased,

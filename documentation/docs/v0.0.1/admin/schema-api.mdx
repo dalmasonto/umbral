@@ -13,16 +13,16 @@ The Schema and Relationships screens of the admin are drawn from three endpoints
 ```json
 {
   "nodes": [
-    { "table": "post", "label": "Post", "plugin": "app", "database": "default", "view": false, "primary_key": "id" }
+    { "table": "post", "target": "model", "label": "Post", "plugin": "app", "database": "default", "view": false, "primary_key": "id" }
   ],
   "edges": [
-    { "from": "post", "field": "author", "to": "author", "kind": "fk", "nullable": false, "on_delete": "cascade" },
-    { "from": "post", "field": "tags", "to": "tag", "kind": "m2m", "nullable": null, "on_delete": null }
+    { "from": "post", "from_target": "model", "field": "author", "to": "author", "to_target": "model", "kind": "fk", "nullable": false, "on_delete": "cascade" },
+    { "from": "post", "from_target": "model", "field": "tags", "to": "tag", "to_target": "model", "kind": "m2m", "nullable": null, "on_delete": null }
   ]
 }
 ```
 
-`kind` is `fk` for a foreign key, `o2o` for a one-to-one (a unique foreign key) and `m2m` for a many-to-many field. `on_delete` is one of `no_action`, `cascade`, `restrict` and `set_null`. Edges are ordered by model, then field. `database` is the database the model is declared to live in (its own, else its plugin's, else `default`); a custom `DatabaseRouter` can still send an individual request elsewhere.
+`target` (and `from_target` and `to_target` on an edge) says which screen a link to that table opens: `"model"` for the ordinary model screens, `"audit"` for the framework's audit table, which is read through the audit log. See [Where a link goes](/docs/v0.0.1/admin/system-api#where-a-link-goes). `kind` is `fk` for a foreign key, `o2o` for a one-to-one (a unique foreign key) and `m2m` for a many-to-many field. `on_delete` is one of `no_action`, `cascade`, `restrict` and `set_null`. Edges are ordered by model, then field. `database` is the database the model is declared to live in (its own, else its plugin's, else `default`); a custom `DatabaseRouter` can still send an individual request elsewhere.
 
 ## Database views
 
@@ -32,7 +32,7 @@ The Schema and Relationships screens of the admin are drawn from three endpoints
 {
   "views": [
     {
-      "table": "customer_total", "label": "Customer total", "plugin": "app", "database": "default",
+      "table": "customer_total", "target": "model", "label": "Customer total", "plugin": "app", "database": "default",
       "materialized": false, "definition": "SELECT MIN(id) AS id, customer, … GROUP BY customer",
       "fields": [{ "name": "customer", "type": "text", "nullable": false }]
     }
