@@ -1,11 +1,11 @@
 import type { SchemaField } from "@/lib/api-types";
+import { FileEdit } from "@/features/records/fields/file-edit";
 import { BoolDisplay, CellDisplay, CodeDisplay, FileDisplay, ManyToManyDisplay, MultiSelectDisplay, TextDisplay } from "@/features/records/fields/displays";
 import {
   BoolEdit,
   CodeEdit,
   DateEdit,
   DateTimeEdit,
-  FileEdit,
   MultiSelectEdit,
   NumberEdit,
   SelectEdit,
