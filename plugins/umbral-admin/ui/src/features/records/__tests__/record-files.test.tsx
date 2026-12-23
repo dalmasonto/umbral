@@ -114,6 +114,24 @@ describe("a stored file in the edit sheet", () => {
     expect(within(required).queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });
 
+  it("a picture that cannot be loaded is the image mark in its tile, and the row keeps its name, facts and actions", async () => {
+    renderApp({ api: fileServer().api, entries: edit });
+    await screen.findByRole("link", { name: "ada.png" });
+    const photo = rowOf(/^Photo/);
+    // Still on its way: the picture is drawn and the mark is not.
+    const picture = photo.querySelector("img")!;
+    expect(picture).toHaveAttribute("src", "/media/uploads/ada.thumb.png");
+    expect(photo.querySelector("svg.lucide-image")).toBeNull();
+
+    fireEvent.error(picture);
+    expect(photo.querySelector("img")).toBeNull();
+    expect(photo.querySelector("svg.lucide-image")).not.toBeNull();
+    expect(within(photo).getByRole("link", { name: "ada.png" })).toHaveAttribute("href", "/media/uploads/ada.png");
+    expect(within(photo).getByText("PNG, 212 KB")).toBeInTheDocument();
+    expect(within(photo).getByRole("button", { name: "Replace" })).toBeInTheDocument();
+    expect(within(photo).getByRole("button", { name: "Remove" })).toBeInTheDocument();
+  });
+
   it("says only the type for a file stored with no recorded size, never 0 KB", async () => {
     renderApp({ api: fileServer({ doc: saved({ agreement: { ...agreement, size: null } }) }).api, entries: edit });
     await screen.findByRole("link", { name: "agreement-mbr-01042.pdf" });

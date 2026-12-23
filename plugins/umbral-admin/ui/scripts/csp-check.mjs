@@ -259,6 +259,25 @@ const TABLE_ROWS_ONE_LINE = `(() => {
   return problems;
 })()`;
 
+/**
+ * A stored picture the browser cannot load (here: missing from storage, because the mock answers 404 for /media) is the image mark in its
+ * own tile, never the browser's broken-image icon, and the row keeps its name and its action. Checked on the stored (not chosen) row.
+ */
+const STORED_PICTURE_FAILED = `(() => {
+  const stored = [...document.querySelectorAll("[role=group]")].filter((group) => !group.querySelector("canvas"));
+  if (stored.length === 0) return ["no stored file row was found"];
+  return stored.flatMap((group) => {
+    const name = group.getAttribute("aria-label") ?? "(row)";
+    const problems = [];
+    const pictures = [...group.querySelectorAll("img")].filter((img) => img.complete && img.naturalWidth === 0);
+    if (pictures.length > 0) problems.push(name + ": a picture that failed to load is still an <img> (the browser's broken-image icon)");
+    if (!group.querySelector("svg.lucide-image")) problems.push(name + ": no image mark in the tile of a picture that failed to load");
+    if (!group.querySelector("a[href]")) problems.push(name + ": the row lost its name link");
+    if (![...group.querySelectorAll("button")].some((b) => b.textContent.trim() === "Replace")) problems.push(name + ": the row lost its Replace action");
+    return problems;
+  });
+})()`;
+
 const SCREENS = [
   // Tall, so every tile is on screen (and in the screenshot) at once.
   { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_ROWS_ONE_LINE] },
@@ -270,7 +289,7 @@ const SCREENS = [
   { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)], checks: [MENU_LABELS_QUIET] },
   { name: "record sheet closed with Esc, focus back on its row", path: "/admin/app/models/cpost", steps: [wait(2500), realClick("a[href$='?record=1']"), wait(2500), realKey("Escape"), wait(1500)], checks: [FOCUS_BACK_ON_ROW] },
   // `cprofile` is the contract fixtures' model with image columns (`schema.file_field`, `record.file_descriptor`).
-  { name: "file row, an image chosen", path: "/admin/app/models/cprofile?record=1", steps: [wait(3000), clickText("Edit"), wait(1500), chooseFile("input[type=file]"), wait(2000)], checks: [FILE_PICK_DRAWN] },
+  { name: "file row, an image chosen", path: "/admin/app/models/cprofile?record=1", steps: [wait(3000), clickText("Edit"), wait(1500), chooseFile("input[type=file]"), wait(2000)], checks: [FILE_PICK_DRAWN, STORED_PICTURE_FAILED] },
 ];
 
 // -- the mock server ----------------------------------------------------------------------------------------------

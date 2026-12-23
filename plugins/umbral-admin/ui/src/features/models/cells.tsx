@@ -7,6 +7,7 @@
 import type { ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { RecordLink } from "@/components/entity-link";
+import { StoredPicture } from "@/components/stored-picture";
 import { Truncated } from "@/components/truncated";
 import { Badge } from "@/components/ui/badge";
 import type { BadgeSpec, FileDescriptor, ListColumn, SchemaField } from "@/lib/api-types";
@@ -92,8 +93,18 @@ function File({ value }: { value: unknown }) {
   // An image is its thumbnail, 24px; any other file is its name as a link. Both open the file in a new tab.
   if (value.preview_kind === "image") {
     return (
-      <a href={value.url} target="_blank" rel="noreferrer" title={title} className="inline-block size-6 overflow-hidden rounded border border-border bg-muted align-middle">
-        <img src={value.thumbnail_url ?? value.url} alt={value.filename} className="size-full object-cover" />
+      <a href={value.url} target="_blank" rel="noreferrer" title={title} className="inline-grid size-6 place-items-center overflow-hidden rounded border border-border bg-muted align-middle">
+        <StoredPicture
+          src={value.thumbnail_url ?? value.url}
+          alt={value.filename}
+          className="size-full object-cover"
+          fallback={
+            <>
+              <Icon name="image" className="size-3.5 text-muted-foreground" />
+              <span className="sr-only">{value.filename}</span>
+            </>
+          }
+        />
       </a>
     );
   }
