@@ -117,7 +117,7 @@ describe("the sidebar", () => {
     });
     renderApp({ api });
 
-    expect(await within(await findSidebar()).findByText("Nav is down.")).toBeInTheDocument();
+    expect(await within(await findSidebar()).findByText("The server returned an error.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Overview" })).toBeInTheDocument();
 
     await userEvent.click(within(await findSidebar()).getByRole("button", { name: /try again/i }));

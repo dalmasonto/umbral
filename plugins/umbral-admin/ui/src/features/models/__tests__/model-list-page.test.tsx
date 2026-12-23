@@ -75,6 +75,21 @@ describe("states", () => {
     expect(await screen.findByText("No posts yet")).toBeInTheDocument();
   });
 
+  it("an empty model says what will be listed and offers to create the first record, if the viewer may", async () => {
+    const empty = () => json(200, listPayload({ rows: [], page: { page: 1, page_size: 25, total: 0, total_pages: 0 }, row_actions: {} }));
+    const first = renderApp({ api: postServer(empty), entries: [open()] });
+    expect(await screen.findByText("Posts you create will be listed here.")).toBeInTheDocument();
+    // The create button is in the header and in the empty state: the second is the one in the state.
+    const state = screen.getByText("No posts yet").closest("div")!.parentElement!;
+    expect(within(state).getByRole("button", { name: "New record" })).toBeInTheDocument();
+    first.unmount();
+
+    const noAdd = modelSchema({ perms: { view: true, add: false, change: false, delete: false } });
+    renderApp({ api: postServer(empty, noAdd), entries: [open()] });
+    expect(await screen.findByText("Posts you create will be listed here.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^New / })).not.toBeInTheDocument();
+  });
+
   it("no matches for a search offers to clear it, and clearing asks again without it", async () => {
     const api = postServer((query) =>
       query.get("search") === "zzz"
@@ -82,9 +97,10 @@ describe("states", () => {
         : json(200, listPayload()),
     );
     renderApp({ api, entries: [open("/staff/app/models/post?search=zzz")] });
-    expect(await screen.findByText("No posts match")).toBeInTheDocument();
+    expect(await screen.findByText("No posts match these filters")).toBeInTheDocument();
+    expect(screen.getByText("Remove a filter or change the search to see more.")).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Clear search and filters" }));
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(await findTable()).toBeInTheDocument();
     expect(listRequests(api).at(-1)!.has("search")).toBe(false);
   });
@@ -94,10 +110,20 @@ describe("states", () => {
     const api = postServer(() => (++calls === 1 ? envelope(500, "internal", "The database is unavailable.") : json(200, listPayload())));
     renderApp({ api, entries: [open()] });
 
-    expect(await screen.findByText("The database is unavailable.")).toBeInTheDocument();
+    // What failed, and a sentence of the product's own: the server's message can carry driver detail.
+    expect(await screen.findByText("Posts could not be loaded")).toBeInTheDocument();
+    expect(screen.getByText("The server returned an error.")).toBeInTheDocument();
+    expect(screen.queryByText("The database is unavailable.")).not.toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "Search this list" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /try again/i }));
     expect(await findTable()).toBeInTheDocument();
+  });
+
+  it("a failing list says the filters are kept, when there are some", async () => {
+    const api = postServer(() => envelope(500, "internal", "The database is unavailable."));
+    renderApp({ api, entries: [open("/staff/app/models/post?filter_status[]=draft")] });
+    expect(await screen.findByText("The server returned an error. Your filters are kept.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove the Status filter" })).toBeInTheDocument();
   });
 
   it("a model the user may not view is a 403 screen, not an empty table", async () => {

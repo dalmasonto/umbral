@@ -133,3 +133,17 @@ export function withListChange(current: URLSearchParams, change: Partial<ListPar
   for (const [key, value] of listSearch(params, defaults)) next.append(key, value);
   return next;
 }
+
+/**
+ * The filters the server refused, from a 422's `fields`: field name → its messages. The server names the parameter it
+ * refused (`filter_status[]`, or `filter_status`); both spellings are the filter on `status`.
+ */
+export function refusedFilters(fields: Record<string, string[]>): Record<string, string[]> {
+  const refused: Record<string, string[]> = {};
+  for (const [param, messages] of Object.entries(fields)) {
+    if (!param.startsWith(FILTER_PREFIX)) continue;
+    const name = param.slice(FILTER_PREFIX.length).replace(/\[\]$/, "");
+    if (name !== "") refused[name] = [...(refused[name] ?? []), ...messages];
+  }
+  return refused;
+}

@@ -18,16 +18,22 @@ export function QueryBoundary<T>({
   isEmpty,
   empty,
   loading,
+  what,
+  kept,
   children,
 }: {
   query: BoundaryQuery<T>;
+  /** What is being loaded ("Memberships"), for the failure title. */
+  what?: string;
+  /** The person's filters survive a retry: say so. */
+  kept?: boolean;
   isEmpty?: (data: T) => boolean;
   empty?: ReactNode;
   loading?: ReactNode;
   children: (data: T) => ReactNode;
 }) {
   if (query.isPending) return <>{loading ?? <LoadingState />}</>;
-  if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} {...(what !== undefined ? { what } : {})} {...(kept !== undefined ? { kept } : {})} />;
   const data = query.data as T;
   if (isEmpty?.(data)) return <>{empty ?? <EmptyState title="Nothing here yet" />}</>;
   return <>{children(data)}</>;

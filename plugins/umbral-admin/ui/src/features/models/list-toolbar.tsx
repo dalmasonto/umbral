@@ -7,11 +7,12 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import type { Facet, ListColumn } from "@/lib/api-types";
+import type { Facet, ListColumn, SchemaField } from "@/lib/api-types";
 import type { ListParams } from "@/features/models/list-params";
 import type { Density } from "@/features/models/table-prefs";
 import { RelationFilter, RelationNames } from "@/features/models/relation-filter";
 import { useDebounced } from "@/lib/use-debounced";
+import { cn } from "@/lib/utils";
 
 const SEARCH_DELAY_MS = 300;
 
@@ -133,30 +134,45 @@ function FilterMenu({
 function FilterChips({
   facets,
   filters,
+  refused,
   relatedOf,
+  fieldOf,
   onChange,
 }: {
   facets: Facet[];
   filters: ListParams["filters"];
+  /** Filters the server refused, by field: drawn as refused, never as if they had worked. */
+  refused: Record<string, string[]>;
   relatedOf: (field: string) => string | undefined;
+  fieldOf: (name: string) => SchemaField | undefined;
   onChange: (filters: ListParams["filters"]) => void;
 }) {
   return (
     <>
       {Object.entries(filters).map(([field, values]) => {
         const facet = facets.find((candidate) => candidate.field === field);
-        const label = facet?.label ?? field;
+        // A chip is drawn from the URL, so it must read well before the list answers (and when it fails): the schema's
+        // own labels and choices stand in for the list's facet.
+        const own = fieldOf(field);
+        const label = facet?.label ?? own?.label ?? field;
         // A filter on a related record holds only ids: say who they are, the way each record names itself.
         const related = relatedOf(field);
         const named = related !== undefined;
         return (
-          <span key={field} className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card py-1 pl-2.5 pr-1 text-sm">
-            <span className="text-muted-foreground">{label}</span>
+          <span
+            key={field}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-md border py-1 pl-2.5 pr-1 text-sm",
+              field in refused ? "border-destructive/30 bg-destructive/10 text-destructive" : "border-border bg-card",
+            )}
+          >
+            {field in refused && <Icon name="circle-alert" className="size-3.5" />}
+            <span className={field in refused ? undefined : "text-muted-foreground"}>{label}</span>
             <span className="font-medium">
               {named ? (
                 <RelationNames table={related} ids={values} />
               ) : (
-                values.map((value) => facet?.values?.find((entry) => String(entry.value) === value)?.label ?? value).join(", ")
+                values.map((value) => facet?.values?.find((entry) => String(entry.value) === value)?.label ?? own?.choices.find((choice) => String(choice.value) === value)?.label ?? value).join(", ")
               )}
             </span>
             <button
@@ -213,9 +229,13 @@ function ColumnsMenu({ columns, hidden, onChange }: { columns: ListColumn[]; hid
 export interface ListToolbarProps {
   /** The model being listed: a relation filter searches `/models/{table}/{field}/options`. */
   table: string;
-  /** The related model of a field, so a filter on a related record can name it. */
-  relatedOf: (field: string) => string | undefined;
+  /** The model's own field by name: where a filter's label, choices and related model come from when the list has not answered. */
+  fieldOf: (name: string) => SchemaField | undefined;
   params: ListParams;
+  /** Filters the server refused (a 422 naming them): their chips are drawn as refused. */
+  refused: Record<string, string[]>;
+  /** The model has something to search; a box that could only answer "nothing" is not drawn. */
+  searchable: boolean;
   facets: Facet[];
   columns: ListColumn[];
   hidden: string[];
@@ -229,12 +249,14 @@ export interface ListToolbarProps {
 
 export function ListToolbar(props: ListToolbarProps) {
   const { params, facets } = props;
+  // The related model of a field, from the schema, else from the facet the list advertised for it.
+  const relatedOf = (field: string) => props.fieldOf(field)?.relation?.table ?? facets.find((facet) => facet.field === field)?.relation?.table;
   const active = params.search !== "" || Object.keys(params.filters).length > 0;
   return (
     <div className="flex flex-wrap items-center gap-2 p-3">
-      <SearchBox value={params.search} onSearch={props.onSearch} />
-      <FilterMenu table={props.table} facets={facets} filters={params.filters} relatedOf={props.relatedOf} onChange={props.onFilters} />
-      <FilterChips facets={facets} filters={params.filters} relatedOf={props.relatedOf} onChange={props.onFilters} />
+      {props.searchable && <SearchBox value={params.search} onSearch={props.onSearch} />}
+      <FilterMenu table={props.table} facets={facets} filters={params.filters} relatedOf={relatedOf} onChange={props.onFilters} />
+      <FilterChips facets={facets} filters={params.filters} refused={props.refused} relatedOf={relatedOf} fieldOf={props.fieldOf} onChange={props.onFilters} />
       {active && (
         <Button variant="ghost" size="sm" onClick={props.onClear}>
           Clear

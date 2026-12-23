@@ -87,16 +87,22 @@ const ERROR_TITLES: Record<string, string> = {
   bad_response: "Unexpected response from the server",
 };
 
-/** Picks the right state for a failure: 403 and 404 are their own screens; everything else offers a retry. */
-export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+/**
+ * Picks the right state for a failure: 403 and 404 are their own screens; everything else offers a retry. `what` names
+ * what could not be loaded ("Memberships"), and `kept` says the person's filters survive a retry. A server error
+ * (5xx) never shows the server's own message: it can carry driver detail, and the person can do nothing with it.
+ */
+export function ErrorState({ error, onRetry, what, kept = false }: { error: unknown; onRetry?: () => void; what?: string; kept?: boolean }) {
   if (isApiError(error)) {
     if (error.code === "forbidden") return <ForbiddenState message={error.message} />;
     if (error.code === "not_found") return <NotFoundState message={error.message} />;
   }
   const code = isApiError(error) ? error.code : "";
-  const message = error instanceof Error ? error.message : String(error);
+  const serverFault = isApiError(error) && error.status >= 500;
+  const title = ERROR_TITLES[code] ?? (what ? `${what} could not be loaded` : "Something went wrong");
+  const message = serverFault ? `The server returned an error.${kept ? " Your filters are kept." : ""}` : error instanceof Error ? error.message : String(error);
   return (
-    <Panel icon="triangle-alert" title={ERROR_TITLES[code] ?? "Something went wrong"} role="alert">
+    <Panel icon="circle-alert" title={title} role="alert">
       <p className="max-w-md text-sm text-muted-foreground">{message}</p>
       {onRetry && (
         <div className="pt-2">

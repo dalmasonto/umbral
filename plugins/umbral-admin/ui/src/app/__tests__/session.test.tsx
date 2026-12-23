@@ -35,7 +35,10 @@ describe("the session gate", () => {
     });
     renderApp({ api });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Something broke on our side.");
+    // The server's own words can carry detail nobody should see: a server error says so in the product's own.
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The server returned an error.");
+    expect(alert).not.toHaveTextContent("Something broke on our side.");
     expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /try again/i }));

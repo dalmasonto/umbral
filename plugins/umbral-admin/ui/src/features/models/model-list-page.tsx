@@ -20,7 +20,8 @@ import { DataTable, type Row } from "@/features/models/data-table";
 import { ListToolbar } from "@/features/models/list-toolbar";
 import { RowActions } from "@/features/models/row-actions";
 import { useConfirmedAction } from "@/features/models/use-confirmed-action";
-import { parseListParams, withListChange, type ListParams } from "@/features/models/list-params";
+import { parseListParams, refusedFilters, withListChange, type ListParams } from "@/features/models/list-params";
+import { isApiError } from "@/lib/api";
 import { Pager } from "@/features/models/pager";
 import { EMPTY_SELECTION, bulkTarget, selectAllMatching, selectionCount, togglePage, toggleRow, type Selection } from "@/features/models/selection";
 import { SelectionBanner } from "@/features/models/selection-banner";
@@ -64,12 +65,33 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
   };
 
   const fields = useMemo(() => new Map(schema.fields.map((field) => [field.name, field])), [schema]);
-  // The related model of a field, from the schema, else from the facet the list advertised for it.
   const facets = list.data?.facets ?? [];
-  const relatedOf = (field: string) => fields.get(field)?.relation?.table ?? facets.find((facet) => facet.field === field)?.relation?.table;
   const pluginLabel = nav.data?.apps.find((app) => app.plugin === schema.plugin)?.label ?? schema.plugin;
   const noun = schema.label.toLowerCase();
   const filtering = params.search !== "" || Object.keys(params.filters).length > 0;
+  // When the server refuses part of the query (a filter, the sort, the search: a 422 naming it) the screen says which
+  // part, shows no rows, and offers the one action that removes it. It never shows rows that ignore what the address
+  // asks for: a list that quietly dropped a filter would show every row under a chip that says otherwise, and "select
+  // all that match" would then act on all of them.
+  const refusal = list.isError && isApiError(list.error) && list.error.code === "validation_failed" ? list.error : null;
+  const refusedByField = refusal ? refusedFilters(refusal.fields) : {};
+  const refusedFilterFields = Object.keys(refusedByField).filter((field) => field in params.filters);
+  const refusals: Array<{ message: string; action: string; run: () => void }> = [];
+  if (refusedFilterFields.length > 0) {
+    refusals.push({
+      message: refusedFilterFields.map((field) => `The ${(fields.get(field)?.label ?? field).toLowerCase()} filter was refused: ${(refusedByField[field] ?? []).join(" ")}`).join(" "),
+      action: "Clear filters",
+      run: () => changeList({ filters: Object.fromEntries(Object.entries(params.filters).filter(([field]) => !refusedFilterFields.includes(field))) }),
+    });
+  }
+  if (refusal && (refusal.fields["sort"]?.length ?? 0) > 0 && params.sort !== null) {
+    refusals.push({ message: "This list cannot be sorted by that field.", action: "Reset sorting", run: () => changeList({ sort: null, order: "asc" }) });
+  }
+  if (refusal && (refusal.fields["search"]?.length ?? 0) > 0 && params.search !== "") {
+    refusals.push({ message: "This list cannot be searched.", action: "Clear the search", run: () => changeList({ search: "" }) });
+  }
+  // Whether the model can be searched at all is what its schema says; a box that could only ever answer "nothing" is not drawn.
+  const searchable = schema.list.search_fields.length > 0 || schema.fields.some((field) => field.searchable);
   const total = list.data?.page.total;
 
   const onSort = (key: string) => {
@@ -96,16 +118,19 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
   const bulkActions = bulkActionsFor(schema.actions);
   const selectedCount = selectionCount(selection, total ?? 0);
 
+  // Two different empties: a model with nothing in it yet (offer to create the first), and a list whose search or
+  // filters match nothing (offer to clear them). The sheet that fixes this copy is the design's /admin/states.
+  const singular = (schema.label_singular ?? "record").toLowerCase();
   const emptyBody = params.trash ? (
     <EmptyState icon="trash-2" title="Trash is empty" description="Deleted records show up here." />
   ) : filtering ? (
     <EmptyState
       icon="search"
-      title={`No ${noun} match`}
-      description="Try a different search, or clear the filters."
+      title={`No ${noun} match these filters`}
+      description="Remove a filter or change the search to see more."
       action={
-        <Button variant="outline" size="sm" onClick={clearSearchAndFilters}>
-          Clear search and filters
+        <Button variant="outline" onClick={clearSearchAndFilters}>
+          Clear filters
         </Button>
       }
     />
@@ -120,7 +145,19 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
       }
     />
   ) : (
-    <EmptyState icon="inbox" title={`No ${noun} yet`} />
+    <EmptyState
+      icon="inbox"
+      title={`No ${noun} yet`}
+      description={`${schema.label} you create will be listed here.`}
+      action={
+        schema.perms.add ? (
+          <Button onClick={() => setSearch((current) => withSheet(current, { mode: "create" }))}>
+            <Icon name="plus" className="size-4" />
+            New {singular}
+          </Button>
+        ) : undefined
+      }
+    />
   );
 
   return (
@@ -166,8 +203,10 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
       <div className="rounded-lg border border-border bg-card">
         <ListToolbar
           table={table}
-          relatedOf={relatedOf}
+          fieldOf={(name) => fields.get(name)}
           params={params}
+          refused={refusedByField}
+          searchable={searchable}
           facets={facets}
           columns={list.data?.columns ?? []}
           hidden={prefs.hidden}
@@ -179,7 +218,30 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
           onDensityChange={(density) => updatePrefs({ ...prefs, density })}
         />
 
-        <QueryBoundary query={list} isEmpty={(data) => data.rows.length === 0} empty={emptyBody}>
+        {refusals.length > 0 ? (
+          <div className="space-y-3 p-4">
+            <div role="alert" className="space-y-1 text-sm text-destructive">
+              {refusals.map((item) => (
+                <p key={item.action}>{item.message}</p>
+              ))}
+            </div>
+            <EmptyState
+              icon="search"
+              title="No results"
+              description="The server could not use part of this request, so no rows are shown rather than the wrong ones."
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  {refusals.map((item) => (
+                    <Button key={item.action} variant="outline" onClick={item.run}>
+                      {item.action}
+                    </Button>
+                  ))}
+                </div>
+              }
+            />
+          </div>
+        ) : (
+        <QueryBoundary query={list} what={schema.label} kept={filtering} isEmpty={(data) => data.rows.length === 0} empty={emptyBody}>
           {(data) => {
             const pageIds = data.rows.map((row) => String(row[schema.pk]));
             const shown = data.columns.filter((column) => !prefs.hidden.includes(column.key));
@@ -253,6 +315,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
             );
           }}
         </QueryBoundary>
+        )}
       </div>
 
       {sheet && <RecordSheet schema={schema} state={sheet} />}

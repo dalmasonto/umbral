@@ -111,7 +111,8 @@ describe("migrations", () => {
 
   it("a failure to read the report is that section's error, and the database cards still show", async () => {
     renderApp({ api: server([db()], envelope(500, "internal", "The report failed.")), entries: open });
-    expect(await screen.findByText("The report failed.")).toBeInTheDocument();
+    expect(await screen.findByText("The server returned an error.")).toBeInTheDocument();
+    expect(screen.queryByText("The report failed.")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /^default/ })).toBeInTheDocument();
   });
 });
