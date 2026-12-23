@@ -136,17 +136,14 @@ fn descriptor(state: &AdminState, r: &Resolved<'_>) -> Value {
         .filter_map(|name| child.fields.iter().find(|c| &c.name == name))
         .map(|col| schema::field_json(col, &readonly, &readonly_on_create, &[], &[], None))
         .collect();
-    let singular = labels::display_words(&child.display);
-    let label = state
-        .registry
-        .get(&child.table)
-        .map(|reg| reg.label.clone())
-        .unwrap_or_else(|| singular.clone());
+    // `label_for` is the one function every other surface names a model with
+    // (sidebar, reverse relations, search), so an inline heading reads the same
+    // plural ("Comments") whether or not the child carries its own registration.
     json!({
         "model": child.table,
         "fk_field": r.inline.fk_field,
-        "label": label,
-        "label_singular": singular,
+        "label": state.registry.label_for(child),
+        "label_singular": labels::display_words(&child.display),
         "kind": r.inline.kind.as_str(),
         "extra": r.inline.extra,
         "can_delete": r.inline.can_delete,

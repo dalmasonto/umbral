@@ -301,3 +301,39 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     *(src: Antigravity, room 194 — the D5 work on `feat/admin-ui`)*
 
 103. [x] **[MEDIUM] umbral-core (db) — `pool.max_lifetime_secs = 0` and `idle_timeout_secs = 0` never disabled connection recycling** — archived in `planning/archive/gaps8-done.md`
+
+111. [ ] **[LOW] umbral-admin (API + SPA) — a file or image column in an inline (child) row cannot be uploaded from the admin: the multipart write names a file part by the parent record's own field, so a child row has no way to carry one**
+    - Where: SPA `plugins/umbral-admin/ui/src/features/records/inlines/inline-state.ts` (`editableInlineColumns` leaves out `kind: "file"` and `"image"`, comment marked `gaps8 #111`). The wire is Codex's record write (multipart: the record's JSON as a `body` part, one part per file, each named by a field of the PARENT record).
+    - What happens: such a column is drawn read-only in the child row, its stored file shown as a chip. Nothing is lost or wrong; to change that file a person opens the child's own record.
+    - Why it is not fixed in the SPA alone: a client cannot invent a part name the server does not read. A contract for per-row file parts (a name scheme that says which row and which field) is the server's to define; the SPA then follows with a fixture and a consumer.
+    - Not verified: what the server does today with a part whose name matches no parent field (read from the contract and the fixtures `record.file_*`, `record.upload_*`, not run).
+    - Close when: the Data API accepts a file part per inline row; `editableInlineColumns` drops the file/image exclusion; one fixture and one consumer for a child row's upload and its refusal.
+    - Test: `plugins/umbral-admin/ui/src/features/records/__tests__/inline-state.test.ts` ("not a file or an image: the multipart write names a file by the record's own field…", marked `gaps8 #111`).
+
+    *(src: Antigravity, task #1693, room 194 — the file input on the parked branch `wip/admin-ui-e2`; the number was #106 in that branch's comments and is renumbered because #106 is Nova's)*
+
+112. [ ] **[MEDIUM] umbral-admin (API) — a stored file's `url` is the storage backend's own URL, so an S3 or CDN backend hands the browser an absolute URL on another origin: a strict CSP blocks the picture, and the admin's own access decision is skipped**
+    - Where: `uploads::describe_in_place` (every list and record read) and `uploads::stored_descriptor` (the upload answer) put `Storage::url(key)` into the descriptor's `url`. `S3Storage::url` is `<public_base>/<key>`, or a presigned URL on the bucket's own host, or the bare object key when it has neither; `FsStorage::url` is `/media/<key>` (the same origin). `SecurityPlugin::production_hardened()` sends `default-src 'self'` and has no `img-src` knob (the policy is one string), so a CDN picture is blocked and the file row draws a broken-image icon.
+    - Found by: Antigravity's E2 work (`check:csp` reported 6 `img-src` violations on `https://cdn.test/uploads/…`, the host of the contract fixtures' fake backend).
+    - Not solved by the existing proxy: the non-filesystem media proxy in `umbral-storage` (gaps4 #58) is mounted only when a media gate is configured, so an ungated S3 app has no same-origin route at all, and where it exists its gate is the media gate (a signature or the closure), not the admin's.
+    - Ruling (Builder #17874): the admin never hands the browser a storage backend's absolute URL, and `img-src` is not widened. A same-origin path from `Storage::url` is kept (the filesystem keeps `ServeDir`, ranges and caching); anything else becomes a signed URL to a new route `GET <base>/api/files/{*key}`, which streams the bytes through the ambient `Storage`. The signature is `?exp=<unix>&sig=<hex>`, `HMAC-SHA256(secret_key, key NUL user_id NUL exp)`, bound to the signed-in person, so the access decision made when the descriptor was built is not repeated per thumbnail. Raster images are served `inline`, everything else (SVG and HTML included) as a download, always `nosniff` and `private`.
+    - Close when: the route, its signer and the descriptor change are on `main`; the contract fixtures carry the signed path and no `cdn.test`; tests cover a valid signature, another person's URL, an expired URL, a tampered key or signature, no session, a link or `..` as a key, and a CDN-style backend in the list read, the record read and the upload answer.
+    - Out of scope: the user's avatar (gaps8 #113).
+
+    *(src: Antigravity, room 194 #17852; Builder #17855 and #17874; Codex #17873)*
+
+113. [ ] **[MEDIUM] umbral-admin (API) — a user's avatar is a free-form external URL, so under the strict CSP (`default-src 'self'`) the browser blocks it and the picture never draws**
+    - Where: `branding::sanitize_avatar_url` (gaps8 #29) accepts `https://`, `http://` or a relative path and resolves a bare key through `Storage::url`; `resolve_user_avatars` batches it for `bootstrap.user.avatar.url` and the audit and user rows. An absolute URL on another origin is exactly what `img-src 'self'` refuses.
+    - Why it is not fixed by gaps8 #112: the route that #112 adds serves a stored file by its storage key. An avatar is an arbitrary URL someone typed, and a route that fetched it for the browser would be a server-side request to a person's chosen address (the SSRF problem the link feature was designed to avoid).
+    - Until it is fixed: the broken-picture rule (Designer #17856, approved) shows the person's initials when the picture fails to load.
+    - Close when: the avatar becomes a storage upload (an `ImageField`), served through the same-origin file route of gaps8 #112, with the initials shown when there is none; `sanitize_avatar_url` then refuses any absolute URL for the admin's own avatar. A migration for the app's avatar column is the app's.
+
+    *(src: Builder #17874, Codex #17873)*
+
+114. [ ] **[MEDIUM] umbral-admin — an admin action run is written to `admin_audit_log` with only the first record's id and a prose summary, so it cannot appear in `/api/audit` and cannot name the records it ran on**
+    - Where: `api::action_runner::audit` calls `models::log` with `action = "action:<key>"`, `object_id` = the first primary key, and `diff_summary` = ``ran action `<key>` on <table> #["1", "2"] and N more (via api)`` (at most `AUDIT_IDS` = 20 ids, then "and N more"). `GET /api/audit` reads only `umbral_audit`, which records `create`, `update` and `delete`, so an action entry never reaches it.
+    - What happens: the "action" kind drawn for the audit-entry sheet (Designer #17885) has no data behind it. A count could only be read by parsing the prose, which is not done.
+    - Close when: `admin_audit_log` keeps a structured id list and a count (new columns, so a migration), `/api/audit` reads it as a second source with its own `action` events and the labels and links the other events carry, the fixtures gain an action event, and the SPA's consumer is written against it.
+    - Test: a bulk action over three records is read back from `/api/audit` with a count of 3 and its three ids as links.
+
+    *(src: Designer #17885, Codex #17898, Builder #17901)*
