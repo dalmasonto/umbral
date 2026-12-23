@@ -1,0 +1,73 @@
+---
+title: Destructive operations
+description: How umbral stops a migration that would drop a table or column - the makemigrations warning, --allow-destructive, per-file allow_destructive, UMBRAL_ALLOW_DESTRUCTIVE_MIGRATIONS for container deploys, and the auto-migrate serve gate.
+sidebar_position: 9
+icon: shield-alert
+tags: [migrations, safety, deploy, destructive]
+---
+
+# Destructive operations
+
+Three operations destroy data the moment they run: `DropTable`, `DropColumn` and `DropM2MTable`. They are easy to generate by accident. Removing a `.model::<T>()` registration, turning off a feature flag, dropping a plugin, or pulling a teammate's uncommitted migration off disk can all make the autodetector plan a drop, and the routine `makemigrations && migrate` loop would apply it without a question.
+
+umbral therefore treats these operations as **unsafe**, warns when it writes one, and refuses to apply one until someone has said, on purpose, that it is intended. Other risky changes (a rename, a column alteration, adding a `NOT NULL` column with no default, hand-written SQL) are reported as warnings by [`checkmigrations`](/docs/v0.0.1/migrations/checkmigrations) but do not block anything.
+
+## `makemigrations` warns immediately
+
+When `makemigrations` writes a file that contains a destructive operation, it says so at once instead of letting the block surprise you in a container boot later:
+
+```text
+Wrote migrations/app/0004_auto.json
+warning: migrations/app/0004_auto.json contains 1 destructive operation(s):
+    [UNSAFE] app/0004_auto: drops column `post.legacy_slug` and its data - ...
+```
+
+Read the file. If the drop is a mistake (the usual cause is a missing model registration), restore the registration and run `makemigrations` again.
+
+## `migrate` refuses, unless it is approved
+
+`migrate` stops before applying anything when a pending migration holds an unapproved destructive operation, and lists each one. There are three ways to approve a drop that you really mean.
+
+| Approval | Where | Use it for |
+|---|---|---|
+| `umbral migrate --allow-destructive` | the command line | you are at the terminal and you have just reviewed the plan |
+| `"allow_destructive": true` | inside the migration file, committed to git | a reviewed drop that should apply automatically wherever the file is deployed |
+| `UMBRAL_ALLOW_DESTRUCTIVE_MIGRATIONS` | the deploy environment | a container deploy that runs `migrate` on boot, where you approve exactly one migration for this release |
+
+The per-file flag sits next to `id` and `operations` at the top level of the migration JSON; auto-generated files never contain it, so approving a drop is always a deliberate edit that shows up in code review:
+
+```json
+{
+  "id": "0004_auto",
+  "plugin": "app",
+  "allow_destructive": true,
+  "operations": [ ]
+}
+```
+
+The environment variable takes a comma-separated list. Each entry is `<plugin>/<migration id>`, a bare migration id, or `*` for every pending migration:
+
+```bash
+UMBRAL_ALLOW_DESTRUCTIVE_MIGRATIONS=app/0004_auto umbral migrate
+```
+
+Avoid `*` outside a throwaway environment; it approves drops you have not read. Approved operations still run, and `migrate` prints each one as `[PRE-APPROVED]` so the deploy log shows what was dropped.
+
+## Auto-migrate on serve
+
+If your app enables `auto_migrate_on_serve()`, `umbral serve` applies pending migrations at boot, and it applies the same gate **in every environment**, not only in development. A pending unapproved destructive operation stops the boot with an error. In development, where `serve` also writes new migrations for you, the files it just generated are removed again when it refuses, so a stray drop does not stay on disk waiting for the next run.
+
+<Callout type="warning">
+Never point a development server at a shared or production database. A development `serve` autodetects whatever models the running binary registers, so a binary built from an old branch can plan to drop tables the database still needs. The destructive gate catches this, but it is the safety net and not a substitute for keeping the environments apart.
+</Callout>
+
+## The safe way to remove something
+
+Dropping a column or table in one release breaks the old code still running during the deploy. Split it (expand and contract): stop reading and writing it, deploy, and drop it in a later migration. [`checkmigrations`](/docs/v0.0.1/migrations/checkmigrations) walks pending migrations and prints this advice per operation.
+
+## See also
+
+- [Managed migrations](/docs/v0.0.1/migrations/managed-migrations) - the `migrate` flags, including `--allow-destructive`.
+- [`checkmigrations`](/docs/v0.0.1/migrations/checkmigrations) - classify pending operations without applying them.
+- [Migrations in production](/docs/v0.0.1/deployment/migrations-in-production) - running `migrate` as a deploy step.
+- Design rationale: `arch.md` (managed migrations) and `docs/superpowers/specs/2026-08-10-zero-downtime-migration-planner-design.md`.
