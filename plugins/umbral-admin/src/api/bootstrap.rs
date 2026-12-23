@@ -53,6 +53,7 @@ pub(crate) async fn payload(
     // superuser): the client gets `all: true` and no list to enumerate.
     let codenames = crate::permcheck::viewer_codenames(user).await;
     let all = codenames.is_none();
+    let audit_log = crate::permcheck::can_read_audit_log(codenames.as_ref());
     let mut held: Vec<String> = codenames
         .map(|s| s.into_iter().collect())
         .unwrap_or_default();
@@ -76,6 +77,13 @@ pub(crate) async fn payload(
             "enforced": crate::permcheck::permissions_installed(),
             "all": all,
             "codenames": held,
+        },
+        // What to draw, so a client never infers it from `is_superuser`:
+        // `audit_log` is "may open the Audit log", `system` is the superuser-only
+        // System screens (plugins, migrations, databases).
+        "capabilities": {
+            "audit_log": audit_log,
+            "system": user.is_superuser,
         },
         "csrf": grant.json(),
         "prefs": {

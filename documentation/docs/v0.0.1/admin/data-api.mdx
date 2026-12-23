@@ -76,6 +76,7 @@ curl -b cookies.txt http://localhost:8000/admin/api/bootstrap
   "api_base": "/admin/api",
   "user": { "id": 1, "username": "alice", "email": "alice@example.com", "is_staff": true, "is_superuser": false, "avatar": { "url": null, "monogram": "AL" } },
   "perms": { "enforced": false, "all": true, "codenames": [] },
+  "capabilities": { "audit_log": true, "system": false },
   "csrf": { "token": "…", "header": "X-CSRF-Token" },
   "prefs": { "theme": "dark", "density": "comfortable", "sidebar_collapsed": false },
   "branding": { "site_title": "Acme Backoffice", "site_description": "", "brand_color": "", "version_label": "umbral v0.0.14" }
@@ -83,6 +84,8 @@ curl -b cookies.txt http://localhost:8000/admin/api/bootstrap
 ```
 
 `perms.all` is `true` when the user is a superuser or `PermissionsPlugin` is not installed. Otherwise `perms.codenames` lists the permissions the user holds, such as `blog.view_post`.
+
+`capabilities` says which parts of the admin to draw, so a client never infers it from `is_superuser`. `audit_log` is `true` when the user may open the audit log: they hold `view` on the audit trail (`app.view_umbral_audit`), or they are a superuser, or `PermissionsPlugin` is not installed. `system` is `true` for a superuser: the System screens (plugins, migrations, databases) are superuser-only. A control the user cannot use is not drawn.
 
 ## `GET /api/nav`
 
@@ -106,6 +109,12 @@ Add `?counts=1` to include a `count` per model. Counts cost one query per model,
 ## Record links
 
 Every response that names a related record carries what a client needs to link to it, so no client has to guess a URL: a record is `{ "id": 7, "table": "authors", "label": "Ada" }` and a model is its `table`. A foreign-key cell in a list is a record link, and a `null` foreign key stays `null`. The `label` is only filled in when the signed-in user may view the related model; otherwise it is `null` and the client shows the id as a plain, non-link value, so a list can never reveal a name the sidebar hides.
+
+## The audit trails are not models
+
+Two tables record what happened: core's `umbral_audit` (every write to an `#[umbral(audited)]` model, with the changed values) and the admin's own `admin_audit_log`. Neither is a model the generic endpoints serve. `models/umbral_audit` and `models/admin_audit_log` answer `404 not_found` for every verb, to everyone (a superuser included), exactly as a table that does not exist would, and neither appears in `/api/nav` or in the palette. Registering one with `AdminPlugin::register(..)` is ignored, with a warning in the log at startup.
+
+The reason is that a generic admin could edit or delete the evidence, and its list would show whatever older releases recorded in plaintext. Staff read the trails through the admin's own read-only screens (a record's History, and the audit log), never through the generic model endpoints. The same rule holds for the template admin's `/admin/{table}/…` routes.
 
 ## `GET /api/models/{table}/schema`
 

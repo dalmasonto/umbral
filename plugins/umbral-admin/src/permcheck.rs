@@ -273,6 +273,22 @@ impl AdminPerms {
     }
 }
 
+/// Whether the viewer may read the audit log: they hold `view` on the audit
+/// trail (`app.view_umbral_audit`, the trail belongs to the implicit `app`
+/// plugin), are a superuser, or `PermissionsPlugin` is not installed.
+///
+/// The one definition of that rule. `bootstrap.capabilities.audit_log` reports
+/// it so a client draws the Audit log entry only for someone who can open it,
+/// and the audit endpoint authorizes on it, so the two cannot disagree.
+pub(crate) fn can_read_audit_log(codenames: Option<&std::collections::HashSet<String>>) -> bool {
+    AdminPerms::for_viewer(
+        codenames,
+        umbral::migrate::APP_PLUGIN_NAME,
+        umbral::orm::audit::AUDIT_TABLE,
+    )
+    .can_view
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
