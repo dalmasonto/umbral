@@ -142,13 +142,13 @@ fn is_link_shaped(value: &str) -> bool {
 /// - at most [`MAX_LINK_LEN`] bytes.
 fn parse_link(link: &str) -> Result<url::Url, &'static str> {
     if link.len() > MAX_LINK_LEN {
-        return Err("a link must be at most 2048 characters");
+        return Err("The link must be at most 2048 characters long.");
     }
     if link.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err("a link must not contain whitespace or control characters");
+        return Err("The link must not contain spaces or control characters.");
     }
     if link.contains('\\') {
-        return Err("a link must not contain backslashes");
+        return Err("The link must not contain a backslash.");
     }
     // `https://` exactly (the parser would also accept `https:/x` and `https:///x`,
     // which a person never means as a link to paste).
@@ -157,30 +157,22 @@ fn parse_link(link: &str) -> Result<url::Url, &'static str> {
         .filter(|prefix| prefix.eq_ignore_ascii_case("https://"))
         .map(|_| &link[8..])
     else {
-        return Err(if has_other_scheme(link) {
-            "a link must use https://"
-        } else {
-            "a link must start with https://"
-        });
+        // A scheme other than https (`http://`, `ftp://`) and a value with no scheme
+        // at all (`javascript:`, `example.com`) get the same sentence: what a link
+        // must start with.
+        return Err("The link must start with https://");
     };
     if rest.is_empty() || rest.starts_with(['/', '?', '#', ':', '@']) {
-        return Err("a link must name a host");
+        return Err("This is not a link.");
     }
-    let parsed = url::Url::parse(link).map_err(|_| "a link must be a valid https:// address")?;
+    let parsed = url::Url::parse(link).map_err(|_| "This is not a link.")?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err("a link must not carry a username or password");
+        return Err("The link must not contain a user name or password.");
     }
     if parsed.host_str().is_none_or(str::is_empty) {
-        return Err("a link must name a host");
+        return Err("This is not a link.");
     }
     Ok(parsed)
-}
-
-/// `true` when `link` starts with some scheme other than `https` followed by
-/// `://` (only used to pick the clearer refusal message).
-fn has_other_scheme(link: &str) -> bool {
-    link.split_once("://")
-        .is_some_and(|(scheme, _)| !scheme.eq_ignore_ascii_case("https"))
 }
 
 /// Validate a value a file or image column holds: empty, a storage key
@@ -593,13 +585,44 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_value_names_why() {
-        let reason = |value: &str| parse(value).unwrap_err().to_string();
-        assert!(reason("http://example.com/a").contains("https://"));
-        assert!(reason("javascript:alert(1)").contains("https://"));
-        assert!(reason("https://u@example.com/a").contains("username"));
-        assert!(reason("https:///a").contains("host"));
-        assert!(reason("https://example.com/a b").contains("whitespace"));
+    fn a_refused_link_says_why_in_the_words_the_form_uses() {
+        // The admin's form checks the same sentences before it sends (Designer's
+        // File links page), so the server's own answer and the instant check agree.
+        let reason = |value: &str| {
+            validate_file_value(value)
+                .expect_err("this value must be refused")
+                .to_string()
+        };
+        assert_eq!(
+            reason("http://example.com/a"),
+            "The link must start with https://"
+        );
+        assert_eq!(
+            reason("javascript:alert(1)"),
+            "The link must start with https://"
+        );
+        assert_eq!(
+            reason("ftp://example.com/a"),
+            "The link must start with https://"
+        );
+        assert_eq!(
+            reason("https://u@example.com/a"),
+            "The link must not contain a user name or password."
+        );
+        assert_eq!(
+            reason("https://u:pw@example.com/a"),
+            "The link must not contain a user name or password."
+        );
+        assert_eq!(reason("https:///a"), "This is not a link.");
+        assert_eq!(reason("https://"), "This is not a link.");
+        assert_eq!(
+            reason("https://example.com/a b"),
+            "The link must not contain spaces or control characters."
+        );
+        assert_eq!(
+            reason("https://example.com\\@evil.test/"),
+            "The link must not contain a backslash."
+        );
     }
 
     #[test]
