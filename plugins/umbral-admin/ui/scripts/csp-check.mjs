@@ -93,7 +93,8 @@ const PAYLOADS = {
   donut: { kind: "donut", slices: [{ label: "Paid", value: 60 }, { label: "Open", value: 30 }, { label: "Void", value: 10 }] },
   radial: { kind: "radial", tracks: [{ label: "Goal", value: 73 }] },
   heat: { kind: "heatmap", rows: [{ name: "Mon", cells: [{ x: "00", y: 1 }, { x: "06", y: 5 }, { x: "12", y: 3 }] }, { name: "Tue", cells: [{ x: "00", y: 2 }, { x: "06", y: 4 }, { x: "12", y: 6 }] }] },
-  table: { kind: "table", columns: [{ key: "a", label: "Name" }, { key: "b", label: "Total" }], rows: [{ a: "Alpha", b: "12" }, { a: "Beta", b: "7" }], view_all_url: null },
+  // Two long values: an order number that breaks at its hyphen, and a title that is longer than the tile (both wrapped, and made their row taller than the rest).
+  table: { kind: "table", columns: [{ key: "a", label: "Name" }, { key: "b", label: "Total" }], rows: [{ a: "Alpha", b: "12" }, { a: "CANCEL-005", b: "7" }, { a: "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest", b: "3" }, { a: "Beta", b: "7" }], view_all_url: null },
   linked: { kind: "card", value: "1,204", subtitle: "Last 30 days", delta_percent: 8.4, delta_label: "vs previous 30 days", sparkline: [1, 3, 2, 5, 4, 6], href: "/admin/app/models/cpost" },
   unread: { kind: "card", value: "—", state: "unreadable" },
   uncount: { kind: "card", value: "—", state: "uncountable" },
@@ -239,9 +240,28 @@ const FOCUS_BACK_ON_ROW = `(() => {
   return problems;
 })()`;
 
+/**
+ * A table widget keeps every row on one line: a long value is cut (and carries its full text in `title`) instead of wrapping, which made
+ * some rows 57px and the rest 37px (D6). Measured on the "Recent" tile: all rows are one height, and the long cell is really cut.
+ */
+const TABLE_ROWS_ONE_LINE = `(() => {
+  const tile = [...document.querySelectorAll("section, [role=region]")].find((el) => el.textContent.includes("Recent") && el.querySelector("table"));
+  const rows = tile ? [...tile.querySelectorAll("tbody tr")] : [];
+  if (rows.length < 4) return ["the Recent table has " + rows.length + " rows, expected the 4 the mock sends"];
+  const heights = rows.map((row) => Math.round(row.getBoundingClientRect().height));
+  const problems = [];
+  if (new Set(heights).size !== 1) problems.push("table rows differ in height: " + heights.join("px, ") + "px");
+  const long = rows[2].querySelector("td");
+  if (long && long.scrollWidth <= long.clientWidth && !long.querySelector("[title]")) problems.push("the long value is not cut and carries no title");
+  const cut = long?.querySelector("[title]");
+  if (!cut || !cut.getAttribute("title").startsWith("A post title long enough")) problems.push("the long cell does not hold its full text in a title");
+  else if (cut.scrollWidth <= cut.clientWidth) problems.push("the long value was not cut: it fits its cell");
+  return problems;
+})()`;
+
 const SCREENS = [
   // Tall, so every tile is on screen (and in the screenshot) at once.
-  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS] },
+  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_ROWS_ONE_LINE] },
   { name: "search dialog open", path: "/admin/app/", steps: [wait(1500), press("k"), wait(1200)] },
   { name: "account menu open", path: "/admin/app/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
   { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED] },

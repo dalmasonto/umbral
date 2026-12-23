@@ -7,6 +7,7 @@
 import type { ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { RecordLink } from "@/components/entity-link";
+import { Truncated } from "@/components/truncated";
 import { Badge } from "@/components/ui/badge";
 import type { BadgeSpec, FileDescriptor, ListColumn, SchemaField } from "@/lib/api-types";
 import { isRecordRef } from "@/lib/record-ref";
@@ -42,14 +43,6 @@ function Toned({ spec, fallback }: { spec: BadgeSpec | undefined; fallback: stri
       {spec?.icon && <Icon name={spec.icon} className="size-3" />}
       {spec?.label ?? fallback}
     </Badge>
-  );
-}
-
-function Truncated({ text, className, title }: { text: string; className?: string; title?: string }) {
-  return (
-    <span className={cn("block max-w-[32ch] truncate", className)} title={title ?? text}>
-      {text}
-    </span>
   );
 }
 
