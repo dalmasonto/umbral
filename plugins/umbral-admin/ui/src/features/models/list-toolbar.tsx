@@ -27,7 +27,17 @@ const SEARCH_DELAY_MS = 300;
 const MENU_HEADING = "text-xs font-medium text-muted-foreground";
 
 /** Typing searches after a short pause; Enter searches now; a search changed elsewhere (back, Clear) is adopted. */
-function SearchBox({ value, onSearch }: { value: string; onSearch: (value: string) => void }) {
+export function SearchBox({
+  value,
+  onSearch,
+  placeholder = "Search…",
+  label = "Search this list",
+}: {
+  value: string;
+  onSearch: (value: string) => void;
+  placeholder?: string;
+  label?: string;
+}) {
   const [text, setText] = useState(value);
   const sent = useRef(value);
   useEffect(() => {
@@ -37,13 +47,18 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (value: strin
     }
   }, [value]);
 
+  // The latest callback, read when the pause ends. The effect below must run when the TEXT settles, never because the
+  // caller passed a new function: a page that builds `onSearch` inline gives a new one every render, and re-running then
+  // sent the stale paused text and wiped out a search just submitted with Enter.
+  const latest = useRef(onSearch);
+  latest.current = onSearch;
   const debounced = useDebounced(text, SEARCH_DELAY_MS);
   useEffect(() => {
     if (debounced !== sent.current) {
       sent.current = debounced;
-      onSearch(debounced);
+      latest.current(debounced);
     }
-  }, [debounced, onSearch]);
+  }, [debounced]);
 
   const input = useRef<HTMLInputElement>(null);
   return (
@@ -54,8 +69,8 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (value: strin
         ref={input}
         type="search"
         value={text}
-        placeholder="Search…"
-        aria-label="Search this list"
+        placeholder={placeholder}
+        aria-label={label}
         // The browser's own clear control would sit under ours.
         className={cn("h-8 pl-8 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-cancel-button]:appearance-none", text !== "" && "pr-9")}
         onChange={(event) => setText(event.target.value)}
