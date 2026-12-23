@@ -372,8 +372,7 @@ pub(crate) async fn create(
     // Atomic save: parent INSERT + inline children, one transaction.
     // Any child failure drops the tx so neither the parent nor any
     // child persists (the load-bearing rollback guarantee).
-    let saved =
-        save_parent_and_inlines(&model, None, &form, cfg, &multi_form, user.is_superuser).await;
+    let saved = save_parent_and_inlines(&model, None, &form, cfg, &multi_form, &user).await;
     match saved {
         Ok(_) => {
             // gaps4 #14: M2M is now written inside `save_parent_and_inlines`'
@@ -463,9 +462,25 @@ pub(crate) async fn create_parent_and_inlines_pub(
     form: &HashMap<String, String>,
     cfg: Option<&crate::config::AdminConfig>,
     multi_form: &[(String, String)],
-    authorize_privileged: bool,
+    actor: &umbral_auth::AuthUser,
 ) -> Result<String, AdminError> {
-    save_parent_and_inlines(model, None, form, cfg, multi_form, authorize_privileged).await
+    save_parent_and_inlines(model, None, form, cfg, multi_form, actor).await
+}
+
+/// The UPDATE sibling of [`create_parent_and_inlines_pub`]: the JSON API's PATCH
+/// reuses the exact same atomic parent + inlines + M2M save path as the form
+/// `update` handler, so the two transports cannot drift. A thin call, no logic
+/// of its own.
+pub(crate) async fn update_parent_and_inlines_pub(
+    model: &umbral::migrate::ModelMeta,
+    pk: &umbral::migrate::Column,
+    pk_value: &str,
+    form: &HashMap<String, String>,
+    cfg: Option<&crate::config::AdminConfig>,
+    multi_form: &[(String, String)],
+    actor: &umbral_auth::AuthUser,
+) -> Result<String, AdminError> {
+    save_parent_and_inlines(model, Some((pk, pk_value)), form, cfg, multi_form, actor).await
 }
 
 /// Save a parent row plus all its inline children atomically.
@@ -482,8 +497,15 @@ async fn save_parent_and_inlines(
     form: &HashMap<String, String>,
     cfg: Option<&crate::config::AdminConfig>,
     multi_form: &[(String, String)],
-    authorize_privileged: bool,
+    actor: &umbral_auth::AuthUser,
 ) -> Result<String, AdminError> {
+    // Whether the inline rows may be written is decided BEFORE the transaction
+    // opens (see `authorize_rows`): a refusal then costs no rollback, and the
+    // permission lookup never runs while a write lock is held.
+    crate::inlines::authorize_rows(model, cfg, multi_form, actor).await?;
+    // A superuser may write `#[umbral(privileged)]` columns; everyone else is
+    // default-denied them (audit_2 H3).
+    let authorize_privileged = actor.is_superuser;
     let mut tx = umbral::db::begin().await.map_err(AdminError::Sqlx)?;
 
     let parent_pk = match existing_pk {
@@ -709,15 +731,8 @@ pub(crate) async fn update(
         };
     }
     // Atomic save: parent UPDATE + inline children, one transaction.
-    let saved = save_parent_and_inlines(
-        &model,
-        Some((pk, &id)),
-        &form,
-        cfg,
-        &multi_form,
-        user.is_superuser,
-    )
-    .await;
+    let saved =
+        save_parent_and_inlines(&model, Some((pk, &id)), &form, cfg, &multi_form, &user).await;
     match saved {
         Ok(_) => {
             // gaps4 #14: M2M selections are replaced inside the parent UPDATE's

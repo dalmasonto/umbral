@@ -1,0 +1,10 @@
+{
+  "body": {
+    "error": {
+      "code": "forbidden",
+      "message": "You do not have permission to view the audit trail."
+    }
+  },
+  "request": "GET /admin/api/audit",
+  "status": 403
+}

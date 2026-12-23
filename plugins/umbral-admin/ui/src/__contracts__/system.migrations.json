@@ -1,0 +1,96 @@
+{
+  "body": {
+    "has_critical_drift": true,
+    "orphaned": [
+      {
+        "name": "0001_initial",
+        "plugin": "retired_plugin",
+        "status": "applied_but_missing"
+      }
+    ],
+    "pending": 1,
+    "plugins": [
+      {
+        "counts": {
+          "applied": 1,
+          "applied_but_missing": 0,
+          "out_of_order": 0,
+          "pending": 0
+        },
+        "entries": [
+          {
+            "name": "0001_auto",
+            "status": "applied"
+          }
+        ],
+        "plugin": "auth"
+      },
+      {
+        "counts": {
+          "applied": 1,
+          "applied_but_missing": 0,
+          "out_of_order": 0,
+          "pending": 0
+        },
+        "entries": [
+          {
+            "name": "0001_create_session",
+            "status": "applied"
+          }
+        ],
+        "plugin": "sessions"
+      },
+      {
+        "counts": {
+          "applied": 1,
+          "applied_but_missing": 0,
+          "out_of_order": 0,
+          "pending": 0
+        },
+        "entries": [
+          {
+            "name": "0001_auto",
+            "status": "applied"
+          }
+        ],
+        "plugin": "permissions"
+      },
+      {
+        "counts": {
+          "applied": 1,
+          "applied_but_missing": 0,
+          "out_of_order": 0,
+          "pending": 0
+        },
+        "entries": [
+          {
+            "name": "0001_auto",
+            "status": "applied"
+          }
+        ],
+        "plugin": "admin"
+      },
+      {
+        "counts": {
+          "applied": 1,
+          "applied_but_missing": 0,
+          "out_of_order": 0,
+          "pending": 1
+        },
+        "entries": [
+          {
+            "name": "0001_auto",
+            "status": "applied"
+          },
+          {
+            "name": "0002_empty",
+            "status": "pending"
+          }
+        ],
+        "plugin": "app"
+      }
+    ]
+  },
+  "request": "GET /admin/api/system/migrations",
+  "status": 200
+}

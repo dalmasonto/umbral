@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "validation_failed",
+      "fields": {
+        "all_matching.filters.nosuch": [
+          "Unknown field."
+        ]
+      },
+      "message": "Some fields need attention.",
+      "non_field": []
+    }
+  },
+  "request": "POST /admin/api/models/cpost/actions/publish (unknown filter)",
+  "status": 422
+}

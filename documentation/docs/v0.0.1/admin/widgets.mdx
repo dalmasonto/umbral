@@ -471,19 +471,22 @@ Widget::new("orders_by_status", "Orders", WidgetKind::Bar, WidgetDataFn::with_pa
     },
 ))
 .filter(WidgetFilter::period_default())                    // [7d] [30d] [90d]
-.filter(WidgetFilter::date_range())                       // start → end
+.filter(WidgetFilter::date_range())                       // start → end (whole days)
+// or `WidgetFilter::datetime_range()` for a window with a time of day: it writes the
+// same start/end, so a widget declares one of the two, never both
 .filter(WidgetFilter::choice("status", "Status", [        // a <select>
     ("open", "Open"),
     ("paid", "Paid"),
 ]))
 ```
 
-Three kinds, because each reaches the closure by a different route:
+Four kinds, because each reaches the closure by a different route:
 
 | Filter | Control | Read it with |
 |---|---|---|
 | `WidgetFilter::period([...])` | chip strip | `params.period_days()` |
 | `WidgetFilter::date_range()` | two date inputs | `params.date_range()` → `Some((start, end))` |
+| `WidgetFilter::datetime_range()` | the single-page admin only | `params.datetime_range()` → `Some((start, end))`, two UTC `DateTime`s |
 | `WidgetFilter::choice(key, label, [...])` | `<select>` | `params.choice(key)` |
 
 `WidgetFilter::period_default()` is the conventional `7d / 30d / 90d` strip. Give any filter a first-paint value with `.with_default("paid")`.
@@ -492,7 +495,9 @@ Three kinds, because each reaches the closure by a different route:
 **Filters are sticky.** The value a user picks is saved to their admin preferences and restored on the next visit — a dashboard you re-open every morning shouldn't make you re-pick "status = paid" every time. Selecting one control also preserves the others, so choosing a status doesn't silently reset the period.
 </Callout>
 
-A **half-specified date range is ignored**: "from March" with no end date is not a window, and guessing an end would show data nobody asked for. Fill both boxes.
+`datetime_range()` writes `?start=` and `?end=`, the same pair `date_range()` writes, so a `choice` filter must not use those keys and a widget declares one range filter, not both (declaring two panics when the widget is built). It is read by the same parser as the audit trail's window: each end is an RFC 3339 instant **with an offset**, the window is half-open (a row stamped exactly `start` is in it, one stamped exactly `end` is not), and anything else (a time with no offset, an unparseable value, an end that is not after the start, or one end alone) is a `422` before your data closure runs, so `params.datetime_range()` is `None` only when no window was asked for. The rules are in [Date windows](/docs/v0.0.1/admin/data-api#date-windows). The template admin has no input for it yet; only the single-page admin draws the control.
+
+A **half-specified date range is refused**: "from March" with no end date is not a window, and guessing an end would show data nobody asked for. The data endpoint answers a `422` on the missing end, so fill both boxes (or empty both to clear the range). A `date_range` is read by the same rules as the audit trail's window: each bound is a calendar day written `YYYY-MM-DD`, **both days are included** (`params.date_range()` hands you the two days as picked, so `start=2026-12-19&end=2026-12-19` is the single day Dec 19, and an `end` of Dec 19 includes Dec 19), and a day that is not a calendar day or an `end` before the `start` is a `422` before your data closure runs. See [Date windows](/docs/v0.0.1/admin/data-api#date-windows).
 
 ## Export: the rows behind the picture
 

@@ -1,0 +1,211 @@
+//! `GET <admin base>/api/models/{table}/schema` — what a client needs to render
+//! a model's changelist and its create/edit form, derived from the model's
+//! metadata and the developer's `AdminModel` configuration.
+//!
+//! It advertises exactly the columns a row can contain (secret and private
+//! columns are never listed), and it computes the editability flags from the
+//! same rules the write path enforces (`rows::readonly_set`, the form's
+//! exclusions, `validate_form`'s required rule) so the form the client draws
+//! and the server's verdict on a submit cannot drift apart.
+
+use axum::extract::{Path, State};
+use serde_json::{Map, Value, json};
+use umbral::migrate::{Column, M2MRelation};
+use umbral::orm::SqlType;
+use umbral::web::{HeaderMap, Json};
+
+use super::error::ApiError;
+use super::{actions, inline_rows, labels, model};
+use crate::AdminState;
+use crate::discovery::pk_column;
+use crate::permcheck::Action as Perm;
+use crate::rows::{effective_search_fields_owned, is_queryable_col, readonly_set};
+use crate::view::{input_kind, sql_type_name};
+
+/// Changelist page size when the `AdminModel` does not set one.
+const DEFAULT_PER_PAGE: usize = 25;
+
+pub(crate) async fn schema(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Path(table): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let cx = model::resolve(&headers, &table, Perm::View).await?;
+    let meta = &cx.meta;
+    let cfg = state.config_for(&table);
+
+    let pk = pk_column(meta).ok_or_else(|| {
+        tracing::error!(table = %table, "umbral-admin: api schema: model has no primary key");
+        ApiError::Internal
+    })?;
+
+    let readonly = readonly_set(meta, cfg);
+    let searchable = effective_search_fields_owned(cfg, meta);
+    let filters = model::filter_fields(meta, cfg);
+    let password_field = cfg.and_then(|c| c.password_field.as_deref());
+
+    let mut fields: Vec<Value> = meta
+        .fields
+        .iter()
+        .filter(|c| !labels::is_hidden_column(c))
+        .map(|c| field_json(c, &readonly, &searchable, &filters, password_field))
+        .collect();
+    fields.extend(
+        meta.m2m_relations
+            .iter()
+            .map(|rel| m2m_field_json(rel, &filters)),
+    );
+
+    let label = state.registry.label_for(meta);
+    let icon = state
+        .registry
+        .get(&table)
+        .and_then(|reg| reg.icon.clone())
+        .unwrap_or_else(|| meta.icon.clone());
+
+    let column_widths: Map<String, Value> = cfg
+        .map(|c| {
+            c.get_column_widths()
+                .iter()
+                .map(|(col, width)| (col.clone(), Value::String(width.clone())))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    // The same descriptors the record document carries, minus the rows: what a
+    // create form needs before any record exists.
+    let inlines = inline_rows::describe(&state, &cx);
+
+    let resolved_actions = crate::handlers::actions::resolve_actions(cfg, &table);
+    let catalog = actions::catalog(&cx.user, &cx.perms, &resolved_actions, false).await;
+
+    Ok(Json(json!({
+        "table": meta.table,
+        "plugin": cx.plugin,
+        "label": label,
+        "label_singular": labels::display_words(&meta.display),
+        "icon": icon,
+        "pk": pk.name,
+        "soft_delete": meta.soft_delete,
+        // Whether a search can find anything: a model with no searchable column
+        // refuses a `search`, so a client leaves the search box out.
+        "searchable": !crate::rows::effective_search_fields_owned(cfg, meta).is_empty(),
+        "password_field": password_field,
+        "perms": {
+            "view": cx.perms.can_view,
+            "add": cx.perms.can_add,
+            "change": cx.perms.can_change,
+            "delete": cx.perms.can_delete,
+        },
+        "fields": fields,
+        "list": {
+            "display": model::display_columns(meta, cfg),
+            "filters": filters,
+            "search_fields": searchable,
+            "ordering": cfg.map(|c| c.ordering.clone()).unwrap_or_default(),
+            "per_page": cfg.map(|c| c.get_list_per_page()).unwrap_or(DEFAULT_PER_PAGE),
+            "inline_edit": cfg.map(|c| c.inline_edit_fields.clone()).unwrap_or_default(),
+            "column_widths": column_widths,
+        },
+        "inlines": inlines,
+        "actions": catalog.descriptors,
+        "badges": crate::config::build_field_badges_json(meta, cfg),
+    })))
+}
+
+/// One column as the client sees it.
+pub(super) fn field_json(
+    col: &Column,
+    readonly: &[String],
+    searchable: &[String],
+    filters: &[String],
+    password_field: Option<&str>,
+) -> Value {
+    let kind = input_kind(col);
+    let is_readonly = col.primary_key || col.noedit || readonly.iter().any(|n| n == &col.name);
+    // The form's own exclusions (view::form_fields_for): the key, noform
+    // columns, framework-stamped timestamps, and the password column (which
+    // has its own confirm flow).
+    let in_form = !col.primary_key
+        && !col.noform
+        && !col.auto_now
+        && !col.auto_now_add
+        && password_field != Some(col.name.as_str());
+    // validate_form's required rule: not nullable, no default, and not an
+    // input whose "empty" is itself a value (an unchecked box) or is carried
+    // outside the form (uploads).
+    let required = in_form
+        && !is_readonly
+        && !col.nullable
+        && col.default.is_empty()
+        && !matches!(kind, "bool" | "file" | "image");
+    let choices: Vec<Value> = col
+        .choices
+        .iter()
+        .enumerate()
+        .map(|(i, value)| {
+            json!({
+                "value": value,
+                "label": col.choice_labels.get(i).unwrap_or(value),
+            })
+        })
+        .collect();
+    let relation = if matches!(col.ty, SqlType::ForeignKey) {
+        let table = col
+            .fk_target
+            .clone()
+            .unwrap_or_else(|| col.name.trim_end_matches("_id").to_string());
+        json!({ "kind": if col.unique { "o2o" } else { "fk" }, "table": table })
+    } else {
+        Value::Null
+    };
+    json!({
+        "name": col.name,
+        "label": labels::humanize(&col.name),
+        "type": sql_type_name(col.ty),
+        "kind": kind,
+        "widget": col.widget,
+        "nullable": col.nullable,
+        "readonly": is_readonly,
+        "in_form": in_form,
+        "required": required,
+        "max_length": if col.max_length > 0 { json!(col.max_length) } else { Value::Null },
+        "help": col.help,
+        "default": if col.default.is_empty() { Value::Null } else { json!(col.default) },
+        "choices": choices,
+        "multi": col.is_multichoice,
+        "relation": relation,
+        "primary_key": col.primary_key,
+        "unique": col.unique,
+        "sortable": is_queryable_col(col),
+        "searchable": searchable.contains(&col.name),
+        "filterable": filters.contains(&col.name),
+    })
+}
+
+/// A many-to-many relation presented as a form field: it is not a column, but
+/// the client edits it like one (an async multi-select against the target).
+fn m2m_field_json(rel: &M2MRelation, filters: &[String]) -> Value {
+    json!({
+        "name": rel.field_name,
+        "label": labels::humanize(&rel.field_name),
+        "type": "m2m",
+        "kind": "m2m",
+        "widget": null,
+        "nullable": true,
+        "readonly": false,
+        "in_form": true,
+        "required": false,
+        "max_length": null,
+        "help": "",
+        "default": null,
+        "choices": [],
+        "multi": true,
+        "relation": { "kind": "m2m", "table": rel.target_table },
+        "primary_key": false,
+        "unique": false,
+        "sortable": false,
+        "searchable": false,
+        "filterable": filters.contains(&rel.field_name),
+    })
+}

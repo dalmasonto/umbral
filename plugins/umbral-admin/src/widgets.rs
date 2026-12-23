@@ -27,7 +27,7 @@
 //!
 //! ## Endpoint contract
 //!
-//! - `GET /admin/api/dashboard/catalog` — `[{key, title, kind, default_span}]`
+//! - `GET /admin/api/dashboard/catalog` — `[{key, title, kind, default_span, filters}]`
 //! - `GET /admin/api/dashboard/layout`  — user's saved layout or default
 //! - `PUT /admin/api/dashboard/layout`  — save user's layout
 //! - `GET /admin/api/dashboard/widgets/{key}/data` — typed payload JSON
@@ -55,6 +55,18 @@ pub struct Span {
 impl Default for Span {
     fn default() -> Self {
         Self { cols: 3, rows: 1 }
+    }
+}
+
+impl Span {
+    /// The widest a tile may be: the dashboard is a 12-column grid.
+    pub(crate) const MAX_COLS: u8 = 12;
+
+    /// Whether this is a size `PUT /dashboard/layout` accepts: 1 to 12 columns,
+    /// at least one row. The read side hands out only spans the write side
+    /// would accept, so there is exactly one definition.
+    pub(crate) fn is_valid(&self) -> bool {
+        (1..=Self::MAX_COLS).contains(&self.cols) && self.rows >= 1
     }
 }
 
@@ -972,14 +984,41 @@ impl WidgetParams {
             .filter(|v| !v.is_empty())
     }
 
-    /// The resolved window as `(start, end)` ISO dates, if a date-range filter
-    /// supplied both. Takes precedence over `period` — a caller who picked
-    /// explicit dates meant them.
+    /// The resolved window as `(start, end)` ISO dates (`YYYY-MM-DD`), if a
+    /// date-range filter supplied both. Takes precedence over `period` — a caller
+    /// who picked explicit dates meant them.
+    ///
+    /// **Both days are included**: `("2026-12-01", "2026-12-19")` is Dec 1 through
+    /// the end of Dec 19, and `start == end` is that one day. The admin API has
+    /// already refused (a `422`) a day that is not a calendar day or an `end`
+    /// before the `start`, so what arrives here is a valid range.
     pub fn date_range(&self) -> Option<(&str, &str)> {
         match (self.start.as_deref(), self.end.as_deref()) {
             (Some(s), Some(e)) if !s.is_empty() && !e.is_empty() => Some((s, e)),
             _ => None,
         }
+    }
+
+    /// The window a [`WidgetFilter::datetime_range`] supplied, as two UTC
+    /// instants `(start, end)`, read from the same `?start=` and `?end=` a
+    /// [`date_range`](Self::date_range) reads (so a widget declares one or the
+    /// other, never both).
+    ///
+    /// The window is half-open: a row stamped exactly `start` is inside it, a
+    /// row stamped exactly `end` is not. Each end is an RFC 3339 instant WITH an
+    /// offset, as `GET audit` reads its window; both endpoints share one parser
+    /// and one set of rules, documented on `parse_window` in `api/window.rs`.
+    ///
+    /// The admin API refuses anything else (a time with no offset, an
+    /// unparseable end, an end not after the start, one end alone) with a `422`
+    /// BEFORE the data closure runs, so by the time a closure asks, `None`
+    /// means only that no window was asked for.
+    pub fn datetime_range(
+        &self,
+    ) -> Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> {
+        let start = crate::api::window::parse_instant(self.start.as_deref()?)?;
+        let end = crate::api::window::parse_instant(self.end.as_deref()?)?;
+        (start < end).then_some((start, end))
     }
 }
 
@@ -1016,6 +1055,25 @@ fn urlencoding_decode(raw: &str) -> String {
     out
 }
 
+/// A widget holds at most one range filter: a [`WidgetFilterKind::DateRange`]
+/// and a [`WidgetFilterKind::DateTimeRange`] both write `?start=` and `?end=`.
+fn assert_one_range_filter(widget: &str, filters: &[WidgetFilter]) {
+    let ranges = filters
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.kind,
+                WidgetFilterKind::DateRange | WidgetFilterKind::DateTimeRange
+            )
+        })
+        .count();
+    assert!(
+        ranges <= 1,
+        "widget `{widget}` declares more than one range filter (a date range and a \
+         date-and-time range both write `?start=` and `?end=`); keep one"
+    );
+}
+
 // =========================================================================
 // WidgetFilter — declarative, per-widget UI controls
 // =========================================================================
@@ -1031,8 +1089,19 @@ fn urlencoding_decode(raw: &str) -> String {
 pub enum WidgetFilterKind {
     /// A chip strip of presets — `7d`, `30d`, `90d`. Writes `?period=`.
     Period { presets: Vec<FilterOption> },
-    /// Two `<input type="date">` boxes. Writes `?start=` and `?end=`.
+    /// Two `<input type="date">` boxes. Writes `?start=` and `?end=`, whole days
+    /// written `YYYY-MM-DD` with BOTH days included (one day is `start == end`).
     DateRange,
+    /// A window with a time of day. Writes `?start=` and `?end=`, the same pair
+    /// a [`DateRange`](Self::DateRange) writes, as RFC 3339 instants with an
+    /// offset, which reach the data closure typed through
+    /// [`WidgetParams::datetime_range`]. The window is half-open: `start` is
+    /// inside it, `end` is not.
+    ///
+    /// Only the single-page admin draws this control; the template admin's
+    /// filter strip has no input for it (gaps8 #80).
+    #[serde(rename = "datetime_range")]
+    DateTimeRange,
     /// A `<select>`. Writes `?<key>=`, readable via `params.choice(key)`.
     Choice { options: Vec<FilterOption> },
 }
@@ -1088,7 +1157,9 @@ pub struct WidgetFilter {
     /// else `default`. Filled in by the handler; ignored at registration.
     #[serde(default)]
     pub active: Option<String>,
-    /// Resolved range ends, for a [`WidgetFilterKind::DateRange`] only.
+    /// Resolved range ends, for a [`WidgetFilterKind::DateRange`] or a
+    /// [`WidgetFilterKind::DateTimeRange`] only (the latter's are the `start` /
+    /// `end` exactly as the client sent them).
     /// Filled in by the handler; ignored at registration.
     #[serde(default)]
     pub active_start: Option<String>,
@@ -1147,6 +1218,24 @@ impl WidgetFilter {
             key: "range".to_string(),
             label: "Date range".to_string(),
             kind: WidgetFilterKind::DateRange,
+            default: None,
+            active: None,
+            active_start: None,
+            active_end: None,
+            carry: String::new(),
+            carry_lead: String::new(),
+        }
+    }
+
+    /// A start/end pair with a time of day. Reaches the closure through
+    /// [`WidgetParams::datetime_range`] as two UTC instants. It writes the same
+    /// `start` / `end` a [`WidgetFilter::date_range`] does, so a widget declares
+    /// at most one of the two, and a `choice` filter must not use those keys.
+    pub fn datetime_range() -> Self {
+        Self {
+            key: "window".to_string(),
+            label: "Date and time range".to_string(),
+            kind: WidgetFilterKind::DateTimeRange,
             default: None,
             active: None,
             active_start: None,
@@ -1327,14 +1416,29 @@ impl Widget {
     }
 
     /// Add one filter control to the widget header.
+    ///
+    /// # Panics
+    ///
+    /// If the widget would then hold both a [`WidgetFilter::date_range`] and a
+    /// [`WidgetFilter::datetime_range`]. They write the same `?start=` and
+    /// `?end=`, so a request could not tell which control it answers; that is
+    /// caught here, when the widget is declared at boot, not by a dashboard that
+    /// quietly shows the wrong window.
     pub fn filter(mut self, filter: WidgetFilter) -> Self {
         self.filters.push(filter);
+        assert_one_range_filter(self.key, &self.filters);
         self
     }
 
     /// Replace the widget's filters wholesale.
+    ///
+    /// # Panics
+    ///
+    /// Like [`Widget::filter`], if both a date range and a date-and-time range
+    /// are declared.
     pub fn with_filters(mut self, filters: impl IntoIterator<Item = WidgetFilter>) -> Self {
         self.filters = filters.into_iter().collect();
+        assert_one_range_filter(self.key, &self.filters);
         self
     }
 
@@ -1407,7 +1511,38 @@ pub struct CatalogEntry {
     pub key: &'static str,
     pub title: String,
     pub kind: String,
+    /// The size the widget was REGISTERED with. It never carries a viewer's
+    /// saved size: a client resets an arrangement to it.
     pub default_span: Span,
+    /// The size in force for this viewer: the span they saved for the widget,
+    /// otherwise `default_span`. A client draws the tile from this one.
+    pub span: Span,
+    /// The controls the widget declares, so a client can draw them before it
+    /// has fetched a payload.
+    pub filters: Vec<FilterSpec>,
+}
+
+/// A widget filter as the catalog declares it: what the control IS, never what
+/// is selected right now. The selection is per request (and per user), so it
+/// travels with the data answer, not the catalog.
+#[derive(Debug, Clone, Serialize)]
+pub struct FilterSpec {
+    pub key: String,
+    pub label: String,
+    #[serde(flatten)]
+    pub kind: WidgetFilterKind,
+    pub default: Option<String>,
+}
+
+impl From<&WidgetFilter> for FilterSpec {
+    fn from(f: &WidgetFilter) -> Self {
+        Self {
+            key: f.key.clone(),
+            label: f.label.clone(),
+            kind: f.kind.clone(),
+            default: f.default.clone(),
+        }
+    }
 }
 
 // =========================================================================

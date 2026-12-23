@@ -1,0 +1,10 @@
+{
+  "body": {
+    "matched": 3,
+    "result": {
+      "kind": "refresh"
+    }
+  },
+  "request": "POST /admin/api/models/cpost/actions/publish",
+  "status": 200
+}

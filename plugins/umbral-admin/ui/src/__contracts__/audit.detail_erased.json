@@ -1,0 +1,28 @@
+{
+  "body": {
+    "action": "update",
+    "actor": null,
+    "after_unavailable": false,
+    "at": "<timestamp>",
+    "changes": [],
+    "erased": true,
+    "fields": [],
+    "id": 6,
+    "model": {
+      "label": "Notes",
+      "table": "ctnote",
+      "target": "model"
+    },
+    "record": {
+      "exists": false,
+      "id": "99",
+      "label": null,
+      "table": "ctnote",
+      "target": "model"
+    },
+    "scope": null,
+    "source": null
+  },
+  "request": "GET /admin/api/audit/6",
+  "status": 200
+}

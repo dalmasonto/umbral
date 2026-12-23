@@ -1,0 +1,256 @@
+{
+  "body": {
+    "migrations_available": true,
+    "plugins": [
+      {
+        "commands": [
+          {
+            "about": "Create a superuser account (is_staff = is_superuser = true)",
+            "name": "createsuperuser"
+          },
+          {
+            "about": "Neutralize user password hashes umbral-auth can't verify (e.g. after porting from Django); affected users must reset via password-forgot",
+            "name": "resetforeignpasswords"
+          },
+          {
+            "about": "Delete expired and idle-timed-out bearer tokens from auth_token",
+            "name": "prune-tokens"
+          }
+        ],
+        "depends_on": [],
+        "migrations": {
+          "counts": {
+            "applied": 1,
+            "applied_but_missing": 0,
+            "out_of_order": 0,
+            "pending": 0
+          },
+          "entries": [
+            {
+              "name": "0001_auto",
+              "status": "applied"
+            }
+          ]
+        },
+        "models": [
+          {
+            "label": "AuthChallenge",
+            "table": "auth_challenge",
+            "target": "model"
+          },
+          {
+            "label": "AuthToken",
+            "table": "auth_token",
+            "target": "model"
+          },
+          {
+            "label": "AuthUser",
+            "table": "auth_user",
+            "target": "model"
+          }
+        ],
+        "name": "auth",
+        "order": 1
+      },
+      {
+        "commands": [
+          {
+            "about": "Delete all expired session rows from the database.",
+            "name": "clearsessions"
+          }
+        ],
+        "depends_on": [],
+        "migrations": {
+          "counts": {
+            "applied": 1,
+            "applied_but_missing": 0,
+            "out_of_order": 0,
+            "pending": 0
+          },
+          "entries": [
+            {
+              "name": "0001_create_session",
+              "status": "applied"
+            }
+          ]
+        },
+        "models": [
+          {
+            "label": "Session",
+            "table": "session",
+            "target": "model"
+          }
+        ],
+        "name": "sessions",
+        "order": 2
+      },
+      {
+        "commands": [],
+        "depends_on": [],
+        "migrations": {
+          "counts": {
+            "applied": 1,
+            "applied_but_missing": 0,
+            "out_of_order": 0,
+            "pending": 0
+          },
+          "entries": [
+            {
+              "name": "0001_auto",
+              "status": "applied"
+            }
+          ]
+        },
+        "models": [
+          {
+            "label": "Content types",
+            "table": "permissions_contenttype",
+            "target": "model"
+          },
+          {
+            "label": "Groups",
+            "table": "permissions_group",
+            "target": "model"
+          },
+          {
+            "label": "Object permissions",
+            "table": "permissions_objectpermission",
+            "target": "model"
+          },
+          {
+            "label": "Permissions",
+            "table": "permissions_permission",
+            "target": "model"
+          },
+          {
+            "label": "User groups",
+            "table": "permissions_usergroup",
+            "target": "model"
+          },
+          {
+            "label": "User permissions",
+            "table": "permissions_userpermission",
+            "target": "model"
+          }
+        ],
+        "name": "permissions",
+        "order": 3
+      },
+      {
+        "commands": [],
+        "depends_on": [
+          "auth",
+          "sessions"
+        ],
+        "migrations": {
+          "counts": {
+            "applied": 1,
+            "applied_but_missing": 0,
+            "out_of_order": 0,
+            "pending": 0
+          },
+          "entries": [
+            {
+              "name": "0001_auto",
+              "status": "applied"
+            }
+          ]
+        },
+        "models": [
+          {
+            "label": "Audit log",
+            "table": "admin_audit_log",
+            "target": "none"
+          },
+          {
+            "label": "User preference",
+            "table": "admin_user_pref",
+            "target": "model"
+          }
+        ],
+        "name": "admin",
+        "order": 4
+      },
+      {
+        "commands": [],
+        "depends_on": [],
+        "migrations": {
+          "counts": {
+            "applied": 1,
+            "applied_but_missing": 0,
+            "out_of_order": 0,
+            "pending": 1
+          },
+          "entries": [
+            {
+              "name": "0001_auto",
+              "status": "applied"
+            },
+            {
+              "name": "0002_empty",
+              "status": "pending"
+            }
+          ]
+        },
+        "models": [
+          {
+            "label": "",
+            "table": "umbral_audit",
+            "target": "audit"
+          },
+          {
+            "label": "CtAuthor",
+            "table": "ctauthor",
+            "target": "model"
+          },
+          {
+            "label": "CtAuthorStats",
+            "table": "ctauthorstats",
+            "target": "model"
+          },
+          {
+            "label": "CtPost",
+            "table": "ctpost",
+            "target": "model"
+          },
+          {
+            "label": "CtProfile",
+            "table": "ctprofile",
+            "target": "model"
+          },
+          {
+            "label": "CtShelf",
+            "table": "ctshelf",
+            "target": "model"
+          },
+          {
+            "label": "CtTag",
+            "table": "cttag",
+            "target": "model"
+          },
+          {
+            "label": "CtVault",
+            "table": "ctvault",
+            "target": "model"
+          },
+          {
+            "label": "Notes",
+            "table": "ctnote",
+            "target": "model"
+          }
+        ],
+        "name": "app",
+        "order": 5
+      }
+    ],
+    "views": [
+      {
+        "group": "Reports",
+        "label": "Sales report",
+        "path": "reports/sales"
+      }
+    ]
+  },
+  "request": "GET /admin/api/system/plugins",
+  "status": 200
+}

@@ -1,0 +1,108 @@
+---
+title: The new admin (preview)
+description: A React + shadcn/ui single-page admin embedded in umbral-admin, served at /admin/app/ next to the classic admin and driven entirely by the admin's JSON API.
+sidebar_position: 20
+badge: beta
+---
+
+The new admin is a single-page app (React, shadcn/ui, Tailwind, ApexCharts) that ships **inside** the `umbral-admin` crate. There is nothing to install or configure: add `AdminPlugin` as you always have and the app is served at `<admin base>/app/`, next to the classic admin, which keeps working at `<admin base>/` until the new one reaches parity with it.
+
+It uses the same session cookie and the same permissions as the classic admin, and every screen reads JSON from `<admin base>/api/`. That API is derived from the code you already wrote (your models, their fields and choices, your admin registrations and widgets), so the app never shows data your code did not declare. Running it needs no Node and no second port: the production build is compiled into your binary.
+
+## Open it
+
+```rust
+use umbral::prelude::*;
+use umbral_admin::AdminPlugin;
+use umbral_auth::{AuthPlugin, AuthUser};
+use umbral_sessions::SessionsPlugin;
+
+App::builder()
+    .plugin(AuthPlugin::<AuthUser>::default())
+    .plugin(SessionsPlugin::default())
+    .plugin(AdminPlugin::default()) // the new admin is at /admin/app/
+    .build()?;
+```
+
+Everything follows the admin's base path. With `AdminPlugin::default().at("/staff")` the app is at `/staff/app/` and its API at `/staff/api/`.
+
+<Callout type="info">
+The page shell and its assets are public, because the sign-in screen has to load before there is a session. They contain no data. Every `/api/*` endpoint checks the session, the staff flag and the per-model permissions itself, and answers with a JSON error envelope (`unauthenticated`, `forbidden`, `csrf_failed`, `validation_failed`, ...).
+</Callout>
+
+## Working with records
+
+Click a row (or press Enter on it) and the record opens in a wide panel beside the list. The address bar follows it (`?record=7`, `&mode=edit`), so Back, refresh and a pasted link all land on the same record, and the list behind keeps its search, filters, sort and page. **Open full page** in the panel's header leads to the same record on a page of its own, at `<admin base>/app/models/<table>/<id>`.
+
+- **Preview** shows every value the way its field is meant to be read: dates in your time zone with the relative time on hover, choices as badges, JSON as a collapsible tree, markdown rendered, files as cards. Every related record is a link, and related lists open filtered to this record. Press `e` to edit.
+- **Edit and New** are generated from the model's fields, in declared order. Foreign keys and many-to-many fields are chosen by searching the server, so large tables are never loaded into a dropdown. `Save` sends only the fields you changed; the menu beside it saves and continues, or saves and starts another. `Ctrl+S` / `Cmd+S` saves.
+- **Filters** in a list's toolbar tick values for a choice or a yes/no field, and pick **related records** for a foreign key: the choices are searched on the server (so a table of a million rows is never loaded), the chosen records stay at the top, and the chip carries their names (two, then "+N" with the rest on hover) rather than their ids. A record you may not open is shown as "Restricted" with a lock; the filter still applies. The filters live in the address bar, one `filter_<field>[]=<value>` parameter per value (a value may contain a comma), so a link such as "this author's posts" is just a URL; the older `filter_<field>=a,b` spelling still opens.
+- **A refused search, sort or filter is shown as refused.** If the server cannot use part of a list's request (a filter on a field that was renamed, say, from an old bookmark), the list shows that part in red, says which, shows **no rows**, and offers the one action that removes it ("Clear filters", "Reset sorting", "Clear the search"). It never shows rows that ignore what the address asks for, so "select all that match" can never act on rows the filter was meant to exclude. A model with nothing searchable has no search box. An empty model offers to create its first record; a list whose filters match nothing offers to clear them.
+- **Actions ask first when they are marked `danger`.** The question is the action alone ("Suspend?") and the body says what it applies to ("This applies to MBR-01042.", "…to 8 memberships.", "…to all 2,814 memberships that match."); the button names the action in the destructive colour, and danger actions sit last in the row menu and the bulk bar. The built-in **Delete** says what it does to that model: "This can't be undone.", or on a model whose deletes go to the Trash, "It moves to Trash and can be restored.". An action with its own confirm wording asks with that, and says how many rows it touches. Nothing claims an action is irreversible unless its author said so.
+- **History** closes a record's preview: the newest changes, each with when, who and what ("updated Post #3 (via api)"). **View all N changes** (or the clock button in the panel's header) opens the full history inside the same panel, paged, and **Back to record** returns. It is read through the record's own history, which needs only permission to view the model, so anyone who can open the record can read it. A person you may not look up shows as "Restricted" with a lock, and a change made with no signed-in user as "No user". **Open in audit log** appears only if you may read the audit log, and opens it filtered to this record.
+- **Child rows** (a model's inlines) are edited in a table inside the record's form: change a cell, add a row, or remove one (undoable until you save). Only the rows you touched are sent, and a message about a row appears on that row.
+- **Unsaved changes are never lost silently.** Closing the panel, pressing Esc, opening another record, following a link or pressing Back asks first; reloading the tab uses the browser's own prompt.
+- **Validation** messages appear under the field they are about. JSON that does not parse is flagged as you type and is never sent.
+- **Passwords** are write-only. A model with a password column shows a **Password** field on its New form (type it, with an eye button to check it) and, on an existing record, a closed "Hidden. It is never shown." row with a **Change password** button. Opening it and leaving it empty changes nothing, **Cancel** throws away what was typed, and a typed password counts as an unsaved change. After saving, one message says what actually happened ("Password changed. 3 sessions ended.", or "Saved. Password changed. 3 sessions ended." when other fields changed too); if the app's session store cannot end other sessions, it says so in a warning that stays until you dismiss it, because that is when someone resetting a compromised account needs to know.
+
+The JSON and markdown editors are plain text areas with a live check and preview, so they work under a strict content security policy.
+
+## The overview
+
+The home screen is a grid of the widgets your account may see (the same ones the dashboard declares), each loading, failing and filtering on its own: one slow or broken widget never holds up the rest, and a widget that could not load says so and offers **Try again**. A widget's own controls sit in its header: a period or a choice applies at once, and a date-and-time range opens a calendar with the times in your time zone (stated) and **Apply** stays off until the end is after the start. The controls always show what the server says is in force, never what you asked for, so a range the server did not apply cannot look applied; a widget with no range in force shows the control's name instead of a stale window. **Clear** in a range asks the server to forget it.
+
+If the server refuses a range (a hand-edited address, say), the widget keeps the numbers it last showed, the control keeps naming the window those numbers belong to and turns red, and one line under it gives the server's reason. When there is nothing earlier to show, the widget draws no chart, gives the same reason, and offers one action, **Reset the range**, which loads the default window; "Try again" would only repeat the refused request. A widget that has rows to export shows an **Export** button next to its controls: a plain download of the CSV under the same filters as the numbers on screen.
+
+Every tile has an **options** button at its top right. Its menu says where the tile stands ("Position 2 of 10") and offers **Move earlier** and **Move later**; the first tile cannot move earlier and the last cannot move later. "Earlier" follows reading order (left to right, then down), so it is up on a phone. A move shows at once and is saved at once, for you only: there is no edit mode and no Save button. The tile you moved wears a ring for a moment, keyboard focus returns to its options button so you can repeat the move, and a screen reader hears "Revenue moved earlier. Position 1 of 10." Tile sizes come from the server (the size you saved, else the one the widget was registered with); arranging changes the order only.
+
+If the server refuses a move, the tiles go back, the dashboard is read again, and the tile you moved says "Not moved." with the server's reason (a reason about another tile starts with that tile's title). If the server cannot be reached the tiles go back and the line reads "Not moved. The server did not answer." The line can be dismissed and clears on the next move that saves.
+
+## When your session ends
+
+If the server stops recognising you while you work (the session expired, or you signed out in another tab), the page stays exactly where it is and a dialog says **Your session ended**. Sign in again in the dialog and carry on: the form you were editing keeps what you typed, and the same save goes through. Your username is kept for you. If someone else signs in there, they start from the overview and nothing of your page, unsaved edits included, carries over. Signing out on purpose goes to the sign-in page as usual.
+
+## Audit log
+
+The sidebar's **System** group lists what you are allowed to open, and is absent when that is nothing. The audit log is for anyone who holds permission to view the audit trail (a superuser holds everything), and a model's list header then shows a **History** button that opens the log filtered to that model; Plugins, Databases, Schema and Database views are for superusers. A control you cannot use is not drawn, rather than drawn disabled. The audit log is at `<admin base>/app/system/audit`: the screen at `<admin base>/app/system/audit`: who changed what, and when, across every model marked `#[umbral(audited)]`, newest first. Open an entry to see each field's before and after beside the list. Filters (including a date-and-time range, in your time zone) and the open entry live in the address bar, so a link to "every change to this record" is just a URL. The list always runs newest first, as the When header says, and the total is shown beside the pager. If the server refuses a date range (a malformed bound in a hand-edited link, say), the When filter turns red, the reason is shown, and the list stays empty rather than quietly showing unfiltered rows; "Clear the date filter" removes only the range. Any other parameter the server refuses (an actor it cannot use, say) is named the same way, with the server's reason, and "Clear filters" removes them.
+
+A change made with no signed-in user (a background task, a command) shows **No user** where the person would be, with where it came from ("cli", "task") as a small chip beside it, and the open entry says "Not recorded" when even that is unknown.
+
+A column marked `#[umbral(secret)]` is recorded as changed without its values, and the entry says so ("Changed. Value not recorded.") instead of showing an empty before and after. An entry whose values were erased on request says "Values erased." In an app that audits nothing the screen says how to start. When a write happened but the row could not be read back afterwards, so the new values were not recorded, a note above the changes says "The new values were not recorded for this change." and each field shows what it was before with "Not recorded" in place of the new value (never a dash, which would read as emptied); a change that really emptied a field still shows as that. An entry that is both erased and unrecorded shows only the erasure.
+
+## Plugins
+
+The **Plugins** screen in the System group (superusers only) lists everything the app loads, in load order: how many models each plugin owns, and where its migrations stand. Pick a plugin to see its models (each opens its list; the audit trail's name opens the audit log instead, as it is not a model you can browse, and the admin's own history table is named in plain text with a note that it is read through each record's History), the plugins it depends on, its newest migrations with their status (pending, out of order, or applied but missing from disk are named, never folded into "applied") and the commands it adds. If the migration report cannot be built the screen says so instead of showing zeros.
+
+## Databases
+
+**Databases** (System group, superusers only) shows each connection the app uses: its backend and version, how many connections are in use out of the most it may open, and how many models live on it. A database that does not answer says "Could not reach this database." and shows no figures, never zeros. Below, the migrations by plugin: what is applied, what is pending (with the command that applies it, `umbral migrate`), and a separate alert when a migration is recorded as applied but its file is missing or it was applied out of order. PostgreSQL databases list their installed extensions. Nothing on the screen changes the database.
+
+## Schema and database views
+
+**Schema** (System group, superusers only) shows how your models link to each other, as the registry declares them rather than as the database holds them. Choose a model to read what it links to and what links to it (many to one, one to one, many to many), pick a field to see whether it is required and what happens on delete, and follow any name to recentre on that model. **Database views** lists the models backed by a SQL view or a materialized view, with each one's definition and fields; browse its rows like any other model. The graph drawing and refreshing a materialized view are not in 0.0.14.
+
+## Content Security Policy
+
+The app is designed for a strict policy such as `SecurityConfig::production_hardened()` (`default-src 'self'`): its page has no inline scripts, it loads nothing from a CDN, and it bundles its own fonts and icons. The page bootstrap is a `<meta>` tag, not a script, and the build fails if an inline `<script>` ever appears in the shell.
+
+<Callout type="warning">
+The first path segment `app` is reserved under the admin base, like `login` and `api`. A registered model whose table is literally named `app` is shadowed in the classic admin.
+</Callout>
+
+## Working on the admin UI
+
+Only changing the UI needs Node. The source is in `plugins/umbral-admin/ui/`, and its production build, `ui/dist/`, is committed so every consumer of the crate gets a working admin.
+
+```sh
+cd plugins/umbral-admin/ui
+npm ci            # once
+npm run dev       # http://localhost:5173, proxies the API to your running app
+npm test          # Vitest
+npm run build     # type-check + build + record ui/dist/.source-hash
+```
+
+`npm run dev` proxies `/admin/api`, `/admin/login` and `/static` to `http://127.0.0.1:8000`. Point it at another app with `UMBRAL_ADMIN_TARGET`, and match a custom base path with `UMBRAL_ADMIN_BASE`.
+
+A missing or malformed `ui/dist` fails `cargo build` with the command to fix it. A `dist` that is out of date with `ui/src` fails the test suite (`tests/spa_dist.rs`), so a stale UI cannot be released. The files under `ui/src/__tests__/` and `ui/src/__contracts__/` (the Data API's recorded responses, which the UI tests read) are not inputs to the build, so changing them never makes `dist` stale.
+
+For the design rationale, see `docs/superpowers/specs/2026-12-23-admin-spa-design.md` in the repository.
