@@ -39,7 +39,7 @@ use super::error::ApiError;
 use super::list::refusal_fields;
 use super::model::{self, ModelCx};
 use super::records::{delete_failure, scalar_id};
-use super::{actions, csrf};
+use super::{actions, csrf, labels};
 use crate::AdminState;
 use crate::config::{Action, ActionInvocation, ActionResult, resolve_actions};
 use crate::discovery::pk_column;
@@ -51,6 +51,17 @@ const ALL_MATCHING_CAP: usize = 10_000;
 
 /// How many ids an audit entry lists before it says "and N more".
 const AUDIT_IDS: usize = 20;
+
+/// What the built-in delete says it did: it names the thing, in the same words the confirm
+/// dialog uses ("Deleted the brand." for one, "Deleted 2 brands." for several), not a
+/// count of "record(s)". `singular` and `plural` are the model's labels in sentence case.
+fn deleted_message(deleted: u64, singular: &str, plural: &str) -> String {
+    if deleted == 1 {
+        format!("Deleted the {}.", labels::in_prose(singular))
+    } else {
+        format!("Deleted {deleted} {}.", labels::in_prose(plural))
+    }
+}
 
 const REDIRECT_REJECTED: &str = "Action completed; its redirect target was rejected.";
 
@@ -136,7 +147,11 @@ pub(crate) async fn run(
                 .await;
             match outcome {
                 Ok(deleted) => Ok(ActionResult::Toast {
-                    message: format!("Deleted {deleted} record(s)."),
+                    message: deleted_message(
+                        deleted,
+                        &labels::model_label_singular(&cx.meta.display),
+                        &state.registry.label_for(&cx.meta),
+                    ),
                     level: crate::config::ToastLevel::Success,
                 }),
                 Err(e) => {
@@ -504,7 +519,7 @@ async fn audit(cx: &ModelCx, key: &str, pks: &[String], failure: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
-    use super::safe_redirect;
+    use super::{deleted_message, safe_redirect};
 
     #[test]
     fn a_same_origin_path_is_followed() {
@@ -536,5 +551,26 @@ mod tests {
         ] {
             assert_eq!(safe_redirect(url), None, "{url:?} must not be followed");
         }
+    }
+
+    #[test]
+    fn the_delete_sentence_names_the_thing_not_a_count_of_records() {
+        assert_eq!(deleted_message(1, "Brand", "Brands"), "Deleted the brand.");
+        assert_eq!(deleted_message(2, "Brand", "Brands"), "Deleted 2 brands.");
+        assert_eq!(
+            deleted_message(1, "Order line", "Order lines"),
+            "Deleted the order line."
+        );
+        // Nothing left to delete by the time it ran: still plural, still named.
+        assert_eq!(deleted_message(0, "Brand", "Brands"), "Deleted 0 brands.");
+        // A developer's own label, with an acronym kept.
+        assert_eq!(
+            deleted_message(3, "API token", "API tokens"),
+            "Deleted 3 API tokens."
+        );
+        assert!(
+            !deleted_message(2, "Brand", "Brands").contains("record"),
+            "no `record(s)`"
+        );
     }
 }

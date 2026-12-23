@@ -152,24 +152,50 @@ pub(crate) fn plural(word: &str) -> String {
 /// record ("Add Order Line") is [`display_words`]. A developer's own wording
 /// is `AdminModel::label(..)`, which this never overrides.
 pub(crate) fn model_label(display: &str) -> String {
-    let words: Vec<String> = display_words(display)
+    let mut words = sentence_words(display);
+    if let Some(last) = words.last_mut() {
+        *last = plural(last);
+    }
+    words.join(" ")
+}
+
+/// ONE record of a model, in sentence case: `OrderLine` is `"Order line"`, `OrderSKU` is
+/// `"Order SKU"`, `Brand` is `"Brand"`. The plural is [`model_label`]; this is what a
+/// sentence about a single record names ("Deleted the order line.").
+pub(crate) fn model_label_singular(display: &str) -> String {
+    sentence_words(display).join(" ")
+}
+
+/// The words of a display name in sentence case: the first word as written, the rest in
+/// lower case unless they are acronyms.
+fn sentence_words(display: &str) -> Vec<String> {
+    display_words(display)
         .split(' ')
-        .map(str::to_string)
-        .collect();
-    let last = words.len().saturating_sub(1);
-    words
-        .into_iter()
         .enumerate()
         .map(|(i, word)| {
-            let word = if i == 0 || is_acronym(&word) {
-                word
+            if i == 0 || is_acronym(word) {
+                word.to_string()
             } else {
                 word.to_lowercase()
-            };
-            if i == last { plural(&word) } else { word }
+            }
         })
-        .collect::<Vec<_>>()
-        .join(" ")
+        .collect()
+}
+
+/// A label as it reads inside a sentence ("Deleted the brand."): the first letter in lower
+/// case, unless it starts an acronym, which a capital SECOND letter says ("API tokens",
+/// "OAuth clients", "USD amounts"). The same rule as the single-page admin's `inProse`
+/// (`ui/src/lib/text.ts`), so a sentence the server writes names a model the way the
+/// dialog beside it does.
+pub(crate) fn in_prose(label: &str) -> String {
+    let mut chars = label.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    if chars.next().is_some_and(char::is_uppercase) {
+        return label.to_string();
+    }
+    first.to_lowercase().chain(label.chars().skip(1)).collect()
 }
 
 /// True for a column the API must never describe or return: secrets, the
@@ -326,5 +352,26 @@ mod tests {
         assert_eq!(display_words("order_line"), "Order Line");
         assert_eq!(display_words("Address2Line"), "Address2 Line");
         assert_eq!(display_words(""), "");
+    }
+
+    #[test]
+    fn one_record_of_a_model_is_named_in_sentence_case() {
+        assert_eq!(model_label_singular("Brand"), "Brand");
+        assert_eq!(model_label_singular("OrderLine"), "Order line");
+        assert_eq!(model_label_singular("OrderSKU"), "Order SKU");
+        assert_eq!(model_label_singular("order_line"), "Order line");
+        assert_eq!(model_label_singular(""), "");
+    }
+
+    #[test]
+    fn a_label_reads_in_prose_with_its_acronyms_kept() {
+        assert_eq!(in_prose("Brand"), "brand");
+        assert_eq!(in_prose("Order items"), "order items");
+        // A capital second letter says the first belongs to an acronym.
+        assert_eq!(in_prose("API tokens"), "API tokens");
+        assert_eq!(in_prose("OAuth clients"), "OAuth clients");
+        assert_eq!(in_prose("USD"), "USD");
+        assert_eq!(in_prose("A"), "a");
+        assert_eq!(in_prose(""), "");
     }
 }

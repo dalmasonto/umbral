@@ -149,6 +149,35 @@ async fn the_built_in_delete_removes_the_selected_rows_and_only_those() {
 }
 
 #[tokio::test]
+async fn the_delete_toast_names_what_was_deleted_in_the_models_own_words() {
+    let ids = seed("bdplain", &["solo", "pair a", "pair b"]).await;
+
+    // One row: "the <thing>".
+    let one = run_delete("bdplain", &[ids[0]]).await;
+    assert_eq!(one.status.as_u16(), 200, "body: {}", one.raw);
+    assert_eq!(
+        one.body["result"]["message"], "Deleted the bd plain.",
+        "{}",
+        one.raw
+    );
+    assert_eq!(one.body["result"]["level"], "success", "{}", one.raw);
+
+    // Several: the count and the plural, the nouns the confirm dialog uses.
+    let two = run_delete("bdplain", &[ids[1], ids[2]]).await;
+    assert_eq!(two.status.as_u16(), 200, "body: {}", two.raw);
+    assert_eq!(
+        two.body["result"]["message"], "Deleted 2 bd plains.",
+        "{}",
+        two.raw
+    );
+    assert!(
+        !two.raw.contains("record(s)"),
+        "the old count-of-records wording is gone: {}",
+        two.raw
+    );
+}
+
+#[tokio::test]
 async fn a_model_that_lists_delete_selected_keeps_the_built_in_at_row_scope() {
     let delete = delete_entry("bdlisted").await;
 
