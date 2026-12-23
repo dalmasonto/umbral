@@ -25,6 +25,7 @@ The API uses the same session cookie as the rest of the admin, and only staff us
 | 404 | `not_found` | Unknown model, row or path. |
 | 409 | `conflict` | The record's current state forbids the request, for example deleting a record other records still reference. |
 | 400 | `bad_request` | A malformed body or query parameter. |
+| 413 | `payload_too_large` | A multipart upload larger than the model's file fields accept in all. |
 | 422 | `validation_failed` | The data was rejected. Adds `fields` (`{ "<column>": ["message"] }`) and `non_field` (`["message"]`). |
 | 429 | `rate_limited` | Too many sign-in attempts. Carries a `Retry-After` header with the seconds to wait. |
 | 500 | `internal` | Something failed on the server. The message never contains SQL. |
@@ -240,6 +241,35 @@ curl -b cookies.txt -X PATCH http://localhost:8000/admin/api/models/post/3 \
 - **You can only write what the schema lists.** The primary key, read-only columns and framework-stamped columns in a body are ignored, so a client can send a whole record back unchanged, but cannot set them. A name that is not in the schema, including a secret column, is a `422` on that name, with the same message for both so a response never confirms that a secret column exists. A model's configured `password_field` and inline rows are not writable through this endpoint yet and are refused the same way.
 - **Deleting a referenced record is a `409`.** The record stays, and the message says why.
 - **Permissions are per action.** `POST` needs `add`, `PATCH` needs `change`, `DELETE` needs `delete`, each checked on the server before anything is written. Every successful write is audit-logged with the record's id. If the user may add or change a model but not view it, the response to their write names only what was written (`table`, `pk`, `id`, `perms`) and does not hand the record back.
+
+### Files
+
+A file or image field (kind `file` or `image` in the schema) is written by uploading, in the same request as the rest of the record: send `multipart/form-data` instead of JSON. One part named `body` holds the JSON object exactly as above, and every other part is a file named after its field.
+
+```bash
+curl -b cookies.txt -X PATCH http://localhost:8000/admin/api/models/profile/3 \
+  -H 'X-CSRF-Token: <token>' \
+  -F 'body={"name": "Ada"}' \
+  -F 'avatar=@ada.png;type=image/png'
+```
+
+- **Per field:** leave it out and the stored file stays; send a file part and it replaces the file; send `"avatar": null` in `body` and the file is removed (a `422` on a field that is required, since `required` in the schema is true for a file column that is not nullable and has no default; a create without one is the same `422`, `"This file is required."`).
+- **You cannot name a key.** A JSON string for a file field is a `422` (`"Upload a file, or send null to remove it."`): a file reaches a column only by being uploaded in the same request, so a client cannot point a record at somebody else's file. The descriptor a read returned, sent back with the rest of the record, means "unchanged".
+- **What a field accepts** is in the schema: `max_size` (bytes) and `accept` (MIME types such as `image/png`, or families such as `image/*`; `[]` for any), only on file and image fields. Set them with `AdminModel::file_field("avatar", FileOptions::new().max_size(2 * 1024 * 1024).accept(&["image/png", "image/jpeg"]))`; the default is 10 MiB, and for an image field the image types (PNG, JPEG, GIF, WebP, SVG).
+- **Every file is checked before anything is stored**, so a refused request stores nothing and changes nothing. A problem is a `422` on the file's field: `"The file is larger than 2 MB."`, `"This file type is not allowed. Accepted: PNG, JPEG."`, `"This file does not look like a PNG."` (a file that claims to be an image has its first bytes checked, whatever the field accepts), `"The file is empty."`. A file for a field that takes none is `"This field does not take a file."`, and a file plus `null` for the same field is refused. A request over everything the model's file fields accept, plus room for the JSON, is a `413 payload_too_large`. With no storage backend (no `StoragePlugin`) an upload is a `409 conflict`.
+- **Storage.** The bytes go through the same storage `umbral-storage` wraps for every other upload, so the key is minted there, the active-content guard applies, and the file gets its `media_file` row. The admin then binds that row's `owner` to the signed-in user, which is what an owner-gated media mount compares: the person who uploaded it is served, anyone else is refused. A replaced or removed file is deleted once the record has saved, unless some other record still names its key.
+
+A file column is `null` or a descriptor when read (in a record, a list row, and the write's own answer):
+
+```json
+{ "key": "2026/12/9f2c-ada.png", "filename": "ada.png", "mime": "image/png", "size": 212044,
+  "preview_kind": "image", "url": "/media/2026/12/9f2c-ada.png", "thumbnail_url": null,
+  "language": null, "width": null, "height": null }
+```
+
+`filename`, `mime` and `size` come from the file's `media_file` row (one lookup for a whole page); a file with no row (no `StoragePlugin`, or stored before it was installed) is described from its key and extension, with `size: null`. `url` is the storage's own URL: with `umbral-storage` it is the media mount, which decides who may fetch it. **`width` and `height` are `null` on a read** (nothing stores them); a write's answer carries `uploaded: { "avatar": { …descriptor… } }` for the files it just stored, with the dimensions of a PNG, JPEG or GIF.
+
+`POST /api/uploads` stores one image for an editor to embed (a markdown or rich-text field), outside any record. It is staff-only, needs the CSRF header, takes `multipart/form-data` with the file as the part named `file`, accepts images up to 10 MiB, and answers `201` with the same descriptor, dimensions included.
 
 ### Inline rows
 

@@ -15,7 +15,7 @@ use umbral::orm::SqlType;
 use umbral::web::{HeaderMap, Json};
 
 use super::error::ApiError;
-use super::{actions, inline_rows, labels, model, password};
+use super::{actions, inline_rows, labels, model, password, uploads};
 use crate::AdminState;
 use crate::discovery::pk_column;
 use crate::permcheck::Action as Perm;
@@ -57,13 +57,19 @@ pub(crate) async fn schema(
             if labels::is_hidden_column(c) {
                 return None;
             }
-            Some(field_json(
-                c,
-                &readonly,
-                &searchable,
-                &filters,
-                password_field,
-            ))
+            let mut field = field_json(c, &readonly, &searchable, &filters, password_field);
+            // A file or image field also says what it accepts (`max_size` in
+            // bytes, `accept` as MIME types or families, `[]` for any), so a
+            // form can tell the person before anything is sent. Every other
+            // field carries neither key.
+            if uploads::is_file_column(c)
+                && let Some(object) = field.as_object_mut()
+            {
+                let rules = uploads::rules_for(cfg, c);
+                object.insert("max_size".to_string(), json!(rules.max_size));
+                object.insert("accept".to_string(), json!(rules.accept));
+            }
+            Some(field)
         })
         .collect();
     fields.extend(
@@ -148,13 +154,11 @@ pub(super) fn field_json(
         && !col.auto_now_add
         && password_field != Some(col.name.as_str());
     // validate_form's required rule: not nullable, no default, and not an
-    // input whose "empty" is itself a value (an unchecked box) or is carried
-    // outside the form (uploads).
-    let required = in_form
-        && !is_readonly
-        && !col.nullable
-        && col.default.is_empty()
-        && !matches!(kind, "bool" | "file" | "image");
+    // input whose "empty" is itself a value (an unchecked box). A file field IS
+    // required when its column is: the file arrives in the same request (a
+    // multipart write), and a create refuses a record without one.
+    let required =
+        in_form && !is_readonly && !col.nullable && col.default.is_empty() && kind != "bool";
     let choices: Vec<Value> = col
         .choices
         .iter()

@@ -87,7 +87,7 @@ pub use branding::{
 };
 pub use config::{
     Action, ActionInvocation, ActionResult, ActionScope, ActionVariant, AdminConfig, AdminContext,
-    AdminModel, BadgeMap, BadgeSpec, InlineKind, InlineModel, ToastLevel, Tone,
+    AdminModel, BadgeMap, BadgeSpec, FileOptions, InlineKind, InlineModel, ToastLevel, Tone,
 };
 pub use registry::{AdminRegistration, AdminRegistry, App as AdminApp};
 // The two builtin dashboard widgets — `Models by Plugin` (bar)

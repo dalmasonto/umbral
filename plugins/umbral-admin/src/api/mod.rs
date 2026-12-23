@@ -65,9 +65,11 @@ mod records;
 mod schema;
 mod session;
 mod system;
+pub(crate) mod uploads;
 pub(crate) mod window;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, patch, post};
 use umbral::routes::RouteSpec;
 
@@ -103,7 +105,9 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
         )
         .route(
             &format!("{base}/api/models/{{table}}"),
-            get(list::list).post(records::create),
+            get(list::list).merge(
+                post(records::create).layer(DefaultBodyLimit::max(uploads::MAX_REQUEST_BYTES)),
+            ),
         )
         .route(
             &format!("{base}/api/models/{{table}}/schema"),
@@ -130,9 +134,13 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
         // not reachable here.
         .route(
             &format!("{base}/api/models/{{table}}/{{id}}"),
-            get(records::detail)
-                .patch(records::update)
-                .delete(records::delete),
+            get(records::detail).delete(records::delete).merge(
+                patch(records::update).layer(DefaultBodyLimit::max(uploads::MAX_REQUEST_BYTES)),
+            ),
+        )
+        .route(
+            &format!("{base}/api/uploads"),
+            post(uploads::upload).layer(DefaultBodyLimit::max(uploads::MAX_REQUEST_BYTES)),
         );
     // The read-only schema, audit and system endpoints mount from their own
     // modules, one line each.
@@ -157,6 +165,7 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
         RouteSpec::new(at("/dashboard/layout"), vec!["GET", "PUT"]),
         RouteSpec::new(at("/dashboard/widgets/{key}/data"), vec!["GET"]),
         RouteSpec::new(at("/dashboard/widgets/{key}/export.csv"), vec!["GET"]),
+        RouteSpec::new(at("/uploads"), vec!["POST"]),
         RouteSpec::new(at("/models/{table}"), vec!["GET", "POST"]),
         RouteSpec::new(at("/models/{table}/schema"), vec!["GET"]),
         RouteSpec::new(at("/models/{table}/actions/{key}"), vec!["POST"]),

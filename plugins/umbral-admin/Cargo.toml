@@ -85,3 +85,7 @@ sha2 = "0.10"
 # registers is closed to anonymous readers. Dev-only and path-only (a versioned
 # dev-dep would block `cargo publish`); umbral-rest does not depend on this crate.
 umbral-rest = { path = "../umbral-rest" }
+# tests/api_uploads_owner.rs boots the real storage plugin to prove an admin upload
+# is tracked and bound to its owner. Dev-only and path-only; umbral-storage does
+# not depend on this crate.
+umbral-storage = { path = "../umbral-storage" }
