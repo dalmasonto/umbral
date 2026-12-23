@@ -110,11 +110,48 @@ POST /api/order/
 
 The order, its item, and the item's components are all inserted on one transaction, each FK auto-wired to its parent. `PATCH` upserts the same way at every level (update-by-pk, create-without-pk, ownership-scoped so a grandchild pk from another parent is a `404`).
 
-The rule is simple: **a level is written only if its parent's table also declared `.nested(...)`.** One declaration per level, no magic — and no silent drops. (If a table has no `.nested()` for an array key you send, that key is rejected rather than quietly ignored.) Depth is bounded at 16 to stop a cyclic declaration from recursing forever.
+The rule is simple: **a level is written only if its parent's table also declared `.nested(...)`.** One declaration per level, no magic — and no silent drops. (If a table has no `.nested()` for an array key you send, that key is rejected rather than quietly ignored.) Depth is bounded at 16 to stop a cyclic declaration from recursing forever, and one request may create at most 1,000 child rows across the whole tree, so a payload can't expand into an unbounded number of statements on one transaction; past either limit the request is rejected and nothing is written.
 
 <Callout type="info">
 Declaring `.nested()` on a mid-level table (like `OrderItem` above) currently also exposes it as its own `/api/order_item/` resource. If you don't want that, gate it with [permissions](./authentication) for now; a declare-nesting-without-exposing option is on the roadmap.
 </Callout>
+
+## Reusing shared rows: natural-key `lookup_by`
+
+A nested payload often mentions rows that should exist **once**: the category a post belongs to, the country on an address. Without help, sending `{ "name": "Meals" }` twice creates two categories, or fails on the unique constraint. Declare the natural key on the **referenced** resource and umbral looks the row up first and creates it only when it is missing, for both a forward foreign key and many-to-many items, in single and `bulk()` writes:
+
+```rust
+RestPlugin::default()
+    .resource(ResourceConfig::for_::<Category>().lookup_by(&["slug"]))
+    .resource(ResourceConfig::for_::<Blog>().bulk())
+```
+
+```http
+POST /api/blog/
+{
+  "title": "Single Post",
+  "categories": [ 3, { "name": "Meals" }, { "name": "Tech" }, { "name": "Tech" } ]
+}
+```
+
+If a `Meals` category already exists, the response reuses it, creates `Tech` once however many times it appears, and passes the plain id `3` straight through: the blog ends up with each distinct category exactly once.
+
+- **Opt-in per resource.** Naming a related object without declaring `lookup_by` on its resource is a `400` whose message tells you to declare it, rather than silently inserting a duplicate.
+- **Composite keys.** Several columns (`lookup_by(&["tenant", "code"])`) form one key, ANDed together.
+- **Slug columns are derived first.** A column marked `#[umbral(slug_from = "name")]` is computed before the lookup, so `{ "name": "Meals" }` matches the existing `slug = "meals"` row instead of colliding with it.
+- **Scope still applies.** The lookup only sees rows the caller's object scope allows, so a payload can't probe or attach another tenant's row by guessing its natural key.
+- **Across the whole batch.** In a `bulk()` write the same key is resolved once for every item, so a hundred posts that mention `Tech` share one row.
+
+## One-to-one children
+
+When the child's foreign key to the parent is `unique` (a one-to-one), the child goes in as a **single object** and comes back as one, not an array:
+
+```http
+POST /api/user/
+{ "name": "Dalmas", "account": { "address": "1234 main", "country": { "name": "usa", "code": "us" } } }
+```
+
+Here `account` is a 1:1 child of `user`, and `country` is a forward foreign key on it resolved by `lookup_by(&["code"])`. The whole graph, any mix of 1:1, 1:N and many-to-many levels, is written in one transaction.
 
 ## Calling the writer without REST
 
