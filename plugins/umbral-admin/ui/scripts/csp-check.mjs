@@ -170,6 +170,11 @@ const click = (selector) => ({ click: selector });
 const clickText = (text) => ({ clickText: text });
 /** Give the first file input the generated PNG, the way a person choosing a file does (Chrome fires the input and change events). */
 const chooseFile = (selector) => ({ choose: selector });
+/** A real mouse click at the element's centre (the browser focuses what is clicked, which a synthetic `click` event does not). */
+const realClick = (selector) => ({ realClick: selector });
+/** A real key press, sent to whatever has focus (only Escape is mapped: the protocol wants its virtual key code). */
+const realKey = (key) => ({ realKey: key });
+const KEY_CODES = { Escape: 27 };
 /** No chart label reads "NaN", "undefined" or "Infinity": a formatter given the wrong kind of value (a number formatter on category names) prints that. */
 const NO_BROKEN_LABELS = `(() => [...document.querySelectorAll("svg text")].map((t) => t.textContent.trim()).filter((text) => /^(NaN|undefined|Infinity|-Infinity|null)$/.test(text)).slice(0, 3).map((text) => "a chart label reads " + JSON.stringify(text)))()`;
 
@@ -220,6 +225,20 @@ const FILE_PICK_DRAWN = `(() => {
   return problems;
 })()`;
 
+/**
+ * Closing the record sheet puts focus back on the row link that opened it (it fell to <body>: the sheet has no trigger, and a modal Dialog
+ * returns focus to its trigger only). The sheet is closed, and the active element is that very link.
+ */
+const FOCUS_BACK_ON_ROW = `(() => {
+  const row = document.querySelector("a[href$='?record=1']");
+  if (!row) return ["the row link was not found"];
+  const problems = [];
+  if (document.querySelector("[role=dialog]")) problems.push("the sheet is still open");
+  const now = document.activeElement;
+  if (now !== row) problems.push("focus is on " + (now ? now.tagName.toLowerCase() + (now.getAttribute("href") ? " " + now.getAttribute("href") : "") : "nothing") + ", not on the row link that opened the sheet");
+  return problems;
+})()`;
+
 const SCREENS = [
   // Tall, so every tile is on screen (and in the screenshot) at once.
   { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS] },
@@ -229,6 +248,7 @@ const SCREENS = [
   { name: "record sheet open", path: "/admin/app/models/cpost?record=1", steps: [wait(3000)] },
   { name: "audit log, entry open, at 1280px", path: "/admin/app/system/audit?entry=1", viewport: [1280, 800], steps: [wait(2500)], checks: [AUDIT_PANEL_FITS] },
   { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)], checks: [MENU_LABELS_QUIET] },
+  { name: "record sheet closed with Esc, focus back on its row", path: "/admin/app/models/cpost", steps: [wait(2500), realClick("a[href$='?record=1']"), wait(2500), realKey("Escape"), wait(1500)], checks: [FOCUS_BACK_ON_ROW] },
   // `cprofile` is the contract fixtures' model with image columns (`schema.file_field`, `record.file_descriptor`).
   { name: "file row, an image chosen", path: "/admin/app/models/cprofile?record=1", steps: [wait(3000), clickText("Edit"), wait(1500), chooseFile("input[type=file]"), wait(2000)], checks: [FILE_PICK_DRAWN] },
 ];
@@ -371,6 +391,20 @@ try {
       if (step.keydown) await cdp.call("Runtime.evaluate", { expression: `document.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(step.keydown)}, ctrlKey: true, bubbles: true }))` });
       // A Radix menu opens on pointerdown, not on click: a bare .click() leaves it shut and the screen measured would be the closed one.
       if (step.clickText) await cdp.call("Runtime.evaluate", { expression: `(() => { const el = [...document.querySelectorAll("[role=dialog] button, [role=dialog] [role=radio]")].find((b) => b.textContent.trim() === ${JSON.stringify(step.clickText)}); if (!el) return; for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" })); })()` });
+      if (step.realClick) {
+        const at = (await cdp.call("Runtime.evaluate", { expression: `(() => { const el = document.querySelector(${JSON.stringify(step.realClick)}); if (!el) return null; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`, returnByValue: true })).result.result.value;
+        if (!at) throw new Error(`${screen.name}: no element matches ${step.realClick}, so there is nothing to click`);
+        const { x, y } = JSON.parse(at);
+        await cdp.call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none" });
+        await cdp.call("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+        await cdp.call("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+      }
+      if (step.realKey) {
+        const code = KEY_CODES[step.realKey];
+        if (!code) throw new Error(`${screen.name}: no virtual key code for ${step.realKey}`);
+        await cdp.call("Input.dispatchKeyEvent", { type: "keyDown", key: step.realKey, code: step.realKey, windowsVirtualKeyCode: code });
+        await cdp.call("Input.dispatchKeyEvent", { type: "keyUp", key: step.realKey, code: step.realKey, windowsVirtualKeyCode: code });
+      }
       if (step.choose) {
         const { root } = (await cdp.call("DOM.getDocument")).result;
         const { nodeId } = (await cdp.call("DOM.querySelector", { nodeId: root.nodeId, selector: step.choose })).result;
