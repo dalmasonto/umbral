@@ -1,5 +1,6 @@
 import { useConfirmedAction } from "@/features/models/use-confirmed-action";
 import type { ModelAction, ModelSchema } from "@/lib/api-types";
+import { inProse } from "@/lib/text";
 
 /**
  * Run a model action on ONE record from its Sheet: the same confirm-then-run path as the list's (a destructive action
@@ -9,7 +10,7 @@ import type { ModelAction, ModelSchema } from "@/lib/api-types";
 export function useRecordActions({ schema, id, subject, onDeleted }: { schema: ModelSchema; id: string; /** What the record is called, for the confirm question. */ subject?: string | undefined; onDeleted: () => void }) {
   const actions = useConfirmedAction({
     table: schema.table,
-    noun: schema.label.toLowerCase(),
+    noun: inProse(schema.label),
     softDelete: schema.soft_delete,
     onSuccess: (action) => {
       if (action.key === "delete") onDeleted();

@@ -19,6 +19,7 @@ import { RecordPreview } from "@/features/records/record-preview";
 import { useRecordActions } from "@/features/records/use-record-actions";
 import type { ModelSchema, RecordDoc } from "@/lib/api-types";
 import { paths, type SheetMode } from "@/lib/links";
+import { inProse } from "@/lib/text";
 
 export interface SurfaceProps {
   schema: ModelSchema;
@@ -62,7 +63,7 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
     });
   }, [creating, opened?.id, opened?.label, schema.table, schema.label, schema.label_singular, schema.icon]);
 
-  const title = creating ? `New ${singular.toLowerCase()}` : (doc?.label ?? (query.isError ? "Record" : "Loading…"));
+  const title = creating ? `New ${inProse(singular)}` : (doc?.label ?? (query.isError ? "Record" : "Loading…"));
   const canChange = doc?.perms.change ?? false;
 
   return (
@@ -126,7 +127,7 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
           <RecordEditor schema={schema} doc={null} nav={nav} />
         ) : (
           <Body>
-            <ForbiddenState message={`You may not add ${schema.label.toLowerCase()}.`} />
+            <ForbiddenState message={`You may not add ${inProse(schema.label)}.`} />
           </Body>
         )
       ) : query.isPending ? (
@@ -139,12 +140,12 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
             // A record that is gone (deleted, or the link is wrong): say which record, and offer the two places to go.
             <EmptyState
               icon="circle-help"
-              title={`This ${singular.toLowerCase()} doesn't exist`}
+              title={`This ${inProse(singular)} doesn't exist`}
               description="It may have been deleted, or the link is wrong."
               action={
                 <div className="flex flex-wrap justify-center gap-2">
                   <Button asChild variant="outline">
-                    <Link to={paths.model(schema.table)}>Back to {schema.label.toLowerCase()}</Link>
+                    <Link to={paths.model(schema.table)}>Back to {inProse(schema.label)}</Link>
                   </Button>
                   {/* A deleted record's history is the usual next question; only offered to someone who may read the log. */}
                   {capabilities.audit_log && id && (
@@ -172,7 +173,7 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
           <RecordEditor key={String(doc.record[doc.pk])} schema={schema} doc={doc} nav={nav} />
         ) : (
           <Body>
-            <ForbiddenState message={`You can view this ${singular.toLowerCase()} but not change it.`} />
+            <ForbiddenState message={`You can view this ${inProse(singular)} but not change it.`} />
           </Body>
         )
       ) : (

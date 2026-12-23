@@ -16,6 +16,7 @@ import { useLeaveGuard } from "@/features/records/use-leave-guard";
 import { useRecordActions } from "@/features/records/use-record-actions";
 import { isApiError } from "@/lib/api";
 import { isFullRecord, type ModelSchema, type RecordDoc, type RecordWriteAnswer } from "@/lib/api-types";
+import { inProse } from "@/lib/text";
 
 const NO_ERRORS: ServerErrors = { byField: {}, general: [] };
 
@@ -89,7 +90,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
   });
   const deleteAction = schema.actions.find((action) => action.key === "delete");
   const canDelete = !creating && !!deleteAction && doc.row_actions.includes("delete");
-  const label = (schema.label_singular ?? "record").toLowerCase();
+  const label = inProse(schema.label_singular ?? "record");
 
   const change = (name: string, value: FormValue) => {
     setValues((current) => ({ ...current, [name]: value }));

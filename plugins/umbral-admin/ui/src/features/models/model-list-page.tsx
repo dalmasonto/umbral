@@ -11,6 +11,7 @@ import { TextLink } from "@/components/entity-link";
 import { auditForModel } from "@/features/audit/audit-params";
 import type { ModelAction, ModelSchema } from "@/lib/api-types";
 import { formatNumber } from "@/lib/format";
+import { inProse } from "@/lib/text";
 import { RecordSheet } from "@/features/records/record-sheet";
 import { paths, parseSheetState, withSheet } from "@/lib/links";
 import { useModelList, useModelSchema } from "@/features/models/api";
@@ -71,7 +72,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
   const valueLabel = (field: string, value: string) =>
     fields.get(field)?.choices.find((choice) => String(choice.value) === value)?.label ?? schema.badges[field]?.[value]?.label ?? value;
   const pluginLabel = nav.data?.apps.find((app) => app.plugin === schema.plugin)?.label ?? schema.plugin;
-  const noun = schema.label.toLowerCase();
+  const noun = inProse(schema.label);
   const filtering = params.search !== "" || Object.keys(params.filters).length > 0;
   // When the server refuses part of the query (a filter, the sort, the search: a 422 naming it) the screen says which
   // part, shows no rows, and offers the one action that removes it. It never shows rows that ignore what the address
@@ -83,7 +84,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
   const refusals: Array<{ message: string; action: string; run: () => void }> = [];
   if (refusedFilterFields.length > 0) {
     refusals.push({
-      message: refusedFilterFields.map((field) => `The ${(fields.get(field)?.label ?? field).toLowerCase()} filter was refused: ${(refusedByField[field] ?? []).join(" ")}`).join(" "),
+      message: refusedFilterFields.map((field) => `The ${inProse(fields.get(field)?.label ?? field)} filter was refused: ${(refusedByField[field] ?? []).join(" ")}`).join(" "),
       action: "Clear filters",
       run: () => changeList({ filters: Object.fromEntries(Object.entries(params.filters).filter(([field]) => !refusedFilterFields.includes(field))) }),
     });
@@ -130,7 +131,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
 
   // Two different empties: a model with nothing in it yet (offer to create the first), and a list whose search or
   // filters match nothing (offer to clear them). The sheet that fixes this copy is the design's /admin/states.
-  const singular = (schema.label_singular ?? "record").toLowerCase();
+  const singular = inProse(schema.label_singular ?? "record");
   const emptyBody = params.trash ? (
     <EmptyState icon="trash-2" title="Trash is empty" description="Deleted records show up here." />
   ) : filtering ? (
@@ -212,7 +213,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
           {schema.perms.add && (
             <Button onClick={() => setSearch((current) => withSheet(current, { mode: "create" }))}>
               <Icon name="plus" className="size-3.5" />
-              New {(schema.label_singular ?? "record").toLowerCase()}
+              New {inProse(schema.label_singular ?? "record")}
             </Button>
           )}
         </div>

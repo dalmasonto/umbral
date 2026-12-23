@@ -10,6 +10,7 @@ import { humanize } from "@/features/system/plugins-page";
 import { incomingKind, incomingOf, modelsInScope, onDeleteWords, outgoingKind, outgoingOf, pluginsOf, relationsInScope } from "@/features/system/schema-relations";
 import type { ModelTarget, SchemaGraph } from "@/lib/api-types";
 import { cn } from "@/lib/utils";
+import { inProse } from "@/lib/text";
 
 const ALL = "__all__";
 
@@ -155,7 +156,7 @@ function SchemaBody({ graph }: { graph: SchemaGraph }) {
               </div>
               {onDeleteWords(chosen) && (
                 <div className="flex items-baseline justify-between gap-3">
-                  <dt className="text-muted-foreground">When the {(labelOf.get(chosen.to) ?? chosen.to).toLowerCase()} is deleted</dt>
+                  <dt className="text-muted-foreground">When the {inProse(labelOf.get(chosen.to) ?? chosen.to)} is deleted</dt>
                   <dd>{onDeleteWords(chosen)}</dd>
                 </div>
               )}
