@@ -233,3 +233,38 @@ describe("the date and time range", () => {
     expect(await screen.findByText(/of 6,706/)).toBeInTheDocument();
   });
 });
+
+describe("a date range the server refuses", () => {
+  const refusing = () => {
+    const api = server([row()]);
+    api.handlers["GET /staff/api/audit"] = (request) => {
+      const query = new URL(request.url).searchParams;
+      return query.has("start")
+        ? envelope(422, "validation_failed", "Fix the errors.", { fields: { start: ["Not an ISO-8601 instant with an offset."] } })
+        : json(200, list([row()]));
+    };
+    return api;
+  };
+  const url = "/staff/app/system/audit?model=membership&start=garbage&end=2026-12-19T20:00:00%2B03:00";
+
+  it("is shown as refused with its reason, never as the unfiltered list", async () => {
+    renderApp({ api: refusing(), entries: [url] });
+    expect(await screen.findByRole("alert")).toHaveTextContent("The date range was refused: Not an ISO-8601 instant with an offset.");
+    // Not one row of the unfiltered list, while the URL still claims a filter.
+    expect(screen.queryByRole("table", { name: "Audit log" })).not.toBeInTheDocument();
+    expect(screen.getByText("No results")).toBeInTheDocument();
+    // The When filter stays in the toolbar, in the refused tone, beside the filter that was not refused.
+    const chips = screen.getByRole("group", { name: "Active filters" });
+    // The label sits inside the chip; the refused tone is on the chip that holds it.
+    expect(within(chips).getByText("When").parentElement).toHaveClass("text-destructive");
+    expect(within(chips).getByText("Model")).toBeInTheDocument();
+  });
+
+  it("'Clear the date filter' removes only the range, and the other filters stay", async () => {
+    const { router } = renderApp({ api: refusing(), entries: [url] });
+    await userEvent.click(await screen.findByRole("button", { name: "Clear the date filter" }));
+    await waitFor(() => expect(router.state.location.search).toBe("?model=membership"));
+    expect(await screen.findByRole("table", { name: "Audit log" })).toBeInTheDocument();
+    expect(screen.queryByText("No results")).not.toBeInTheDocument();
+  });
+});

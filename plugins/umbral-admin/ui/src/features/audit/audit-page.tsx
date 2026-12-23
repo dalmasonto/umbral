@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useSearchParams } from "react-router";
+import { isApiError } from "@/lib/api";
 import { EntityLink, RecordLink } from "@/components/entity-link";
 import { Icon } from "@/components/icon";
 import { QueryBoundary } from "@/components/query-boundary";
@@ -60,6 +61,11 @@ export function AuditPage() {
   const active = AUDIT_FILTERS.filter((key) => params.filters[key]);
   const ranged = !!params.range.start && !!params.range.end;
   const filtering = active.length > 0 || ranged;
+  // A range the server refuses (a hand-edited or stale URL) is shown as refused, with its reason. It is never dropped
+  // silently and the list never falls back to the unfiltered rows while the URL still claims a filter.
+  const refusal = list.isError && isApiError(list.error) && list.error.code === "validation_failed" ? list.error : null;
+  const rangeRefusal = refusal ? [...(refusal.fields["start"] ?? []), ...(refusal.fields["end"] ?? [])] : [];
+  const rangeRefused = ranged && rangeRefusal.length > 0;
   const open = (id: string | number) => change({ entry: String(id) });
 
   const detail = params.entry && (
@@ -83,8 +89,14 @@ export function AuditPage() {
       {filtering && (
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Active filters">
           {ranged && (
-            <span className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-muted pl-2.5 pr-1 text-sm">
-              <span className="text-muted-foreground">When</span>
+            <span
+              className={cn(
+                "inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-md border pl-2.5 pr-1 text-sm",
+                rangeRefused ? "border-destructive/30 bg-destructive/10 text-destructive" : "border-border bg-muted",
+              )}
+            >
+              {rangeRefused && <Icon name="circle-alert" className="size-3.5" />}
+              <span className={rangeRefused ? undefined : "text-muted-foreground"}>When</span>
               <span className="font-medium tabular-nums">{describeRange("datetime_range", params.range)}</span>
               <button
                 type="button"
@@ -116,8 +128,26 @@ export function AuditPage() {
         </div>
       )}
 
+      {rangeRefused && (
+        <p role="alert" className="text-sm text-destructive">
+          The date range was refused: {rangeRefusal.join(" ")}
+        </p>
+      )}
+
       <div className="grid grid-cols-12 items-start gap-4">
         <div className={cn("col-span-12 min-w-0", params.entry && wide ? "lg:col-span-8" : "")}>
+          {rangeRefused ? (
+            <EmptyState
+              icon="search"
+              title="No results"
+              description="The server could not use this date range, so no entries are shown rather than the wrong ones."
+              action={
+                <Button variant="outline" size="sm" onClick={() => change({ range: {} })}>
+                  Clear the date filter
+                </Button>
+              }
+            />
+          ) : (
           <QueryBoundary
             query={list}
             isEmpty={(data) => !data.enabled || data.rows.length === 0}
@@ -218,6 +248,7 @@ export function AuditPage() {
               </div>
             )}
           </QueryBoundary>
+          )}
         </div>
 
         {params.entry && wide && <div className="col-span-12 lg:sticky lg:top-20 lg:col-span-4">{detail}</div>}

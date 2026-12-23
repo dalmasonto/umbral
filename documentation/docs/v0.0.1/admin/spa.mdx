@@ -44,7 +44,7 @@ The JSON and markdown editors are plain text areas with a live check and preview
 
 ## Audit log
 
-Superusers get a **System** group in the sidebar. Its first screen is the audit log at `<admin base>/app/system/audit`: who changed what, and when, across every model marked `#[umbral(audited)]`, newest first. Open an entry to see each field's before and after beside the list. Filters (including a date-and-time range, in your time zone) and the open entry live in the address bar, so a link to "every change to this record" is just a URL. The list always runs newest first, as the When header says, and the total is shown beside the pager.
+Superusers get a **System** group in the sidebar. Its first screen is the audit log at `<admin base>/app/system/audit`: who changed what, and when, across every model marked `#[umbral(audited)]`, newest first. Open an entry to see each field's before and after beside the list. Filters (including a date-and-time range, in your time zone) and the open entry live in the address bar, so a link to "every change to this record" is just a URL. The list always runs newest first, as the When header says, and the total is shown beside the pager. If the server refuses a date range (a malformed bound in a hand-edited link, say), the When filter turns red, the reason is shown, and the list stays empty rather than quietly showing unfiltered rows; "Clear the date filter" removes only the range.
 
 A column marked `#[umbral(secret)]` is recorded as changed without its values, and the entry says so ("Changed. Value not recorded.") instead of showing an empty before and after. An entry whose values were erased on request says "Values erased." In an app that audits nothing the screen says how to start.
 
