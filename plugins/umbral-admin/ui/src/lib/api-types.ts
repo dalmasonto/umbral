@@ -118,6 +118,8 @@ export interface RecordRef {
   id: RecordId;
   table: string;
   label: string | null;
+  /** Which screen a link to this record's table opens. Only the audit endpoints say; absent means `model`. */
+  target?: ModelTarget;
 }
 
 /** The editor a field renders with. A value outside this list is rendered as plain text and reported. */
@@ -510,9 +512,9 @@ export interface AuditRow {
   /** create | update | delete | action, or whatever the app's own audit calls it. */
   action: string;
   actor: RecordRef | null;
-  model: { table: string; label: string };
+  model: { table: string; label: string; target?: ModelTarget };
   /** `exists` is false for a record that was deleted and null when the server could not tell. */
-  record: { table: string; id: RecordId; label: string | null; exists: boolean | null };
+  record: { table: string; id: RecordId; label: string | null; exists: boolean | null; target?: ModelTarget };
   /** What the change came through ("admin", "rest", ...). */
   source: string | null;
   scope: string | null;
@@ -608,8 +610,11 @@ export interface SchemaGraph {
   nodes: Array<{ table: string; label: string; plugin: string; database: string; view: boolean; primary_key: string; target?: ModelTarget }>;
   edges: Array<{
     from: string;
+    /** Which screen a link to each end opens; absent means `model`. */
+    from_target?: ModelTarget;
     field: string;
     to: string;
+    to_target?: ModelTarget;
     kind: "fk" | "o2o" | "m2m";
     /** Null for many-to-many, which has neither. */
     nullable: boolean | null;
@@ -621,6 +626,7 @@ export interface SchemaGraph {
 export interface SchemaViews {
   views: Array<{
     table: string;
+    target?: ModelTarget;
     label: string;
     plugin: string;
     database: string;

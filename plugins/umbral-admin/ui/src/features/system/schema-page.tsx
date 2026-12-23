@@ -7,8 +7,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useNav } from "@/app/nav";
 import { useSchemaGraph } from "@/features/system/api";
 import { humanize } from "@/features/system/plugins-page";
-import { incomingKind, incomingOf, modelsInScope, onDeleteWords, outgoingKind, outgoingOf, pluginsOf, relationsInScope, unopenableTargets } from "@/features/system/schema-relations";
-import type { SchemaGraph } from "@/lib/api-types";
+import { incomingKind, incomingOf, modelsInScope, onDeleteWords, outgoingKind, outgoingOf, pluginsOf, relationsInScope } from "@/features/system/schema-relations";
+import type { ModelTarget, SchemaGraph } from "@/lib/api-types";
 import { cn } from "@/lib/utils";
 
 const ALL = "__all__";
@@ -27,14 +27,12 @@ function SchemaBody({ graph }: { graph: SchemaGraph }) {
   const plugin = search.get("plugin");
   const scope = modelsInScope(graph, plugin);
   const labelOf = new Map(graph.nodes.map((node) => [node.table, node.label]));
-  const unopenable = unopenableTargets(graph);
   const centre = scope.find((node) => node.table === search.get("model")) ?? scope[0];
   // The other end of a relation opens its own schema view, except a model the server says leads to the audit log (that
   // has only the log) or nowhere (named, with no link).
-  const RelationName = ({ table }: { table: string }) => {
+  const RelationName = ({ table, target }: { table: string; target: ModelTarget | undefined }) => {
     const name = labelOf.get(table) ?? table;
-    const target = unopenable.get(table);
-    if (target) {
+    if (target === "audit" || target === "none") {
       return (
         <EntityLink to={{ kind: "model", table, target }} className="font-medium">
           {name}
@@ -130,7 +128,7 @@ function SchemaBody({ graph }: { graph: SchemaGraph }) {
                       </button>
                     </td>
                     <td className="px-4 py-2">
-                      <RelationName table={edge.to} />
+                      <RelationName table={edge.to} target={edge.to_target} />
                     </td>
                     <td className="px-4 py-2">{outgoingKind(edge)}</td>
                   </tr>
@@ -139,7 +137,7 @@ function SchemaBody({ graph }: { graph: SchemaGraph }) {
                   <tr key={`in:${edge.from}.${edge.field}`} className="border-t border-border">
                     <td className="px-4 py-2 text-muted-foreground">Linked from</td>
                     <td className="px-4 py-2">
-                      <RelationName table={edge.from} />
+                      <RelationName table={edge.from} target={edge.from_target} />
                       <span className="ml-1.5 font-mono text-xs text-muted-foreground">{edge.field}</span>
                     </td>
                     <td className="px-4 py-2">{incomingKind(edge)}</td>

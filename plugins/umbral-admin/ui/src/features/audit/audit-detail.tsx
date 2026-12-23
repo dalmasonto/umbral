@@ -27,7 +27,7 @@ export function AuditDetail({ id }: { id: string }) {
           <span className="text-sm text-muted-foreground">{count}</span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-base font-semibold">
-          <EntityLink to={{ kind: "model", table: row.model.table }}>{row.model.label}</EntityLink>
+          <EntityLink to={{ kind: "model", table: row.model.table, target: row.model.target }}>{row.model.label}</EntityLink>
           <Icon name="chevron-right" className="size-3.5 text-muted-foreground" />
           {recordGone ? (
             <span className="text-muted-foreground line-through" title="This record was deleted">

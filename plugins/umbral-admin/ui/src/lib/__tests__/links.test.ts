@@ -34,6 +34,12 @@ describe("entityPath", () => {
     // A reference with no page is drawn without a link, so asking for its URL is a bug, not a quiet "/models/x".
     expect(() => entityPath({ kind: "model", table: "event_log", target: "none" })).toThrow(/no page to link to/);
   });
+
+  it("sends a record of the audit trail to its entry in the log, and a record with no page nowhere", () => {
+    expect(entityPath({ kind: "record", table: "event_trail", id: 41, target: "audit" })).toBe("/system/audit?entry=41");
+    expect(entityPath({ kind: "record", table: "post", id: 7, target: "model" })).toBe("/models/post?record=7");
+    expect(() => entityPath({ kind: "record", table: "event_log", id: 5, target: "none" })).toThrow(/no page to link to/);
+  });
 });
 
 describe("the Sheet's URL state", () => {

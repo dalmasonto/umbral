@@ -71,7 +71,7 @@ export type EntityRef =
    * has nowhere to lead: `EntityLink` draws its name as plain text, and `entityPath` is never asked for it.
    */
   | { kind: "model"; table: string; target?: ModelTarget | undefined }
-  | { kind: "record"; table: string; id: string | number; mode?: "preview" | "edit" }
+  | { kind: "record"; table: string; id: string | number; mode?: "preview" | "edit"; target?: ModelTarget | undefined }
   | { kind: "view"; path: string };
 
 export function entityPath(ref: EntityRef): string {
@@ -80,7 +80,9 @@ export function entityPath(ref: EntityRef): string {
       if (ref.target === "none") throw new Error(`"${ref.table}" has no page to link to; draw its name without a link`);
       return ref.target === "audit" ? paths.audit : paths.model(ref.table);
     case "record":
-      return paths.record(ref.table, ref.id, ref.mode);
+      if (ref.target === "none") throw new Error(`"${ref.table}" has no page to link to; draw the record without a link`);
+      // A row of the audit trail is an entry of the audit log: that is where it can be read.
+      return ref.target === "audit" ? `${paths.audit}?${new URLSearchParams({ entry: String(ref.id) })}` : paths.record(ref.table, ref.id, ref.mode);
     case "view":
       return paths.view(ref.path);
   }

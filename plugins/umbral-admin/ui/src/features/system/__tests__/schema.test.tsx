@@ -92,8 +92,8 @@ describe("a model whose reference leads to the audit log", () => {
     ],
     edges: [
       ...graph.edges,
-      { from: "membership", field: "last_event", to: "event_trail", kind: "fk", nullable: true, on_delete: "set_null" },
-      { from: "membership", field: "last_edit", to: "admin_events", kind: "fk", nullable: true, on_delete: "set_null" },
+      { from: "membership", field: "last_event", to: "event_trail", to_target: "audit", kind: "fk", nullable: true, on_delete: "set_null" },
+      { from: "membership", field: "last_edit", to: "admin_events", to_target: "none", kind: "fk", nullable: true, on_delete: "set_null" },
     ],
   };
   const api = () => server({ "GET /staff/api/schema/graph": () => json(200, withTrail) });

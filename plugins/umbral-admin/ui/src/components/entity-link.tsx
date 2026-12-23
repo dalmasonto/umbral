@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import { Link } from "react-router";
 import { Badge } from "@/components/ui/badge";
+import type { ModelTarget } from "@/lib/api-types";
 import { entityPath, type EntityRef } from "@/lib/links";
 import { cn } from "@/lib/utils";
 
@@ -42,6 +43,8 @@ export function EntityLink({ to, deleted = false, className, children, ...props 
       </>
     );
   }
+  // A record of such a table has no page either; there is no caption, since a caption names a model's content.
+  if (to.kind === "record" && to.target === "none") return <span className={className}>{children}</span>;
   return (
     <Link
       to={entityPath(to)}
@@ -59,10 +62,10 @@ export function RecordLink({
   deleted,
   ...props
 }: Omit<EntityLinkProps, "to" | "children"> & {
-  record: { table: string; id: string | number; label?: string | null };
+  record: { table: string; id: string | number; label?: string | null; target?: ModelTarget | undefined };
 }) {
   return (
-    <EntityLink to={{ kind: "record", table: record.table, id: record.id }} deleted={deleted} {...props}>
+    <EntityLink to={{ kind: "record", table: record.table, id: record.id, target: record.target }} deleted={deleted} {...props}>
       {record.label || `${record.table} #${record.id}`}
     </EntityLink>
   );

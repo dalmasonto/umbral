@@ -220,7 +220,7 @@ export function AuditPage() {
                               <ActionBadge action={row.action} />
                             </TableCell>
                             <TableCell>
-                              <EntityLink to={{ kind: "model", table: row.model.table }}>{row.model.label}</EntityLink>
+                              <EntityLink to={{ kind: "model", table: row.model.table, target: row.model.target }}>{row.model.label}</EntityLink>
                             </TableCell>
                             <TableCell>
                               <RecordCell row={row} />

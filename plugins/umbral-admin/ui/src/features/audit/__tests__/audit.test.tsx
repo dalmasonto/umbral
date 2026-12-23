@@ -91,6 +91,39 @@ describe("the System group", () => {
   });
 });
 
+describe("an entry that points at an audit table", () => {
+  it("follows each target the server names: the audit log for a trail row, plain text where there is no page", async () => {
+    const rows = [
+      row({
+        id: 7,
+        action: "delete",
+        // The table's name is arbitrary: the server says where each reference leads, and the screen never reads the name.
+        model: { table: "event_trail", label: "Audit log", target: "audit" },
+        record: { table: "event_trail", id: 41, label: "update Memberships", exists: true, target: "audit" },
+        actor: { id: 3, table: "auth_user", label: "Dalmas Ogembo" },
+      }),
+      row({
+        id: 8,
+        model: { table: "admin_events", label: "Admin history", target: "none" },
+        record: { table: "admin_events", id: 5, label: "edited a post", exists: true, target: "none" },
+      }),
+    ];
+    renderApp({ api: server(rows), entries: open });
+    const table = await screen.findByRole("table", { name: "Audit log" });
+
+    const trail = within(table).getByRole("row", { name: /delete Audit log/ });
+    expect(within(trail).getByRole("link", { name: "Audit log" })).toHaveAttribute("href", "/staff/app/system/audit");
+    // The row of the audit trail that was changed is an entry of the log.
+    expect(within(trail).getByRole("link", { name: "update Memberships" })).toHaveAttribute("href", "/staff/app/system/audit?entry=41");
+
+    const admin = within(table).getByRole("row", { name: /Admin history/ });
+    expect(within(admin).getByText("Admin history")).toBeInTheDocument();
+    expect(within(admin).getByText("edited a post")).toBeInTheDocument();
+    expect(within(admin).queryByRole("link", { name: "Admin history" })).not.toBeInTheDocument();
+    expect(within(admin).queryByRole("link", { name: "edited a post" })).not.toBeInTheDocument();
+  });
+});
+
 describe("the audit list", () => {
   it("shows who did what to which record, with every name a link and a deleted record struck through", async () => {
     const rows = [

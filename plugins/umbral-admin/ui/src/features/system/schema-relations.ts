@@ -25,10 +25,6 @@ export const onDeleteWords = (edge: Edge): string | null => (edge.on_delete ? ON
 export const modelsInScope = (graph: SchemaGraph, plugin: string | null): Node[] =>
   graph.nodes.filter((node) => (node.target ?? "model") === "model" && (!plugin || node.plugin === plugin));
 
-/** Where each model that is not an ordinary one leads (the audit log, or nowhere), by table; ordinary models are absent. */
-export const unopenableTargets = (graph: SchemaGraph): Map<string, "audit" | "none"> =>
-  new Map(graph.nodes.flatMap((node): Array<[string, "audit" | "none"]> => (node.target === "audit" || node.target === "none" ? [[node.table, node.target]] : [])));
-
 /** The plugins that own a model you can open here, each once, in first-seen order. */
 export const pluginsOf = (graph: SchemaGraph): string[] => [...new Set(modelsInScope(graph, null).map((node) => node.plugin))];
 
