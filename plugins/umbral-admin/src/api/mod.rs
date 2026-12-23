@@ -57,6 +57,7 @@ mod list;
 mod model;
 mod nav;
 mod options;
+mod palette;
 mod records;
 mod schema;
 mod session;
@@ -133,6 +134,7 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
     // modules, one line each.
     let router = catalog::mount(router, base);
     let router = audit::mount(router, base);
+    let router = palette::mount(router, base);
     system::mount(router, base)
 }
 
@@ -159,6 +161,7 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
     ];
     specs.extend(catalog::route_specs(base));
     specs.extend(audit::route_specs(base));
+    specs.extend(palette::route_specs(base));
     specs.extend(system::route_specs(base));
     specs
 }
