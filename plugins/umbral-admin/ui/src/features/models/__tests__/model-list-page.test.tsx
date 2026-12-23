@@ -337,12 +337,18 @@ describe("selecting", () => {
 });
 
 describe("display preferences", () => {
+  /** Row density and the columns shown live in one View menu; this opens it. */
+  const openView = async () => {
+    await userEvent.click(screen.getByRole("button", { name: "View options" }));
+    return screen.findByRole("menu");
+  };
+
   it("hiding a column removes it, and the choice is remembered per table", async () => {
     renderApp({ api: postServer(), entries: [open()] });
     const table = await findTable();
     expect(within(table).getByRole("columnheader", { name: /Views/ })).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Columns" }));
+    await openView();
     await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Views" }));
 
     expect(within(table).queryByRole("columnheader", { name: /Views/ })).not.toBeInTheDocument();
@@ -354,30 +360,36 @@ describe("display preferences", () => {
     renderApp({ api: postServer(), entries: [open()] });
     const table = await findTable();
     expect(within(table).queryByRole("columnheader", { name: /Views/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Compact" })).toBeChecked();
+    await openView();
+    expect(screen.getByRole("menuitemradio", { name: "Compact" })).toBeChecked();
   });
 
   it("opens compact until someone picks otherwise, and then keeps their choice", async () => {
     const first = renderApp({ api: postServer(), entries: [open()] });
     const table = await findTable();
-    expect(screen.getByRole("radio", { name: "Compact" })).toBeChecked();
-    // Compact rows are the tighter padding on the cells themselves.
-    expect(within(within(table).getByRole("row", { name: "Hello world" })).getAllByRole("cell")[1]).toHaveClass("py-1.5");
+    await openView();
+    expect(screen.getByRole("menuitemradio", { name: "Compact" })).toBeChecked();
+    // Compact rows are the tighter padding on the cells themselves. (An open menu hides the page behind it from the tree.)
+    const cell = () => within(within(table).getByRole("row", { name: "Hello world", hidden: true })).getAllByRole("cell", { hidden: true })[1]!;
+    expect(cell()).toHaveClass("py-1.5");
 
-    await userEvent.click(screen.getByRole("radio", { name: "Comfortable" }));
-    expect(within(within(table).getByRole("row", { name: "Hello world" })).getAllByRole("cell")[1]).toHaveClass("py-3");
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Comfortable" }));
+    expect(cell()).toHaveClass("py-3");
+    // Choosing keeps the menu open, so a column can be ticked in the same visit.
+    expect(screen.getByRole("menu")).toBeInTheDocument();
     first.unmount();
 
     renderApp({ api: postServer(), entries: [open()] });
     await findTable();
-    expect(screen.getByRole("radio", { name: "Comfortable" })).toBeChecked();
+    await openView();
+    expect(screen.getByRole("menuitemradio", { name: "Comfortable" })).toBeChecked();
   });
 
   it("never lets the last column be hidden", async () => {
     window.localStorage.setItem("umbral-admin:table:post", JSON.stringify({ hidden: ["status", "views", "author", "published_at"], density: "comfortable" }));
     renderApp({ api: postServer(), entries: [open()] });
     await findTable();
-    await userEvent.click(screen.getByRole("button", { name: "Columns" }));
+    await openView();
     expect(await screen.findByRole("menuitemcheckbox", { name: "Title" })).toHaveAttribute("aria-disabled", "true");
   });
 });

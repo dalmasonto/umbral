@@ -3,10 +3,18 @@ import { Icon } from "@/components/icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { Facet, ListColumn, SchemaField } from "@/lib/api-types";
 import type { ListParams } from "@/features/models/list-params";
 import type { Density } from "@/features/models/table-prefs";
@@ -196,34 +204,64 @@ function FilterChips({
   );
 }
 
-function ColumnsMenu({ columns, hidden, onChange }: { columns: ListColumn[]; hidden: string[]; onChange: (hidden: string[]) => void }) {
+/**
+ * What the list looks like, for this person: how tight the rows are, and which columns show. Density is chosen once, so it
+ * has no button of its own (Filter, Columns and a two-word density switch left 17px for search in a 768px window): both live
+ * in one menu, pinned right, which is its icon alone under 640px. Choosing keeps the menu open, so a few columns can be
+ * ticked in one visit.
+ */
+function ViewMenu({
+  columns,
+  hidden,
+  density,
+  onHiddenChange,
+  onDensityChange,
+}: {
+  columns: ListColumn[];
+  hidden: string[];
+  density: Density;
+  onHiddenChange: (hidden: string[]) => void;
+  onDensityChange: (density: Density) => void;
+}) {
   const visible = columns.filter((column) => !hidden.includes(column.key));
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm">
-          <Icon name="columns-3" className="size-4" />
-          Columns
+        <Button variant="outline" size="sm" aria-label="View options" className="ml-auto shrink-0">
+          <Icon name="sliders-horizontal" className="size-4" />
+          <span className="hidden sm:inline">View</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-h-80 w-56 overflow-y-auto">
-        <DropdownMenuLabel>Show columns</DropdownMenuLabel>
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuLabel>Row density</DropdownMenuLabel>
+        {/* A radio group reports the chosen value; density always has one, so there is no "none" to handle. */}
+        <DropdownMenuRadioGroup value={density} onValueChange={(value) => onDensityChange(value as Density)}>
+          <DropdownMenuRadioItem value="compact" onSelect={(event) => event.preventDefault()}>
+            Compact
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="comfortable" onSelect={(event) => event.preventDefault()}>
+            Comfortable
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
-        {columns.map((column) => {
-          const shown = !hidden.includes(column.key);
-          return (
-            <DropdownMenuCheckboxItem
-              key={column.key}
-              checked={shown}
-              // The table always keeps one column, or there would be nothing to see.
-              disabled={shown && visible.length === 1}
-              onSelect={(event) => event.preventDefault()}
-              onCheckedChange={() => onChange(shown ? [...hidden, column.key] : hidden.filter((key) => key !== column.key))}
-            >
-              {column.label}
-            </DropdownMenuCheckboxItem>
-          );
-        })}
+        <DropdownMenuLabel>Columns</DropdownMenuLabel>
+        <div className="max-h-64 overflow-y-auto">
+          {columns.map((column) => {
+            const shown = !hidden.includes(column.key);
+            return (
+              <DropdownMenuCheckboxItem
+                key={column.key}
+                checked={shown}
+                // The table always keeps one column, or there would be nothing to see.
+                disabled={shown && visible.length === 1}
+                onSelect={(event) => event.preventDefault()}
+                onCheckedChange={() => onHiddenChange(shown ? [...hidden, column.key] : hidden.filter((key) => key !== column.key))}
+              >
+                {column.label}
+              </DropdownMenuCheckboxItem>
+            );
+          })}
+        </div>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -267,21 +305,7 @@ export function ListToolbar(props: ListToolbarProps) {
           Clear
         </Button>
       )}
-      <div className="ml-auto flex items-center gap-2">
-        <ColumnsMenu columns={props.columns} hidden={props.hidden} onChange={props.onHiddenChange} />
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          size="sm"
-          value={props.density}
-          aria-label="Row density"
-          // A single-select group reports "" when the active item is clicked again; density always has a value.
-          onValueChange={(value) => value && props.onDensityChange(value as Density)}
-        >
-          <ToggleGroupItem value="compact">Compact</ToggleGroupItem>
-          <ToggleGroupItem value="comfortable">Comfortable</ToggleGroupItem>
-        </ToggleGroup>
-      </div>
+      <ViewMenu columns={props.columns} hidden={props.hidden} density={props.density} onHiddenChange={props.onHiddenChange} onDensityChange={props.onDensityChange} />
     </div>
   );
 }
