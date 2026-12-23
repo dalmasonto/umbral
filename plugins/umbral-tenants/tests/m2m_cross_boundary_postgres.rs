@@ -108,10 +108,12 @@ async fn m2m_cross_boundary_tenant_parent_shared_child() {
 
     // Clean slate. (Allowed: a test owns its fixtures; not a user DB.)
     for s in ["tenant_a", "tenant_b"] {
-        sqlx::query(&format!("DROP SCHEMA IF EXISTS {s} CASCADE"))
-            .execute(&pool)
-            .await
-            .expect("drop tenant schema");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP SCHEMA IF EXISTS {s} CASCADE"
+        )))
+        .execute(&pool)
+        .await
+        .expect("drop tenant schema");
     }
     for t in [
         "xarticle_tags",
@@ -120,10 +122,12 @@ async fn m2m_cross_boundary_tenant_parent_shared_child() {
         "tenant",
         "umbral_migrations",
     ] {
-        sqlx::query(&format!("DROP TABLE IF EXISTS public.{t} CASCADE"))
-            .execute(&pool)
-            .await
-            .ok();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP TABLE IF EXISTS public.{t} CASCADE"
+        )))
+        .execute(&pool)
+        .await
+        .ok();
     }
 
     let mut settings = umbral::Settings::from_env().expect("settings");
@@ -311,10 +315,12 @@ async fn m2m_cross_boundary_tenant_parent_shared_child() {
     // schema, neither sees the other's. (Raw SQL: a test owns its
     // assertions.)
     for s in ["tenant_a", "tenant_b"] {
-        let n: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {s}.{JUNCTION_TABLE}"))
-            .fetch_one(&pool)
-            .await
-            .expect("count junction rows");
+        let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT COUNT(*) FROM {s}.{JUNCTION_TABLE}"
+        )))
+        .fetch_one(&pool)
+        .await
+        .expect("count junction rows");
         assert_eq!(
             n, 1,
             "schema {s}'s junction holds exactly its own link to the shared tag"

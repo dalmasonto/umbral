@@ -169,9 +169,9 @@ async fn seed_frozen(title: &str) -> i64 {
 
 async fn seed_line(column: &str, parent: i64, text: &str, rating: i64) -> i64 {
     boot().await;
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO tipline ({column}, text, rating) VALUES (?, ?, ?)"
-    ))
+    )))
     .bind(parent)
     .bind(text)
     .bind(rating)
@@ -183,11 +183,13 @@ async fn seed_line(column: &str, parent: i64, text: &str, rating: i64) -> i64 {
 
 async fn title_of(table: &str, id: i64) -> String {
     boot().await;
-    sqlx::query_scalar(&format!("SELECT title FROM {table} WHERE id = ?"))
-        .bind(id)
-        .fetch_one(&umbral::db::pool())
-        .await
-        .expect("read title")
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT title FROM {table} WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_one(&umbral::db::pool())
+    .await
+    .expect("read title")
 }
 
 async fn line(id: i64) -> Option<(String, i64)> {
@@ -201,11 +203,13 @@ async fn line(id: i64) -> Option<(String, i64)> {
 
 async fn lines_of(column: &str, parent: i64) -> i64 {
     boot().await;
-    sqlx::query_scalar(&format!("SELECT COUNT(*) FROM tipline WHERE {column} = ?"))
-        .bind(parent)
-        .fetch_one(&umbral::db::pool())
-        .await
-        .expect("count lines")
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM tipline WHERE {column} = ?"
+    )))
+    .bind(parent)
+    .fetch_one(&umbral::db::pool())
+    .await
+    .expect("count lines")
 }
 
 /// POST the change form of `table/id` the way a browser does.

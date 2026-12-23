@@ -214,7 +214,7 @@ async fn gql(query: &str, user: Option<&str>, staff: bool) -> serde_json::Value 
 
 async fn count_table(table: &str) -> i64 {
     let pool = umbral::db::pool();
-    sqlx::query_scalar::<_, i64>(&format!("SELECT COUNT(*) FROM {table}"))
+    sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
         .fetch_one(&pool)
         .await
         .expect("count")

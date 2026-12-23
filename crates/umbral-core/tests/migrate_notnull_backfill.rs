@@ -128,7 +128,7 @@ async fn sqlite_dance_backfills_nulls_when_tightening_to_not_null() {
     let mut conn = pool.acquire().await.expect("acquire");
     for op in &ops {
         for sql in render_operation_for(op, "sqlite") {
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .execute(&mut *conn)
                 .await
                 .unwrap_or_else(|e| panic!("statement failed ({e}): {sql}"));
@@ -188,7 +188,7 @@ async fn postgres_backfills_nulls_when_tightening_to_not_null() {
     // aborted here with "column status contains null values".
     for op in &tighten_ops() {
         for sql in render_operation_for(op, "postgres") {
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .execute(&pool)
                 .await
                 .unwrap_or_else(|e| panic!("statement failed ({e}): {sql}"));

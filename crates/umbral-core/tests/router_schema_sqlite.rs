@@ -50,14 +50,16 @@ async fn schema_router_isolates_tenant_data_via_attach() {
         .expect("pool");
 
     for schema in ["tenant_a", "tenant_b"] {
-        sqlx::query(&format!("ATTACH DATABASE ':memory:' AS {schema}"))
-            .execute(&pool)
-            .await
-            .expect("attach schema");
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "ATTACH DATABASE ':memory:' AS {schema}"
+        )))
+        .execute(&pool)
+        .await
+        .expect("attach schema");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE TABLE {schema}.sch_widget \
              (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)"
-        ))
+        )))
         .execute(&pool)
         .await
         .expect("create tenant table");

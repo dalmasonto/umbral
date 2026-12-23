@@ -125,16 +125,20 @@ async fn data_migration_reads_shared_public_writes_tenant_rows() {
 
     // Clean slate. (Allowed: a test owns its fixtures; not a user DB.)
     for s in ["tenant_a", "tenant_b"] {
-        sqlx::query(&format!("DROP SCHEMA IF EXISTS {s} CASCADE"))
-            .execute(&pool)
-            .await
-            .expect("drop tenant schema");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP SCHEMA IF EXISTS {s} CASCADE"
+        )))
+        .execute(&pool)
+        .await
+        .expect("drop tenant schema");
     }
     for t in ["subscription", "plan", "tenant", "umbral_migrations"] {
-        sqlx::query(&format!("DROP TABLE IF EXISTS public.{t} CASCADE"))
-            .execute(&pool)
-            .await
-            .ok();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP TABLE IF EXISTS public.{t} CASCADE"
+        )))
+        .execute(&pool)
+        .await
+        .ok();
     }
 
     let mut settings = umbral::Settings::from_env().expect("settings");
@@ -212,10 +216,12 @@ async fn data_migration_reads_shared_public_writes_tenant_rows() {
     // Assert 1 + 2: each tenant schema's `subscription` got rows DERIVED from
     // the shared public.plan lookup (3 plans → 3 subscriptions per schema).
     for s in ["tenant_a", "tenant_b"] {
-        let n: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {s}.subscription"))
-            .fetch_one(&pool)
-            .await
-            .expect("count tenant subscriptions");
+        let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT COUNT(*) FROM {s}.subscription"
+        )))
+        .fetch_one(&pool)
+        .await
+        .expect("count tenant subscriptions");
         assert_eq!(
             n, 3,
             "schema {s} got one subscription per shared plan (boundary-spanning)"
@@ -223,9 +229,9 @@ async fn data_migration_reads_shared_public_writes_tenant_rows() {
 
         // The amounts came from public.plan.price_cents — prove the read
         // crossed the boundary, not a hard-coded constant.
-        let pro_amount: i64 = sqlx::query_scalar(&format!(
+        let pro_amount: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT amount_cents FROM {s}.subscription WHERE plan_code = 'pro'"
-        ))
+        )))
         .fetch_one(&pool)
         .await
         .expect("pro subscription exists");

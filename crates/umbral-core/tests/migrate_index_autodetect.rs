@@ -101,7 +101,7 @@ fn uniq(cols: &[&str]) -> Vec<Vec<String>> {
 async fn apply(pool: &sqlx::SqlitePool, ops: &[Operation]) {
     for op in ops {
         for sql in render_operation_for(op, "sqlite") {
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .execute(pool)
                 .await
                 .unwrap_or_else(|e| panic!("statement failed ({e}): {sql}"));

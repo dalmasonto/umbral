@@ -67,10 +67,12 @@ async fn boot() -> Option<PgPool> {
 /// tracking table may not exist on a first run).
 async fn clean_slate(pool: &PgPool, tables: &[&str], names: &[&str]) {
     for table in tables {
-        sqlx::query(&format!("DROP TABLE IF EXISTS \"{table}\""))
-            .execute(pool)
-            .await
-            .expect("drop table");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP TABLE IF EXISTS \"{table}\""
+        )))
+        .execute(pool)
+        .await
+        .expect("drop table");
     }
     for name in names {
         let _ = sqlx::query("DELETE FROM umbral_migrations WHERE name = $1")
@@ -205,9 +207,9 @@ async fn insert_follow(
     follower: i64,
     following: i64,
 ) -> Result<sqlx::postgres::PgQueryResult, sqlx::Error> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO \"{table}\" (id, follower, following) VALUES ($1, $2, $3)"
-    ))
+    )))
     .bind(id)
     .bind(follower)
     .bind(following)

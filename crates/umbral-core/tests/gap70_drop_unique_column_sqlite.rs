@@ -141,7 +141,7 @@ async fn apply_like_engine(pool: &sqlx::SqlitePool, ops: &[Operation]) {
         let mut tx = conn.begin().await.expect("begin");
         for op in ops {
             for sql in render_operation_for(op, "sqlite") {
-                sqlx::query(&sql)
+                sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .execute(&mut *tx)
                     .await
                     .unwrap_or_else(|e| panic!("statement failed ({e}): {sql}"));
@@ -291,7 +291,7 @@ async fn bare_drop_of_unique_column_is_the_error_the_fix_removes() {
         indexes: Vec::new(),
     };
     let sql = &render_operation_for(&bare, "sqlite")[0];
-    let err = sqlx::query(sql)
+    let err = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .execute(&pool)
         .await
         .expect_err("SQLite must reject dropping a UNIQUE column with a bare DROP COLUMN");

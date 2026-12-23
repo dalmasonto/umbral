@@ -651,7 +651,10 @@ async fn self_referential_fk_round_trips_through_sqlite_with_cascade() {
         indexes: Vec::new(),
     };
     for stmt in render_operation_for(&op, "sqlite") {
-        sqlx::query(&stmt).execute(&pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(stmt.as_str()))
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     sqlx::query("INSERT INTO fk_category (id, name, parent_id) VALUES (1, 'root', NULL)")
         .execute(&pool)
@@ -757,7 +760,10 @@ async fn one_to_one_rejects_second_reference_to_same_target() {
         indexes: Vec::new(),
     };
     for stmt in render_operation_for(&op, "sqlite") {
-        sqlx::query(&stmt).execute(&pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(stmt.as_str()))
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     sqlx::query("INSERT INTO fk_user (id, name) VALUES (1, 'alice')")
         .execute(&pool)

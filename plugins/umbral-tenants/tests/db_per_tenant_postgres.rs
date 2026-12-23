@@ -136,17 +136,21 @@ async fn database_per_tenant_isolation() {
     // Clean slate for a deterministic run (allowed: the test owns its fixtures
     // and bypasses make/run; we are NOT wiping a user DB).
     for t in ["tenant", "umbral_migrations", "tpost"] {
-        sqlx::query(&format!("DROP TABLE IF EXISTS public.{t} CASCADE"))
-            .execute(&registry)
-            .await
-            .ok();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP TABLE IF EXISTS public.{t} CASCADE"
+        )))
+        .execute(&registry)
+        .await
+        .ok();
     }
     for p in [&pool_a, &pool_b] {
         for t in ["tpost", "umbral_migrations"] {
-            sqlx::query(&format!("DROP TABLE IF EXISTS public.{t} CASCADE"))
-                .execute(p)
-                .await
-                .ok();
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DROP TABLE IF EXISTS public.{t} CASCADE"
+            )))
+            .execute(p)
+            .await
+            .ok();
         }
     }
 

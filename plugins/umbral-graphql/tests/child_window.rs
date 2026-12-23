@@ -75,14 +75,14 @@ async fn boot() -> axum::Router {
 
         // 120 posts for each author, in one multi-row insert per author.
         for author in [1_i64, 2] {
-            let values: Vec<String> = (0..PER_AUTHOR)
-                .map(|i| format!("('post {author}-{i}', {author})"))
-                .collect();
-            let sql = format!(
-                "INSERT INTO cw_post (title, author) VALUES {}",
-                values.join(", ")
-            );
-            sqlx::query(&sql).execute(&p).await.expect("seed posts");
+            // The placeholders are the only thing built into the text; the values are bound.
+            let rows = vec!["(?, ?)"; PER_AUTHOR].join(", ");
+            let sql = format!("INSERT INTO cw_post (title, author) VALUES {rows}");
+            let mut insert = sqlx::query(sqlx::AssertSqlSafe(sql));
+            for i in 0..PER_AUTHOR {
+                insert = insert.bind(format!("post {author}-{i}")).bind(author);
+            }
+            insert.execute(&p).await.expect("seed posts");
         }
         app.into_router()
     })

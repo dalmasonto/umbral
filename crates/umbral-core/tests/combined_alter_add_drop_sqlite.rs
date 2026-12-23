@@ -170,7 +170,7 @@ async fn combined_alter_add_drop_on_one_table_applies_on_sqlite() {
         let mut tx = conn.begin().await.expect("begin");
         for op in &ops {
             for sql in render_operation_for(op, "sqlite") {
-                sqlx::query(&sql)
+                sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .execute(&mut *tx)
                     .await
                     .unwrap_or_else(|e| panic!("statement failed ({e}): {sql}"));
