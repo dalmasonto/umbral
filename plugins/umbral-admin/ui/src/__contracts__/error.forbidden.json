@@ -1,0 +1,10 @@
+{
+  "body": {
+    "error": {
+      "code": "forbidden",
+      "message": "You do not have permission to add to this model."
+    }
+  },
+  "request": "POST /admin/api/models/cpost (a viewer)",
+  "status": 403
+}

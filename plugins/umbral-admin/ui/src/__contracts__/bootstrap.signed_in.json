@@ -1,0 +1,43 @@
+{
+  "body": {
+    "admin_base": "/admin",
+    "api_base": "/admin/api",
+    "branding": {
+      "brand_color": "",
+      "site_description": "",
+      "site_title": "umbral admin",
+      "version_label": "umbral v0.0.13"
+    },
+    "capabilities": {
+      "audit_log": true,
+      "system": true
+    },
+    "csrf": {
+      "header": "X-CSRF-Token",
+      "token": "<token>"
+    },
+    "perms": {
+      "all": true,
+      "codenames": [],
+      "enforced": true
+    },
+    "prefs": {
+      "density": "comfortable",
+      "sidebar_collapsed": false,
+      "theme": "dark"
+    },
+    "user": {
+      "avatar": {
+        "monogram": "CR",
+        "url": null
+      },
+      "email": "contract_root@example.com",
+      "id": 1,
+      "is_staff": true,
+      "is_superuser": true,
+      "username": "contract_root"
+    }
+  },
+  "request": "GET /admin/api/bootstrap",
+  "status": 200
+}

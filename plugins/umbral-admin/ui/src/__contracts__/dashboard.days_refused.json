@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "validation_failed",
+      "fields": {
+        "start": [
+          "Use a calendar day written YYYY-MM-DD, such as 2026-12-23."
+        ]
+      },
+      "message": "Some fields need attention.",
+      "non_field": []
+    }
+  },
+  "request": "GET /admin/api/dashboard/widgets/daily/data?start=2026-02-30&end=2026-01-31",
+  "status": 422
+}

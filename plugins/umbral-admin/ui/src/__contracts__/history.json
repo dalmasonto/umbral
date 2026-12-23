@@ -1,0 +1,38 @@
+{
+  "body": {
+    "entries": [
+      {
+        "action": "update",
+        "actor": {
+          "id": 1,
+          "label": "contract_root",
+          "table": "auth_user"
+        },
+        "at": "<timestamp>",
+        "id": 2,
+        "summary": "updated CPost #13 (via api)"
+      },
+      {
+        "action": "create",
+        "actor": {
+          "id": 1,
+          "label": "contract_root",
+          "table": "auth_user"
+        },
+        "at": "<timestamp>",
+        "id": 1,
+        "summary": "created CPost #13 (via api; inlines ccomment +1 ~0 -0)"
+      }
+    ],
+    "id": "13",
+    "page": {
+      "page": 1,
+      "page_size": 25,
+      "total": 2,
+      "total_pages": 1
+    },
+    "table": "cpost"
+  },
+  "request": "GET /admin/api/models/cpost/13/history",
+  "status": 200
+}

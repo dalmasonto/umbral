@@ -1,0 +1,10 @@
+{
+  "body": {
+    "error": {
+      "code": "not_found",
+      "message": "No `cpost` record with id `999`."
+    }
+  },
+  "request": "GET /admin/api/models/cpost/999",
+  "status": 404
+}
