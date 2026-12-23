@@ -21,6 +21,23 @@ pub(crate) fn humanize(name: &str) -> String {
         .join(" ")
 }
 
+/// A model's display name as words: `"OrderLine"` becomes `"Order Line"`,
+/// `"order_line"` becomes `"Order Line"`. The display name defaults to the Rust
+/// struct name, which is already singular, so this is how the API names ONE
+/// record ("Add Order Line") without ever singularizing English.
+pub(crate) fn display_words(display: &str) -> String {
+    let mut spaced = String::with_capacity(display.len() + 4);
+    let mut after_lower = false;
+    for ch in display.chars() {
+        if ch.is_uppercase() && after_lower {
+            spaced.push(' ');
+        }
+        after_lower = ch.is_lowercase() || ch.is_ascii_digit();
+        spaced.push(ch);
+    }
+    humanize(&spaced)
+}
+
 /// True for a column the API must never describe or return: secrets, the
 /// hard-denied names (`password_hash`, …) and `#[umbral(private)]` columns.
 ///
@@ -70,7 +87,7 @@ pub(crate) fn label_for_row(model: &ModelMeta, row: &Map<String, Value>) -> Opti
 
 #[cfg(test)]
 mod tests {
-    use super::humanize;
+    use super::{display_words, humanize};
 
     #[test]
     fn humanize_title_cases_snake_case() {
@@ -79,5 +96,15 @@ mod tests {
         assert_eq!(humanize("schema posts"), "Schema Posts");
         assert_eq!(humanize("__odd__name_"), "Odd Name");
         assert_eq!(humanize(""), "");
+    }
+
+    #[test]
+    fn display_words_splits_a_struct_name_into_words() {
+        assert_eq!(display_words("OrderLine"), "Order Line");
+        assert_eq!(display_words("MemberShip"), "Member Ship");
+        assert_eq!(display_words("Post"), "Post");
+        assert_eq!(display_words("order_line"), "Order Line");
+        assert_eq!(display_words("Address2Line"), "Address2 Line");
+        assert_eq!(display_words(""), "");
     }
 }

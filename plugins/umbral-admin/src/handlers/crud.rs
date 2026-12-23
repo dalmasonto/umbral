@@ -467,6 +467,22 @@ pub(crate) async fn create_parent_and_inlines_pub(
     save_parent_and_inlines(model, None, form, cfg, multi_form, actor).await
 }
 
+/// The UPDATE sibling of [`create_parent_and_inlines_pub`]: the JSON API's PATCH
+/// reuses the exact same atomic parent + inlines + M2M save path as the form
+/// `update` handler, so the two transports cannot drift. A thin call, no logic
+/// of its own.
+pub(crate) async fn update_parent_and_inlines_pub(
+    model: &umbral::migrate::ModelMeta,
+    pk: &umbral::migrate::Column,
+    pk_value: &str,
+    form: &HashMap<String, String>,
+    cfg: Option<&crate::config::AdminConfig>,
+    multi_form: &[(String, String)],
+    actor: &umbral_auth::AuthUser,
+) -> Result<String, AdminError> {
+    save_parent_and_inlines(model, Some((pk, pk_value)), form, cfg, multi_form, actor).await
+}
+
 /// Save a parent row plus all its inline children atomically.
 ///
 /// `existing_pk` is `Some((pk_col, pk_value))` for an UPDATE, `None` for

@@ -13,21 +13,51 @@
 //! Design: `docs/superpowers/specs/2026-12-23-admin-spa-design.md` and
 //! `docs/admin-backend/backend-prd.md` §5–9. User docs:
 //! `documentation/docs/v0.0.1/admin/data-api.mdx`.
+//!
+//! # Adding an endpoint
+//!
+//! - **One module per resource** under `api/`, handlers as
+//!   `pub(crate) async fn … -> Result<_, ApiError>`. Never build an error
+//!   response by hand: every failure is an [`error::ApiError`] variant, so the
+//!   envelope stays one shape.
+//! - **Gate first.** `gate::staff(&headers)` for an admin-wide screen;
+//!   `model::resolve(&headers, table, Perm::X)` for a per-model one (401, then
+//!   404, then 403, always in that order). A screen only a superuser may see
+//!   returns `ApiError::Forbidden(..)` after the staff gate.
+//! - **A mutation starts with `csrf::verify(&headers)?`**, before any lookup.
+//! - **Mount from your module**: give it `pub(crate) fn mount(router, base)`
+//!   and `pub(crate) fn route_specs(base)`, and add one line for each below.
+//!   That keeps this file the only place a new module touches.
+//! - **Never return or describe a hidden column**
+//!   (`labels::is_hidden_column`): secrets, private columns, hashes.
+//! - **Related records are links** `{ id, table, label }`; the label is only
+//!   revealed when the viewer may view the related model
+//!   (`list::related_labels`).
+//! - **ORM only**: no `sqlx::query` in plugin code (CLAUDE.md). Read-only
+//!   introspection goes through core accessors, never a raw connection.
+//! - **Tests** use `tests/api_support` (`signed_in`, `Browser::get/send`,
+//!   `grant_perm`): real rows, the real router, a permitted and a forbidden
+//!   viewer per endpoint.
+//! - **Docs**: a section per endpoint in
+//!   `documentation/docs/v0.0.1/admin/data-api.mdx`.
 
 mod actions;
 mod bootstrap;
 mod csrf;
 mod error;
 mod gate;
+mod inline_rows;
 mod labels;
 mod list;
 mod model;
 mod nav;
+mod records;
 mod schema;
 mod session;
 
 use axum::Router;
 use axum::routing::{get, post};
+use umbral::routes::RouteSpec;
 
 use crate::AdminState;
 
@@ -42,9 +72,35 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
         .route(&format!("{base}/api/login"), post(session::login))
         .route(&format!("{base}/api/logout"), post(session::logout))
         .route(&format!("{base}/api/nav"), get(nav::nav))
-        .route(&format!("{base}/api/models/{{table}}"), get(list::list))
+        .route(
+            &format!("{base}/api/models/{{table}}"),
+            get(list::list).post(records::create),
+        )
         .route(
             &format!("{base}/api/models/{{table}}/schema"),
             get(schema::schema),
         )
+        // A static `schema` segment wins over the `{id}` parameter, so a record
+        // whose key is literally `schema` is not reachable here.
+        .route(
+            &format!("{base}/api/models/{{table}}/{{id}}"),
+            get(records::detail)
+                .patch(records::update)
+                .delete(records::delete),
+        )
+}
+
+/// The API's routes for the dev-mode route list (the companion of [`mount`]).
+/// Keep it in step with the `.route(..)` calls above.
+pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
+    let at = |suffix: &str| format!("{base}/api{suffix}");
+    vec![
+        RouteSpec::new(at("/bootstrap"), vec!["GET"]),
+        RouteSpec::new(at("/login"), vec!["POST"]),
+        RouteSpec::new(at("/logout"), vec!["POST"]),
+        RouteSpec::new(at("/nav"), vec!["GET"]),
+        RouteSpec::new(at("/models/{table}"), vec!["GET", "POST"]),
+        RouteSpec::new(at("/models/{table}/schema"), vec!["GET"]),
+        RouteSpec::new(at("/models/{table}/{id}"), vec!["GET", "PATCH", "DELETE"]),
+    ]
 }

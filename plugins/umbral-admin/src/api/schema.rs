@@ -15,9 +15,9 @@ use umbral::orm::SqlType;
 use umbral::web::{HeaderMap, Json};
 
 use super::error::ApiError;
-use super::{actions, labels, model};
+use super::{actions, inline_rows, labels, model};
 use crate::AdminState;
-use crate::discovery::{find_model, pk_column};
+use crate::discovery::pk_column;
 use crate::permcheck::Action as Perm;
 use crate::rows::{effective_search_fields_owned, is_queryable_col, readonly_set};
 use crate::view::{input_kind, sql_type_name};
@@ -56,13 +56,12 @@ pub(crate) async fn schema(
             .map(|rel| m2m_field_json(rel, &filters)),
     );
 
-    let (label, icon) = match state.registry.get(&table) {
-        Some(reg) => (
-            reg.label.clone(),
-            reg.icon.clone().unwrap_or_else(|| meta.icon.clone()),
-        ),
-        None => (labels::humanize(&meta.display), meta.icon.clone()),
-    };
+    let label = state.registry.label_for(meta);
+    let icon = state
+        .registry
+        .get(&table)
+        .and_then(|reg| reg.icon.clone())
+        .unwrap_or_else(|| meta.icon.clone());
 
     let column_widths: Map<String, Value> = cfg
         .map(|c| {
@@ -73,28 +72,9 @@ pub(crate) async fn schema(
         })
         .unwrap_or_default();
 
-    let inlines: Vec<Value> = cfg
-        .map(|c| {
-            c.inlines
-                .iter()
-                .map(|i| {
-                    let child_label = find_model(&i.model)
-                        .map(|(_, m)| labels::humanize(&m.display))
-                        .unwrap_or_else(|| labels::humanize(&i.model));
-                    json!({
-                        "model": i.model,
-                        "label": child_label,
-                        "fk_field": i.fk_field,
-                        "fields": i.list_display,
-                        "kind": i.kind.as_str(),
-                        "extra": i.extra,
-                        "can_delete": i.can_delete,
-                        "readonly_fields": i.readonly_fields,
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    // The same descriptors the record document carries, minus the rows: what a
+    // create form needs before any record exists.
+    let inlines = inline_rows::describe(&state, &cx);
 
     let resolved_actions = crate::handlers::actions::resolve_actions(cfg, &table);
     let catalog = actions::catalog(&cx.user, &cx.perms, &resolved_actions, false).await;
@@ -103,6 +83,7 @@ pub(crate) async fn schema(
         "table": meta.table,
         "plugin": cx.plugin,
         "label": label,
+        "label_singular": labels::display_words(&meta.display),
         "icon": icon,
         "pk": pk.name,
         "soft_delete": meta.soft_delete,
@@ -130,7 +111,7 @@ pub(crate) async fn schema(
 }
 
 /// One column as the client sees it.
-fn field_json(
+pub(super) fn field_json(
     col: &Column,
     readonly: &[String],
     searchable: &[String],

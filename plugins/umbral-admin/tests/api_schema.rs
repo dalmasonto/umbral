@@ -169,6 +169,10 @@ async fn schema_identifies_the_model_and_what_the_viewer_may_do() {
     assert_eq!(s["table"], "schpost");
     assert_eq!(s["plugin"], "app");
     assert_eq!(s["label"], "Posts", "the registered AdminModel label wins");
+    assert_eq!(
+        s["label_singular"], "Schema Posts",
+        "the model's own display name as words, never a singularized plural"
+    );
     assert_eq!(s["pk"], "id");
     assert_eq!(s["soft_delete"], false);
     // No PermissionsPlugin is mounted, so staff may do everything.
@@ -314,7 +318,18 @@ async fn schema_lists_inlines_and_actions() {
     assert_eq!(inlines.len(), 1, "{s}");
     assert_eq!(inlines[0]["model"], "schcomment");
     assert_eq!(inlines[0]["fk_field"], "post");
-    assert_eq!(inlines[0]["fields"], serde_json::json!(["text"]));
+    // Full field entries (the shape of the schema's own `fields`), so a client
+    // renders a child row without fetching the child's schema.
+    let child_fields = inlines[0]["fields"].as_array().expect("inline fields");
+    assert_eq!(child_fields.len(), 1, "{s}");
+    assert_eq!(child_fields[0]["name"], "text");
+    assert!(child_fields[0]["kind"].is_string(), "{s}");
+    assert_eq!(child_fields[0]["required"], true);
+    assert_eq!(inlines[0]["label_singular"], "Sch Comment");
+    assert_eq!(
+        inlines[0]["perms"],
+        serde_json::json!({ "add": true, "change": true, "delete": true })
+    );
     assert_eq!(inlines[0]["kind"], "tabular");
     assert_eq!(inlines[0]["extra"], 1);
     assert_eq!(inlines[0]["can_delete"], true);

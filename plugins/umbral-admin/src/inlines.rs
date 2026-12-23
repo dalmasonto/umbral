@@ -80,7 +80,7 @@ pub(crate) struct InlineRow {
 /// [`form_fields_for`] list the standalone child form would render,
 /// minus the FK column (set to the parent automatically) and any field
 /// not on the inline's `list_display` (when one is configured).
-fn child_form_fields(
+pub(crate) fn child_form_fields(
     child: &ModelMeta,
     inline: &InlineModel,
     prefill: Option<&HashMap<String, String>>,
@@ -105,7 +105,7 @@ fn child_form_fields(
 /// parent table. Returns the resolved FK [`Column`] on success, or `None`
 /// (with a `tracing::warn!`) when the declaration is bogus — the caller
 /// skips that inline rather than 500-ing.
-fn validate_inline<'c>(
+pub(crate) fn validate_inline<'c>(
     parent: &ModelMeta,
     child: &'c ModelMeta,
     inline: &InlineModel,

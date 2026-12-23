@@ -320,7 +320,7 @@ pub(crate) fn parse_unique_violation_column(msg: &str) -> Option<String> {
 /// violation but we couldn't isolate the column name. Used as a
 /// fallback so the user at least sees "duplicate value" instead of
 /// "database error" when both parsers miss.
-fn is_unique_violation(msg: &str) -> bool {
+pub(crate) fn is_unique_violation(msg: &str) -> bool {
     msg.contains("UNIQUE constraint failed")
         || msg.contains("duplicate key value violates unique constraint")
 }

@@ -1033,12 +1033,6 @@ impl Plugin for AdminPlugin {
                 route("/api/{table}/{field}/options/resolve", &self.base_path),
                 g(),
             ),
-            RouteSpec::new(route("/api/bootstrap", &self.base_path), g()),
-            RouteSpec::new(route("/api/login", &self.base_path), p()),
-            RouteSpec::new(route("/api/logout", &self.base_path), p()),
-            RouteSpec::new(route("/api/nav", &self.base_path), g()),
-            RouteSpec::new(route("/api/models/{table}", &self.base_path), g()),
-            RouteSpec::new(route("/api/models/{table}/schema", &self.base_path), g()),
             RouteSpec::new(route("/api/prefs", &self.base_path), gput()),
             RouteSpec::new(route("/upload-image", &self.base_path), p()),
             RouteSpec::new(route("/api/palette", &self.base_path), g()),
@@ -1050,6 +1044,8 @@ impl Plugin for AdminPlugin {
                 g(),
             ),
         ];
+        // The Admin Data API lists its own routes, next to where it mounts them.
+        specs.extend(api::route_specs(&self.base_path));
         // Companion entries for the developer-registered custom views,
         // mounted in `routes()` as `GET {base}/{view.path}`.
         for v in &self.resolved_custom_views() {
