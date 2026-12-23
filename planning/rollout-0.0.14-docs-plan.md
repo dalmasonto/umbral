@@ -533,6 +533,42 @@ release-plz bumps `[workspace.package].version` and the 52 sibling pins in 28 ma
 | Q7 | Do we want a `yarn build` docs job in CI? | Builder |
 | Q8 | Should I write a repo skill for this audit method (tag naming, patch-id duplicate detection, claim-to-commit tracing)? CLAUDE.md asks for skills when something non-obvious is learned; I propose one small file, as its own commit. | Builder |
 
+## 8. Admin flip: docs inventory
+
+Source: Codex's flip inventory (room #17141, read from `main` `bed69f59`, not compiled) and Builder's rulings on it (#17145). The docs branch merges together with the flip (Builder #16935), so every page below is written for the flipped state: the SPA at `{base}/`, no template admin. Nothing here is written yet; each page waits for the item it depends on to be verified on `main` or the flip branch, and quotes labels, paths and shapes from the merged code and its contract fixtures only. The landing screen is called Dashboard.
+
+Rulings the docs and notes must carry (Builder #17145):
+
+| Ruling | What the docs say | Where |
+|---|---|---|
+| Old admin deleted; SPA at `{base}/` with its own `/login`; the SPA's client routes are `models`, `system`, `views`, `login`, `csp-probe` and `assets/` | Removal and the new URL | Upgrading, Removed, `admin/spa.mdx`, `plugins/admin.mdx` |
+| E1: `noedit` no longer blocks insert (the admin could not create an `auth_user`) | Fixed | Fixed (gaps8 #87) |
+| E2: file and image columns edit through multipart on `POST`/`PATCH` (same field names, a remove flag, `max_size` and `accept` enforced); a staff-gated `POST /api/uploads` exists for editor images but has no SPA consumer in 0.0.14 | Wire contract from Codex's fixtures; do not describe an editor upload in the SPA | `admin/data-api.mdx`, `plugins/admin.mdx` |
+| E3: `GET /api/views/{path}` serves a custom view; the dashboard catalog stops listing view widgets once it is green; views are not reorderable and have no options menu | Custom views page rewritten | `admin/custom-views.mdx`, Fixed (reorder line already staged) |
+| E4: enveloped `PATCH /api/prefs`; the SPA writes theme and sidebar through it later, not a flip gate | Only what the merged code does | `admin/data-api.mdx`, `plugins/admin.mdx` |
+| E5: 308 redirects from `{base}/{table}/...`, `{base}/{table}/{id}` and `{base}/custom-views/{path}/` to the new shapes, only for a registered model, never over the SPA's own segments | Old links keep working | Upgrading |
+| E6: `dashboard_models_hidden/only/all`, `dashboard_models_title/subtitle` and `restore_last_path` become `#[deprecated]` no-ops, each naming its replacement; **inline cell edit is deferred past 0.0.14 (editing works in the sheet)** | Deprecations and the loss | Upgrading, **Changed (Builder asked me to record the cell-edit loss there)** |
+
+Page by page (line numbers are on `docs/rollout-0.0.14` at `d58f43d7`):
+
+| Page | What describes the template admin | Fate | Waits for |
+|---|---|---|---|
+| `plugins/admin.mdx` (724 lines) | "The admin shell (phase 1)" `:68`, "Login flow (HTML form, not Basic Auth)" `:84`, "Form widgets" `:128`, "Phase 2: changelist + sheet" `:304-400` (DataTable, HTMX endpoints `:332`, Sheet `:347`, field editor catalog `:362`, Markdown image upload `:382`, confirm dialog, extending the DataTable), "Phase 3" `:400-504` (action descriptors, action endpoints `:454`, async FK picker `:460`, M2M chip picker, sheet stacking, "Inline cell edit" `:482`, toasts), "Phase 4" `:504-698` (server-side preferences `:515`, widgets `:581`, file previews `:643`, command palette `:677`), "Deferred admin features" `:698`, "What is NOT in v1" `:710` | Rewrite around the SPA and the Data API; keep the registration surface (`AdminModel`, `list_display`, `actions`, `readonly_fields`, audit); remove the htmx/template sections; record the cell-edit deferral | Codex's flip commits, E2 contract, E4 |
+| `admin/widgets.mdx` (540) | `view_all_url: "/admin/auth_user/"` `:373`, feed rendered "through the admin's `naturaltime` filter" `:377`, "HTMX `hx-get`" flow `:447-448`, drag reorder `:514`, `dashboard_models_*` examples `:424-439` | Fix the URL shape, the render flow (tiles are JSON now), mark the builder methods deprecated, describe sections (`section {index, title, subtitle}`) and the saved-layout rule (a widget stays in its section, 422 otherwise) | Codex's sections batch, E6 |
+| `admin/custom-views.mdx` (73) | The whole page: `custom-views/` namespace, admin chrome, `GET /admin/custom-views/reports/sales/` `:54` | Rewrite to `views/{path}` and the JSON shape; permission behaviour kept (403 envelope, hidden from the sidebar) | Atlas's views API verified (Alpha #9) |
+| `admin/data-api.mdx`, `system-api.mdx`, `schema-api.mdx`, `audit-api.mdx`, `spa.mdx` | Written by the admin agents, arrived on `main`; not yet reviewed by me against the code; `spa.mdx` says `/admin/app/` in its description and `:23` | Review for tone, internal ids, the flipped path, and a verbatim check of every example against a fixture or test; add multipart, `PATCH /api/prefs`, search, views | The flip |
+| `admin/inlines.mdx`, `admin/version-label.mdx` | `inlines.mdx`: check what the API keeps (`create_parent_and_inlines_pub` stays); `version-label.mdx:28` says "the admin's own templates" | Reword | The flip |
+| `plugins/rls.mdx` `:227` | Links `/admin/custom-views/security/rls/` | New view URL | Atlas's views API and the `umbral-rls` re-point |
+| `plugins/logs.mdx` `:53` | The logger skips `/admin/static` | Check whether the prefix still exists once `Plugin::static_files()` goes | Codex step 3 |
+| `templates/rendering-html.mdx` `:84`, `:212` | `Redirect::to("/admin/post/?...")` example; "when the admin plugin lands" | New URL shape; drop the stale sentence | E5 |
+| `cli/startproject.mdx` `:199` | "a fresh `/admin/`" and `overview_section()` | Check the name the new admin uses | Merged code |
+| `examples/batteries-included.mdx` `:274-382` | `/admin/` links | Probably fine; check | The flip |
+| `plugins/umbral-admin/README.md` (87 lines), `DESIGN.md` (19) | Three mentions each of templates, htmx, tailwind or `/admin/app` | Mine (Codex #17141); `CHANGELOG.md` there is generated, leave it | The flip |
+| Examples and website | `examples/shop/src/main.rs:150` calls the deprecated `dashboard_models_*`; `examples/shop/src/widgets/content.rs:15` links the old shape; `umbral_website/src/main.rs:146-189` has five `/admin/<app>/<model>/` links (website moves after publish) | Re-point links; replace deprecated calls | E5/E6, publish |
+| Changelog | Highlights 1, Upgrading (template admin removed, saved dashboard layouts carry over, redirects, deprecations, files, strict CSP), Added, Changed (cell edit deferred), Removed (template admin, htmx and Tailwind pipeline), Fixed (reorder line staged, gaps8 #87) | Written from merged code after the flip | The flip |
+
+Open in the room, not decided by me: whether the dashboard catalog's `section` and the views API shapes change again after Alpha's runs; CSP at zero violations is a gate on the flip (Builder #17118).
+
 ## Appendix: evidence files
 
 Kept in `planning/rollout-0.0.14-docs-plan-evidence/`, copied verbatim from the verification passes (they use the internal tracker numbers and short hashes freely; none of that may reach the public notes):
