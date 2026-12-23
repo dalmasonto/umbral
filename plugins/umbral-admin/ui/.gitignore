@@ -1,0 +1,3 @@
+node_modules
+*.tsbuildinfo
+# dist/ is COMMITTED on purpose (embedded by the crate; see README "Working on the admin UI").

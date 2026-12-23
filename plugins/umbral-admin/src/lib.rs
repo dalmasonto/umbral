@@ -68,6 +68,7 @@ mod inlines;
 mod pagination;
 mod permcheck;
 mod rows;
+mod spa;
 mod static_assets;
 mod util;
 mod view;
@@ -966,6 +967,10 @@ impl Plugin for AdminPlugin {
         // under `{base}/api/…`, where a static `api` segment wins over the
         // template admin's `/{table}/{id}` param routes.
         router = api::mount(router, &self.base_path);
+
+        // The new admin SPA (React + shadcn), embedded from `ui/dist` and served under
+        // `{base}/app/` next to the classic admin until it reaches parity (see `spa.rs`).
+        router = router.merge(spa::router::<AdminState>(&self.base_path));
         // Every request that can change data runs as the signed-in user, from the
         // admin, so an audit row says who and where (gaps8 #82).
         router
@@ -1025,6 +1030,15 @@ impl Plugin for AdminPlugin {
         ];
         // The Admin Data API lists its own routes, next to where it mounts them.
         specs.extend(api::route_specs(&self.base_path));
+        // The embedded SPA (`spa::router`): the redirect, its shell, and the asset/client-route
+        // catch-all.
+        for sub in [
+            spa::SPA_PREFIX.to_string(),
+            format!("{}/", spa::SPA_PREFIX),
+            format!("{}/{{*path}}", spa::SPA_PREFIX),
+        ] {
+            specs.push(RouteSpec::new(route(&sub, &self.base_path), g()));
+        }
         // Companion entries for the developer-registered custom views,
         // mounted in `routes()` as `GET {base}/{view.path}`.
         for v in &self.resolved_custom_views() {

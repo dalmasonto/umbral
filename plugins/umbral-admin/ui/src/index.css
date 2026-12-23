@@ -1,0 +1,25 @@
+/* Tailwind scans ONLY src/. Automatic detection would also read dist/ (committed, bundled JS), so
+   the CSS would depend on the previous build: a feedback loop, not a reproducible bundle. */
+@import "tailwindcss" source(none);
+@import "tw-animate-css";
+@import "./styles/fonts.css";
+@import "./styles/tokens.css";
+
+@source ".";
+
+/* Dark-appearance themes (dark, cobalt, amber) carry the `.dark` class on <html>; see lib/theme.ts. */
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+}

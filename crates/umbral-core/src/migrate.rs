@@ -4177,8 +4177,70 @@ pub async fn check_pending_safety() -> Result<Vec<ClassifiedOp>, MigrateError> {
     check_pending_safety_in(Path::new(MIGRATIONS_DIR)).await
 }
 
+/// The tables the pending migrations of ONE run have created so far, in apply order
+/// (gaps8 #84).
+///
+/// [`classify_operation`] judges an operation alone, and a drop is destructive: it
+/// destroys the rows of a table that exists. But on a database where an EARLIER pending
+/// migration creates the table, nothing exists yet to destroy. That is every fresh
+/// database (a new deploy, a CI database, a new developer's checkout), where every
+/// migration is pending, so a historical, intended drop of a table an earlier migration of
+/// the same history creates must not read as `DESTROY DATA`. Without this the gate refuses
+/// `migrate` and `serve` on every fresh database for any app with a pre-gate drop.
+///
+/// Only a table created (or renamed to) by an operation of this very run counts. A table
+/// that existed before the run, an out-of-band one, and anything created by raw SQL stay
+/// as classified, so the gate remains fully on for existing data.
+#[derive(Default)]
+struct CreatedInRun {
+    tables: std::collections::HashSet<String>,
+}
+
+impl CreatedInRun {
+    /// Classify `op` as [`classify_operation`] does, except that a drop of a table this run
+    /// has already created is `Safe`; then record what `op` itself creates, renames or drops.
+    fn classify(&mut self, op: &Operation) -> OpSafety {
+        let mut safety = classify_operation(op);
+        let drops_a_table_this_run_created = match op {
+            Operation::DropTable { table } | Operation::DropColumn { table, .. } => {
+                self.tables.contains(table)
+            }
+            Operation::DropM2MTable { junction_table } => self.tables.contains(junction_table),
+            _ => false,
+        };
+        if safety.is_unsafe() && drops_a_table_this_run_created {
+            safety = OpSafety::Safe;
+        }
+        match op {
+            Operation::CreateTable { table, .. } => {
+                self.tables.insert(table.clone());
+            }
+            Operation::CreateM2MTable { junction_table, .. } => {
+                self.tables.insert(junction_table.clone());
+            }
+            Operation::RenameTable { from, to } => {
+                if self.tables.remove(from) {
+                    self.tables.insert(to.clone());
+                }
+            }
+            Operation::DropTable { table } => {
+                self.tables.remove(table);
+            }
+            Operation::DropM2MTable { junction_table } => {
+                self.tables.remove(junction_table);
+            }
+            _ => {}
+        }
+        safety
+    }
+}
+
 /// [`check_pending_safety`] against an explicit migrations directory.
 /// The seam tests use to point at a fixture tree.
+///
+/// A drop of a table that an earlier pending migration of this same run creates is `Safe`
+/// (gaps8 #84): on a fresh database there is nothing to destroy. A drop of anything that
+/// existed before the run is still `Unsafe`.
 pub async fn check_pending_safety_in(dir: &Path) -> Result<Vec<ClassifiedOp>, MigrateError> {
     let applied = match crate::db::pool_dispatched() {
         crate::db::DbPool::Sqlite(pool) => {
@@ -4195,6 +4257,7 @@ pub async fn check_pending_safety_in(dir: &Path) -> Result<Vec<ClassifiedOp>, Mi
     let env_raw = std::env::var(ALLOW_DESTRUCTIVE_ENV).ok();
 
     let mut out: Vec<ClassifiedOp> = Vec::new();
+    let mut created_in_run = CreatedInRun::default();
     for entry in &report.entries {
         if entry.status != MigrationStatus::Pending {
             continue;
@@ -4208,7 +4271,7 @@ pub async fn check_pending_safety_in(dir: &Path) -> Result<Vec<ClassifiedOp>, Mi
                 plugin: entry.plugin.clone(),
                 migration: entry.name.clone(),
                 op: op.clone(),
-                safety: classify_operation(op),
+                safety: created_in_run.classify(op),
                 preapproved,
             });
         }

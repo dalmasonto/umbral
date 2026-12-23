@@ -18,7 +18,10 @@ pub async fn test_credentials() -> Result<(), Box<dyn std::error::Error + Send +
     let user = umbral_auth::create_superuser("shopadmin", "shopadmin@example.com", "shopadmin")
         .await
         .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { Box::new(e) })?;
-    let (_row, token) = AuthToken::create_for(&user, "shop-demo")
+    // Non-expiring on purpose (gaps7 #32): `create_for` applies the 30-day default, so the
+    // curl commands printed below would answer 401 a month after a fresh seed. This is a demo
+    // token for a seeded demo database, never a production credential.
+    let (_row, token) = AuthToken::create_for_with_ttl(&user, "shop-demo", None)
         .await
         .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { Box::new(e) })?;
 
