@@ -78,3 +78,15 @@ export function safeNext(raw: string | null | undefined): string {
   const path = raw.split(/[?#]/)[0];
   return path === paths.login ? paths.home : raw;
 }
+
+/**
+ * The URL with the record Sheet opened, switched or closed (`null`), keeping every other parameter, so the list
+ * behind it keeps its search, filters, sort and page.
+ */
+export function withSheet(current: URLSearchParams, state: SheetState | null): URLSearchParams {
+  const next = new URLSearchParams(current);
+  next.delete("record");
+  next.delete("mode");
+  if (state) for (const [key, value] of new URLSearchParams(sheetSearch(state))) next.set(key, value);
+  return next;
+}

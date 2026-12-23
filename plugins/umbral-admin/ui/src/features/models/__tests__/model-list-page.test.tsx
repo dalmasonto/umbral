@@ -1,0 +1,271 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it } from "vitest";
+import { envelope, json, listPayload, listRequests, modelSchema, postServer, renderApp } from "@/__tests__/harness";
+
+afterEach(() => window.localStorage.clear());
+
+const open = (path = "/staff/app/models/post") => path;
+const findTable = () => screen.findByRole("table", { name: "Posts" });
+
+describe("the list", () => {
+  it("shows the model's header and its rows, typed", async () => {
+    renderApp({ api: postServer(), entries: [open()] });
+
+    const heading = await screen.findByRole("heading", { name: /Posts/ });
+    await waitFor(() => expect(heading).toHaveTextContent("2")); // the count arrives with the rows
+    expect(screen.getByText("Blog", { selector: "span" })).toBeInTheDocument(); // the plugin, by the nav's label
+    const table = await findTable();
+
+    const first = within(table).getByRole("row", { name: "Hello world" });
+    expect(within(first).getByText("1,200")).toBeInTheDocument(); // grouped number
+    expect(within(first).getByText("Published")).toHaveClass("text-success"); // the model's badge
+    expect(within(first).getByRole("link", { name: "Ada" })).toHaveAttribute("href", "/staff/app/models/authors?record=7");
+    // Shown in the viewer's own zone, so the text depends on where the test runs (the DAY too, at UTC+14).
+    // The element's own `datetime` is the exact instant, whatever the zone.
+    expect(first.querySelector("time")).toHaveAttribute("datetime", "2026-12-20T10:00:00.000Z");
+
+    const second = within(table).getByRole("row", { name: "Second post" });
+    expect(within(second).getByText("Restricted")).toBeInTheDocument(); // an author the viewer may not see
+    expect(within(second).getByLabelText("No value")).toBeInTheDocument(); // an unpublished date: null, not empty
+  });
+
+  it("the breadcrumb names the model, from the nav", async () => {
+    renderApp({ api: postServer(), entries: [open()] });
+    await findTable();
+    const trail = screen.getByRole("navigation", { name: "breadcrumb" });
+    expect(within(trail).getByText("Posts", { selector: '[aria-current="page"]' })).toBeInTheDocument();
+  });
+
+  it("asks the server for the first page at the model's own page size", async () => {
+    const api = postServer(undefined, modelSchema({ list: { ...modelSchema().list, per_page: 50 } }));
+    renderApp({ api, entries: [open()] });
+    await findTable();
+    expect(Object.fromEntries(listRequests(api)[0]!)).toEqual({ page: "1", page_size: "50" });
+  });
+});
+
+describe("states", () => {
+  it("a model with no records says so", async () => {
+    const api = postServer(() => json(200, listPayload({ rows: [], page: { page: 1, page_size: 25, total: 0, total_pages: 0 } })));
+    renderApp({ api, entries: [open()] });
+    expect(await screen.findByText("No posts yet")).toBeInTheDocument();
+  });
+
+  it("no matches for a search offers to clear it, and clearing asks again without it", async () => {
+    const api = postServer((query) =>
+      query.get("search") === "zzz"
+        ? json(200, listPayload({ rows: [], page: { page: 1, page_size: 25, total: 0, total_pages: 0 } }))
+        : json(200, listPayload()),
+    );
+    renderApp({ api, entries: [open("/staff/app/models/post?search=zzz")] });
+    expect(await screen.findByText("No posts match")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear search and filters" }));
+    expect(await findTable()).toBeInTheDocument();
+    expect(listRequests(api).at(-1)!.has("search")).toBe(false);
+  });
+
+  it("a failing list is an error with a retry, and the toolbar stays usable", async () => {
+    let calls = 0;
+    const api = postServer(() => (++calls === 1 ? envelope(500, "internal", "The database is unavailable.") : json(200, listPayload())));
+    renderApp({ api, entries: [open()] });
+
+    expect(await screen.findByText("The database is unavailable.")).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Search this list" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /try again/i }));
+    expect(await findTable()).toBeInTheDocument();
+  });
+
+  it("a model the user may not view is a 403 screen, not an empty table", async () => {
+    const api = postServer();
+    api.handlers["GET /staff/api/models/post/schema"] = () => envelope(403, "forbidden", "You may not view posts.");
+    renderApp({ api, entries: [open()] });
+    expect(await screen.findByText("You don't have access to this")).toBeInTheDocument();
+    expect(screen.getByText("You may not view posts.")).toBeInTheDocument();
+  });
+
+  it("an unknown model is a not-found screen", async () => {
+    const api = postServer();
+    api.handlers["GET /staff/api/models/post/schema"] = () => envelope(404, "not_found", "No such model.");
+    renderApp({ api, entries: [open()] });
+    expect(await screen.findByText("Not found")).toBeInTheDocument();
+  });
+
+  it("the trash tab is only there for a soft-delete model, and asks for the trash", async () => {
+    const api = postServer(() => json(200, listPayload({ trash: true })), modelSchema({ soft_delete: true }));
+    renderApp({ api, entries: [open()] });
+    await findTable();
+    await userEvent.click(screen.getByRole("tab", { name: "Trash" }));
+    await waitFor(() => expect(listRequests(api).at(-1)!.get("trash")).toBe("1"));
+  });
+
+  it("has no trash tab for a model that is deleted for good", async () => {
+    renderApp({ api: postServer(), entries: [open()] });
+    await findTable();
+    expect(screen.queryByRole("tab", { name: "Trash" })).not.toBeInTheDocument();
+  });
+});
+
+describe("searching, filtering, sorting and paging all go through the URL", () => {
+  it("typing searches after a pause, with the page back at 1", async () => {
+    const api = postServer();
+    const { router } = renderApp({ api, entries: [open("/staff/app/models/post?page=3")] });
+    await findTable();
+
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search this list" }), "ada");
+
+    await waitFor(() => expect(listRequests(api).at(-1)!.get("search")).toBe("ada"));
+    expect(listRequests(api).at(-1)!.get("page")).toBe("1");
+    expect(router.state.location.search).toContain("search=ada");
+  });
+
+  it("a filter ticked in the Filter menu becomes a chip, and Clear removes it", async () => {
+    const api = postServer();
+    const { router } = renderApp({ api, entries: [open()] });
+    await findTable();
+
+    await userEvent.click(screen.getByRole("button", { name: /^Filter/ }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: /Draft/ }));
+
+    await waitFor(() => expect(listRequests(api).at(-1)!.get("filter_status")).toBe("draft"));
+    const chip = screen.getByRole("button", { name: "Remove the Status filter" });
+    expect(chip.parentElement).toHaveTextContent("StatusDraft");
+
+    expect(router.state.location.search).toContain("filter_status=draft");
+
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+    // The unfiltered list is still cached, so going back to it asks the server nothing: check what the user sees.
+    await waitFor(() => expect(router.state.location.search).not.toContain("filter_status"));
+    expect(screen.queryByRole("button", { name: "Remove the Status filter" })).not.toBeInTheDocument();
+  });
+
+  it("clicking a column header sorts ascending, then descending, then not at all", async () => {
+    const api = postServer();
+    const { router } = renderApp({ api, entries: [open()] });
+    await findTable();
+    const header = () => screen.getByRole("button", { name: "Views" });
+    const column = () => screen.getByRole("columnheader", { name: /Views/ });
+
+    await userEvent.click(header());
+    await waitFor(() => expect(listRequests(api).at(-1)!.get("sort")).toBe("views"));
+    expect(listRequests(api).at(-1)!.get("order")).toBe("asc");
+    expect(column()).toHaveAttribute("aria-sort", "ascending");
+
+    await userEvent.click(header());
+    await waitFor(() => expect(listRequests(api).at(-1)!.get("order")).toBe("desc"));
+    expect(column()).toHaveAttribute("aria-sort", "descending");
+
+    // Back to unsorted is the first view again, still cached: no new request, but the URL and header say so.
+    await userEvent.click(header());
+    await waitFor(() => expect(router.state.location.search).not.toContain("sort"));
+    expect(column()).toHaveAttribute("aria-sort", "none");
+  });
+
+  it("pages forward and back, and says which rows are showing", async () => {
+    const api = postServer((query) =>
+      json(
+        200,
+        listPayload({ page: { page: Number(query.get("page")), page_size: 25, total: 60, total_pages: 3 } }),
+      ),
+    );
+    renderApp({ api, entries: [open()] });
+    expect(await screen.findByText("Showing 1–25 of 60")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Showing 26–50 of 60")).toBeInTheDocument();
+    expect(listRequests(api).at(-1)!.get("page")).toBe("2");
+
+    await userEvent.click(screen.getByRole("button", { name: "Previous page" }));
+    expect(await screen.findByText("Showing 1–25 of 60")).toBeInTheDocument();
+  });
+
+  it("a page beyond the last one offers a way back instead of an empty table", async () => {
+    const api = postServer(() => json(200, listPayload({ rows: [], page: { page: 9, page_size: 25, total: 60, total_pages: 3 } })));
+    renderApp({ api, entries: [open("/staff/app/models/post?page=9")] });
+    await userEvent.click(await screen.findByRole("button", { name: "Back to the first page" }));
+    await waitFor(() => expect(listRequests(api).at(-1)!.get("page")).toBe("1"));
+  });
+});
+
+describe("selecting", () => {
+  const manyRows = () =>
+    json(200, listPayload({ page: { page: 1, page_size: 25, total: 2814, total_pages: 113 } }));
+
+  it("ticking the page offers to select every match, and clearing it goes back to the page", async () => {
+    renderApp({ api: postServer(manyRows), entries: [open()] });
+    await findTable();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select all rows on this page" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("All 2 posts on this page are selected.");
+
+    await userEvent.click(screen.getByRole("button", { name: "Select all 2,814 that match" }));
+    expect(screen.getByRole("status")).toHaveTextContent("All 2,814 posts that match are selected.");
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Select Hello world" })).not.toBeChecked();
+  });
+
+  it("a new search starts a new selection", async () => {
+    renderApp({ api: postServer(), entries: [open()] });
+    await findTable();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select Hello world" }));
+    expect(screen.getByRole("checkbox", { name: "Select Hello world" })).toBeChecked();
+
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search this list" }), "x{Enter}");
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Hello world" })).not.toBeChecked());
+  });
+
+  it("no banner when the whole result already fits on the page", async () => {
+    renderApp({ api: postServer(), entries: [open()] });
+    await findTable();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select all rows on this page" }));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+});
+
+describe("display preferences", () => {
+  it("hiding a column removes it, and the choice is remembered per table", async () => {
+    renderApp({ api: postServer(), entries: [open()] });
+    const table = await findTable();
+    expect(within(table).getByRole("columnheader", { name: /Views/ })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Columns" }));
+    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Views" }));
+
+    expect(within(table).queryByRole("columnheader", { name: /Views/ })).not.toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem("umbral-admin:table:post")!).hidden).toEqual(["views"]);
+  });
+
+  it("starts with what was chosen last time", async () => {
+    window.localStorage.setItem("umbral-admin:table:post", JSON.stringify({ hidden: ["views"], density: "compact" }));
+    renderApp({ api: postServer(), entries: [open()] });
+    const table = await findTable();
+    expect(within(table).queryByRole("columnheader", { name: /Views/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Compact" })).toBeChecked();
+  });
+
+  it("never lets the last column be hidden", async () => {
+    window.localStorage.setItem("umbral-admin:table:post", JSON.stringify({ hidden: ["status", "views", "author", "published_at"], density: "comfortable" }));
+    renderApp({ api: postServer(), entries: [open()] });
+    await findTable();
+    await userEvent.click(screen.getByRole("button", { name: "Columns" }));
+    expect(await screen.findByRole("menuitemcheckbox", { name: "Title" })).toHaveAttribute("aria-disabled", "true");
+  });
+});
+
+describe("opening a record", () => {
+  it("a click on a row puts the record in the URL, keeping the list's own state", async () => {
+    const api = postServer();
+    const { router } = renderApp({ api, entries: [open("/staff/app/models/post?search=hello&page=1")] });
+    const table = await findTable();
+
+    await userEvent.click(within(within(table).getByRole("row", { name: "Second post" })).getByText("0"));
+
+    await waitFor(() => expect(router.state.location.search).toContain("record=2"));
+    expect(router.state.location.search).toContain("search=hello");
+    expect(within(table).getByRole("row", { name: "Second post" })).toHaveAttribute("aria-current", "true");
+  });
+});

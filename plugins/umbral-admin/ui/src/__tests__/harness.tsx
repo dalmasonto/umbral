@@ -8,7 +8,7 @@ import { RouterProvider, createMemoryRouter } from "react-router";
 import { AppProviders, createServices } from "@/app/services";
 import { routes } from "@/app/routes";
 import type { Bootstrap } from "@/lib/bootstrap";
-import type { BootstrapPayload, ModelPerms, NavPayload } from "@/lib/api-types";
+import type { BootstrapPayload, FieldKind, ListResponse, ModelPerms, ModelSchema, NavPayload, SchemaField } from "@/lib/api-types";
 
 /** A deployment whose admin is mounted at `/staff`, so nothing can pass by hard-coding `/admin`. */
 export const PAGE: Bootstrap = { adminBase: "/staff", appBase: "/staff/app", apiBase: "/staff/api" };
@@ -104,5 +104,118 @@ export function signedInServer(extra: Record<string, Handler> = {}, nav: NavPayl
     "GET /staff/api/bootstrap": () => json(200, bootstrapPayload()),
     "GET /staff/api/nav": () => json(200, nav),
     ...extra,
+  });
+}
+
+export function schemaField(name: string, type: string, kind: FieldKind, extra: Partial<SchemaField> = {}): SchemaField {
+  return {
+    name,
+    label: name.charAt(0).toUpperCase() + name.slice(1).replaceAll("_", " "),
+    type,
+    kind,
+    widget: null,
+    nullable: false,
+    readonly: false,
+    in_form: true,
+    required: false,
+    max_length: null,
+    help: null,
+    default: null,
+    choices: [],
+    relation: null,
+    sortable: true,
+    searchable: false,
+    filterable: false,
+    primary_key: false,
+    unique: false,
+    ...extra,
+  };
+}
+
+/** The `post` model of the `blog` plugin: the shapes the backend pinned in the room (message 16295). */
+export function modelSchema(overrides: Partial<ModelSchema> = {}): ModelSchema {
+  return {
+    table: "post",
+    plugin: "blog",
+    label: "Posts",
+    icon: "file-text",
+    pk: "id",
+    soft_delete: false,
+    perms: FULL_ACCESS,
+    password_field: null,
+    fields: [
+      schemaField("id", "integer", "number", { primary_key: true, readonly: true }),
+      schemaField("title", "text", "text", { required: true, searchable: true }),
+      schemaField("status", "text", "select", {
+        filterable: true,
+        choices: [
+          { value: "draft", label: "Draft" },
+          { value: "published", label: "Published" },
+        ],
+      }),
+      schemaField("views", "integer", "number"),
+      schemaField("author", "fk", "fk", { relation: { kind: "fk", table: "authors" } }),
+      schemaField("published_at", "datetime", "datetime-local", { nullable: true }),
+    ],
+    list: { display: ["title", "status", "views", "author", "published_at"], filters: ["status"], search_fields: ["title"], ordering: [], per_page: 25 },
+    actions: [],
+    badges: { status: { published: { tone: "success", icon: "circle-check" }, draft: { tone: "warning" } } },
+    ...overrides,
+  };
+}
+
+export function listPayload(overrides: Partial<ListResponse> = {}): ListResponse {
+  const column = (key: string, label: string, kind: FieldKind, type: string, align: "left" | "right" = "left") => ({
+    key,
+    label,
+    kind,
+    type,
+    sortable: true,
+    align,
+    width: null,
+  });
+  return {
+    columns: [
+      column("title", "Title", "text", "text"),
+      column("status", "Status", "select", "text"),
+      column("views", "Views", "number", "integer", "right"),
+      column("author", "Author", "fk", "fk"),
+      column("published_at", "Published", "datetime-local", "datetime"),
+    ],
+    rows: [
+      { id: 1, title: "Hello world", status: "published", views: 1200, author: { id: 7, table: "authors", label: "Ada" }, published_at: "2026-12-20T10:00:00Z" },
+      { id: 2, title: "Second post", status: "draft", views: 0, author: { id: 8, table: "authors", label: null }, published_at: null },
+    ],
+    facets: [
+      {
+        field: "status",
+        label: "Status",
+        type: "text",
+        values: [
+          { value: "published", label: "Published", count: 1 },
+          { value: "draft", label: "Draft", count: 1 },
+        ],
+      },
+    ],
+    page: { page: 1, page_size: 25, total: 2, total_pages: 1 },
+    row_actions: { "1": ["view", "edit", "delete"], "2": ["view", "edit"] },
+    trash: false,
+    soft_delete: false,
+    ...overrides,
+  };
+}
+
+/** The query strings of every list request the app made for `post`, in order. */
+export function listRequests(api: ReturnType<typeof mockApi>): URLSearchParams[] {
+  return api.requests
+    .filter((r) => r.method === "GET" && new URL(r.url).pathname === "/staff/api/models/post")
+    .map((r) => new URL(r.url).searchParams);
+}
+
+/** A signed-in server that also serves the `post` model. `list` answers each list request. */
+export function postServer(list: (query: URLSearchParams) => Response = () => json(200, listPayload()), schema = modelSchema()) {
+  return signedInServer({
+    "GET /staff/api/models/post/schema": () => json(200, schema),
+    "GET /staff/api/models/post": (request) => list(new URL(request.url).searchParams),
   });
 }

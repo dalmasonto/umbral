@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { entityPath, parseSheetState, paths, safeNext, sheetSearch } from "../links";
+import { entityPath, parseSheetState, paths, safeNext, sheetSearch, withSheet } from "../links";
 
 describe("path builders", () => {
   it("encode every dynamic segment", () => {
@@ -77,5 +77,26 @@ describe("safeNext (the post-login redirect comes from the URL, so it is untrust
     ["the login screen with its own next", "/login?next=/models/post"],
   ])("falls back to home for %s", (_name, raw) => {
     expect(safeNext(raw)).toBe("/");
+  });
+});
+
+describe("withSheet", () => {
+  it("opens a record over the list without disturbing the list's own parameters", () => {
+    const next = withSheet(new URLSearchParams("search=ada&page=3&filter_status=active"), { mode: "edit", record: "7" });
+    expect(next.get("record")).toBe("7");
+    expect(next.get("mode")).toBe("edit");
+    expect(next.get("search")).toBe("ada");
+    expect(next.get("page")).toBe("3");
+    expect(next.get("filter_status")).toBe("active");
+  });
+
+  it("switches the open record's mode, and closes it, leaving the list as it was", () => {
+    const open = new URLSearchParams("page=3&record=7");
+    expect(withSheet(open, { mode: "edit", record: "7" }).toString()).toBe("page=3&record=7&mode=edit");
+    expect(withSheet(new URLSearchParams("page=3&record=7&mode=edit"), null).toString()).toBe("page=3");
+  });
+
+  it("opens the create form with no record", () => {
+    expect(withSheet(new URLSearchParams("record=7"), { mode: "create" }).toString()).toBe("mode=create");
   });
 });
