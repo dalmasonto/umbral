@@ -51,6 +51,7 @@
         "nullable": false,
         "primary_key": true,
         "readonly": true,
+        "readonly_on_create": true,
         "relation": null,
         "required": false,
         "searchable": false,
@@ -73,6 +74,7 @@
         "nullable": false,
         "primary_key": false,
         "readonly": false,
+        "readonly_on_create": false,
         "relation": null,
         "required": true,
         "searchable": true,
@@ -99,6 +101,7 @@
         "nullable": true,
         "primary_key": false,
         "readonly": false,
+        "readonly_on_create": false,
         "relation": null,
         "required": false,
         "searchable": true,
@@ -129,6 +132,7 @@
         "nullable": false,
         "primary_key": false,
         "readonly": false,
+        "readonly_on_create": false,
         "relation": null,
         "required": true,
         "searchable": true,
@@ -145,7 +149,9 @@
     "list": {
       "column_widths": {},
       "display": [
-        "name"
+        "name",
+        "avatar",
+        "badge"
       ],
       "filters": [],
       "inline_edit": [],
