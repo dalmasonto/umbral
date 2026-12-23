@@ -600,10 +600,11 @@ pub fn seal_masked_json(
     Ok(Some(JsonValue::String(sealed)))
 }
 
-/// Validate a `FileField` / `ImageField` storage key on the dynamic write
-/// path (gaps7 #5 / CORE-4). Mirrors `FileField`'s serde `Deserialize` guard
-/// so REST and admin writes cannot store absolute paths, `..` traversal,
-/// backslashes, or control characters.
+/// Validate a `FileField` / `ImageField` value on the dynamic write path
+/// (gaps7 #5 / CORE-4). Mirrors `FileField`'s serde `Deserialize` guard so REST
+/// and admin writes cannot store absolute paths, `..` traversal, backslashes,
+/// or control characters in a key, and cannot store a link that is not a
+/// well-formed `https://` address (no other scheme, no userinfo).
 pub fn validate_file_field_json(
     col: &crate::migrate::Column,
     value: &JsonValue,
@@ -613,8 +614,8 @@ pub fn validate_file_field_json(
     if !is_file || value.is_null() {
         return Ok(());
     }
-    let key = coerce_string(value, &col.name)?;
-    crate::orm::file_field::validate_storage_key(&key).map_err(|msg| WriteError::Validator {
+    let stored = coerce_string(value, &col.name)?;
+    crate::orm::file_field::validate_file_value(&stored).map_err(|msg| WriteError::Validator {
         field: col.name.clone(),
         message: msg.to_string(),
     })

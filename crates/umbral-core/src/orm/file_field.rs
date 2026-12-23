@@ -5,12 +5,26 @@
 //!
 //! A `FileField` is a thin newtype around a `String` that holds the
 //! storage *key* — the opaque identifier a [`Storage`] backend returns
-//! from `store` (e.g. `"ab12-photo.jpg"`). The column is plain `TEXT`;
-//! the value persisted is exactly the key. The framework value-add over
-//! a bare `String` is [`FileField::url`]: it resolves the key to a
-//! public URL through the ambient storage backend, so a template can
-//! render `<img src="{{ post.cover.url }}">` without the model author
+//! from `store` (e.g. `"ab12-photo.jpg"`) — or, instead, an absolute
+//! `https://` *link* to a file the application does not store
+//! ([`FileField::is_link`]). The column is plain `TEXT`; the value
+//! persisted is exactly what was given. The framework value-add over
+//! a bare `String` is [`FileField::url`]: it resolves a key to a
+//! public URL through the ambient storage backend (and returns a link
+//! unchanged), so a template can render
+//! `<img src="{{ post.cover.url }}">` without the model author
 //! threading a `Storage` handle through.
+//!
+//! ## Links are stored as given and never fetched
+//!
+//! A link is a location, not a file the framework holds. Nothing downloads
+//! it, resizes it or copies it into storage, so there is no server-side
+//! request to guard; the cost is that the application cannot vouch for what
+//! the link serves. A value shaped like a URL is checked as a link and
+//! refused unless it is `https://` with a host and no `user:password@`
+//! (`javascript:`, `data:`, `http:` and every other scheme are refused).
+//! Code that assumes every value is a storage key must skip a link (see
+//! [`FileField::is_link`]).
 //!
 //! `ImageField` is a [`FileField`] in everything but its *default
 //! widget*. The storage layer treats them identically; the only
@@ -82,32 +96,167 @@ pub(crate) fn validate_storage_key(key: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// A TEXT-backed handle to a file in the ambient
-/// [`Storage`](crate::storage::Storage) backend.
+/// The longest link a column takes. Browsers and proxies agree on roughly
+/// this bound, and it keeps one pasted value from filling a row.
+pub(crate) const MAX_LINK_LEN: usize = 2048;
+
+/// Schemes a browser runs or renders inline. A value that starts with one of
+/// these is never a storage key, so it is refused as a link even though it has
+/// no `//` after the colon (`javascript:alert(1)`, `data:text/html,...`).
+const OPAQUE_SCHEMES: &[&str] = &["javascript", "vbscript", "data", "blob", "file", "about"];
+
+/// `true` when `value` is shaped like a URL rather than a storage key: a scheme
+/// (RFC 3986 grammar) followed by `//`, or one of [`OPAQUE_SCHEMES`].
 ///
-/// The inner `String` is the storage *key*. Construct one from a key
-/// with [`FileField::from`] (`String` or `&str`), read the key with
-/// [`FileField::key`], and resolve the public URL with
-/// [`FileField::url`]. See the module docs for the serialisation +
-/// storage-resolution contract.
+/// This is deliberately narrower than "has a `scheme:` prefix". A minted key is
+/// `<uuid>-<filename>` and a filename may hold a colon (`...-report:v2.pdf`), so
+/// a bare `token:` prefix does not make a value a link; only a scheme that a
+/// browser would treat as a location does. Everything else is a key, validated
+/// exactly as before by [`validate_storage_key`].
+fn is_link_shaped(value: &str) -> bool {
+    let Some((scheme, rest)) = value.split_once(':') else {
+        return false;
+    };
+    let mut chars = scheme.chars();
+    let grammar = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    grammar
+        && (rest.starts_with("//")
+            || OPAQUE_SCHEMES
+                .iter()
+                .any(|opaque| opaque.eq_ignore_ascii_case(scheme)))
+}
+
+/// Check that `link` is an absolute `https://` link a record may hold, and
+/// return it parsed (the `url` crate's WHATWG parser decides what a valid host,
+/// port and path are; this function only adds the rules about what a *stored*
+/// link must never carry).
+///
+/// The rules, applied to the raw string because the raw string is what is stored
+/// and later handed to a browser (the parser silently drops tabs and newlines and
+/// turns `\` into `/`, so it cannot be the only judge):
+/// - `https` only: `http:`, `ftp:`, `file:`, `javascript:`, `data:` and every
+///   other scheme are refused;
+/// - a host, and no `user:password@` (userinfo is how a link hides where it goes);
+/// - no whitespace, control characters or backslashes;
+/// - at most [`MAX_LINK_LEN`] bytes.
+fn parse_link(link: &str) -> Result<url::Url, &'static str> {
+    if link.len() > MAX_LINK_LEN {
+        return Err("a link must be at most 2048 characters");
+    }
+    if link.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("a link must not contain whitespace or control characters");
+    }
+    if link.contains('\\') {
+        return Err("a link must not contain backslashes");
+    }
+    // `https://` exactly (the parser would also accept `https:/x` and `https:///x`,
+    // which a person never means as a link to paste).
+    let Some(rest) = link
+        .get(..8)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("https://"))
+        .map(|_| &link[8..])
+    else {
+        return Err(if has_other_scheme(link) {
+            "a link must use https://"
+        } else {
+            "a link must start with https://"
+        });
+    };
+    if rest.is_empty() || rest.starts_with(['/', '?', '#', ':', '@']) {
+        return Err("a link must name a host");
+    }
+    let parsed = url::Url::parse(link).map_err(|_| "a link must be a valid https:// address")?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("a link must not carry a username or password");
+    }
+    if parsed.host_str().is_none_or(str::is_empty) {
+        return Err("a link must name a host");
+    }
+    Ok(parsed)
+}
+
+/// `true` when `link` starts with some scheme other than `https` followed by
+/// `://` (only used to pick the clearer refusal message).
+fn has_other_scheme(link: &str) -> bool {
+    link.split_once("://")
+        .is_some_and(|(scheme, _)| !scheme.eq_ignore_ascii_case("https"))
+}
+
+/// Validate a value a file or image column holds: empty, a storage key
+/// ([`validate_storage_key`], unchanged), or an absolute `https://` link
+/// ([`parse_link`]). A value shaped like a URL is checked as a link and never
+/// falls through to the key rules, so `http://x` and `javascript:alert(1)` are
+/// refused instead of being stored as odd-looking keys.
+pub(crate) fn validate_file_value(value: &str) -> Result<(), &'static str> {
+    if value.is_empty() {
+        return Ok(());
+    }
+    if is_link_shaped(value) {
+        return parse_link(value).map(|_| ());
+    }
+    validate_storage_key(value)
+}
+
+/// A TEXT-backed handle to a file in the ambient
+/// [`Storage`](crate::storage::Storage) backend, or to a file elsewhere on the
+/// web.
+///
+/// The inner `String` is either the storage *key* or an absolute `https://`
+/// *link* (see [`FileField::is_link`]). Construct one from a value with
+/// [`FileField::from`] (`String` or `&str`), read it with [`FileField::key`],
+/// and resolve the public URL with [`FileField::url`]. See the module docs for
+/// the serialisation + storage-resolution contract.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct FileField(String);
 
 impl FileField {
-    /// Borrow the storage key — the value persisted in the column.
+    /// Borrow the stored value: the storage key, or the link when
+    /// [`is_link`](Self::is_link) is true. This is exactly what the column
+    /// persists.
     pub fn key(&self) -> &str {
         &self.0
     }
 
-    /// Resolve the public URL for this file through the ambient storage
-    /// backend.
+    /// `true` when the value is an absolute `https://` link to a file the
+    /// application does not store, rather than a key into the storage backend.
     ///
-    /// When a backend is registered (the production posture — the boot
-    /// system check enforces it for any model with a file/image field),
-    /// this returns `storage.url(key)`. When none is registered, it
-    /// falls back to the raw key so a template render never panics. See
-    /// the module docs.
+    /// Code that treats every value as a storage key (deleting or replacing the
+    /// stored file, serving it through the media proxy, signing its URL) must
+    /// skip a link: there is nothing in storage to act on. A value that is
+    /// shaped like a URL but fails the link rules (`http://...`, a stray
+    /// `javascript:` written by raw SQL) is not a link: it is never returned as
+    /// a URL.
+    pub fn is_link(&self) -> bool {
+        is_link_shaped(&self.0) && parse_link(&self.0).is_ok()
+    }
+
+    /// The host of a link (`"cdn.example.com"`, without the port), for a UI that
+    /// shows where a file lives without fetching it. It is the parser's
+    /// normalised form: lower case, and an internationalised name in its ASCII
+    /// (`xn--`) form, which is also the form that exposes a look-alike domain.
+    /// `None` for a key or an empty field.
+    pub fn link_host(&self) -> Option<String> {
+        if !is_link_shaped(&self.0) {
+            return None;
+        }
+        parse_link(&self.0)
+            .ok()
+            .and_then(|parsed| parsed.host_str().map(str::to_string))
+    }
+
+    /// Resolve the public URL for this file.
+    ///
+    /// A link is returned unchanged: it already is the URL, and nothing in
+    /// storage is asked about it. For a key, when a backend is registered (the
+    /// production posture — the boot system check enforces it for any model with
+    /// a file/image field), this returns `storage.url(key)`. When none is
+    /// registered, it falls back to the raw key so a template render never
+    /// panics. See the module docs.
     pub fn url(&self) -> String {
+        if self.is_link() {
+            return self.0.clone();
+        }
         crate::storage::storage_opt()
             .map(|s| s.url(self.key()))
             .unwrap_or_else(|| self.0.clone())
@@ -217,16 +366,17 @@ macro_rules! impl_string_newtype {
         }
 
         impl<'de> Deserialize<'de> for $ty {
-            /// Read a JSON string into the key, rejecting a structurally
-            /// malformed key (absolute path, `..` traversal, backslash,
-            /// control char) as defense-in-depth against a client pointing
-            /// a record at an arbitrary storage key. See
-            /// [`validate_storage_key`].
+            /// Read a JSON string into the stored value, rejecting a
+            /// structurally malformed key (absolute path, `..` traversal,
+            /// backslash, control char) as defense-in-depth against a client
+            /// pointing a record at an arbitrary storage key, and a value
+            /// shaped like a URL unless it is a well-formed `https://` link.
+            /// See [`validate_file_value`].
             fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-                let key = String::deserialize(d)?;
-                crate::orm::file_field::validate_storage_key(&key)
+                let value = String::deserialize(d)?;
+                crate::orm::file_field::validate_file_value(&value)
                     .map_err(serde::de::Error::custom)?;
-                Ok(<$ty>::from(key))
+                Ok(<$ty>::from(value))
             }
         }
 
@@ -334,5 +484,164 @@ mod tests {
                 "ImageField accepted malicious key {key:?}"
             );
         }
+    }
+    /// Parse `value` the way a REST body would arrive.
+    fn parse(value: &str) -> Result<FileField, serde_json::Error> {
+        serde_json::from_str(&serde_json::to_string(value).unwrap())
+    }
+
+    #[test]
+    fn https_links_are_accepted_and_are_links() {
+        for link in [
+            "https://example.com/a.png",
+            "https://cdn.example.com:8443/x/y.jpg?v=1#frag",
+            "HTTPS://Example.COM/a.png",
+            "https://[2001:db8::1]/a.png",
+            "https://example.com",
+            "https://example.com/a%20b.png",
+            "https://bücher.example/cover.png",
+        ] {
+            let f = parse(link).unwrap_or_else(|e| panic!("{link:?} should be accepted: {e}"));
+            assert!(f.is_link(), "{link:?} should be a link");
+            assert_eq!(f.url(), link, "a link is its own url, untouched");
+            assert_eq!(f.key(), link);
+        }
+    }
+
+    #[test]
+    fn link_host_is_the_normalised_host_without_the_port() {
+        assert_eq!(
+            parse("https://cdn.example.com:8443/x.jpg")
+                .unwrap()
+                .link_host()
+                .as_deref(),
+            Some("cdn.example.com")
+        );
+        assert_eq!(
+            parse("HTTPS://Example.COM/a")
+                .unwrap()
+                .link_host()
+                .as_deref(),
+            Some("example.com"),
+            "the host is lower-cased"
+        );
+        assert_eq!(
+            parse("https://[2001:db8::1]/a.png")
+                .unwrap()
+                .link_host()
+                .as_deref(),
+            Some("[2001:db8::1]")
+        );
+        // An internationalised name shows in its ASCII form, which is also what
+        // exposes a look-alike domain.
+        assert_eq!(
+            parse("https://bücher.example/c.png")
+                .unwrap()
+                .link_host()
+                .as_deref(),
+            Some("xn--bcher-kva.example")
+        );
+        assert_eq!(FileField::from("ab12-photo.jpg").link_host(), None);
+        assert_eq!(FileField::default().link_host(), None);
+    }
+
+    #[test]
+    fn a_key_is_not_a_link() {
+        for key in ["ab12-photo.jpg", "posts/ab12-photo.jpg", ""] {
+            let f = FileField::from(key);
+            assert!(!f.is_link(), "{key:?} is a key");
+        }
+    }
+
+    #[test]
+    fn other_schemes_and_malformed_links_are_refused() {
+        let bad = [
+            "http://example.com/a.png",          // not https
+            "HTTP://example.com/a.png",          // not https, any case
+            "ftp://example.com/a.png",           // other scheme
+            "file:///etc/passwd",                // local file
+            "javascript:alert(1)",               // runs script
+            "JavaScript:alert(1)",               // any case
+            "data:text/html,<script>x</script>", // inline document
+            "vbscript:msgbox(1)",                // legacy script scheme
+            "blob:https://example.com/uuid",     // browser-local object
+            "about:blank",
+            "https://user@example.com/a.png", // userinfo hides the host
+            "https://user:pw@example.com/a.png", // userinfo with a password
+            "https://example.com@evil.test/a.png", // the classic disguise
+            "https://",                       // no host
+            "https:///a.png",                 // no host
+            "https://:8443/a.png",            // no host
+            "https://exa mple.com/a.png",     // whitespace
+            "https://example.com/a b.png",    // whitespace in the path
+            "https://example.com/a\tb",       // a tab smuggled in
+            "https://example.com\\@evil.test/", // a backslash a browser reads as `/`
+            "https://example.com:99999/a.png", // port out of range
+            "https://example.com:port/a.png", // port not numeric
+            "https://exa\u{0}mple.com/",      // control character
+        ];
+        for link in bad {
+            assert!(parse(link).is_err(), "{link:?} should be refused as a link");
+        }
+        let long = format!("https://example.com/{}", "a".repeat(MAX_LINK_LEN));
+        assert!(parse(&long).is_err(), "a link over the cap is refused");
+        let at_cap = format!(
+            "https://example.com/{}",
+            "a".repeat(MAX_LINK_LEN - "https://example.com/".len())
+        );
+        assert!(parse(&at_cap).is_ok(), "a link exactly at the cap is taken");
+    }
+
+    #[test]
+    fn a_refused_value_names_why() {
+        let reason = |value: &str| parse(value).unwrap_err().to_string();
+        assert!(reason("http://example.com/a").contains("https://"));
+        assert!(reason("javascript:alert(1)").contains("https://"));
+        assert!(reason("https://u@example.com/a").contains("username"));
+        assert!(reason("https:///a").contains("host"));
+        assert!(reason("https://example.com/a b").contains("whitespace"));
+    }
+
+    #[test]
+    fn a_colon_in_a_minted_key_does_not_make_it_a_link() {
+        // `<uuid>-<filename>` with a colon in the filename: the prefix before the
+        // colon is a valid scheme *spelling* but not a URL, so it stays a key.
+        for key in [
+            "a1b2c3d4-e29b-41d4-a716-446655440000-report:v2.pdf",
+            "report:v2.pdf",
+            "posts/notes: draft.txt",
+        ] {
+            let f = parse(key).unwrap_or_else(|e| panic!("{key:?} is still a key: {e}"));
+            assert!(!f.is_link());
+            assert_eq!(f.key(), key);
+        }
+    }
+
+    #[test]
+    fn image_fields_take_links_too() {
+        let img: ImageField =
+            serde_json::from_str("\"https://example.com/logo.png\"").expect("image link");
+        assert!(img.is_link());
+        assert_eq!(img.url(), "https://example.com/logo.png");
+        assert!(serde_json::from_str::<ImageField>("\"http://example.com/logo.png\"").is_err());
+    }
+
+    #[test]
+    fn a_link_serialises_as_the_bare_string() {
+        let f = parse("https://example.com/a.png").unwrap();
+        assert_eq!(
+            serde_json::to_string(&f).unwrap(),
+            "\"https://example.com/a.png\""
+        );
+    }
+
+    #[test]
+    fn a_link_shaped_value_that_fails_the_rules_is_never_a_url() {
+        // Written straight to the column (raw SQL, an old row): it is not a link,
+        // so `url()` never hands it to a template as an `src`.
+        let f = FileField::from("javascript:alert(1)");
+        assert!(!f.is_link());
+        assert_eq!(f.link_host(), None);
+        assert!(!FileField::from("http://example.com/a.png").is_link());
     }
 }
