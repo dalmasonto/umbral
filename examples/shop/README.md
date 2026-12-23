@@ -38,6 +38,10 @@ cargo run -- showmigrations
 cargo run -- makemigrations
 ```
 
+## Audit log
+
+`Order` carries `#[umbral(audited)]`, so every create, update and delete of an order is recorded in `umbral_audit` (the user who made it, what changed and when), and the admin's Audit log reads it back; a write the admin makes is tagged with the source `admin`. The audit table is created by the same `makemigrations` and `migrate` loop as every other table, in a `migrations/app/` directory. Until it exists, an order write still succeeds, records nothing and logs the failure. The docs link below has the audit trail page.
+
 ## Permissions
 
 The [`umbral-permissions`](../../plugins/umbral-permissions) plugin is active. On boot it auto-creates ContentTypes and the four standard permissions (`add`, `change`, `delete`, `view`) for every registered model. The `/staff-only` route demonstrates `permission_required_html` gating — superusers bypass the check; regular users need the explicit permission (or group membership) to access it.
