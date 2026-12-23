@@ -20,6 +20,11 @@ pub(crate) enum AdminError {
     /// every write-time failure to "database error".
     Write(WriteError),
     BadInput(String),
+    /// The save was refused: the acting user lacks a permission it needs
+    /// (e.g. `add` on an inline's child model), or the form asked for
+    /// something the model forbids (deleting a row of an inline declared
+    /// `can_delete(false)`). A fixed, user-facing sentence.
+    Forbidden(&'static str),
 }
 
 impl From<sqlx::Error> for AdminError {
@@ -67,6 +72,7 @@ impl IntoResponse for AdminError {
                 (StatusCode::BAD_REQUEST, e.to_string()).into_response()
             }
             AdminError::BadInput(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
+            AdminError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg).into_response(),
         }
     }
 }

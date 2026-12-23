@@ -204,6 +204,7 @@ pub(crate) fn sanitise_form_error(e: &AdminError) -> String {
         AdminError::NotFound(msg) | AdminError::Render(msg) | AdminError::BadInput(msg) => {
             msg.clone()
         }
+        AdminError::Forbidden(msg) => (*msg).to_string(),
     }
 }
 

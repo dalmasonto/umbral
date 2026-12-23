@@ -424,6 +424,74 @@ pub(crate) async fn save_inlines_in_tx(
     Ok(())
 }
 
+/// Check that `actor` may do what the posted inline rows ask, BEFORE any
+/// transaction is opened.
+///
+/// A row is a write to a DIFFERENT model, so the child's own permission applies
+/// to it (insert -> `add`, update -> `change`, delete -> `delete`), on top of the
+/// parent's. An inline declared `can_delete(false)` never deletes, whatever the
+/// posted form says: the form is client input. One refusal refuses the whole
+/// save, and because it happens before the transaction exists nothing was
+/// written and nothing needs rolling back.
+///
+/// It must not run inside the transaction: it reads the viewer's permissions
+/// through the pool, and a nested pool acquisition while the transaction's
+/// connection holds the write lock can deadlock a small pool under concurrency.
+pub(crate) async fn authorize_rows(
+    parent: &ModelMeta,
+    cfg: Option<&AdminConfig>,
+    pairs: &[(String, String)],
+    actor: &umbral_auth::AuthUser,
+) -> Result<(), AdminError> {
+    let Some(cfg) = cfg else { return Ok(()) };
+    // Nothing posted for any inline: no permission lookup at all.
+    let any_rows = pairs
+        .iter()
+        .any(|(k, _)| k.starts_with("inline-") && k.ends_with("-TOTAL"));
+    if cfg.inlines.is_empty() || !any_rows {
+        return Ok(());
+    }
+    // `None` = every codename is allowed (a superuser, or no PermissionsPlugin).
+    let codenames = crate::permcheck::viewer_codenames(actor).await;
+    for inline in &cfg.inlines {
+        let Some((owner, child)) = crate::discovery::find_model(&inline.model) else {
+            continue;
+        };
+        if validate_inline(parent, &child, inline).is_none() {
+            continue;
+        }
+        let perms =
+            crate::permcheck::AdminPerms::for_viewer(codenames.as_ref(), &owner, &child.table);
+        for row in parse_inline_rows(&child.table, pairs) {
+            if row.delete && !row.id.is_empty() {
+                if !inline.can_delete {
+                    return Err(AdminError::Forbidden(
+                        "Rows of this inline cannot be deleted.",
+                    ));
+                }
+                if !perms.can_delete {
+                    return Err(AdminError::Forbidden(
+                        "You do not have permission to delete rows of this inline.",
+                    ));
+                }
+            } else if row.is_blank() {
+                continue;
+            } else if row.id.is_empty() {
+                if !perms.can_add {
+                    return Err(AdminError::Forbidden(
+                        "You do not have permission to add rows to this inline.",
+                    ));
+                }
+            } else if !perms.can_change {
+                return Err(AdminError::Forbidden(
+                    "You do not have permission to change rows of this inline.",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Wrap a child write error with the inline name + row index so the
 /// re-rendered parent form can name the offending row.
 fn inline_err(child_table: &str, row_idx: usize, e: umbral::orm::DynError) -> AdminError {
