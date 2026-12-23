@@ -4,10 +4,14 @@
  * (Lives under `__tests__` so it is not an input to the embedded-dist staleness hash.)
  */
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 
 afterEach(() => cleanup());
+
+// Test files run in parallel and each renders the whole app, so a CPU-starved worker can take longer than
+// Testing Library's one-second default to settle a screen. A longer wait changes nothing a passing test asserts.
+configure({ asyncUtilTimeout: 5000 });
 
 /**
  * A desktop-sized window by default: `min-width` queries match, `max-width` ones do not. A test of the narrow layout

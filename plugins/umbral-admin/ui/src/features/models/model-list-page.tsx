@@ -9,7 +9,7 @@ import { useNav } from "@/app/nav";
 import type { ModelAction, ModelSchema } from "@/lib/api-types";
 import { formatNumber } from "@/lib/format";
 import { RecordSheet } from "@/features/records/record-sheet";
-import { paths, parseSheetState, withSheet } from "@/lib/links";
+import { parseSheetState, withSheet } from "@/lib/links";
 import { useModelList, useModelSchema } from "@/features/models/api";
 import { bulkActionsFor, needsConfirm, rowActionsFor } from "@/features/models/actions";
 import { BulkBar } from "@/features/models/bulk-bar";
@@ -73,6 +73,8 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
     else changeList({ sort: null, order: "asc" });
   };
   const clearSearchAndFilters = () => changeList({ search: "", filters: {} });
+  // A link that opens a record keeps the list's own search, filters, sort and page: it is the current URL plus the record.
+  const recordLink = (row: Row, mode: "preview" | "edit") => `?${withSheet(search, { mode, record: String(row[schema.pk]) }).toString()}`;
   const openRecord = (row: Row, mode: "preview" | "edit") =>
     setSearch((current) => withSheet(current, { mode, record: String(row[schema.pk]) }));
 
@@ -207,7 +209,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
                               {/* The pencil is the menu's Edit, one click closer: editing is what most rows are opened for. */}
                               {allowed.some((action) => action.key === "edit") && (
                                 <Button asChild variant="ghost" size="icon" className="text-muted-foreground">
-                                  <Link to={paths.record(table, String(row[schema.pk]), "edit")} aria-label={`Edit ${rowLabelOf(row)}`} title="Edit">
+                                  <Link to={recordLink(row, "edit")} aria-label={`Edit ${rowLabelOf(row)}`} title="Edit">
                                     <Icon name="pencil" className="size-4" />
                                   </Link>
                                 </Button>
@@ -218,7 +220,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
                         }
                       : undefined
                   }
-                  rowHref={(row) => paths.record(table, String(row[schema.pk]))}
+                  rowHref={(row) => recordLink(row, "preview")}
                   rowLabel={rowLabelOf}
                   onOpen={openRecord}
                   pageIds={pageIds}
