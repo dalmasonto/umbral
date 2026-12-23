@@ -121,8 +121,8 @@ describe("changing a password on a saved record", () => {
     expect(await patches(api)[0]!.json()).toEqual({ password: "correct horse battery" });
   });
 
-  it("changed along with another field: both are sent, and both are reported", async () => {
-    const api = passwordServer({ changed: true, sessions_revoked: 0, tokens_revoked: 0 });
+  it("changed along with another field: both are sent, and one toast reports the save and the password", async () => {
+    const api = passwordServer({ changed: true, sessions_revoked: 2, tokens_revoked: 0 });
     renderApp({ api, entries: edit });
     const title = await screen.findByLabelText(/^Title/);
     await userEvent.clear(title);
@@ -131,9 +131,26 @@ describe("changing a password on a saved record", () => {
     await userEvent.type(await screen.findByLabelText(/^Password/), "correct horse battery");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText("Saved.")).toBeInTheDocument();
-    expect(await screen.findByText("Password changed. There were no sessions to end.")).toBeInTheDocument();
+    const toast = await toastOf("Saved. Password changed. 2 sessions ended.");
+    expect(toast).toHaveAttribute("data-type", "success");
+    // One click, one toast: the save and the password are not two messages to read.
+    expect(document.querySelectorAll("[data-sonner-toast]")).toHaveLength(1);
     expect(await patches(api)[0]!.json()).toEqual({ title: "Renamed", password: "correct horse battery" });
+  });
+
+  it("takes the tone of its most serious part: a save that left sessions alive is one warning that stays", async () => {
+    const api = passwordServer({ changed: true, sessions_revoked: null });
+    renderApp({ api, entries: edit });
+    const title = await screen.findByLabelText(/^Title/);
+    await userEvent.type(title, "!");
+    await userEvent.click(screen.getByRole("button", { name: "Change password" }));
+    await userEvent.type(await screen.findByLabelText(/^Password/), "correct horse battery");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const toast = await toastOf("Saved. Password changed. Existing sessions were not ended.");
+    expect(toast).toHaveAttribute("data-type", "warning");
+    expect(toast.querySelector("[data-close-button]")).not.toBeNull();
+    expect(document.querySelectorAll("[data-sonner-toast]")).toHaveLength(1);
   });
 
   it("never sends the password when it was opened and left empty", async () => {

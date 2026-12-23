@@ -94,11 +94,17 @@ export function RecordEditor({ schema, doc, nav }: Props) {
           setErrors(NO_ERRORS);
           setInlineErrors({});
           // What the password change did is only known now, from the answer. A new account has no sign-ins to end, so
-          // only an edit reports it; one that left sessions alive stays on screen until it is dismissed.
+          // only an edit reports it. One save is one toast: the password's own sentence stands alone when it was the
+          // only change and follows "Saved." when more was saved, and the toast takes the tone of its most serious
+          // part, so a warning (sign-ins left alive) is never covered by a success and stays until it is dismissed.
+          const headline = creating ? `Created the ${label}.` : "Saved.";
           const notice = !creating && sentPassword && answer.password ? passwordNotice(answer.password) : null;
-          if (!notice || sentOther) toast.success(creating ? `Created the ${label}.` : "Saved.");
-          if (notice?.tone === "warning") toast.warning(notice.message, { duration: Infinity, closeButton: true });
-          else if (notice) toast.success(notice.message);
+          if (!notice) toast.success(headline);
+          else {
+            const message = sentOther ? `${headline} ${notice.message}` : notice.message;
+            if (notice.tone === "warning") toast.warning(message, { duration: Infinity, closeButton: true });
+            else toast.success(message);
+          }
           const id = idOf(answer);
           if (after === "another") {
             setValues(initialValues(schema, null));
