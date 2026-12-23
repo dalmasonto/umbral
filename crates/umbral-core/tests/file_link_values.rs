@@ -503,3 +503,31 @@ async fn a_legacy_value_is_still_refused_as_a_new_one_and_can_be_replaced_or_cle
         .expect("a legacy value can be cleared");
     assert!(read(other).await.attachment.is_none());
 }
+
+/// gaps8 #116, waiting for whoever fixes it. A row the ORM read must come back through
+/// its own model's `Deserialize`: that is how the JSON hydration path (a relation the
+/// typed fast path does not handle, or `UMBRAL_TYPED_PREFETCH=off`) rebuilds a related
+/// row. `FileField`'s `Deserialize` runs the WRITE rules, so a row that holds a value
+/// written before them does not round-trip, and the relation stays unresolved with only
+/// a warning. The fix moves the rules to where a value enters (create, update,
+/// `update_json`, REST and admin input) and lets `Deserialize` read any stored string.
+#[tokio::test]
+#[ignore = "gaps8 #116: FileField's Deserialize runs the write rules on a stored value"]
+async fn gaps8_116_a_row_read_back_as_json_deserializes_into_its_own_model() {
+    boot().await;
+    let meta = ModelMeta::for_::<LinkDoc>();
+    let id = doc_holding_a_raw_attachment("round trip", "/static/x.png").await;
+    let rows = DynQuerySet::for_meta(&meta)
+        .filter_eq_string("id", &id.to_string())
+        .fetch_as_json()
+        .await
+        .expect("read the row as JSON");
+    let row = Value::Object(rows.into_iter().next().expect("the row"));
+
+    let model: LinkDoc = serde_json::from_value(row)
+        .expect("a row the ORM read round-trips through its own Deserialize (gaps8 #116)");
+    assert_eq!(
+        model.attachment.as_ref().map(FileField::key),
+        Some("/static/x.png")
+    );
+}
