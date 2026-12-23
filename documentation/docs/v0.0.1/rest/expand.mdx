@@ -44,6 +44,24 @@ Leave off `?expand=` and the response is unchanged: `favorite_software` stays a 
 
 Unlike `?include=` — which works against any forward FK the model happens to declare — `?expand=` only honors relations the resource explicitly opted in via `.embed(...)` or `.expand_m2m(...)`. A reverse relation isn't discoverable from the parent's own columns, and letting *any* M2M field balloon into full objects on request would be an uncontrolled response-size surface. Naming an undeclared relation is a `400`, the same loud-on-typo contract `?include=` uses — never a silent no-op.
 
+## Filtering and sorting a list by what you embedded
+
+Declaring `.embed("listings", "shop_listing")` also lets a **list** request filter on the child's own columns, with each condition on a child column written `<relation>__<column>`:
+
+```http
+GET /api/shop/?listings__market=kilifi&listings__active=true
+```
+
+The result is the shops that have a listing matching **all** the given conditions. It is a correlated `EXISTS`, so a shop with three matching listings still appears once.
+
+A resource can also carry a computed per-row aggregate, declared with `.annotate(name, Annotation::sum(child_table, fk_column, value_column))`, and that value is filterable and sortable in SQL:
+
+```http
+GET /api/shop/?sold_today__gte=500&ordering=-sold_today
+```
+
+Both are shown wired together, with batched page hydration and a custom filter, in the [admin-style list recipe](/docs/v0.0.1/plugins/rest). They come from `plugins/umbral-rest/tests/admin_list_power.rs`.
+
 ## Batched, and safe by default
 
 A list request expanding a relation issues **one** extra query per relation across the whole page — an `IN (...)` keyed off every row's primary key, not one query per row. Embedded children go through the same hidden-column stripping as everything else in the response: a `.hide(...)`d column on the child table never leaks just because it arrived nested.
