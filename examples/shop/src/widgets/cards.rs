@@ -16,7 +16,7 @@ use super::aggregates::{daily_orders_trail, daily_sales_trail, orders_between, s
 pub fn shop_total_sales_widget() -> Widget {
     Widget {
         key: "shop_total_sales",
-        title: "Total Sales".to_string(),
+        title: "Total sales".to_string(),
         kind: WidgetKind::Card,
         // rows: 2 (= 240px in a 120px auto-row grid). Cards with a
         // sparkline need ~220px to fit icon row + body + 48px trail
@@ -67,7 +67,6 @@ pub fn shop_orders_widget() -> Widget {
 
             WidgetPayload::Card(
                 CardPayload::new(umbral_admin::humanize_number(current as f64))
-                    .unit("total")
                     .icon("shopping-cart")
                     .subtitle("Last 30 days")
                     .growth(current as f64, previous as f64)
@@ -91,7 +90,6 @@ pub fn shop_customers_widget() -> Widget {
             let total = Customer::objects().count().await.unwrap_or(0);
             WidgetPayload::Card(
                 CardPayload::new(umbral_admin::humanize_number(total as f64))
-                    .unit("total")
                     .icon("users")
                     .subtitle("All time"),
             )
@@ -102,7 +100,7 @@ pub fn shop_customers_widget() -> Widget {
 pub fn shop_avg_order_value_widget() -> Widget {
     Widget {
         key: "shop_avg_order_value",
-        title: "Avg Order Value".to_string(),
+        title: "Average order value".to_string(),
         kind: WidgetKind::Card,
         default_span: Span { cols: 3, rows: 2 },
         permission: None,

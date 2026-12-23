@@ -8,7 +8,7 @@
 //! - `order_status_donut`: 6-bucket order-status mix. Bar
 //!   alternative for low-cardinality categorical data.
 
-use ecommerce::models::{Order, order};
+use ecommerce::models::{Order, OrderStatus, order};
 use std::collections::HashMap;
 use umbral::orm::Aggregate;
 use umbral_admin::{
@@ -16,12 +16,14 @@ use umbral_admin::{
     WidgetPayload,
 };
 
-use super::aggregates::{daily_customers_trail, daily_orders_trail, daily_sales_trail};
+use super::aggregates::{
+    choice_label, daily_customers_trail, daily_orders_trail, daily_sales_trail,
+};
 
 pub fn shop_daily_sales_chart() -> Widget {
     Widget {
         key: "shop_daily_sales_chart",
-        title: "Daily Sales".to_string(),
+        title: "Daily sales".to_string(),
         kind: WidgetKind::Line,
         default_span: Span { cols: 8, rows: 3 },
         permission: None,
@@ -122,7 +124,7 @@ pub fn shop_activity_chart() -> Widget {
 pub fn shop_order_status_donut() -> Widget {
     Widget {
         key: "shop_order_status_donut",
-        title: "Order Status".to_string(),
+        title: "Order status".to_string(),
         kind: WidgetKind::Donut,
         default_span: Span { cols: 4, rows: 3 },
         permission: None,
@@ -163,6 +165,10 @@ pub fn shop_order_status_donut() -> Widget {
                 }
             }
             pairs.extend(counts.into_iter());
+            let pairs: Vec<(String, f64)> = pairs
+                .into_iter()
+                .map(|(stored, n)| (choice_label::<OrderStatus>(&stored), n))
+                .collect();
             WidgetPayload::Donut(DonutPayload::from_pairs(pairs))
         }),
     }
