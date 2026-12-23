@@ -116,7 +116,10 @@ async fn staff_who_are_not_superusers_lose_the_two_superuser_widgets() {
         .into_iter()
         .map(|(k, _)| k)
         .collect();
-    assert!(!keys.contains(&"default_migrations".to_string()), "{keys:?}");
+    assert!(
+        !keys.contains(&"default_migrations".to_string()),
+        "{keys:?}"
+    );
     assert!(!keys.contains(&"default_database".to_string()), "{keys:?}");
     assert!(keys.contains(&"default_users".to_string()), "{keys:?}");
 }

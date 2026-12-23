@@ -2718,7 +2718,8 @@ mod tests {
             "main.rs should list the default dashboard widgets",
         );
         assert!(
-            main.contains("defaults::signups(),") && main.contains("// defaults::recent_changes(),"),
+            main.contains("defaults::signups(),")
+                && main.contains("// defaults::recent_changes(),"),
             "the list shows widgets that are on and, commented out, ones that need a source",
         );
 

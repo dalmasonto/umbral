@@ -272,7 +272,10 @@ async fn the_dashboard_has_every_default_in_one_section_in_the_drawn_order() {
         .iter()
         .filter(|e| e["key"].as_str().is_some_and(|k| k.starts_with("default_")))
         .collect();
-    let kinds: Vec<&str> = entries.iter().map(|e| e["kind"].as_str().unwrap()).collect();
+    let kinds: Vec<&str> = entries
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
     assert_eq!(
         kinds,
         [
@@ -317,7 +320,11 @@ async fn a_developers_own_section_comes_after_the_defaults() {
         .collect();
     assert_eq!(keys.len(), DEFAULT_KEYS.len() + 1);
     assert_eq!(keys.first(), Some(&"default_models"));
-    assert_eq!(keys.last(), Some(&"mine"), "the developer's section follows");
+    assert_eq!(
+        keys.last(),
+        Some(&"mine"),
+        "the developer's section follows"
+    );
 }
 
 #[tokio::test]
@@ -378,7 +385,11 @@ async fn users_counts_the_accounts_and_its_trail_ends_on_today() {
     assert!(ends_with(&p["href"], "/models/auth_user"), "{p}");
     let trail = p["sparkline"].as_array().expect("a sparkline");
     assert_eq!(trail.len(), 14);
-    assert_eq!(trail.last().unwrap().as_f64(), Some(6.0), "all six joined today");
+    assert_eq!(
+        trail.last().unwrap().as_f64(),
+        Some(6.0),
+        "all six joined today"
+    );
     assert_eq!(trail.first().unwrap().as_f64(), Some(0.0));
     // Nobody joined in the 30 days before, so there is no baseline to grow from.
     assert!(p.get("delta_percent").is_none_or(Value::is_null), "{p}");
@@ -432,7 +443,10 @@ async fn recent_signups_lists_the_newest_first_and_links_to_all_of_them() {
     assert_eq!(columns, ["username", "email", "joined"]);
     let rows = p["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 6);
-    assert_eq!(rows[0]["username"], "dw_member_2", "the newest account first");
+    assert_eq!(
+        rows[0]["username"], "dw_member_2",
+        "the newest account first"
+    );
     assert_eq!(rows[5]["username"], "dw_root", "the oldest last");
     assert_eq!(rows[0]["email"], "dw_member_2@example.com");
     assert!(
@@ -473,7 +487,10 @@ async fn staff_counts_the_active_staff_and_its_link_lists_exactly_them() {
 async fn sessions_counts_the_live_ones_and_not_the_expired_one() {
     let fx = boot().await;
     let p = ok(fx, &fx.root, "default_sessions").await;
-    assert_eq!(p["value"], "5", "four signed in, one anonymous, one expired: {p}");
+    assert_eq!(
+        p["value"], "5",
+        "four signed in, one anonymous, one expired: {p}"
+    );
     assert_eq!(p["subtitle"], "Active sessions");
     assert!(p.get("state").is_none_or(Value::is_null), "{p}");
     assert!(ends_with(&p["href"], "/models/session"), "{p}");
@@ -508,7 +525,10 @@ async fn the_audit_widgets_only_count_what_the_viewer_may_see_into() {
         .map(|i| i["object"].as_str().unwrap())
         .collect();
     assert_eq!(objects.len(), 4, "{objects:?}");
-    assert!(objects.iter().all(|o| o.starts_with("dwnote #")), "{objects:?}");
+    assert!(
+        objects.iter().all(|o| o.starts_with("dwnote #")),
+        "{objects:?}"
+    );
 }
 
 #[tokio::test]
@@ -524,7 +544,11 @@ async fn recent_changes_names_who_acted_and_links_only_what_still_exists() {
     assert_eq!(items[0]["verb"], "created");
     assert_eq!(items[0]["object"], "dwnote #2");
     assert_eq!(items[0]["actor"], "");
-    assert!(ends_with(&items[0]["object_link"], "/models/dwnote/2"), "{}", items[0]);
+    assert!(
+        ends_with(&items[0]["object_link"], "/models/dwnote/2"),
+        "{}",
+        items[0]
+    );
     assert_eq!(items[1]["object"], "dwnote #1");
 
     assert_eq!(items[2]["verb"], "deleted");
@@ -536,7 +560,10 @@ async fn recent_changes_names_who_acted_and_links_only_what_still_exists() {
     );
 
     assert_eq!(items[3]["verb"], "updated");
-    assert_eq!(items[3]["actor"], "dw_root", "an id becomes the person's name");
+    assert_eq!(
+        items[3]["actor"], "dw_root",
+        "an id becomes the person's name"
+    );
     assert_eq!(items[3]["object"], format!("auth_user #{}", fx.root_id));
     assert!(ends_with(&items[4]["object_link"], "/models/dwnote/1"));
 
@@ -551,7 +578,10 @@ async fn migrations_reads_as_a_gauge_with_a_status_line_and_a_link_for_a_superus
     assert_eq!(p["kind"], "radial");
     assert!(p["tracks"][0]["label"].is_string(), "{p}");
     assert!(
-        matches!(p["status"]["tone"].as_str(), Some("ok" | "warning" | "error")),
+        matches!(
+            p["status"]["tone"].as_str(),
+            Some("ok" | "warning" | "error")
+        ),
         "{p}"
     );
     assert!(p["status"]["text"].is_string(), "{p}");
@@ -581,9 +611,20 @@ async fn stored_files_counts_the_rows_and_the_ones_added_this_week() {
 async fn models_counts_what_the_viewer_can_open_and_the_plugin_bars_end_on_the_app() {
     let fx = boot().await;
     let card = ok(fx, &fx.root, "default_models").await;
-    let count: u32 = card["value"].as_str().unwrap().replace(',', "").parse().unwrap();
-    assert!(count >= 6, "auth, sessions, permissions, storage and the app have models: {card}");
-    assert!(card["subtitle"].as_str().unwrap().starts_with("Across "), "{card}");
+    let count: u32 = card["value"]
+        .as_str()
+        .unwrap()
+        .replace(',', "")
+        .parse()
+        .unwrap();
+    assert!(
+        count >= 6,
+        "auth, sessions, permissions, storage and the app have models: {card}"
+    );
+    assert!(
+        card["subtitle"].as_str().unwrap().starts_with("Across "),
+        "{card}"
+    );
     assert!(ends_with(&card["href"], "/system/schema"), "{card}");
 
     let bars = ok(fx, &fx.root, "default_models_by_plugin").await;
@@ -592,9 +633,16 @@ async fn models_counts_what_the_viewer_can_open_and_the_plugin_bars_end_on_the_a
     let points = bars["series"][0]["points"].as_array().unwrap();
     let last = points.last().unwrap();
     assert_eq!(last["x"], "app", "the app's own models come last");
-    assert_eq!(last["y"].as_f64(), Some(1.0), "DwNote is the app's only model");
+    assert_eq!(
+        last["y"].as_f64(),
+        Some(1.0),
+        "DwNote is the app's only model"
+    );
     assert_eq!(bars["view_all_label"], "Open plugins");
-    assert!(ends_with(&bars["view_all_url"], "/system/plugins"), "{bars}");
+    assert!(
+        ends_with(&bars["view_all_url"], "/system/plugins"),
+        "{bars}"
+    );
 
     // Staff with no permission can open no model, so they count none.
     let none = ok(fx, &fx.staff, "default_models").await;
@@ -616,7 +664,12 @@ async fn staff_with_no_permission_see_only_what_reads_no_model_of_theirs() {
         "no view on users, sessions, audit or files, and the database and migrations are a \
          superuser's"
     );
-    for key in ["default_users", "default_database", "default_migrations", "default_sessions"] {
+    for key in [
+        "default_users",
+        "default_database",
+        "default_migrations",
+        "default_sessions",
+    ] {
         let r = data(fx, &fx.staff, key).await;
         assert_eq!(r.status.as_u16(), 403, "{key}: {}", r.raw);
     }

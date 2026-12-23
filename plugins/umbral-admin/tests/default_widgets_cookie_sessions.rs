@@ -55,6 +55,12 @@ async fn a_store_that_cannot_count_says_so_and_does_not_show_zero() {
     let p = &r.body["payload"];
     assert_eq!(p["kind"], "card");
     assert_eq!(p["state"], "uncountable", "{p}");
-    assert_eq!(p["value"], "—", "the value is a placeholder the client ignores");
-    assert!(p["subtitle"].is_null(), "the client words the state, not the server: {p}");
+    assert_eq!(
+        p["value"], "—",
+        "the value is a placeholder the client ignores"
+    );
+    assert!(
+        p["subtitle"].is_null(),
+        "the client words the state, not the server: {p}"
+    );
 }

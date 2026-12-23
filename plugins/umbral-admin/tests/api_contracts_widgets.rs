@@ -18,9 +18,9 @@ mod api_support;
 use api_support::{Contracts, signed_in, sqlite_pool};
 
 use umbral_admin::{
-    AdminPlugin, BarPayload, CardPayload, CardState, ChartPoint, FeedItem, FeedPayload, LinePayload,
-    RadialPayload, Series, StatusTone, TableColumn, TablePayload, Widget, WidgetDataFn, WidgetKind,
-    WidgetPayload, admin_model_url, admin_system_url,
+    AdminPlugin, BarPayload, CardPayload, CardState, ChartPoint, FeedItem, FeedPayload,
+    LinePayload, RadialPayload, Series, StatusTone, TableColumn, TablePayload, Widget,
+    WidgetDataFn, WidgetKind, WidgetPayload, admin_model_url, admin_system_url,
 };
 use umbral_auth::{AuthPlugin, AuthUser};
 use umbral_sessions::SessionsPlugin;
@@ -138,7 +138,11 @@ fn widgets() -> Vec<Widget> {
                 LinePayload {
                     series: vec![Series {
                         name: "New users per day".to_string(),
-                        points: points(&[("2026-12-21", 2.0), ("2026-12-22", 0.0), ("2026-12-23", 5.0)]),
+                        points: points(&[
+                            ("2026-12-21", 2.0),
+                            ("2026-12-22", 0.0),
+                            ("2026-12-23", 5.0),
+                        ]),
                     }],
                     x_type: "date".to_string(),
                     ..Default::default()
@@ -178,7 +182,9 @@ fn widgets() -> Vec<Widget> {
             WidgetPayload::Table(
                 TablePayload::new(
                     vec![column("username", "User"), column("joined", "Joined")],
-                    vec![serde_json::json!({ "username": "ada", "joined": "2026-12-23 10:00 UTC" })],
+                    vec![
+                        serde_json::json!({ "username": "ada", "joined": "2026-12-23 10:00 UTC" }),
+                    ],
                 )
                 .view_all_url(admin_model_url("auth_user", None))
                 .view_all_label("View all users"),

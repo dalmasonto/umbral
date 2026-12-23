@@ -68,10 +68,10 @@ pub use config::{
     AdminModel, BadgeMap, BadgeSpec, FileOptions, InlineKind, InlineModel, ToastLevel, Tone,
 };
 pub use defaults::DefaultWidget;
-// The states and status lines the default widgets use. Their own `use` line, not part of the
-// long `widgets` list below, so it never collides with another change to that list.
-pub use widgets::{CardState, StatusTone, WidgetStatus};
 pub use registry::{AdminRegistration, AdminRegistry, App as AdminApp};
+// The states and status lines the default widgets use. Their own `use` line, not part of the
+// long `widgets` list above, so it never collides with another change to that list.
+pub use widgets::{CardState, StatusTone, WidgetStatus};
 // The two builtin dashboard widgets — `Models by Plugin` (bar)
 // and `Recent Signups` (feed). Used to be auto-prepended to the
 // catalog; now exposed as public functions so the caller can

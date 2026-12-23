@@ -11,8 +11,8 @@ use tokio::sync::OnceCell;
 
 use umbral_auth::{AuthPlugin, AuthUser};
 use umbral_sessions::{
-    CachedDbStore, CookieStore, DbStore, Session, SessionCacheConfig, SessionStore,
-    SessionsPlugin, create_session,
+    CachedDbStore, CookieStore, DbStore, Session, SessionCacheConfig, SessionStore, SessionsPlugin,
+    create_session,
 };
 
 static BOOT: OnceCell<()> = OnceCell::const_new();

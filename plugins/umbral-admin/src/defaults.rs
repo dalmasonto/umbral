@@ -42,13 +42,13 @@ use umbral_auth::{AuthUser, auth_user};
 
 use crate::discovery::{browsable_models, discover_models, find_model};
 use crate::permcheck::{AdminPerms, viewable_tables, viewer_codenames};
+#[cfg(test)]
+use crate::widgets::WidgetStatus;
 use crate::widgets::{
     BarPayload, CardPayload, CardState, ChartPoint, FeedItem, FeedPayload, LinePayload,
     RadialPayload, Series, StatusTone, TableColumn, TablePayload, Widget, WidgetDataFn, WidgetKind,
     WidgetPayload, WidgetSection, format_thousands,
 };
-#[cfg(test)]
-use crate::widgets::WidgetStatus;
 
 /// The heading of the section the defaults sit in. No subtitle: how to turn the widgets
 /// off belongs in the docs, not on the staff's screen.
@@ -109,7 +109,10 @@ fn registered_tables() -> HashSet<String> {
     if !umbral::migrate::is_initialised() {
         return HashSet::new();
     }
-    discover_models().into_iter().map(|(_, m)| m.table).collect()
+    discover_models()
+        .into_iter()
+        .map(|(_, m)| m.table)
+        .collect()
 }
 
 // =========================================================================
@@ -321,7 +324,8 @@ pub fn models() -> DefaultWidget {
             WidgetKind::Card,
             WidgetDataFn::new(|user| async move {
                 let models = viewable_models(&user).await;
-                let owners: HashSet<&str> = models.iter().map(|(owner, _)| owner.as_str()).collect();
+                let owners: HashSet<&str> =
+                    models.iter().map(|(owner, _)| owner.as_str()).collect();
                 WidgetPayload::Card(with_href(
                     CardPayload::new(format_thousands(models.len() as f64))
                         .icon("database")
@@ -810,10 +814,15 @@ async fn storage_card() -> Result<WidgetPayload, String> {
         .count()
         .await
         .map_err(|e| e.to_string())?;
-    let Some(window) =
-        typed_timestamp_window(&meta, "uploaded_at", Some(Utc::now() - Duration::days(7)), None)
-    else {
-        return Err(format!("`{FILE_TABLE}` has no timestamp column `uploaded_at`"));
+    let Some(window) = typed_timestamp_window(
+        &meta,
+        "uploaded_at",
+        Some(Utc::now() - Duration::days(7)),
+        None,
+    ) else {
+        return Err(format!(
+            "`{FILE_TABLE}` has no timestamp column `uploaded_at`"
+        ));
     };
     let this_week = DynQuerySet::for_meta(&meta)
         .filter_condition(window)
@@ -879,7 +888,9 @@ async fn recent_signup_rows() -> Result<Vec<Value>, sqlx::Error> {
 
 /// The audit trail as the viewer may read it: the table's metadata, and the tables whose events
 /// they may see (`None` meaning all of them).
-fn audit_reader(codenames: Option<&HashSet<String>>) -> Option<(ModelMeta, Option<HashSet<String>>)> {
+fn audit_reader(
+    codenames: Option<&HashSet<String>>,
+) -> Option<(ModelMeta, Option<HashSet<String>>)> {
     let meta = discover_models()
         .into_iter()
         .map(|(_, meta)| meta)
@@ -1019,8 +1030,7 @@ async fn recent_change_items(user: &AuthUser) -> Result<Vec<FeedItem>, String> {
                 actor,
                 verb: audit_verb(action),
                 object: format!("{table} #{pk}"),
-                object_link: linkable
-                    .then(|| crate::urls::admin_model_url(table, Some(pk))),
+                object_link: linkable.then(|| crate::urls::admin_model_url(table, Some(pk))),
                 at: field("at").to_string(),
             }
         })
@@ -1074,7 +1084,11 @@ fn parse_instants(rows: &[Value], column: &str) -> Vec<DateTime<Utc>> {
     let mut unreadable = 0usize;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        match row.get(column).and_then(Value::as_str).and_then(parse_instant) {
+        match row
+            .get(column)
+            .and_then(Value::as_str)
+            .and_then(parse_instant)
+        {
             Some(time) => out.push(time),
             None => unreadable += 1,
         }
@@ -1231,7 +1245,10 @@ mod tests {
     fn codenames_follow_the_permissions_convention() {
         // The owner of each model, as `Plugin::name` registers it, and its table.
         assert_eq!(codename("auth", USER_TABLE, Action::View), VIEW_USERS);
-        assert_eq!(codename("sessions", SESSION_TABLE, Action::View), VIEW_SESSIONS);
+        assert_eq!(
+            codename("sessions", SESSION_TABLE, Action::View),
+            VIEW_SESSIONS
+        );
         assert_eq!(
             codename(umbral::migrate::APP_PLUGIN_NAME, AUDIT_TABLE, Action::View),
             VIEW_AUDIT
@@ -1266,9 +1283,18 @@ mod tests {
         let source_of = |key: &str| all.iter().find(|d| d.key() == key).unwrap().source();
         assert_eq!(source_of("default_signups"), Source::Table("auth_user"));
         assert_eq!(source_of("default_sessions"), Source::Table("session"));
-        assert_eq!(source_of("default_audit_today"), Source::Table("umbral_audit"));
-        assert_eq!(source_of("default_recent_changes"), Source::Table("umbral_audit"));
-        assert_eq!(source_of("default_storage_files"), Source::Table("media_file"));
+        assert_eq!(
+            source_of("default_audit_today"),
+            Source::Table("umbral_audit")
+        );
+        assert_eq!(
+            source_of("default_recent_changes"),
+            Source::Table("umbral_audit")
+        );
+        assert_eq!(
+            source_of("default_storage_files"),
+            Source::Table("media_file")
+        );
         assert_eq!(source_of("default_models"), Source::Always);
     }
 
@@ -1310,7 +1336,10 @@ mod tests {
             .collect();
         let assembled = assemble_with(all(), false, &tables).expect("everything is present");
         assert_eq!(assembled.title, SECTION_TITLE);
-        assert_eq!(assembled.subtitle, None, "no subtitle on the staff's screen");
+        assert_eq!(
+            assembled.subtitle, None,
+            "no subtitle on the staff's screen"
+        );
         let cols: Vec<u8> = assembled
             .widgets
             .iter()
@@ -1343,13 +1372,18 @@ mod tests {
 
     #[test]
     fn a_widget_whose_size_the_developer_fixed_keeps_its_row_as_declared() {
-        let list = vec![
-            models().with_span(5, 1),
-            sessions_for_test(),
-        ];
+        let list = vec![models().with_span(5, 1), sessions_for_test()];
         let assembled = assemble_with(list, true, &HashSet::new()).expect("models has no source");
-        let cols: Vec<u8> = assembled.widgets.iter().map(|w| w.default_span.cols).collect();
-        assert_eq!(cols, vec![5], "sessions has no source here, and models stays at 5");
+        let cols: Vec<u8> = assembled
+            .widgets
+            .iter()
+            .map(|w| w.default_span.cols)
+            .collect();
+        assert_eq!(
+            cols,
+            vec![5],
+            "sessions has no source here, and models stays at 5"
+        );
     }
 
     fn sessions_for_test() -> DefaultWidget {
@@ -1365,8 +1399,8 @@ mod tests {
 
     #[test]
     fn a_widget_listed_twice_is_kept_once() {
-        let assembled =
-            assemble_with(vec![models(), models()], true, &HashSet::new()).expect("models is sourceless");
+        let assembled = assemble_with(vec![models(), models()], true, &HashSet::new())
+            .expect("models is sourceless");
         assert_eq!(assembled.widgets.len(), 1);
     }
 
@@ -1379,7 +1413,13 @@ mod tests {
         assert_eq!(spread(&[2, 1, 1]), vec![6, 3, 3]);
         assert_eq!(spread(&[2, 1]), vec![8, 4]);
         // 12 does not divide by 5: the rest goes to the first ones, and the row still sums to 12.
-        assert_eq!(spread(&[1, 1, 1, 1, 1]).iter().map(|c| u32::from(*c)).sum::<u32>(), 12);
+        assert_eq!(
+            spread(&[1, 1, 1, 1, 1])
+                .iter()
+                .map(|c| u32::from(*c))
+                .sum::<u32>(),
+            12
+        );
         assert!(spread(&[]).is_empty());
         assert!(spread(&[0, 0]).is_empty());
     }
@@ -1457,7 +1497,10 @@ mod tests {
 
     #[test]
     fn a_table_cell_shows_the_time_plainly_and_other_text_untouched() {
-        assert_eq!(display_instant("2026-12-23T13:16:01Z"), "2026-12-23 13:16 UTC");
+        assert_eq!(
+            display_instant("2026-12-23T13:16:01Z"),
+            "2026-12-23 13:16 UTC"
+        );
         assert_eq!(display_instant("whenever"), "whenever");
     }
 
@@ -1484,7 +1527,12 @@ mod tests {
         let shown: Vec<(&str, f64)> = points.iter().map(|p| (p.x.as_str(), p.y)).collect();
         assert_eq!(
             shown,
-            vec![("admin", 1.0), ("auth", 2.0), ("sessions", 1.0), ("app", 3.0)]
+            vec![
+                ("admin", 1.0),
+                ("auth", 2.0),
+                ("sessions", 1.0),
+                ("app", 3.0)
+            ]
         );
     }
 
@@ -1495,20 +1543,29 @@ mod tests {
         assert_eq!(caught_up.tracks[0].value, 100.0);
         assert_eq!(
             caught_up.status,
-            Some(WidgetStatus { tone: StatusTone::Ok, text: "All caught up".to_string() })
+            Some(WidgetStatus {
+                tone: StatusTone::Ok,
+                text: "All caught up".to_string()
+            })
         );
 
         let waiting = migration_gauge(22, 2, 0);
         assert_eq!(waiting.tracks[0].label, "22 of 24 applied");
         assert_eq!(
             waiting.status,
-            Some(WidgetStatus { tone: StatusTone::Warning, text: "2 waiting".to_string() })
+            Some(WidgetStatus {
+                tone: StatusTone::Warning,
+                text: "2 waiting".to_string()
+            })
         );
 
         let missing = migration_gauge(5, 0, 1);
         assert_eq!(
             missing.status,
-            Some(WidgetStatus { tone: StatusTone::Error, text: "1 missing on disk".to_string() })
+            Some(WidgetStatus {
+                tone: StatusTone::Error,
+                text: "1 missing on disk".to_string()
+            })
         );
 
         let none = migration_gauge(0, 0, 0);
@@ -1516,7 +1573,10 @@ mod tests {
         assert_eq!(none.tracks[0].value, 0.0);
         assert_eq!(
             none.status,
-            Some(WidgetStatus { tone: StatusTone::Ok, text: "Nothing to apply".to_string() })
+            Some(WidgetStatus {
+                tone: StatusTone::Ok,
+                text: "Nothing to apply".to_string()
+            })
         );
     }
 
@@ -1543,6 +1603,9 @@ mod tests {
         };
         assert_eq!(card.value, "—");
         assert_eq!(card.state, Some(CardState::Unreadable));
-        assert_eq!(card.subtitle, None, "the client words the state, so the sentence lives in one place");
+        assert_eq!(
+            card.subtitle, None,
+            "the client words the state, so the sentence lives in one place"
+        );
     }
 }
