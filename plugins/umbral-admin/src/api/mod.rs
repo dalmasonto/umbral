@@ -55,6 +55,7 @@ mod list;
 mod model;
 mod nav;
 mod options;
+pub(crate) mod password;
 mod records;
 mod schema;
 mod session;

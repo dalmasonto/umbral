@@ -43,7 +43,7 @@ use umbral::web::{HeaderMap, IntoResponse, Json, Response, StatusCode};
 use super::error::ApiError;
 use super::list::{link_foreign_keys, related_labels};
 use super::model::{self, ModelCx};
-use super::{actions, csrf, inline_rows, labels};
+use super::{actions, csrf, inline_rows, labels, password};
 use crate::AdminState;
 use crate::config::{Action, AdminConfig};
 use crate::discovery::{discover_models, find_model, pk_column};
@@ -78,7 +78,8 @@ pub(crate) async fn create(
     let pk = primary_key(&cx.meta)?;
     let mut body = json_object(&body)?;
     let inline_body = body.remove("inlines");
-    let mut plan = prepare(&cx.meta, cfg, &body, false).await?;
+    let said = password::take(&mut body, cfg);
+    let mut plan = prepare(&cx.meta, cfg, &body, false, said.as_ref(), None).await?;
     if let Some(rows) = &inline_body {
         inline_rows::prepare(&cx, cfg, rows, None, &mut plan).await?;
     }
@@ -89,7 +90,10 @@ pub(crate) async fn create(
         .map_err(write_failure)?;
     audit(&cx, "create", &id, &plan.audit_detail()).await;
 
-    let document = present(&state, &cx, pk, &id).await?;
+    let mut document = present(&state, &cx, pk, &id).await?;
+    if plan.password.is_some() {
+        add_password_outcome(&mut document, password::created());
+    }
     Ok((StatusCode::CREATED, Json(document)).into_response())
 }
 
@@ -107,18 +111,21 @@ pub(crate) async fn update(
     let pk = primary_key(&cx.meta)?;
     let mut body = json_object(&body)?;
     let inline_body = body.remove("inlines");
+    let said = password::take(&mut body, cfg);
     // A missing record is a 404 whatever the body says.
     if !exists(&cx.meta, pk, &id).await? {
         return Err(not_found(&table, &id));
     }
-    let mut plan = prepare(&cx.meta, cfg, &body, true).await?;
+    let mut plan = prepare(&cx.meta, cfg, &body, true, said.as_ref(), Some(id.as_str())).await?;
     if let Some(rows) = &inline_body {
         inline_rows::prepare(&cx, cfg, rows, Some(id.as_str()), &mut plan).await?;
     }
     let plan = finish(plan)?;
 
     // A body that names nothing writable changes nothing and is not audited.
-    if !plan.form.is_empty() || !plan.named_m2m.is_empty() || !plan.inline_changes.is_empty() {
+    let saved_fields =
+        !plan.form.is_empty() || !plan.named_m2m.is_empty() || !plan.inline_changes.is_empty();
+    if saved_fields {
         // The save path replaces EVERY many-to-many relation of the model it is
         // given (an absent field means "nothing selected" to a form). Giving it
         // only the relations this body names is what makes PATCH partial.
@@ -139,7 +146,33 @@ pub(crate) async fn update(
         .map_err(write_failure)?;
         audit(&cx, "update", &id, &plan.audit_detail()).await;
     }
-    Ok(Json(present(&state, &cx, pk, &id).await?))
+    // The password goes last, after the fields it was sent with are saved (see
+    // `password::set`). The audit entry says it changed, never to what.
+    let password_outcome = match (
+        plan.password.as_deref(),
+        cfg.and_then(|c| c.password_field.as_deref()),
+    ) {
+        (Some(plaintext), Some(pw_col)) => {
+            let outcome = password::set(&cx, pk, &id, pw_col, plaintext, &headers).await?;
+            if !saved_fields {
+                audit(&cx, "update", &id, &plan.audit_detail()).await;
+            }
+            Some(outcome)
+        }
+        _ => None,
+    };
+    let mut document = present(&state, &cx, pk, &id).await?;
+    if let Some(outcome) = password_outcome {
+        add_password_outcome(&mut document, outcome);
+    }
+    Ok(Json(document))
+}
+
+/// Put the password's outcome in the answer, beside the record.
+fn add_password_outcome(document: &mut Value, outcome: Value) {
+    if let Some(object) = document.as_object_mut() {
+        object.insert("password".to_string(), outcome);
+    }
 }
 
 /// `DELETE /api/models/{table}/{id}`: `204` when the record is gone.
@@ -409,6 +442,9 @@ pub(super) struct WritePlan {
     pub(super) inline_changes: Vec<String>,
     /// Everything wrong with the body so far, by field.
     pub(super) errors: BTreeMap<String, Vec<String>>,
+    /// The password the body sets, checked and not yet hashed. Never logged and
+    /// never in the audit entry: this type has no `Debug` on purpose.
+    pub(super) password: Option<String>,
 }
 
 impl WritePlan {
@@ -419,12 +455,17 @@ impl WritePlan {
             .push(message.to_string());
     }
 
-    /// The audit entry's note about inline rows, or nothing.
+    /// The audit entry's note about inline rows and a changed password, or
+    /// nothing. It says THAT the password changed, never what it was set to.
     fn audit_detail(&self) -> String {
-        if self.inline_changes.is_empty() {
-            return String::new();
+        let mut detail = String::new();
+        if !self.inline_changes.is_empty() {
+            detail.push_str(&format!("; inlines {}", self.inline_changes.join(", ")));
         }
-        format!("; inlines {}", self.inline_changes.join(", "))
+        if self.password.is_some() {
+            detail.push_str("; password changed");
+        }
+        detail
     }
 }
 
@@ -546,8 +587,13 @@ async fn prepare(
     cfg: Option<&AdminConfig>,
     body: &Map<String, Value>,
     partial: bool,
+    said: Option<&password::Said>,
+    existing: Option<&str>,
 ) -> Result<WritePlan, ApiError> {
     let mut plan = plan(meta, cfg, body);
+    if let Some(said) = said {
+        password::apply(&mut plan, meta, cfg, said, partial, existing).await;
+    }
 
     let mut problems = validate_form(meta, &plan.form, cfg);
     // A JSON client sends an instant as RFC 3339 (`…Z`, `…+03:00`), which the

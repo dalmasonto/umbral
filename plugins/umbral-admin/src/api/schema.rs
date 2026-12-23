@@ -15,7 +15,7 @@ use umbral::orm::SqlType;
 use umbral::web::{HeaderMap, Json};
 
 use super::error::ApiError;
-use super::{actions, inline_rows, labels, model};
+use super::{actions, inline_rows, labels, model, password};
 use crate::AdminState;
 use crate::discovery::pk_column;
 use crate::permcheck::Action as Perm;
@@ -44,11 +44,27 @@ pub(crate) async fn schema(
     let filters = model::filter_fields(meta, cfg);
     let password_field = cfg.and_then(|c| c.password_field.as_deref());
 
+    // The password column itself is never described; in its place the model
+    // lists one write-only `password` field, so a client knows the record takes a
+    // password and a create can require it (see `password`).
     let mut fields: Vec<Value> = meta
         .fields
         .iter()
-        .filter(|c| !labels::is_hidden_column(c))
-        .map(|c| field_json(c, &readonly, &searchable, &filters, password_field))
+        .filter_map(|c| {
+            if password_field == Some(c.name.as_str()) {
+                return Some(password::field_json(c));
+            }
+            if labels::is_hidden_column(c) {
+                return None;
+            }
+            Some(field_json(
+                c,
+                &readonly,
+                &searchable,
+                &filters,
+                password_field,
+            ))
+        })
         .collect();
     fields.extend(
         meta.m2m_relations

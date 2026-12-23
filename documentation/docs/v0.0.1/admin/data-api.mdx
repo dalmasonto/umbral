@@ -258,6 +258,37 @@ Send rows under `inlines`, keyed by the child table. A row with an `id` is an up
 - **Errors are per row**, keyed by the row's position in the array you sent: `error.fields["inlines.comment.2.text"]` for a field and `error.fields["inlines.comment.2"]` for the row itself. Any error rolls back the parent and every other row. A database-level failure on a row that passes these checks (a race on a unique column, say) comes back as a `non_field` message that names the inline and the row.
 - **Bounds.** At most 500 rows per inline per request, and `rows` in a document stops at 500 (`truncated: true`). A new row with nothing in it is skipped, an empty list changes nothing, and an inline you do not name is untouched.
 
+## Setting a password
+
+A model that configures `AdminModel::password_field("password_hash")` keeps a password hash in a column the API never describes or returns. Its schema lists one write-only field in its place, and the password is set in the same `POST` or `PATCH` as the other fields: no separate endpoint.
+
+```json
+{ "name": "password", "label": "Password", "kind": "password", "type": "text",
+  "write_only": true, "in_form": true, "readonly": false, "required": true }
+```
+
+`required` is true only when the stored column is not nullable, and only a create ever requires it. `write_only` appears only on this entry.
+
+```http
+PATCH /admin/api/models/auth_user/7
+{ "password": "Correct-Horse-9-Battery!", "password_confirm": "Correct-Horse-9-Battery!" }
+```
+
+- `password` is a string. `password_confirm` is optional and, when sent, must match. An empty `password` is a `422` on `password`; an absent one leaves the password alone; one the account's password policy refuses (the same `validate_password` the register and reset paths use, checked against the account's own username and email) is a `422` on `password` listing the policy's reasons. A `password_confirm` that does not match is a `422` on `password_confirm`.
+- It needs `change` on the model (`add` for a create), like any other field. It is hashed with the same argon2 path as the template admin's change-password.
+- **It is never in any answer, never in the audit entry** (which says only that the password changed, `updated User #7 (via api; password changed)`), and never in a log.
+- On a model without a password field, `password` is an unknown field like any other.
+
+**What the answer says.** When a body set a password, the record document (or the `{ table, pk, id, perms }` stub for a viewer who may not view it) gains a top-level `password`:
+
+```json
+"password": { "changed": true, "sessions_revoked": 3, "tokens_revoked": 1 }
+```
+
+On the user model, after a change to an existing account, `sessions_revoked` and `tokens_revoked` are the numbers of sessions and bearer tokens that were ended, so a client can say what happened. They are **`null` when nothing was ended and the client must say so**: the session store cannot end a user's sessions (a cookie-only or custom store; a warning is logged), the app turned revocation off for a change of one's own password, or ending them failed (logged at error level). Changing **another** user's password ends all of that user's sessions and tokens and ignores the app's opt-out (an admin reset); changing **your own** ends the others and keeps the session you are using. A create, and any model that is not the user model, answers just `{ "changed": true }`.
+
+The `PATCH` saves the record's other fields first and sets the password after, so a failure of the password step itself (the database, hashing) is a `500` that leaves those fields saved.
+
 ## Relation options
 
 `GET /api/models/{table}/{field}/options` and `GET /api/models/{table}/{field}/options/resolve` serve the choices behind a foreign-key or many-to-many field, so a form never loads the related table.
