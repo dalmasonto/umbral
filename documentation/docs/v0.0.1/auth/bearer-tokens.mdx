@@ -59,7 +59,7 @@ Run it from cron or a scheduled task. `AuthToken::prune_expired()` is the same o
 Changing a password revokes the user's **other** credentials. `POST /change-password` deletes every other bearer token and ends every other session of that user while keeping the one the request came in on, so a stolen credential does not survive the change. This is on by default; switch it off with `AuthPlugin::revoke_other_sessions_on_password_change(false)`. Failed attempts on that endpoint are throttled per user (5 failures per 15 minutes by default; tune with `AuthPlugin::password_attempt_throttle(max, window)`), after which it refuses with HTTP 429.
 
 <Callout type="info">
-Revoking other **sessions** depends on the session store. It works with the database store; with the Redis store the other sessions are not ended yet (see [Sessions](/docs/v0.0.1/plugins/sessions)). Bearer tokens are always revoked.
+Revoking other **sessions** depends on the session store. The database, cached database and Redis stores end them. The cookie store and a custom store without revocation cannot: the password change still succeeds, those sessions stay alive, and a warning is logged (see [Sessions](/docs/v0.0.1/plugins/sessions)). Bearer tokens are always revoked.
 </Callout>
 
 ## See also
