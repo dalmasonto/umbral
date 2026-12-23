@@ -459,13 +459,14 @@ const auditRowShape = {
   erased: bool,
   after_unavailable: bool,
   fields: arr(str),
+  field_labels: arr(str),
 };
 
-/** A change is `{field, before, after}`, `{field, before}` (the new value was not recorded) or `{field, redacted: true}`. */
+/** A change is `{field, label, before, after}`, `{field, label, before}` (the new value was not recorded) or `{field, label, redacted: true}`. */
 const auditChange: Check = either(
-  obj<Extract<AuditChange, { after: unknown }>>({ field: str, before: any, after: any }),
-  obj<{ field: string; before: unknown }>({ field: str, before: any }),
-  obj<{ field: string; redacted: true }>({ field: str, redacted: lit(true) }),
+  obj<Extract<AuditChange, { after: unknown }>>({ field: str, label: str, before: any, after: any }),
+  obj<{ field: string; label: string; before: unknown }>({ field: str, label: str, before: any }),
+  obj<{ field: string; label: string; redacted: true }>({ field: str, label: str, redacted: lit(true) }),
 );
 
 export const auditList: Check = obj<AuditList>({ enabled: bool, rows: arr(obj<AuditRow>(auditRowShape)), page });

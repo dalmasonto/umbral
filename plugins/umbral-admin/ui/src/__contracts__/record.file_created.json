@@ -25,7 +25,7 @@
         "preview_kind": "image",
         "size": null,
         "thumbnail_url": null,
-        "url": "https://cdn.test/uploads/ada.png",
+        "url": "/admin/api/files/uploads/ada.png?exp=<exp>&sig=<sig>",
         "width": null
       },
       "badge": {
@@ -37,7 +37,7 @@
         "preview_kind": "image",
         "size": null,
         "thumbnail_url": null,
-        "url": "https://cdn.test/uploads/badge.png",
+        "url": "/admin/api/files/uploads/badge.png?exp=<exp>&sig=<sig>",
         "width": null
       },
       "id": 1,
@@ -61,7 +61,7 @@
         "preview_kind": "image",
         "size": 29,
         "thumbnail_url": null,
-        "url": "https://cdn.test/uploads/ada.png",
+        "url": "/admin/api/files/uploads/ada.png?exp=<exp>&sig=<sig>",
         "width": 640
       },
       "badge": {
@@ -73,7 +73,7 @@
         "preview_kind": "image",
         "size": 29,
         "thumbnail_url": null,
-        "url": "https://cdn.test/uploads/badge.png",
+        "url": "/admin/api/files/uploads/badge.png?exp=<exp>&sig=<sig>",
         "width": 64
       }
     }

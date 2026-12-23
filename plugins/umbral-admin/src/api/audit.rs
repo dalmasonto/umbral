@@ -464,7 +464,8 @@ fn text_opt(row: &Map<String, Value>, key: &str) -> Option<String> {
 }
 
 /// One event as the client sees it. `with_changes` adds the field-by-field
-/// before and after; the list carries only the names of the changed fields.
+/// before and after; the list carries only the names of the changed fields
+/// (`fields`) and, in the same order, their labels (`field_labels`).
 fn shape(row: &Map<String, Value>, ctx: &Context, with_changes: bool) -> Value {
     let table = text(row, "table_name");
     let pk = text(row, "row_pk");
@@ -514,6 +515,8 @@ fn shape(row: &Map<String, Value>, ctx: &Context, with_changes: bool) -> Value {
         "erased": erased,
         "after_unavailable": after_unavailable,
         "fields": changes.iter().map(Change::field).collect::<Vec<_>>(),
+        // The same fields, in the same order, as a person reads them.
+        "field_labels": changes.iter().map(Change::label).collect::<Vec<_>>(),
     });
     if with_changes {
         event["changes"] = json!(changes.iter().map(Change::json).collect::<Vec<_>>());
@@ -528,17 +531,24 @@ enum Change {
     /// new value is UNKNOWN, which is not the same as empty.
     Shown {
         field: String,
+        label: String,
         before: Value,
         after: Option<Value>,
     },
     /// The field changed; its values are not shown.
-    Withheld { field: String },
+    Withheld { field: String, label: String },
 }
 
 impl Change {
     fn field(&self) -> &str {
         match self {
-            Change::Shown { field, .. } | Change::Withheld { field } => field,
+            Change::Shown { field, .. } | Change::Withheld { field, .. } => field,
+        }
+    }
+
+    fn label(&self) -> &str {
+        match self {
+            Change::Shown { label, .. } | Change::Withheld { label, .. } => label,
         }
     }
 
@@ -546,18 +556,33 @@ impl Change {
         match self {
             Change::Shown {
                 field,
+                label,
                 before,
                 after: Some(after),
-            } => json!({ "field": field, "before": before, "after": after }),
+            } => json!({ "field": field, "label": label, "before": before, "after": after }),
             // The new value is unknown: say so by leaving `after` out, never by
             // sending `null`, which a client would read as "became empty".
             Change::Shown {
                 field,
+                label,
                 before,
                 after: None,
-            } => json!({ "field": field, "before": before }),
-            Change::Withheld { field } => json!({ "field": field, "redacted": true }),
+            } => json!({ "field": field, "label": label, "before": before }),
+            Change::Withheld { field, label } => {
+                json!({ "field": field, "label": label, "redacted": true })
+            }
         }
+    }
+}
+
+/// What a client calls a changed field: the sentence-case label the schema gives
+/// a column of that name, so a sheet can head its rows without a second fetch.
+/// A column the model no longer has (or a model that no longer exists) has no
+/// label to give, so it is named by its column name, as the event recorded it.
+fn change_label(meta: Option<&ModelMeta>, field: &str) -> String {
+    match meta.filter(|m| m.fields.iter().any(|c| c.name == field)) {
+        Some(_) => labels::sentence_case(field),
+        None => field.to_string(),
     }
 }
 
@@ -651,6 +676,7 @@ fn parse_changes(raw: Option<&Value>, meta: Option<&ModelMeta>) -> Parsed {
             match recorded {
                 Some(values) if !withheld(meta, field) => Change::Shown {
                     field: field.clone(),
+                    label: change_label(meta, field),
                     before: values.get("from").cloned().unwrap_or(Value::Null),
                     after: if after_unavailable {
                         None
@@ -660,6 +686,7 @@ fn parse_changes(raw: Option<&Value>, meta: Option<&ModelMeta>) -> Parsed {
                 },
                 _ => Change::Withheld {
                     field: field.clone(),
+                    label: change_label(meta, field),
                 },
             }
         })
@@ -733,7 +760,7 @@ mod tests {
             .expect("title");
         assert_eq!(
             title.json(),
-            json!({ "field": "title", "before": "a", "after": "b" })
+            json!({ "field": "title", "label": "Title", "before": "a", "after": "b" })
         );
     }
 
@@ -754,12 +781,58 @@ mod tests {
             "nickname",
         ] {
             let change = changes.iter().find(|c| c.field() == field).expect(field);
-            assert_eq!(
-                change.json(),
-                json!({ "field": field, "redacted": true }),
-                "{field}"
-            );
+            let wire = change.json();
+            assert_eq!(wire["field"], field, "{field}");
+            assert_eq!(wire["redacted"], true, "{field}");
+            assert!(wire["label"].is_string(), "{field}: {wire}");
+            assert!(wire.get("before").is_none() && wire.get("after").is_none());
         }
+        // A withheld field is still named for a person.
+        let key = changes
+            .iter()
+            .find(|c| c.field() == "api_key")
+            .expect("key");
+        assert_eq!(
+            key.json(),
+            json!({ "field": "api_key", "label": "API key", "redacted": true })
+        );
+    }
+
+    #[test]
+    fn a_changed_field_is_labelled_as_the_schema_labels_it() {
+        let raw = json!({
+            "title": { "from": "a", "to": "b" },
+            "external_id": { "from": null, "to": "x" },
+        });
+        let mut meta = model();
+        meta.fields.push(column("external_id"));
+        let changes = parse_changes(Some(&raw), Some(&meta)).changes;
+        let label_of = |field: &str| {
+            let wire = changes
+                .iter()
+                .find(|c| c.field() == field)
+                .expect(field)
+                .json();
+            wire["label"].as_str().expect("a label").to_string()
+        };
+        assert_eq!(label_of("title"), "Title");
+        assert_eq!(label_of("external_id"), "External ID");
+    }
+
+    #[test]
+    fn a_column_the_model_no_longer_has_is_named_by_its_column() {
+        let changes = parse_changes(Some(&stored()), Some(&model())).changes;
+        let dropped = changes
+            .iter()
+            .find(|c| c.field() == "dropped_column")
+            .expect("dropped_column");
+        assert_eq!(
+            dropped.json(),
+            json!({ "field": "dropped_column", "label": "dropped_column", "redacted": true })
+        );
+        // A model that no longer exists labels nothing: every field is its column.
+        let gone = parse_changes(Some(&stored()), None).changes;
+        assert!(gone.iter().all(|c| c.json()["label"] == c.field()));
     }
 
     #[test]
@@ -805,7 +878,7 @@ mod tests {
         assert!(!parsed.after_unavailable);
         assert_eq!(
             parsed.changes[0].json(),
-            json!({ "field": "title", "before": null, "after": "hi" })
+            json!({ "field": "title", "label": "Title", "before": null, "after": "hi" })
         );
     }
 
@@ -851,7 +924,10 @@ mod tests {
             .expect("title");
         let wire = title.json();
         // `after` is absent, not `null` and not the writer's "unavailable".
-        assert_eq!(wire, json!({ "field": "title", "before": "a" }));
+        assert_eq!(
+            wire,
+            json!({ "field": "title", "label": "Title", "before": "a" })
+        );
         assert!(wire.get("after").is_none(), "{wire}");
         assert!(!wire.to_string().contains("unavailable"), "{wire}");
         // A secret is still just "changed".
@@ -860,7 +936,10 @@ mod tests {
             .iter()
             .find(|c| c.field() == "api_key")
             .expect("api_key");
-        assert_eq!(key.json(), json!({ "field": "api_key", "redacted": true }));
+        assert_eq!(
+            key.json(),
+            json!({ "field": "api_key", "label": "API key", "redacted": true })
+        );
     }
 
     #[test]
@@ -872,7 +951,7 @@ mod tests {
         let parsed = parse_changes(Some(&raw), Some(&model()));
         assert_eq!(
             parsed.changes[0].json(),
-            json!({ "field": "title", "before": null })
+            json!({ "field": "title", "label": "Title", "before": null })
         );
     }
 
@@ -904,7 +983,7 @@ mod tests {
         assert_eq!(parsed.changes.len(), 1);
         assert_eq!(
             parsed.changes[0].json(),
-            json!({ "field": "title", "before": "a", "after": "b" })
+            json!({ "field": "title", "label": "Title", "before": "a", "after": "b" })
         );
     }
 

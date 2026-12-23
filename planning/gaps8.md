@@ -300,13 +300,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
 104. [x] **[MEDIUM] umbral-core / umbral-admin / umbral-rest — an update that changed a `noedit` column was accepted over REST and `DynQuerySet::update_json`, so "set once" meant one thing in the admin and another everywhere else (2026-12-23)** — archived in `planning/archive/gaps8-done.md`
 
-105. [ ] **[LOW] umbral-core (transfer) — `reset_sequence` builds its Postgres SQL from the table and column names without quoting them as identifiers**
-    - Where: `crates/umbral-core/src/transfer.rs:984` (`reset_sequence`), called from `:638` and `:734`.
-    - Why: the SQL puts `{t}` and `{c}` inside `"…"` in `MAX("{c}") FROM "{t}"` without doubling a `"`, and hands the bare table name to `pg_get_serial_sequence('{t}', '{c}')`, whose first argument the Postgres documentation says is parsed as a (possibly schema-qualified) identifier and lower-cased unless it is quoted. So a table named `ta"ble` ends the quote early, and a mixed-case table name would be looked up lower-cased and not found, which the function propagates as an error (the comment cites gaps7 #97) and so fails the transfer. The names come from the app's own `ModelMeta`, not from a request, so this is a correctness bug first and an injection surface only for a hostile schema. Postgres behaviour taken from the documentation; not run here.
-    - Close when: identifiers go through the one existing escaper, `backup.rs::quoted_ident` (made `pub(crate)`, not a second escaper), including the table text handed to `pg_get_serial_sequence`; the SQL is built by a pure function so a no-DB test can pin the text for `ta"ble` and for a mixed-case name; plus a Postgres test (`#[ignore]`, `UMBRAL_TEST_POSTGRES_URL`, as in `pk_uuid_postgres.rs`) that transfers such a table and then inserts one more row.
-    - Test: none yet.
-
-    *(src: Fixer, sqlx 0.9 work, 2026-12-23)*
+105. [x] **[LOW] umbral-core (transfer) — `reset_sequence` builds its Postgres SQL from the table and column names without quoting them as identifiers** — archived in `planning/archive/gaps8-done.md`
 
 106. [ ] **[LOW] umbral-admin — the default dashboard widgets count days in UTC, not in the configured timezone**
     - `umbral_admin::defaults` (TaskFlow #1716) buckets signups, "Changes today" and the trend sparklines by UTC calendar day (`day_start` in `plugins/umbral-admin/src/defaults.rs`). An app whose `timezone` is not UTC sees "today" start at the wrong hour for its staff: a team in Nairobi (UTC+3) sees yesterday evening's signups counted into "today".
@@ -344,15 +338,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
     *(src: Antigravity, task #1693, room 194 — the file input on the parked branch `wip/admin-ui-e2`; the number was #106 in that branch's comments and is renumbered because #106 is Nova's)*
 
-112. [ ] **[MEDIUM] umbral-admin (API) — a stored file's `url` is the storage backend's own URL, so an S3 or CDN backend hands the browser an absolute URL on another origin: a strict CSP blocks the picture, and the admin's own access decision is skipped**
-    - Where: `uploads::describe_in_place` (every list and record read) and `uploads::stored_descriptor` (the upload answer) put `Storage::url(key)` into the descriptor's `url`. `S3Storage::url` is `<public_base>/<key>`, or a presigned URL on the bucket's own host, or the bare object key when it has neither; `FsStorage::url` is `/media/<key>` (the same origin). `SecurityPlugin::production_hardened()` sends `default-src 'self'` and has no `img-src` knob (the policy is one string), so a CDN picture is blocked and the file row draws a broken-image icon.
-    - Found by: Antigravity's E2 work (`check:csp` reported 6 `img-src` violations on `https://cdn.test/uploads/…`, the host of the contract fixtures' fake backend).
-    - Not solved by the existing proxy: the non-filesystem media proxy in `umbral-storage` (gaps4 #58) is mounted only when a media gate is configured, so an ungated S3 app has no same-origin route at all, and where it exists its gate is the media gate (a signature or the closure), not the admin's.
-    - Ruling (Builder #17874): the admin never hands the browser a storage backend's absolute URL, and `img-src` is not widened. A same-origin path from `Storage::url` is kept (the filesystem keeps `ServeDir`, ranges and caching); anything else becomes a signed URL to a new route `GET <base>/api/files/{*key}`, which streams the bytes through the ambient `Storage`. The signature is `?exp=<unix>&sig=<hex>`, `HMAC-SHA256(secret_key, key NUL user_id NUL exp)`, bound to the signed-in person, so the access decision made when the descriptor was built is not repeated per thumbnail. Raster images are served `inline`, everything else (SVG and HTML included) as a download, always `nosniff` and `private`.
-    - Close when: the route, its signer and the descriptor change are on `main`; the contract fixtures carry the signed path and no `cdn.test`; tests cover a valid signature, another person's URL, an expired URL, a tampered key or signature, no session, a link or `..` as a key, and a CDN-style backend in the list read, the record read and the upload answer.
-    - Out of scope: the user's avatar (gaps8 #113).
-
-    *(src: Antigravity, room 194 #17852; Builder #17855 and #17874; Codex #17873)*
+112. [x] **[MEDIUM] umbral-admin (API) — a stored file's `url` is the storage backend's own URL, so an S3 or CDN backend hands the browser an absolute URL on another origin: a strict CSP blocks the picture, and the admin's own access decision is skipped** — archived in `planning/archive/gaps8-done.md`
 
 113. [ ] **[MEDIUM] umbral-admin (API) — a user's avatar is a free-form external URL, so under the strict CSP (`default-src 'self'`) the browser blocks it and the picture never draws**
     - Where: `branding::sanitize_avatar_url` (gaps8 #29) accepts `https://`, `http://` or a relative path and resolves a bare key through `Storage::url`; `resolve_user_avatars` batches it for `bootstrap.user.avatar.url` and the audit and user rows. An absolute URL on another origin is exactly what `img-src 'self'` refuses.

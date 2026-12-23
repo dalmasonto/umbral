@@ -306,7 +306,13 @@ async fn an_upload_is_stored_and_the_answer_and_every_read_describe_it() {
     assert_eq!(uploaded["height"], 480);
     assert_eq!(uploaded["preview_kind"], "image");
     let key = uploaded["key"].as_str().expect("key").to_string();
-    assert_eq!(uploaded["url"], format!("https://cdn.test/{key}"));
+    // The backend's own URL is on another origin and never reaches a client:
+    // the descriptor carries this origin's signed route instead (gaps8 #112).
+    let url = uploaded["url"].as_str().expect("url");
+    assert!(
+        url.starts_with(&format!("/admin/api/files/{key}?exp=")) && !url.contains("cdn.test"),
+        "{url}"
+    );
     assert_eq!(
         storage().retrieve(&key).await.expect("stored bytes"),
         bytes,
@@ -619,7 +625,11 @@ async fn the_editor_upload_stores_an_image_and_describes_it() {
     assert_eq!(r.body["height"], 16);
     let key = r.body["key"].as_str().expect("key");
     assert!(storage().has(key));
-    assert_eq!(r.body["url"], format!("https://cdn.test/{key}"));
+    let url = r.body["url"].as_str().expect("url");
+    assert!(
+        url.starts_with(&format!("/admin/api/files/{key}?exp=")) && !url.contains("cdn.test"),
+        "{url}"
+    );
 }
 
 #[tokio::test]

@@ -643,21 +643,48 @@ pub(crate) fn input_kind(col: &umbral::migrate::Column) -> &'static str {
 /// `textarea`, as it is in Django.
 const LONGEST_ONE_LINE_TEXT: u32 = 255;
 
+/// Column names that hold prose, so an unbounded `String` called one of these is
+/// drawn as a `textarea` without the model saying so. Exact names, lower case:
+/// `short_description` is not on the list and is one line. A model that wants
+/// prose under any other name says `#[umbral(widget = "textarea")]`.
+const LONG_TEXT_NAMES: &[&str] = &[
+    "description",
+    "body",
+    "content",
+    "notes",
+    "message",
+    "bio",
+    "summary",
+];
+
 /// The editor kind the JSON API reports for a column: [`input_kind`] plus the
-/// two distinctions only the single-page admin draws.
+/// distinctions only the single-page admin draws.
 ///
 /// - **`decimal`** for a `Decimal` / `BigDecimal` / `DecimalN` column. It is a
 ///   text input that holds a string (`"19.95"`), never a JavaScript number that
 ///   would round it, and a client may want to right-align it or format it.
 /// - **`textarea`** for a bounded `String` whose cap is past
 ///   [`LONGEST_ONE_LINE_TEXT`].
+/// - **`text`** for an unbounded `String` unless it is long text. SQL `TEXT` has
+///   no cap, so "no `max_length`" says nothing about length: a `username`, a
+///   `barcode` and a `keywords` column are one line. A column is a `textarea`
+///   when the model declares it (`#[umbral(widget = "textarea")]`, which always
+///   wins) or when its name is one of [`LONG_TEXT_NAMES`].
 ///
-/// The rest is Django's rule, and it never guesses from a column's name: an
-/// explicit `widget` wins; a `String` with a `max_length` is `text`; an unbounded
-/// `String` is `textarea` (the `TextField` equivalent). A column that should be
-/// a one-line input and has no cap says so with `#[umbral(widget = "text")]`.
+/// An explicit `widget` always wins; a `String` with a `max_length` is `text`.
+/// The template admin's own forms keep [`input_kind`]'s older rule (unbounded is
+/// a `textarea`) until that admin is removed.
 pub(crate) fn editor_kind(col: &umbral::migrate::Column) -> &'static str {
     let kind = input_kind(col);
+    // `input_kind` calls an unbounded `String` with no hint a `textarea`; here
+    // that is the default only a long-text name keeps.
+    if kind == "textarea"
+        && col.widget.is_none()
+        && matches!(col.ty, SqlType::Text)
+        && !LONG_TEXT_NAMES.contains(&col.name.to_ascii_lowercase().as_str())
+    {
+        return "text";
+    }
     if kind != "text" || col.widget.is_some() {
         return kind;
     }
@@ -910,9 +937,9 @@ mod tests {
         assert_eq!(input_kind(&c), "select");
     }
 
-    /// The API's editor kinds: Django's rule, and no guessing from names.
+    /// The API's editor kinds: the declared type, and one short list of prose names.
     #[test]
-    fn the_api_editor_kind_follows_the_declared_type_and_never_the_name() {
+    fn the_api_editor_kind_follows_the_declared_type_and_a_short_list_of_prose_names() {
         let text = |name: &str, max_length: u32, widget: Option<&str>| {
             let mut c = col(name, false, false, false);
             c.ty = SqlType::Text;
@@ -924,11 +951,32 @@ mod tests {
         assert_eq!(editor_kind(&text("sku", 40, None)), "text");
         assert_eq!(editor_kind(&text("sku", 255, None)), "text");
         assert_eq!(editor_kind(&text("blurb", 256, None)), "textarea");
-        // An unbounded string is long text, however short its name sounds.
-        assert_eq!(editor_kind(&text("sku", 0, None)), "textarea");
-        assert_eq!(editor_kind(&text("title", 0, None)), "textarea");
+        // An unbounded string is one line: SQL `TEXT` has no cap, so "no max_length"
+        // says nothing about length.
+        assert_eq!(editor_kind(&text("sku", 0, None)), "text");
+        assert_eq!(editor_kind(&text("title", 0, None)), "text");
+        assert_eq!(editor_kind(&text("username", 0, None)), "text");
+        // It is long text only when its column is named like prose (a short list of
+        // exact names, in any case) ...
+        for prose in [
+            "description",
+            "body",
+            "content",
+            "notes",
+            "message",
+            "bio",
+            "summary",
+        ] {
+            assert_eq!(editor_kind(&text(prose, 0, None)), "textarea", "{prose}");
+        }
+        assert_eq!(editor_kind(&text("Description", 0, None)), "textarea");
+        // ... not a name that merely contains one,
+        assert_eq!(editor_kind(&text("short_description", 0, None)), "text");
+        // and a prose name with a cap is still capped, up to 255.
+        assert_eq!(editor_kind(&text("description", 40, None)), "text");
         // An explicit widget wins, in both directions.
         assert_eq!(editor_kind(&text("sku", 0, Some("text"))), "text");
+        assert_eq!(editor_kind(&text("description", 0, Some("text"))), "text");
         assert_eq!(editor_kind(&text("sku", 400, Some("text"))), "text");
         assert_eq!(editor_kind(&text("note", 40, Some("textarea"))), "textarea");
         assert_eq!(editor_kind(&text("body", 0, Some("markdown"))), "markdown");
