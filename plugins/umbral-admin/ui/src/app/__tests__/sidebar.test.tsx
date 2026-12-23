@@ -59,6 +59,13 @@ describe("the sidebar as a plugin tree", () => {
     expect(within(sidebar).getByRole("link", { name: "Plugins" })).toBeInTheDocument();
   });
 
+  it("keeps the Dashboard row its full height when the plugin list overflows, instead of letting the column squeeze it", async () => {
+    renderApp({ api: asSuperuser() });
+    const sidebar = await sidebarOf();
+    // The list is a flex column that scrolls: a flex child with the default shrink was squeezed to 20px once it overflowed.
+    expect(within(sidebar).getByRole("link", { name: "Dashboard" })).toHaveClass("h-9", "shrink-0");
+  });
+
   it("marks the current model with the accent fill, a heavier weight and a marker on the rail, and no other row", async () => {
     renderApp({ api: asSuperuser(), entries: ["/staff/app/models/membership"] });
     const sidebar = await sidebarOf();

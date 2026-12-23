@@ -144,7 +144,9 @@ function DashboardLink({ active }: { active: boolean }) {
       to={paths.home}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "flex h-9 items-center gap-2.5 rounded-md px-2 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+        // `shrink-0`: the sidebar list is a column that scrolls when the plugins are many, and a flex child may shrink: without it the
+        // row was squeezed to 20px whenever the list overflowed.
+        "flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-sidebar-ring",
         active ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
       )}
     >
