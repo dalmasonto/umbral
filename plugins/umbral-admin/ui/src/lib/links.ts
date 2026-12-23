@@ -1,0 +1,68 @@
+/**
+ * Every in-app URL is built here, so the UI never guesses a URL at a call site (a hard requirement: every
+ * entity shown on screen is a link to where you can act on it).
+ *
+ * A record's primary surface is a wide right Sheet over its model's list, addressed by the URL
+ * (`/models/post?record=7&mode=edit`) so back/forward, refresh and shared links work. The full-page record
+ * route is the deep-link / "open in full page" target.
+ *
+ * Paths are relative to the router's basename (`<admin_base>/app`).
+ */
+export type SheetMode = "preview" | "edit" | "create";
+
+export interface SheetState {
+  mode: SheetMode;
+  /** The record's primary key as a string; absent in `create` mode. */
+  record?: string;
+}
+
+const enc = encodeURIComponent;
+
+export const paths = {
+  home: "/",
+  login: "/login",
+  model: (table: string) => `/models/${enc(table)}`,
+  /** The model's list with a record open in the Sheet. */
+  record: (table: string, id: string | number, mode: Exclude<SheetMode, "create"> = "preview") =>
+    `/models/${enc(table)}?${sheetSearch({ mode, record: String(id) })}`,
+  /** The model's list with the Sheet open on a blank form. */
+  create: (table: string) => `/models/${enc(table)}?${sheetSearch({ mode: "create" })}`,
+  /** The full-page record route: the deep link, and the "open in full page" target. */
+  recordPage: (table: string, id: string | number) => `/models/${enc(table)}/${enc(String(id))}`,
+  view: (path: string) => `/views/${path.split("/").map(enc).join("/")}`,
+} as const;
+
+/** `record=7&mode=edit`. Preview is the default mode, so it is left out of the URL. */
+export function sheetSearch(state: SheetState): string {
+  const params = new URLSearchParams();
+  if (state.record !== undefined) params.set("record", state.record);
+  if (state.mode !== "preview") params.set("mode", state.mode);
+  return params.toString();
+}
+
+/** The Sheet the URL asks for, or `null` when it asks for none (or for something malformed). */
+export function parseSheetState(search: URLSearchParams): SheetState | null {
+  const record = search.get("record");
+  const mode = search.get("mode");
+  if (mode === "create") return record === null ? { mode: "create" } : null;
+  if (mode !== null && mode !== "edit" && mode !== "preview") return null;
+  if (record === null || record === "") return null;
+  return { mode: mode === "edit" ? "edit" : "preview", record };
+}
+
+/** A reference to something the UI can link to. Servers send `{table, id, label}` for records. */
+export type EntityRef =
+  | { kind: "model"; table: string }
+  | { kind: "record"; table: string; id: string | number; mode?: "preview" | "edit" }
+  | { kind: "view"; path: string };
+
+export function entityPath(ref: EntityRef): string {
+  switch (ref.kind) {
+    case "model":
+      return paths.model(ref.table);
+    case "record":
+      return paths.record(ref.table, ref.id, ref.mode);
+    case "view":
+      return paths.view(ref.path);
+  }
+}

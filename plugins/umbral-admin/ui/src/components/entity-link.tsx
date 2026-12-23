@@ -1,0 +1,50 @@
+import type { ComponentProps } from "react";
+import { Link } from "react-router";
+import { Badge } from "@/components/ui/badge";
+import { entityPath, type EntityRef } from "@/lib/links";
+import { cn } from "@/lib/utils";
+
+interface EntityLinkProps extends Omit<ComponentProps<typeof Link>, "to"> {
+  to: EntityRef;
+  /** The record this names was deleted: there is nowhere to go, so say so instead of linking. */
+  deleted?: boolean;
+}
+
+/**
+ * The one way to show the name of a model, record or view. Every entity on screen links to where you can
+ * act on it, and a plain-text entity name is a defect.
+ */
+export function EntityLink({ to, deleted = false, className, children, ...props }: EntityLinkProps) {
+  if (deleted) {
+    return (
+      <span className={cn("inline-flex items-center gap-1.5 text-muted-foreground", className)} title="This record was deleted">
+        <span className="line-through decoration-muted-foreground/60">{children}</span>
+        <Badge variant="outline" className="font-normal">deleted</Badge>
+      </span>
+    );
+  }
+  return (
+    <Link
+      to={entityPath(to)}
+      className={cn("rounded-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring", className)}
+      {...props}
+    >
+      {children}
+    </Link>
+  );
+}
+
+/** A record the server named as `{table, id, label}`. */
+export function RecordLink({
+  record,
+  deleted,
+  ...props
+}: Omit<EntityLinkProps, "to" | "children"> & {
+  record: { table: string; id: string | number; label?: string | null };
+}) {
+  return (
+    <EntityLink to={{ kind: "record", table: record.table, id: record.id }} deleted={deleted} {...props}>
+      {record.label || `${record.table} #${record.id}`}
+    </EntityLink>
+  );
+}
