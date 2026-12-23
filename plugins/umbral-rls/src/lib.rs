@@ -47,14 +47,15 @@
 //!
 //! `umbral::plugin::Plugin::on_ready` is a sync trait method, but
 //! `sqlx::query(...).execute(pool)` is async. We bridge with
-//! `umbral::plugin::try_block_on_ready(...)`, the shared helper that works
+//! `umbral::plugin::block_on_ready_checked(...)`, the shared helper that works
 //! under multi-thread runtimes and bare (no-runtime) callers. On a
-//! current-thread runtime (the `#[tokio::test]` default) it refuses with
-//! a clear error instead of hanging, because a Postgres pool is driven by
-//! the thread the bridge would block: use `#[tokio::main]` or
-//! `#[tokio::test(flavor = "multi_thread")]` (gaps8 #42).
+//! current-thread runtime (the `#[tokio::test]` default) the DDL cannot
+//! complete, because a Postgres pool is driven by the thread the bridge
+//! blocks; the helper then replaces sqlx's bare `PoolTimedOut` with a clear
+//! error: use `#[tokio::main]` or `#[tokio::test(flavor = "multi_thread")]`
+//! (gaps8 #42).
 
-use umbral::plugin::{AppContext, Plugin, PluginError, try_block_on_ready};
+use umbral::plugin::{AppContext, Plugin, PluginError, block_on_ready_checked};
 use umbral::web::Router;
 
 pub mod status;
@@ -360,12 +361,10 @@ impl Plugin for RlsPlugin {
             }
             umbral::db::DbPool::Postgres(pg_pool) => {
                 // on_ready is sync; sqlx is async. The shared bridge runs the DDL on a
-                // multi-thread runtime (or a runtime-less caller). On a CURRENT-thread runtime it
-                // refuses with a clear error instead of hanging (gaps8 #42): a Postgres pool is driven
-                // by the thread the bridge would block.
-                try_block_on_ready(self.apply_policies(pg_pool))
-                    .map_err(|e| -> PluginError { Box::new(e) })?
-                    .map_err(|e| -> PluginError { Box::new(e) })?;
+                // multi-thread runtime (or a runtime-less caller). On a CURRENT-thread runtime the
+                // Postgres pool is driven by the thread the bridge blocks, so the DDL times out; the
+                // checked form turns that bare `PoolTimedOut` into a clear error (gaps8 #42).
+                block_on_ready_checked(self.apply_policies(pg_pool))?;
                 status::record_snapshot(status::RlsSnapshot {
                     backend: status::RlsBackendState::ActivePostgres,
                     tables: self.tables.clone(),

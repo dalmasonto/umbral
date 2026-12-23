@@ -1,8 +1,8 @@
-//! gaps8 #42 control: on a CURRENT-thread runtime with SQLite, the bridge still works as before. SQLite's
-//! sqlx driver does its I/O on its own worker threads, so nothing is starved and nothing may be refused.
+//! gaps8 #42 control: on a CURRENT-thread runtime with SQLite, the bridge works as before. SQLite's sqlx
+//! driver does its I/O on its own worker threads, so nothing is starved and nothing is rewritten.
 //! Own file = own process (the ambient pool registry is set once).
 
-use umbral::plugin::{block_on_ready, try_block_on_ready};
+use umbral::plugin::{block_on_ready, block_on_ready_checked};
 
 #[tokio::test] // current-thread, the default flavour
 async fn current_thread_plus_sqlite_still_runs_the_future() {
@@ -15,6 +15,9 @@ async fn current_thread_plus_sqlite_still_runs_the_future() {
         .build()
         .expect("App::build with no plugins");
 
-    assert_eq!(try_block_on_ready(async { 42 }).expect("supported"), 42);
-    assert_eq!(block_on_ready(async { 7 }), 7);
+    assert_eq!(block_on_ready(async { 42 }), 42);
+    assert_eq!(
+        block_on_ready_checked(async { Ok::<_, std::io::Error>(7) }).expect("supported"),
+        7
+    );
 }

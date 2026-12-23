@@ -527,7 +527,7 @@ pub mod plugin {
 
     pub use umbral_core::plugin::{
         ApiEndpoint, AppContext, BlockOnReadyError, Plugin, PluginError, StaticDir, StaticFile,
-        block_on_ready, try_block_on_ready,
+        block_on_ready, block_on_ready_checked,
     };
 }
 

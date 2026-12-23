@@ -391,7 +391,10 @@ fn typed_select_reads_xml_ltree_bit_as_text() {
     let sql = TextDoc::objects().all().to_sql_pg();
     for col in ["body", "path", "flags", "note"] {
         let cast = format!("CAST(\"{col}\" AS text) AS \"{col}\"");
-        assert!(sql.contains(&cast), "`{col}` must be read as text; got {sql}");
+        assert!(
+            sql.contains(&cast),
+            "`{col}` must be read as text; got {sql}"
+        );
     }
     for col in ["id", "title"] {
         assert!(
@@ -404,10 +407,15 @@ fn typed_select_reads_xml_ltree_bit_as_text() {
 /// `only(...)` rebuilds the select list; it must keep the cast for a text-backed column.
 #[test]
 fn only_projection_keeps_the_text_cast() {
-    let sql = TextDoc::objects().only(&["id", "body", "title"]).to_sql_pg();
+    let sql = TextDoc::objects()
+        .only(&["id", "body", "title"])
+        .to_sql_pg();
     assert!(
         sql.contains("CAST(\"body\" AS text) AS \"body\""),
         "only() must still cast `body`; got {sql}"
     );
-    assert!(!sql.contains("\"path\""), "only() drops unrequested columns; got {sql}");
+    assert!(
+        !sql.contains("\"path\""),
+        "only() drops unrequested columns; got {sql}"
+    );
 }
