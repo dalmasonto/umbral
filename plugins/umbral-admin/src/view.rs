@@ -932,6 +932,10 @@ pub(crate) fn input_kind(col: &umbral::migrate::Column) -> &'static str {
             Some("rte") => return "rte",
             Some("code") => return "code",
             Some("textarea") => return "textarea",
+            // An explicit one-line input, for an unbounded `String` that is a
+            // name or a code and not prose (SQL `TEXT` is unbounded, and an
+            // unbounded column otherwise reads as long text).
+            Some("text") => return "text",
             // File/image upload widgets (Wave 4). FileField/ImageField
             // set these by default; a plain Text column with
             // `#[umbral(widget = "file" | "image")]` opts in too. The
@@ -995,6 +999,36 @@ pub(crate) fn input_kind(col: &umbral::migrate::Column) -> &'static str {
         SqlType::Decimal | SqlType::BigDecimal | SqlType::DecimalN(_) => "text",
         // v1 spatial widget: a WKT/GeoJSON textarea (portable, no map JS).
         SqlType::Geometry(_) | SqlType::Geography(_) => "text",
+    }
+}
+
+/// The longest bounded text a client draws on one line. Past it the column is
+/// prose, whatever its declared cap: a 2,000-character `max_length` is a
+/// `textarea`, as it is in Django.
+const LONGEST_ONE_LINE_TEXT: u32 = 255;
+
+/// The editor kind the JSON API reports for a column: [`input_kind`] plus the
+/// two distinctions only the single-page admin draws.
+///
+/// - **`decimal`** for a `Decimal` / `BigDecimal` / `DecimalN` column. It is a
+///   text input that holds a string (`"19.95"`), never a JavaScript number that
+///   would round it, and a client may want to right-align it or format it.
+/// - **`textarea`** for a bounded `String` whose cap is past
+///   [`LONGEST_ONE_LINE_TEXT`].
+///
+/// The rest is Django's rule, and it never guesses from a column's name: an
+/// explicit `widget` wins; a `String` with a `max_length` is `text`; an unbounded
+/// `String` is `textarea` (the `TextField` equivalent). A column that should be
+/// a one-line input and has no cap says so with `#[umbral(widget = "text")]`.
+pub(crate) fn editor_kind(col: &umbral::migrate::Column) -> &'static str {
+    let kind = input_kind(col);
+    if kind != "text" || col.widget.is_some() {
+        return kind;
+    }
+    match col.ty {
+        SqlType::Decimal | SqlType::BigDecimal | SqlType::DecimalN(_) => "decimal",
+        SqlType::Text if col.max_length > LONGEST_ONE_LINE_TEXT => "textarea",
+        _ => kind,
     }
 }
 
@@ -1104,7 +1138,7 @@ pub(crate) fn model_for_template_cols(model: &ModelMeta, display_cols: &[String]
 
 #[cfg(test)]
 mod tests {
-    use super::{form_fields_for, format_for_input, input_kind};
+    use super::{editor_kind, form_fields_for, format_for_input, input_kind};
     use umbral::migrate::{Column, ModelMeta};
     use umbral::orm::{FkAction, SqlType};
 
@@ -1297,6 +1331,61 @@ mod tests {
         c.ty = SqlType::Text; // no max_length => textarea by type
         c.widget = Some("some-future-editor".to_string());
         assert_eq!(input_kind(&c), "textarea");
+    }
+
+    /// `widget = "text"` is an explicit one-line input: it turns an unbounded
+    /// `String` (a `textarea` by type) into a plain input, and an unknown widget
+    /// still falls back to the type's kind.
+    #[test]
+    fn the_text_widget_makes_an_unbounded_string_a_one_line_input() {
+        let mut c = col("sku", false, false, false);
+        c.ty = SqlType::Text;
+        assert_eq!(input_kind(&c), "textarea");
+        c.widget = Some("text".to_string());
+        assert_eq!(input_kind(&c), "text");
+        // Choices are structural: a closed set stays a select whatever the hint.
+        c.choices = vec!["a".to_string()];
+        assert_eq!(input_kind(&c), "select");
+    }
+
+    /// The API's editor kinds: Django's rule, and no guessing from names.
+    #[test]
+    fn the_api_editor_kind_follows_the_declared_type_and_never_the_name() {
+        let text = |name: &str, max_length: u32, widget: Option<&str>| {
+            let mut c = col(name, false, false, false);
+            c.ty = SqlType::Text;
+            c.max_length = max_length;
+            c.widget = widget.map(str::to_string);
+            c
+        };
+        // A capped string is one line, up to 255; past that it is prose.
+        assert_eq!(editor_kind(&text("sku", 40, None)), "text");
+        assert_eq!(editor_kind(&text("sku", 255, None)), "text");
+        assert_eq!(editor_kind(&text("blurb", 256, None)), "textarea");
+        // An unbounded string is long text, however short its name sounds.
+        assert_eq!(editor_kind(&text("sku", 0, None)), "textarea");
+        assert_eq!(editor_kind(&text("title", 0, None)), "textarea");
+        // An explicit widget wins, in both directions.
+        assert_eq!(editor_kind(&text("sku", 0, Some("text"))), "text");
+        assert_eq!(editor_kind(&text("sku", 400, Some("text"))), "text");
+        assert_eq!(editor_kind(&text("note", 40, Some("textarea"))), "textarea");
+        assert_eq!(editor_kind(&text("body", 0, Some("markdown"))), "markdown");
+
+        // A decimal is its own kind, and an explicit widget still wins.
+        for ty in [SqlType::Decimal, SqlType::BigDecimal] {
+            let mut d = col("price", false, false, false);
+            d.ty = ty;
+            assert_eq!(editor_kind(&d), "decimal");
+            d.widget = Some("text".to_string());
+            assert_eq!(editor_kind(&d), "text");
+        }
+
+        // Numbers, dates and the rest are unchanged.
+        let mut n = col("count", false, false, false);
+        n.ty = SqlType::BigInt;
+        assert_eq!(editor_kind(&n), "number");
+        let t = col("created", false, false, false);
+        assert_eq!(editor_kind(&t), "datetime-local");
     }
 
     /// A nullable `Option<String>` (nullable Text) with a widget hint

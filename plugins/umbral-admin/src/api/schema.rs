@@ -20,7 +20,7 @@ use crate::AdminState;
 use crate::discovery::pk_column;
 use crate::permcheck::Action as Perm;
 use crate::rows::{effective_search_fields_owned, is_queryable_col, readonly_set};
-use crate::view::{input_kind, sql_type_name};
+use crate::view::{editor_kind, sql_type_name};
 
 /// Changelist page size when the `AdminModel` does not set one.
 const DEFAULT_PER_PAGE: usize = 25;
@@ -137,7 +137,7 @@ pub(super) fn field_json(
     filters: &[String],
     password_field: Option<&str>,
 ) -> Value {
-    let kind = input_kind(col);
+    let kind = editor_kind(col);
     let is_readonly = col.primary_key || col.noedit || readonly.iter().any(|n| n == &col.name);
     // The form's own exclusions (view::form_fields_for): the key, noform
     // columns, framework-stamped timestamps, and the password column (which
@@ -160,10 +160,16 @@ pub(super) fn field_json(
         .iter()
         .enumerate()
         .map(|(i, value)| {
-            json!({
-                "value": value,
-                "label": col.choice_labels.get(i).unwrap_or(value),
-            })
+            // A choice the model gave no label (a hand-built or introspected
+            // model) is its stored value as words: `pending_review` is "Pending
+            // Review", and a value already in capitals (`USD`) stays as written.
+            let label = col
+                .choice_labels
+                .get(i)
+                .filter(|label| !label.is_empty())
+                .cloned()
+                .unwrap_or_else(|| labels::humanize(value));
+            json!({ "value": value, "label": label })
         })
         .collect();
     let relation = if matches!(col.ty, SqlType::ForeignKey) {
