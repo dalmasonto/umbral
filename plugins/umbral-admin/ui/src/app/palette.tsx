@@ -109,14 +109,17 @@ function Row({ value, icon, title, ranges = [], detail, kind, onSelect }: { valu
 const GROUP = "p-0 pb-1 [&_[cmdk-group-heading]]:flex [&_[cmdk-group-heading]]:h-7 [&_[cmdk-group-heading]]:items-center [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-0";
 
 /**
- * The model on screen, then up to two more that can be searched: where a typed query can be handed on. A model is
- * searchable when its schema says so (the schemas are cached, so a model already seen costs nothing).
+ * The model on screen, then up to two more that can be searched: where a typed query can be handed on. The two more are the
+ * models this person opens most (what Go to ranks), so they are places they actually work in: a model never opened is not
+ * offered, because the first two in the menu's order are usually plugin internals nobody asked for. A model is searchable when
+ * its schema says so (the schemas are cached, so a model already seen costs nothing).
  */
 function useSearchableModels(targets: PaletteTarget[], uses: Record<string, number>, current: string | undefined, enabled: boolean): PaletteTarget[] {
   const api = useApi();
   const byTable = useMemo(() => new Map(targets.flatMap((target) => (target.table ? [[target.table, target] as const] : []))), [targets]);
   const candidates = useMemo(() => {
-    const ranked = goToTargets(targets, uses, 6).flatMap((target) => (target.table ? [target.table] : []));
+    const opened = targets.filter((target) => target.table !== undefined && (uses[target.table] ?? 0) > 0);
+    const ranked = goToTargets(opened, uses, 6).flatMap((target) => (target.table ? [target.table] : []));
     return [...new Set([...(current && byTable.has(current) ? [current] : []), ...ranked])].slice(0, 4);
   }, [targets, uses, current, byTable]);
   const schemas = useQueries({

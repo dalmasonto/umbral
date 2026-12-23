@@ -139,6 +139,47 @@ describe("typing in the search dialog", () => {
   });
 });
 
+describe("which models the dialog offers to search in", () => {
+  const schemaOf = (table: string) => `GET /staff/api/models/${table}/schema`;
+  const searchable = (...tables: string[]) => Object.fromEntries(tables.map((table) => [schemaOf(table), () => json(200, modelSchema({ table, label: table, searchable: true }))]));
+  const remember = (uses: Record<string, number>) => window.localStorage.setItem(MEMORY, JSON.stringify({ recent: [], uses }));
+  const searchInRows = (dialog: HTMLElement) => within(dialog).queryAllByRole("option", { name: /^search .* for “/i }).map((row) => row.textContent);
+
+  async function typeIn(query: string, entries = ["/staff/app/"]) {
+    renderApp({ api: signedInServer(searchable("memberships", "accounts", "invoices", "invites", "contacts"), many), entries });
+    await screen.findByRole("heading", { level: 1 });
+    const dialog = await openPalette();
+    await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), query);
+    return dialog;
+  }
+
+  it("offers the two models this person opens most, not the first two in the menu's order", async () => {
+    remember({ invoices: 5, contacts: 3, accounts: 1 });
+    const dialog = await typeIn("zzq");
+    await within(dialog).findByRole("option", { name: /search invoices for “zzq”/i });
+    // Invoices and Contacts are the most opened; Memberships and Accounts come first in the menu and are not offered.
+    await waitFor(() => expect(searchInRows(dialog)).toHaveLength(2));
+    expect(searchInRows(dialog).join(" ")).toMatch(/Invoices.*Contacts/);
+    expect(within(dialog).queryByRole("option", { name: /search memberships/i })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("option", { name: /search accounts/i })).not.toBeInTheDocument();
+  });
+
+  it("offers none when nothing has been opened yet, rather than two it picked for no reason", async () => {
+    const dialog = await typeIn("zzq");
+    await within(dialog).findByText(/No model, page or record matches/);
+    expect(searchInRows(dialog)).toEqual([]);
+    expect(within(dialog).queryByText("Search in")).not.toBeInTheDocument();
+  });
+
+  it("puts the model on screen first and still adds only the two most opened", async () => {
+    remember({ invoices: 5, contacts: 3, accounts: 1 });
+    const dialog = await typeIn("zzq", ["/staff/app/models/memberships"]);
+    await waitFor(() => expect(searchInRows(dialog)).toHaveLength(3));
+    expect(searchInRows(dialog)[0]).toMatch(/Memberships/);
+    expect(searchInRows(dialog).join(" ")).toMatch(/Invoices.*Contacts/);
+  });
+});
+
 describe("the search dialog's chrome", () => {
   it("has no close button, shows Esc in the input row, lists its keys in the footer, and Esc closes it", async () => {
     renderApp({ api: signedInServer({}, navPayload()), entries: ["/staff/app/"] });
