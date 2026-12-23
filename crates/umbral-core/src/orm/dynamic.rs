@@ -1782,7 +1782,10 @@ impl<'a> DynQuerySet<'a> {
         skip: &[String],
     ) -> Result<u64, DynError> {
         self.ensure_writable()?;
-        let Some((q, written)) = self.build_update_form_query(form, skip)? else {
+        let plan = self.build_update_form_query(form, skip)?;
+        self.check_form_write(&plan.checked, FormWrite::Update, None, plan.coercion)
+            .await?;
+        let (Some(q), written) = (plan.stmt, plan.written) else {
             return Ok(0);
         };
         // gaps8 #73 / #80: the admin's edit forms write through here, and an audited model
@@ -1822,8 +1825,11 @@ impl<'a> DynQuerySet<'a> {
         &self,
         form: &HashMap<String, String>,
         skip: &[String],
-    ) -> Result<Option<(sea_query::UpdateStatement, Vec<String>)>, DynError> {
+    ) -> Result<FormPlan<sea_query::UpdateStatement>, DynError> {
         let mut q = Query::update();
+        // gaps8 #115: what the client supplied, for the shared pre-write checks.
+        let mut checked = serde_json::Map::new();
+        let mut coercion: Vec<WriteError> = Vec::new();
         // The columns this statement SETS, for the audit trail's secret-column markers.
         let mut written: Vec<String> = Vec::new();
         q.table(crate::db::router::schema_qualified_table(&self.meta.table));
@@ -1882,18 +1888,19 @@ impl<'a> DynQuerySet<'a> {
             {
                 continue;
             }
+            checked.insert(col.name.clone(), form_value_for_checks(col, raw));
             let sea_value = match form_str_to_sea_value(col, raw) {
                 Ok(v) => v,
-                // gaps2 #12: emit a structured per-field validator
-                // failure so the admin / Form<T> consumer can render
-                // it under the offending input. The pre-fix path
-                // flattened to `sqlx::Error::Protocol(...)` and the
-                // per-field hint was lost.
+                // gaps2 #12: a structured per-field validator failure, so the
+                // admin / Form<T> consumer can render it under the offending
+                // input. gaps8 #115: collected, not returned, so the shared
+                // checks still run and their more specific message wins.
                 Err(e) => {
-                    return Err(DynError::Write(WriteError::Validator {
+                    coercion.push(WriteError::Validator {
                         field: col.name.clone(),
                         message: e.to_string(),
-                    }));
+                    });
+                    continue;
                 }
             };
             q.value(
@@ -1903,14 +1910,16 @@ impl<'a> DynQuerySet<'a> {
             written.push(col.name.clone());
             any = true;
         }
-        if !any {
-            return Ok(None);
-        }
         let where_clauses = self.effective_where_clauses();
         for cond in &where_clauses {
             q.cond_where(cond.clone());
         }
-        Ok(Some((q, written)))
+        Ok(FormPlan {
+            stmt: any.then_some(q),
+            written,
+            checked,
+            coercion,
+        })
     }
 
     /// Transaction-aware sibling of [`Self::update_form`]. Builds and
@@ -1927,7 +1936,15 @@ impl<'a> DynQuerySet<'a> {
         skip: &[String],
     ) -> Result<u64, DynError> {
         self.ensure_writable()?;
-        let Some((q, written)) = self.build_update_form_query(form, skip)? else {
+        let plan = self.build_update_form_query(form, skip)?;
+        self.check_form_write(
+            &plan.checked,
+            FormWrite::Update,
+            Some(&mut *tx),
+            plan.coercion,
+        )
+        .await?;
+        let (Some(q), written) = (plan.stmt, plan.written) else {
             return Ok(0);
         };
         // gaps8 #73 / #80: read through the open `tx`, record through it too, so the audit
@@ -1972,7 +1989,10 @@ impl<'a> DynQuerySet<'a> {
         skip: &[String],
     ) -> Result<InsertedPk, DynError> {
         self.ensure_writable()?;
-        let Some((mut q, written)) = self.build_insert_form_query(form, skip)? else {
+        let plan = self.build_insert_form_query(form, skip)?;
+        self.check_form_write(&plan.checked, FormWrite::Create, None, plan.coercion)
+            .await?;
+        let (Some(mut q), written) = (plan.stmt, plan.written) else {
             return Ok(InsertedPk::None);
         };
         let pk_col = self.meta.fields.iter().find(|c| c.primary_key);
@@ -2024,6 +2044,57 @@ impl<'a> DynQuerySet<'a> {
         Ok(inserted)
     }
 
+    /// gaps8 #115: run the pre-write checks the JSON path runs (required and
+    /// blank, choices, text length, FK and M2M existence, numeric bounds, text
+    /// format) on the values a form write takes from the client, so the admin
+    /// and any other form caller meet the same rules as REST and GraphQL.
+    /// Columns the server fills or the caller skipped are not in `checked`; on
+    /// a create they are not reported as missing either. `.trusted()` skips the
+    /// structural half, as it does on `insert_json`.
+    async fn check_form_write(
+        &self,
+        checked: &serde_json::Map<String, serde_json::Value>,
+        write: FormWrite,
+        tx: Option<&mut crate::db::Transaction>,
+        coercion: Vec<WriteError>,
+    ) -> Result<(), DynError> {
+        use crate::orm::validation as v;
+        let mut structural = if self.trusted {
+            Vec::new()
+        } else {
+            match (write, tx) {
+                (FormWrite::Create, Some(tx)) => {
+                    v::validate_on_create_in_tx(self.meta, checked, tx).await
+                }
+                (FormWrite::Create, None) => v::validate_on_create(self.meta, checked).await,
+                (FormWrite::Update, Some(tx)) => {
+                    v::validate_on_update_in_tx(self.meta, checked, tx).await
+                }
+                (FormWrite::Update, None) => v::validate_on_update(self.meta, checked).await,
+            }
+        };
+        structural.retain(|e| match e {
+            WriteError::RequiredFieldMissing { field } | WriteError::BlankNotAllowed { field } => {
+                checked.contains_key(field)
+            }
+            _ => true,
+        });
+        let mut value_errors = v::validate_numeric_bounds(self.meta, checked);
+        value_errors.extend(v::validate_text_format(self.meta, checked));
+        // As on the JSON path: a field the checks above already named keeps
+        // their message; a value that only fails to parse reports that.
+        let named = errored_field_names(&structural, &value_errors);
+        value_errors.extend(
+            coercion
+                .into_iter()
+                .filter(|e| e.field_errors().keys().all(|field| !named.contains(field))),
+        );
+        match merge_write_errors(structural, value_errors) {
+            Some(e) => Err(DynError::Write(e)),
+            None => Ok(()),
+        }
+    }
+
     /// Build the `INSERT` statement for [`Self::insert_form`] /
     /// [`Self::insert_form_in_tx`]. Returns `None` when no column
     /// survives the `skip` / auto-increment-PK filtering (the callers
@@ -2036,9 +2107,12 @@ impl<'a> DynQuerySet<'a> {
         &self,
         form: &HashMap<String, String>,
         skip: &[String],
-    ) -> Result<Option<(sea_query::InsertStatement, Vec<String>)>, DynError> {
+    ) -> Result<FormPlan<sea_query::InsertStatement>, DynError> {
         let mut cols: Vec<&str> = Vec::new();
         let mut values: Vec<sea_query::SimpleExpr> = Vec::new();
+        // gaps8 #115: what the client supplied, for the shared pre-write checks.
+        let mut checked = serde_json::Map::new();
+        let mut coercion: Vec<WriteError> = Vec::new();
         for col in &self.meta.fields {
             if skip.iter().any(|s| s == &col.name) {
                 continue;
@@ -2083,30 +2157,35 @@ impl<'a> DynQuerySet<'a> {
                 continue;
             }
             let raw = form.get(&col.name).map(|s| s.as_str()).unwrap_or("");
+            checked.insert(col.name.clone(), form_value_for_checks(col, raw));
             let sea_value = match form_str_to_sea_value(col, raw) {
                 Ok(v) => v,
-                // gaps2 #12: structured per-field validator failure
-                // (see the matching site in `update_form`).
+                // gaps2 #12 / gaps8 #115: collected, as in `update_form`.
                 Err(e) => {
-                    return Err(DynError::Write(WriteError::Validator {
+                    coercion.push(WriteError::Validator {
                         field: col.name.clone(),
                         message: e.to_string(),
-                    }));
+                    });
+                    continue;
                 }
             };
             cols.push(&col.name);
             values.push(crate::orm::write::bound_value_expr(col.ty, sea_value));
         }
-        if cols.is_empty() {
-            return Ok(None);
-        }
-
-        let mut q = Query::insert();
-        q.into_table(crate::db::router::schema_qualified_table(&self.meta.table));
-        q.columns(cols.iter().map(|c| Alias::new(*c)).collect::<Vec<_>>());
-        q.values_panic(values);
         let written: Vec<String> = cols.iter().map(|c| c.to_string()).collect();
-        Ok(Some((q, written)))
+        let stmt = (!cols.is_empty()).then(|| {
+            let mut q = Query::insert();
+            q.into_table(crate::db::router::schema_qualified_table(&self.meta.table));
+            q.columns(cols.iter().map(|c| Alias::new(*c)).collect::<Vec<_>>());
+            q.values_panic(values);
+            q
+        });
+        Ok(FormPlan {
+            stmt,
+            written,
+            checked,
+            coercion,
+        })
     }
 
     /// Transaction-aware sibling of [`Self::insert_form`]. Builds and
@@ -2124,7 +2203,15 @@ impl<'a> DynQuerySet<'a> {
         skip: &[String],
     ) -> Result<InsertedPk, DynError> {
         self.ensure_writable()?;
-        let Some((mut q, written)) = self.build_insert_form_query(form, skip)? else {
+        let plan = self.build_insert_form_query(form, skip)?;
+        self.check_form_write(
+            &plan.checked,
+            FormWrite::Create,
+            Some(&mut *tx),
+            plan.coercion,
+        )
+        .await?;
+        let (Some(mut q), written) = (plan.stmt, plan.written) else {
             return Ok(InsertedPk::None);
         };
         let pk_col = self.meta.fields.iter().find(|c| c.primary_key);
@@ -6561,4 +6648,53 @@ pub enum SearchMatch<'a> {
         /// Its value.
         scope_value: &'a str,
     },
+}
+
+/// A form write, built but not run (gaps8 #115): the statement (`None` when
+/// no column is written), the columns it writes, the client-supplied values
+/// as JSON for the shared pre-write checks, and the values that did not parse.
+struct FormPlan<Q> {
+    stmt: Option<Q>,
+    written: Vec<String>,
+    checked: serde_json::Map<String, serde_json::Value>,
+    coercion: Vec<WriteError>,
+}
+
+/// Which shape of pre-write check a form write gets.
+#[derive(Clone, Copy)]
+enum FormWrite {
+    Create,
+    Update,
+}
+
+/// A form field's text as the JSON value the shared validators read (gaps8
+/// #115): blank on a nullable column is null, a number on a numeric column is
+/// a number (so bounds apply), anything else stays the text the client sent;
+/// a value that does not parse is the coercion step's to refuse.
+fn form_value_for_checks(col: &crate::migrate::Column, raw: &str) -> serde_json::Value {
+    use serde_json::Value;
+    if raw.is_empty() && col.nullable {
+        return Value::Null;
+    }
+    let trimmed = raw.trim();
+    match col.ty {
+        // A foreign key's id is a number when it reads as one, as a JSON client
+        // sends it; the existence check looks it up the same either way.
+        SqlType::SmallInt | SqlType::Integer | SqlType::BigInt | SqlType::ForeignKey => {
+            if let Ok(n) = trimmed.parse::<i64>() {
+                return Value::from(n);
+            }
+        }
+        SqlType::Real | SqlType::Double => {
+            if let Some(n) = trimmed
+                .parse::<f64>()
+                .ok()
+                .and_then(serde_json::Number::from_f64)
+            {
+                return Value::Number(n);
+            }
+        }
+        _ => {}
+    }
+    Value::String(raw.to_string())
 }
