@@ -110,6 +110,10 @@ pub ephemeral_token: String,   // omitted from the log entirely
 
 A `redact` field still shows that it changed (`"national_id": "changed"`), so the timeline stays honest. A `skip` field leaves no trace, and an update that touches **only** skipped fields writes no audit row at all.
 
+### Secret columns are redacted for you
+
+A column that is already secret never needs the annotation. A `#[umbral(secret)]` column, any `Masked<T>` column and a column named `password_hash` are recorded as `"changed"` with no old or new value, on every write path: typed `save`, `create` and `delete`, REST and admin writes (the dynamic create and update), and the bulk `update_values` and `update_expr`. The marker means "this secret was written", so writing the same value again still records `"changed"`. Two cases record nothing for a secret column: typed `bulk_create`, and a delete, which writes no secret.
+
 ## Erasing a person's history
 
 The right to erasure collides with an append-only log. `erase_record_values` keeps the timeline (what happened, when, by whom, the scope and the source) and wipes the recorded **values** for one record:
@@ -125,6 +129,16 @@ Every audit row for that `(table, row pk)` gets `changes` replaced with `{"_eras
 ## Upgrading an app that already audits
 
 The scope and source columns and three indexes (on `(table_name, row_pk)`, on `at`, and on `scope`) are new to `umbral_audit`. The table is registered into your app's own migrations, so after upgrading run `umbral makemigrations` and `umbral migrate`. The indexes are ordinary `CREATE INDEX` statements; on a large audit table on Postgres, plan the migration for a quiet window because the build blocks writes to the table.
+
+<Callout type="warning" title="Rows written before 0.0.14 may hold secret values">
+From 0.0.7 until this change, typed writes recorded the old and new values of secret columns in `umbral_audit.changes`: plaintext for a `#[umbral(secret)]` column or a column named `password_hash`, and ciphertext for a `Masked<T>` column. Writes made through REST or the admin recorded nothing for those columns. The rows already in your table keep what they recorded. If you audit your own models that have such columns, scrub them: `erase_record_values` per record as above, or, for every record of one model, a single statement in a maintenance window:
+
+```sql
+UPDATE umbral_audit SET changes = '{"_erased":true}' WHERE table_name = '<table>'
+```
+
+That keeps who, when and what kind of change, and drops all recorded values for the model. This statement has not been run against a live database in the release checks, so try it on a copy first. Backups and log shipments still contain the old rows, so scrub or retire them too, and rotate any secret (an API key, a webhook secret, a token) that sat in an audited model's secret column. For a `Masked<T>` column, rotation matters only if its mask private key may also be compromised. There is no per-column scrub command yet.
+</Callout>
 
 ## What it costs
 
