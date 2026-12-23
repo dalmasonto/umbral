@@ -97,9 +97,10 @@ describe("typing in the search dialog", () => {
 
     await userEvent.clear(input);
     await userEvent.type(input, "iod");
-    expect(await within(dialog).findByText("Nothing matches “iod”")).toBeInTheDocument();
+    const said = await within(dialog).findByText(/No model, page or record matches/);
+    expect(within(said).getByText("“iod”")).toBeInTheDocument();
     // The footer says so too.
-    expect(within(dialog).getByRole("status")).toHaveTextContent("No results");
+    expect(within(dialog).getAllByRole("status").map((status) => status.textContent)).toContain("No matches");
   });
 
   it("opens the model on the Enter key from the first row", async () => {
@@ -133,7 +134,7 @@ describe("typing in the search dialog", () => {
     await screen.findAllByRole("link", { name: "Posts" });
     const dialog = await openPalette();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "ada");
-    expect(await within(dialog).findByText("Nothing matches “ada”")).toBeInTheDocument();
+    expect(await within(dialog).findByText(/No model, page or record matches/)).toBeInTheDocument();
     expect(within(dialog).queryByText("Search in")).not.toBeInTheDocument();
   });
 });
@@ -218,7 +219,7 @@ describe("records in the search dialog", () => {
     expect(within(dialog).queryByText("Records")).not.toBeInTheDocument();
   });
 
-  it("holds the Records group's place while the server answers, and does not say 'Nothing matches' until it has", async () => {
+  it("holds the Records group's place while the server answers, and does not say nothing matched until it has", async () => {
     const answer = later();
     renderApp({ api: withSearch(() => answer.promise), entries: ["/staff/app/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
@@ -227,11 +228,11 @@ describe("records in the search dialog", () => {
 
     await waitFor(() => expect(dialog.querySelector('[aria-busy="true"]')).not.toBeNull());
     expect(within(dialog).getByText("Records")).toBeInTheDocument();
-    expect(within(dialog).getByRole("status")).toHaveTextContent("Searching records");
-    expect(within(dialog).queryByText(/nothing matches/i)).not.toBeInTheDocument();
+    expect(within(dialog).getAllByRole("status").map((status) => status.textContent)).toContain("Searching records");
+    expect(within(dialog).queryByText(/no model, page or record matches/i)).not.toBeInTheDocument();
 
     answer.resolve(found());
-    expect(await within(dialog).findByText("Nothing matches “zzq”")).toBeInTheDocument();
+    expect(await within(dialog).findByText(/No model, page or record matches/)).toBeInTheDocument();
     expect(dialog.querySelector('[aria-busy="true"]')).toBeNull();
   });
 
@@ -244,7 +245,7 @@ describe("records in the search dialog", () => {
 
     expect(await within(dialog).findByText("Records could not be searched.")).toBeInTheDocument();
     // It is not a reason to say nothing was found, and the instant groups still open their model.
-    expect(within(dialog).queryByText(/nothing matches/i)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/no model, page or record matches/i)).not.toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("option", { name: /memberships/i }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app/models/memberships"));
   });
@@ -274,5 +275,64 @@ describe("records in the search dialog", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(within(dialog).queryByRole("option", { name: /INV-OLD/ })).not.toBeInTheDocument();
     expect(within(dialog).getByRole("option", { name: /peter@example\.test/ })).toBeInTheDocument();
+  });
+});
+
+describe("when nothing matches", () => {
+  it("says so first, naming what was typed, and still offers to search inside the model, which can find what a name cannot", async () => {
+    renderApp({ api: postServer(), entries: ["/staff/app/models/post"] });
+    await screen.findAllByRole("link", { name: "Posts" });
+    const dialog = await openPalette();
+    await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "zzq");
+
+    const said = await within(dialog).findByText(/No model, page or record matches/);
+    expect(within(said).getByText("“zzq”")).toHaveClass("font-medium", "text-foreground");
+    const searchIn = await within(dialog).findByRole("option", { name: /search posts for “zzq”/i });
+    // The sentence comes before the rows that remain: the list is never a bare "nothing".
+    expect(said.compareDocumentPosition(searchIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(dialog).getAllByRole("status").map((status) => status.textContent)).toContain("No matches");
+  });
+
+  it("does not claim there are no records when the records could not be searched", async () => {
+    const api = signedInServer({ "GET /staff/api/search": () => json(500, { error: { code: "server_error", message: "boom" } }) }, many);
+    renderApp({ api, entries: ["/staff/app/"] });
+    await screen.findByRole("heading", { name: "Dashboard" });
+    const dialog = await openPalette();
+    await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "zzq");
+    expect(await within(dialog).findByText("Records could not be searched.")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/No model, page or record matches/)).not.toBeInTheDocument();
+  });
+});
+
+describe("the search dialog on a phone and for the keyboard", () => {
+  it("sits 8px from the top and sides under sm, and shows the count alone (a phone has no arrow keys)", async () => {
+    renderApp({ api: signedInServer({}, many), entries: ["/staff/app/"] });
+    await screen.findByRole("heading", { name: "Dashboard" });
+    const dialog = await openPalette();
+    expect(dialog).toHaveClass("max-sm:top-2", "max-sm:max-w-[calc(100%-1rem)]");
+    const hints = within(dialog).getByText("to move").closest("span[class*='sm:flex']");
+    expect(hints).toHaveClass("hidden", "sm:flex");
+    // The count is not in the hidden part.
+    expect(hints).not.toContainElement(within(dialog).getAllByRole("status")[0]!);
+  });
+
+  it("gives focus back to what had it when the dialog closes, which a dialog with no trigger of its own cannot do for itself", async () => {
+    renderApp({ api: signedInServer({}, many), entries: ["/staff/app/"] });
+    await screen.findByRole("heading", { name: "Dashboard" });
+    const filter = within(document.querySelector<HTMLElement>('[data-slot="sidebar"]')!).getByRole("textbox", { name: "Filter models" });
+    filter.focus();
+    expect(filter).toHaveFocus();
+
+    await openPalette();
+    expect(filter).not.toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(filter).toHaveFocus();
+  });
+
+  it("the top bar's label is the placeholder's weight, so it is not cut off", async () => {
+    renderApp({ api: signedInServer(), entries: ["/staff/app/"] });
+    const button = await screen.findByRole("button", { name: "Search" });
+    expect(within(button).getByText("Search records, models and pages")).toHaveClass("font-normal", "truncate");
   });
 });

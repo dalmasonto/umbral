@@ -1,5 +1,5 @@
 import { Command as CommandPrimitive } from "cmdk";
-import { createContext, Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useQueries } from "@tanstack/react-query";
 import { Icon } from "@/components/icon";
@@ -163,6 +163,8 @@ function CommandPalette() {
   const { pathname } = useLocation();
   const [query, setQuery] = useState("");
   const typed = query.trim();
+  /** What had focus when the dialog opened: a controlled dialog has no trigger for Radix to give focus back to. */
+  const opener = useRef<HTMLElement | null>(null);
 
   const memory = useMemo(() => (open ? readMemory() : NO_MEMORY), [open]);
   const targets = useMemo(() => (nav.data ? paletteTargets(nav.data, capabilities) : []), [nav.data, capabilities]);
@@ -190,14 +192,16 @@ function CommandPalette() {
   const found = records.state === "done" ? records.results : [];
   const resultCount = hits.length + found.length + searchIn.length;
   const waiting = records.state === "pending";
-  const nothing = typed.length > 0 && resultCount === 0 && !waiting;
+  // "Nothing found" is about what was searched: not said while records are still coming, and not said when they could not be
+  // searched (that would claim there are none). Search in is still offered under it, because a list search can find what a name cannot.
+  const nothing = typed.length > 0 && hits.length === 0 && found.length === 0 && records.state !== "pending" && records.state !== "error";
   const hint = !nav.data
     ? ""
     : typed
       ? waiting
         ? "Searching records"
         : nothing
-          ? "No results"
+          ? "No matches"
           : `${resultCount} result${resultCount === 1 ? "" : "s"}`
       : `${nav.data.apps.length} plugins, ${models} models, ${pages} pages`;
 
@@ -209,7 +213,20 @@ function CommandPalette() {
       </DialogHeader>
       <DialogContent
         showCloseButton={false}
-        className="top-24 translate-y-0 gap-0 overflow-hidden rounded-xl p-0 shadow-2xl sm:max-w-xl"
+        // Runs before focus moves into the dialog, so the active element is still the one to go back to.
+        onOpenAutoFocus={() => {
+          opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          const back = opener.current;
+          opener.current = null;
+          // Back to where the person was, unless it is gone (a navigation replaced the page): then Radix's own choice stands.
+          if (back && back !== document.body && back.isConnected) {
+            event.preventDefault();
+            back.focus();
+          }
+        }}
+        className="top-24 translate-y-0 gap-0 overflow-hidden rounded-xl p-0 shadow-2xl max-sm:top-2 max-sm:max-w-[calc(100%-1rem)] sm:max-w-xl"
       >
         <Command shouldFilter={false} loop className="rounded-xl">
           <div className="flex h-12 items-center gap-2.5 border-b border-border px-3.5">
@@ -252,6 +269,11 @@ function CommandPalette() {
             )}
             {nav.data && typed && (
               <>
+                {nothing && (
+                  <p role="status" className="px-2 pb-2 pt-2.5 text-sm text-muted-foreground">
+                    No model, page or record matches <span className="font-medium text-foreground">“{typed}”</span>.
+                  </p>
+                )}
                 {hits.length > 0 && (
                   <CommandGroup heading="Models and pages" className={GROUP}>
                     {hits.map(({ target, ranges }) => (
@@ -295,23 +317,18 @@ function CommandPalette() {
                     ))}
                   </CommandGroup>
                 )}
-                {nothing && (
-                  <div className="px-4 py-10 text-center">
-                    <p className="text-sm font-medium text-foreground">Nothing matches “{typed}”</p>
-                    <p className="mt-1 text-sm text-muted-foreground">Try a record's name, a model or a page.</p>
-                  </div>
-                )}
               </>
             )}
           </CommandList>
           <div className="flex items-center justify-between gap-3 border-t border-border bg-muted/40 px-3.5 py-2 text-xs text-muted-foreground">
-            <span className="flex items-center gap-3">
-              <span className="flex items-center gap-1">
+            {/* A phone has no arrow keys, and the hints would wrap and cut the count: it shows the count alone. */}
+            <span className="hidden items-center gap-3 sm:flex">
+              <span className="flex items-center gap-1 whitespace-nowrap">
                 <kbd className={KBD}>↑</kbd>
                 <kbd className={KBD}>↓</kbd>
                 to move
               </span>
-              <span className="flex items-center gap-1">
+              <span className="flex items-center gap-1 whitespace-nowrap">
                 <kbd className={KBD}>↵</kbd>
                 to open
               </span>

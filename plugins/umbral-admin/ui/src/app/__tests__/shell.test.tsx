@@ -170,7 +170,8 @@ describe("the ⌘K palette", () => {
     await within(await findSidebar()).findByRole("link", { name: "Posts" });
     const dialog = await openPalette();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "zzzz");
-    expect(await within(dialog).findByText("Nothing matches “zzzz”")).toBeInTheDocument();
+    const said = await within(dialog).findByText(/No model, page or record matches/);
+    expect(within(said).getByText("“zzzz”")).toBeInTheDocument();
   });
 
   it("the top bar's Search button opens it too", async () => {

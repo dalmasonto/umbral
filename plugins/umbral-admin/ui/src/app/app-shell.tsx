@@ -25,7 +25,7 @@ function TopBar() {
         >
           <span className="flex min-w-0 items-center gap-2">
             <Icon name="search" className="size-4 shrink-0" />
-            <span className="hidden truncate md:inline">Search records, models and pages</span>
+            <span className="hidden truncate font-normal md:inline">Search records, models and pages</span>
           </span>
           <kbd className="hidden shrink-0 rounded border border-border bg-muted px-1.5 font-sans text-xs md:inline">⌘K</kbd>
         </Button>

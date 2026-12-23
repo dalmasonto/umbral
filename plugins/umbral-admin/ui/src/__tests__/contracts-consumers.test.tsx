@@ -373,7 +373,7 @@ describe("the search dialog on the server's real search answers", () => {
     const dialog = await open();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "zq");
 
-    expect(await within(dialog).findByText("Nothing matches “zq”")).toBeInTheDocument();
+    expect(await within(dialog).findByText(/No model, page or record matches/)).toBeInTheDocument();
     expect(within(dialog).queryByText("Records could not be searched.")).not.toBeInTheDocument();
     expect(within(dialog).queryByText("Records")).not.toBeInTheDocument();
   });
