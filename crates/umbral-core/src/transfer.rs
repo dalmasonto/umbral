@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 use sea_query::{Alias, Expr};
 use sqlx::Row;
 
+use crate::backup::quoted_ident;
 use crate::db::DbPool;
 use crate::migrate::ModelMeta;
 use crate::orm::SqlType;
@@ -991,14 +992,24 @@ async fn reset_sequence(target: &DbPool, table: &str, pk_col: &str) -> Result<()
     Ok(())
 }
 
-/// The Postgres statement behind [`reset_sequence`], on its own so a test can read it.
+/// The Postgres statement behind [`reset_sequence`] (gaps8 #105).
+///
+/// Both names are identifiers, so both go through the crate's one escaper, [`quoted_ident`]
+/// (which doubles a `"`), in the `MAX(..)` / `FROM ..` part and in the text handed to
+/// `pg_get_serial_sequence`. That function parses its FIRST argument as a possibly
+/// schema-qualified identifier and lower-cases it unless it is quoted, so the table goes in as a
+/// quoted identifier inside a string literal (`'"ta""ble"'`); its second argument is a column
+/// name taken literally. Only the string-literal layer needs a `'` doubled.
 fn reset_sequence_sql(table: &str, pk_col: &str) -> String {
+    let literal = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    let table_ident = quoted_ident(table);
+    let table_arg = literal(&table_ident);
+    let col_arg = literal(pk_col);
     format!(
-        "SELECT setval(pg_get_serial_sequence('{t}', '{c}'), \
-         COALESCE((SELECT MAX(\"{c}\") FROM \"{t}\"), 1)) \
-         WHERE pg_get_serial_sequence('{t}', '{c}') IS NOT NULL",
-        t = table.replace('\'', "''"),
-        c = pk_col.replace('\'', "''"),
+        "SELECT setval(pg_get_serial_sequence({table_arg}, {col_arg}), \
+         COALESCE((SELECT MAX({col}) FROM {table_ident}), 1)) \
+         WHERE pg_get_serial_sequence({table_arg}, {col_arg}) IS NOT NULL",
+        col = quoted_ident(pk_col),
     )
 }
 
@@ -1144,7 +1155,6 @@ async fn insert_junction_in_tx(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backup::quoted_ident;
 
     /// gaps8 #105, the text half. The behaviour is pinned by the Postgres round trips below; this
     /// one needs no database and pins the layering: identifiers are quoted (a `"` doubled), the
