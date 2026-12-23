@@ -14,7 +14,7 @@ const AUTHORS = [
 const authorFacet: Facet = { field: "author", label: "Author", type: "fk", relation: { table: "authors" } };
 
 /** A list with an author filter, the options the server would search, and the authors' own records for their labels. */
-function server(options: { hasMore?: boolean; failOptions?: boolean; readable?: boolean } = {}) {
+function server(options: { hasMore?: boolean; failOptions?: boolean; readable?: boolean; gone?: number[] } = {}) {
   const base = listPayload();
   const api = postServer(() => json(200, listPayload({ facets: [...base.facets, authorFacet] })));
   api.handlers["GET /staff/api/models/post/author/options"] = (request) => {
@@ -26,6 +26,8 @@ function server(options: { hasMore?: boolean; failOptions?: boolean; readable?: 
     api.handlers[`GET /staff/api/models/authors/${author.value}`] = () =>
       options.readable === false
         ? envelope(403, "forbidden", "You may not view authors.")
+        : options.gone?.includes(author.value)
+          ? envelope(404, "not_found", "No such author.")
         : json(200, recordDoc({ table: "authors", label: author.label, link: { id: author.value, table: "authors", label: author.label }, record: { id: author.value, name: author.label } }));
   }
   return api;
@@ -38,69 +40,103 @@ const openMenu = async () => {
   await userEvent.click(screen.getByRole("button", { name: /^Filter/ }));
 };
 
-describe("filtering a list by a related record", () => {
+const searched = (api: ReturnType<typeof server>) => api.requests.filter((r) => r.method === "GET" && new URL(r.url).pathname === "/staff/api/models/post");
+const menu = () => within(screen.getByRole("dialog"));
+const urlFilters = (router: { state: { location: { search: string } } }, field: string) => new URLSearchParams(router.state.location.search).getAll(`filter_${field}[]`);
+
+describe("filtering a list by related records", () => {
   it("offers the related records, searched on the server, never loaded all at once", async () => {
     const api = server();
     renderApp({ api, entries: open });
     await openMenu();
 
-    expect(await screen.findByRole("radio", { name: "Ada" })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Grace" })).toBeInTheDocument();
+    expect(await menu().findByRole("checkbox", { name: "Ada" })).toBeInTheDocument();
+    expect(menu().getByRole("checkbox", { name: "Grace" })).toBeInTheDocument();
 
-    await userEvent.type(screen.getByRole("searchbox", { name: "Search author" }), "gra");
+    await userEvent.type(menu().getByRole("searchbox", { name: "Search author" }), "gra");
     await waitFor(() => expect(optionRequests(api).at(-1)!.get("search")).toBe("gra"));
-    await waitFor(() => expect(screen.queryByRole("radio", { name: "Ada" })).not.toBeInTheDocument());
-    expect(screen.getByRole("radio", { name: "Grace" })).toBeInTheDocument();
+    await waitFor(() => expect(menu().queryByRole("checkbox", { name: "Ada" })).not.toBeInTheDocument());
+    expect(menu().getByRole("checkbox", { name: "Grace" })).toBeInTheDocument();
   });
 
-  it("choosing one filters the list by its id and shows the chip with the record's name, not its id", async () => {
+  it("choosing one filters the list by its id, one parameter per value, and the chip names the record, not its id", async () => {
     const api = server();
     const { router } = renderApp({ api, entries: open });
     await openMenu();
-    await userEvent.click(await screen.findByRole("radio", { name: "Grace" }));
+    await userEvent.click(await menu().findByRole("checkbox", { name: "Grace" }));
 
-    await waitFor(() => expect(listRequests(api).at(-1)!.get("filter_author")).toBe("9"));
-    expect(router.state.location.search).toContain("filter_author=9");
+    await waitFor(() => expect(listRequests(api).at(-1)!.getAll("filter_author[]")).toEqual(["9"]));
+    expect(urlFilters(router, "author")).toEqual(["9"]);
     const chip = await screen.findByRole("button", { name: "Remove the Author filter" });
     await waitFor(() => expect(chip.parentElement).toHaveTextContent("AuthorGrace"));
   });
 
-  it("choosing another replaces it: a list is of one author, and the chosen one stays at the top", async () => {
+  it("several can be chosen: the server keeps rows that point at any, each id its own parameter, the chosen ones pinned at the top", async () => {
     const api = server();
-    const { router } = renderApp({ api, entries: ["/staff/app/models/post?filter_author=9"] });
+    const { router } = renderApp({ api, entries: ["/staff/app/models/post?filter_author[]=9"] });
     await openMenu();
 
-    const chosen = await screen.findByRole("radio", { name: "Grace" });
+    const chosen = await menu().findByRole("checkbox", { name: "Grace" });
     expect(chosen).toBeChecked();
-    // (The row-density switch is a radio group too, so look inside the menu.)
-    expect(within(screen.getByRole("dialog")).getAllByRole("radio")[0]).toBe(chosen);
+    const authors = within(menu().getByRole("group", { name: "Author" }));
+    expect(authors.getAllByRole("checkbox")[0]).toBe(chosen);
     // It is not offered twice.
-    expect(screen.getAllByRole("radio", { name: "Grace" })).toHaveLength(1);
+    expect(menu().getAllByRole("checkbox", { name: "Grace" })).toHaveLength(1);
 
-    await userEvent.click(screen.getByRole("radio", { name: "Ada" }));
-    await waitFor(() => expect(router.state.location.search).toContain("filter_author=7"));
-    expect(router.state.location.search).not.toContain("filter_author=9");
+    await userEvent.click(menu().getByRole("checkbox", { name: "Ada" }));
+    await waitFor(() => expect(urlFilters(router, "author")).toEqual(["9", "7"]));
+    await waitFor(() => expect(listRequests(api).at(-1)!.getAll("filter_author[]")).toEqual(["9", "7"]));
+    expect(listRequests(api).at(-1)!.has("filter_author")).toBe(false);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Remove the Author filter" }).parentElement).toHaveTextContent("AuthorGrace, Ada"));
+
+    // Unticking a chosen one removes just that one.
+    await userEvent.click(menu().getByRole("checkbox", { name: "Grace" }));
+    await waitFor(() => expect(urlFilters(router, "author")).toEqual(["7"]));
+  });
+
+  it("names up to two in the chip, then +N with the rest on hover", async () => {
+    renderApp({ api: server(), entries: ["/staff/app/models/post?filter_author[]=7&filter_author[]=9&filter_author[]=11"] });
+    const chip = await screen.findByRole("button", { name: "Remove the Author filter" });
+    await waitFor(() => expect(chip.parentElement).toHaveTextContent("AuthorAda, Grace+1"));
+    expect(within(chip.parentElement!).getByText("+1")).toHaveAttribute("title", "Margaret");
   });
 
   it("'Clear author' removes only that filter", async () => {
-    const { router } = renderApp({ api: server(), entries: ["/staff/app/models/post?filter_author=9&filter_status=draft"] });
+    const { router } = renderApp({ api: server(), entries: ["/staff/app/models/post?filter_author[]=9&filter_status[]=draft"] });
     await openMenu();
-    await userEvent.click(await screen.findByRole("button", { name: "Clear author" }));
+    await userEvent.click(await menu().findByRole("button", { name: "Clear author" }));
 
-    await waitFor(() => expect(router.state.location.search).not.toContain("filter_author"));
-    expect(router.state.location.search).toContain("filter_status=draft");
+    await waitFor(() => expect(urlFilters(router, "author")).toEqual([]));
+    expect(new URLSearchParams(router.state.location.search).getAll("filter_status[]")).toEqual(["draft"]);
   });
 
-  it("a link that arrives already filtered (a reverse relation) names the record in its chip", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post?filter_author=7"] });
+  it("a link in an older spelling still filters, and is written back in the canonical one", async () => {
+    const api = server();
+    const { router } = renderApp({ api, entries: ["/staff/app/models/post?filter_author=7"] });
     const chip = await screen.findByRole("button", { name: "Remove the Author filter" });
     await waitFor(() => expect(chip.parentElement).toHaveTextContent("AuthorAda"));
+    await waitFor(() => expect(listRequests(api).at(-1)!.getAll("filter_author[]")).toEqual(["7"]));
+    // Changing another filter rewrites the address in the canonical form.
+    await openMenu();
+    await userEvent.click(await menu().findByRole("checkbox", { name: /Draft/ }));
+    await waitFor(() => expect(urlFilters(router, "author")).toEqual(["7"]));
   });
 
-  it("a record the viewer may not read still filters, and is named by its id rather than by a guess", async () => {
-    renderApp({ api: server({ readable: false }), entries: ["/staff/app/models/post?filter_author=7"] });
+  it("a record the viewer may not read is 'Restricted' with a lock, never a bare id; the filter still applies and can be removed", async () => {
+    const api = server({ readable: false });
+    renderApp({ api, entries: ["/staff/app/models/post?filter_author[]=7"] });
     const chip = await screen.findByRole("button", { name: "Remove the Author filter" });
-    await waitFor(() => expect(chip.parentElement).toHaveTextContent("Author#7"));
+    await waitFor(() => expect(chip.parentElement).toHaveTextContent("AuthorRestricted"));
+    expect(chip.parentElement).not.toHaveTextContent("#7");
+    expect(within(chip.parentElement!).getByText("Restricted").closest("span[title]")).toHaveAttribute("title", "You do not have permission to view this record.");
+    await waitFor(() => expect(listRequests(api).at(-1)!.getAll("filter_author[]")).toEqual(["7"]));
+    expect(searched(api).length).toBeGreaterThan(0);
+  });
+
+  it("a record that no longer exists says so rather than showing a number", async () => {
+    renderApp({ api: server({ gone: [7] }), entries: ["/staff/app/models/post?filter_author[]=7"] });
+    const chip = await screen.findByRole("button", { name: "Remove the Author filter" });
+    await waitFor(() => expect(chip.parentElement).toHaveTextContent("AuthorNot found"));
   });
 
   it("says when more records match than are listed, and when the choices could not be loaded", async () => {

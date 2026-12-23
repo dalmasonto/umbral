@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "@/app/services";
+import type { ApiClient } from "@/lib/api";
 import { isFullRecord, type RecordDoc, type RecordId, type RecordWriteAnswer, type RelationOptions } from "@/lib/api-types";
 import { modelKeys } from "@/features/models/api";
 
@@ -11,15 +12,17 @@ export const recordKeys = {
   options: (table: string, field: string, search: string) => [...modelKeys.all(table), "options", field, search] as const,
 };
 
+/** How one record is read. Shared, so every place that names a record (the Sheet, a filter chip) reads it the same way. */
+export const recordQuery = (api: ApiClient, table: string, id: string) => ({
+  queryKey: recordKeys.one(table, id),
+  queryFn: () => api.get<RecordDoc>(recordPath(table, id)),
+  staleTime: 0,
+});
+
 /** One record with its relations and what the viewer may do to it. Always read fresh: it is what an edit starts from. */
 export function useRecord(table: string, id: string | undefined) {
   const api = useApi();
-  return useQuery({
-    queryKey: recordKeys.one(table, id ?? ""),
-    queryFn: () => api.get<RecordDoc>(recordPath(table, id ?? "")),
-    enabled: id !== undefined,
-    staleTime: 0,
-  });
+  return useQuery({ ...recordQuery(api, table, id ?? ""), enabled: id !== undefined });
 }
 
 /**

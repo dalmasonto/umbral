@@ -29,6 +29,8 @@ export interface ListDefaults {
 }
 
 const FILTER_PREFIX = "filter_";
+/** The canonical spelling of a filter parameter: `filter_status[]=draft&filter_status[]=paid`. */
+const LIST_SUFFIX = "[]";
 const LIST_KEYS = new Set(["search", "sort", "order", "page", "page_size", "trash"]);
 const isListKey = (key: string) => LIST_KEYS.has(key) || key.startsWith(FILTER_PREFIX);
 
@@ -38,17 +40,35 @@ function wholeNumber(raw: string | null, fallback: number): number {
   return Number.isInteger(value) ? value : fallback;
 }
 
-export function parseListParams(search: URLSearchParams, defaults: ListDefaults = {}): ListParams {
-  const filters: Record<string, string[]> = {};
+/**
+ * The filters in an address or a query, field → values. `filter_<field>[]=v` is the canonical form: one parameter per
+ * value, each taken exactly as written, so a key that contains a comma is one key. A plain `filter_<field>=v` that
+ * appears more than once is verbatim too; a single plain one keeps the old spelling `filter_<field>=a,b` as a list.
+ */
+function parseFilters(search: URLSearchParams): Record<string, string[]> {
+  const verbatim = new Map<string, string[]>();
+  const plain = new Map<string, string[]>();
+  const add = (into: Map<string, string[]>, field: string, value: string) => into.set(field, [...(into.get(field) ?? []), value]);
   for (const [key, raw] of search) {
     if (!key.startsWith(FILTER_PREFIX)) continue;
-    const values = raw
-      .split(",")
-      .map((value) => value.trim())
-      .filter(Boolean);
-    // An empty filter is no filter.
-    if (values.length > 0) filters[key.slice(FILTER_PREFIX.length)] = values;
+    if (key.endsWith(LIST_SUFFIX)) add(verbatim, key.slice(FILTER_PREFIX.length, -LIST_SUFFIX.length), raw);
+    else add(plain, key.slice(FILTER_PREFIX.length), raw);
   }
+  for (const [field, values] of plain) {
+    const taken = values.length === 1 ? (values[0] ?? "").split(",").map((value) => value.trim()) : values;
+    verbatim.set(field, [...(verbatim.get(field) ?? []), ...taken]);
+  }
+  const filters: Record<string, string[]> = {};
+  for (const [field, values] of verbatim) {
+    // An empty filter is no filter.
+    const kept = values.filter((value) => value !== "");
+    if (field !== "" && kept.length > 0) filters[field] = kept;
+  }
+  return filters;
+}
+
+export function parseListParams(search: URLSearchParams, defaults: ListDefaults = {}): ListParams {
+  const filters = parseFilters(search);
   const defaultPageSize = defaults.pageSize ?? DEFAULT_PAGE_SIZE;
   return {
     search: search.get("search") ?? "",
@@ -66,7 +86,7 @@ export function listSearch(params: ListParams, defaults: ListDefaults = {}): URL
   const out = new URLSearchParams();
   if (params.search) out.set("search", params.search);
   for (const [field, values] of Object.entries(params.filters)) {
-    if (values.length > 0) out.set(`${FILTER_PREFIX}${field}`, values.join(","));
+    for (const value of values) out.append(`${FILTER_PREFIX}${field}${LIST_SUFFIX}`, value);
   }
   if (params.sort !== null) {
     out.set("sort", params.sort);
@@ -84,7 +104,8 @@ export function toApiQuery(params: ListParams): Query {
   const query: Query = {};
   if (params.search) query.search = params.search;
   for (const [field, values] of Object.entries(params.filters)) {
-    if (values.length > 0) query[`${FILTER_PREFIX}${field}`] = values.join(",");
+    // One parameter per value, never joined: a value may contain a comma.
+    if (values.length > 0) query[`${FILTER_PREFIX}${field}${LIST_SUFFIX}`] = values;
   }
   if (params.sort !== null) {
     query.sort = params.sort;

@@ -51,7 +51,7 @@ describe("inline rows in the preview", () => {
     expect(within(table).getByRole("link", { name: "Beatrice" })).toHaveAttribute("href", "/staff/app/models/contact?record=7");
     expect(within(table).getByText("0712")).toBeInTheDocument();
     const openAsList = within(dialog).getByRole("link", { name: "Open as a list" });
-    expect(openAsList).toHaveAttribute("href", "/staff/app/models/contact?filter_post=1");
+    expect(openAsList).toHaveAttribute("href", "/staff/app/models/contact?filter_post%5B%5D=1");
     // Comments is a plain reverse relation; Contacts is already the table above, so it is not also a link row.
     expect(within(dialog).getByRole("link", { name: /Comments/ })).toBeInTheDocument();
     expect(within(dialog).queryAllByRole("link", { name: /Contacts/ })).toHaveLength(0);

@@ -10,7 +10,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { Facet, ListColumn } from "@/lib/api-types";
 import type { ListParams } from "@/features/models/list-params";
 import type { Density } from "@/features/models/table-prefs";
-import { RelationFilter, RelationValue } from "@/features/models/relation-filter";
+import { RelationFilter, RelationNames } from "@/features/models/relation-filter";
 import { useDebounced } from "@/lib/use-debounced";
 
 const SEARCH_DELAY_MS = 300;
@@ -82,10 +82,9 @@ function FilterMenu({
     const { [field]: _removed, ...rest } = filters;
     onChange(next.length > 0 ? { ...rest, [field]: next } : rest);
   };
-  // A relation holds one chosen record: choosing another replaces it, clearing removes the filter.
-  const choose = (field: string, value: string | null) => {
+  const clear = (field: string) => {
     const { [field]: _removed, ...rest } = filters;
-    onChange(value === null ? rest : { ...rest, [field]: [value] });
+    onChange(rest);
   };
 
   return (
@@ -105,8 +104,9 @@ function FilterMenu({
               table={table}
               facet={facet}
               related={relatedOf(facet.field)}
-              selected={filters[facet.field]?.[0]}
-              onChange={(value) => choose(facet.field, value)}
+              selected={filters[facet.field] ?? []}
+              onToggle={(value) => toggle(facet.field, value)}
+              onClear={() => clear(facet.field)}
             />
           ) : (
             <fieldset key={facet.field} className="space-y-2">
@@ -146,21 +146,18 @@ function FilterChips({
       {Object.entries(filters).map(([field, values]) => {
         const facet = facets.find((candidate) => candidate.field === field);
         const label = facet?.label ?? field;
-        // A filter on a related record holds only its id: say who it is, the way the record names itself.
+        // A filter on a related record holds only ids: say who they are, the way each record names itself.
         const related = relatedOf(field);
-        const shown = values.map((value) =>
-          related ? <RelationValue key={value} table={related} id={value} /> : (facet?.values?.find((entry) => String(entry.value) === value)?.label ?? value),
-        );
+        const named = related !== undefined;
         return (
           <span key={field} className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card py-1 pl-2.5 pr-1 text-sm">
             <span className="text-muted-foreground">{label}</span>
             <span className="font-medium">
-              {shown.map((item, index) => (
-                <span key={index}>
-                  {index > 0 && ", "}
-                  {item}
-                </span>
-              ))}
+              {named ? (
+                <RelationNames table={related} ids={values} />
+              ) : (
+                values.map((value) => facet?.values?.find((entry) => String(entry.value) === value)?.label ?? value).join(", ")
+              )}
             </span>
             <button
               type="button"

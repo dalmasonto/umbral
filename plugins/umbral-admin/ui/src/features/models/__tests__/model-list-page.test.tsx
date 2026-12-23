@@ -151,11 +151,11 @@ describe("searching, filtering, sorting and paging all go through the URL", () =
     await userEvent.click(screen.getByRole("button", { name: /^Filter/ }));
     await userEvent.click(await screen.findByRole("checkbox", { name: /Draft/ }));
 
-    await waitFor(() => expect(listRequests(api).at(-1)!.get("filter_status")).toBe("draft"));
+    await waitFor(() => expect(listRequests(api).at(-1)!.getAll("filter_status[]")).toEqual(["draft"]));
     const chip = screen.getByRole("button", { name: "Remove the Status filter" });
     expect(chip.parentElement).toHaveTextContent("StatusDraft");
 
-    expect(router.state.location.search).toContain("filter_status=draft");
+    expect(new URLSearchParams(router.state.location.search).getAll("filter_status[]")).toEqual(["draft"]);
 
     await userEvent.keyboard("{Escape}");
     await userEvent.click(screen.getByRole("button", { name: "Clear" }));

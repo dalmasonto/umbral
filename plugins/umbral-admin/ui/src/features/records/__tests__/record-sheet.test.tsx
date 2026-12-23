@@ -56,7 +56,7 @@ describe("previewing a record", () => {
     expect(within(dialog).getByRole("link", { name: "Ada" })).toHaveAttribute("href", "/staff/app/models/authors?record=7");
     // A reverse relation opens that model's list filtered to this record, with how many there are.
     const related = within(dialog).getByRole("link", { name: /Comments/ });
-    expect(related).toHaveAttribute("href", "/staff/app/models/comment?filter_post=1");
+    expect(related).toHaveAttribute("href", "/staff/app/models/comment?filter_post%5B%5D=1");
     expect(related).toHaveTextContent("2");
   });
 

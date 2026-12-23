@@ -28,6 +28,14 @@ describe("reading the list state from the URL", () => {
     });
   });
 
+  it("reads the canonical bracket form verbatim: a value that contains a comma is one value", () => {
+    expect(parse("filter_owner[]=a,b&filter_status[]=active&filter_status[]=overdue").filters).toEqual({ owner: ["a,b"], status: ["active", "overdue"] });
+    // Repeated plain parameters are verbatim too; only a single plain one is the old comma list.
+    expect(parse("filter_owner=a,b&filter_owner=c").filters).toEqual({ owner: ["a,b", "c"] });
+    expect(parse("filter_owner=a,b").filters).toEqual({ owner: ["a", "b"] });
+    expect(parse("filter_owner[]=&filter_owner[]=x").filters).toEqual({ owner: ["x"] });
+  });
+
   it("falls back, rather than failing, on malformed values", () => {
     const params = parse("page=banana&page_size=99999&order=sideways&trash=maybe&filter_status=");
     expect(params.page).toBe(1);
@@ -56,18 +64,26 @@ describe("writing it back", () => {
     expect(parse(listSearch(parse(url)).toString())).toEqual(parse(url));
   });
 
+  it("writes each filter value as its own bracket parameter, so a comma inside a value survives the round trip", () => {
+    const written = listSearch({ ...parse(""), filters: { owner: ["a,b", "c"], status: ["active"] } });
+    expect(written.getAll("filter_owner[]")).toEqual(["a,b", "c"]);
+    expect(written.getAll("filter_status[]")).toEqual(["active"]);
+    expect(parse(written.toString()).filters).toEqual({ owner: ["a,b", "c"], status: ["active"] });
+  });
+
   it("an order without a sort is meaningless and is dropped", () => {
     expect(listSearch({ ...parse(""), order: "desc" }).toString()).toBe("");
   });
 });
 
 describe("what is sent to the API", () => {
-  it("is the same vocabulary: search, filter_<field>, sort, order, page, page_size, trash", () => {
+  it("is the same vocabulary: search, filter_<field>[], sort, order, page, page_size, trash", () => {
     expect(
       toApiQuery(parse("search=ada&filter_status=active,overdue&sort=seats&order=desc&page=3&page_size=50&trash=1")),
     ).toEqual({
       search: "ada",
-      filter_status: "active,overdue",
+      // One parameter per value, never joined into a string.
+      "filter_status[]": ["active", "overdue"],
       sort: "seats",
       order: "desc",
       page: 3,

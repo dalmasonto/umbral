@@ -15,7 +15,8 @@ export interface Csrf {
   header: string;
 }
 
-export type Query = Record<string, string | number | boolean | null | undefined>;
+/** A list value is sent as one parameter per item (`key=a&key=b`), never joined into one string. */
+export type Query = Record<string, string | number | boolean | null | undefined | readonly string[]>;
 
 export interface ApiErrorInit {
   status: number;
@@ -175,7 +176,9 @@ function buildUrl(apiBase: string, path: string, query: Query | undefined): stri
   if (!path.startsWith("/")) throw new Error(`API paths start with "/": got ${JSON.stringify(path)}`);
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query ?? {})) {
-    if (value !== undefined && value !== null) params.set(key, String(value));
+    if (value === undefined || value === null) continue;
+    if (typeof value === "object") for (const item of value) params.append(key, item);
+    else params.set(key, String(value));
   }
   const qs = params.toString();
   return `${apiBase}${path}${qs ? `?${qs}` : ""}`;

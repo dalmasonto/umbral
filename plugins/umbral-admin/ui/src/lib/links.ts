@@ -30,7 +30,7 @@ export const paths = {
   /** The model's list with the Sheet open on a blank form. */
   create: (table: string) => `/models/${enc(table)}?${sheetSearch({ mode: "create" })}`,
   /** The list of `table` filtered to the rows whose `field` points at `id`: where a reverse relation leads. */
-  related: (table: string, field: string, id: string | number) => `/models/${enc(table)}?${new URLSearchParams({ [`filter_${field}`]: String(id) }).toString()}`,
+  related: (table: string, field: string, id: string | number) => `/models/${enc(table)}?${new URLSearchParams({ [`filter_${field}[]`]: String(id) }).toString()}`,
   /** The full-page record route: the deep link, and the "open in full page" target. */
   recordPage: (table: string, id: string | number) => `/models/${enc(table)}/${enc(String(id))}`,
   /** The audit log; a model's or record's own history is the same page with filters (`audit-params.ts`). */
