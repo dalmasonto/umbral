@@ -80,7 +80,7 @@ pub(crate) struct InlineRow {
 /// [`form_fields_for`] list the standalone child form would render,
 /// minus the FK column (set to the parent automatically) and any field
 /// not on the inline's `list_display` (when one is configured).
-fn child_form_fields(
+pub(crate) fn child_form_fields(
     child: &ModelMeta,
     inline: &InlineModel,
     prefill: Option<&HashMap<String, String>>,
@@ -105,7 +105,7 @@ fn child_form_fields(
 /// parent table. Returns the resolved FK [`Column`] on success, or `None`
 /// (with a `tracing::warn!`) when the declaration is bogus — the caller
 /// skips that inline rather than 500-ing.
-fn validate_inline<'c>(
+pub(crate) fn validate_inline<'c>(
     parent: &ModelMeta,
     child: &'c ModelMeta,
     inline: &InlineModel,
@@ -382,10 +382,14 @@ pub(crate) async fn save_inlines_in_tx(
 
         let parsed = parse_inline_rows(&child.table, pairs);
         for (idx, row) in parsed.iter().enumerate() {
-            // Delete: existing row + DELETE checked.
+            // Delete: existing row + DELETE checked. The row id is client input,
+            // so the statement also pins the row to THIS parent: without that, an
+            // id belonging to another record's child would be deleted through
+            // this one.
             if row.delete && !row.id.is_empty() {
                 DynQuerySet::for_meta(&child)
                     .filter_eq_string(&child_pk_col.name, &row.id)
+                    .filter_eq_string(&inline.fk_field, parent_pk)
                     .delete_in_tx(tx)
                     .await
                     .map_err(|e| inline_err(&child.table, idx, e))?;
@@ -406,12 +410,82 @@ pub(crate) async fn save_inlines_in_tx(
                     .await
                     .map_err(|e| inline_err(&child.table, idx, e))?;
             } else {
-                // Update an existing child.
+                // Update an existing child, of THIS parent only (see the delete
+                // above): an id from another record's child matches nothing.
                 DynQuerySet::for_meta(&child)
                     .filter_eq_string(&child_pk_col.name, &row.id)
+                    .filter_eq_string(&inline.fk_field, parent_pk)
                     .update_form_in_tx(tx, &form, &skip)
                     .await
                     .map_err(|e| inline_err(&child.table, idx, e))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Check that `actor` may do what the posted inline rows ask, BEFORE any
+/// transaction is opened.
+///
+/// A row is a write to a DIFFERENT model, so the child's own permission applies
+/// to it (insert -> `add`, update -> `change`, delete -> `delete`), on top of the
+/// parent's. An inline declared `can_delete(false)` never deletes, whatever the
+/// posted form says: the form is client input. One refusal refuses the whole
+/// save, and because it happens before the transaction exists nothing was
+/// written and nothing needs rolling back.
+///
+/// It must not run inside the transaction: it reads the viewer's permissions
+/// through the pool, and a nested pool acquisition while the transaction's
+/// connection holds the write lock can deadlock a small pool under concurrency.
+pub(crate) async fn authorize_rows(
+    parent: &ModelMeta,
+    cfg: Option<&AdminConfig>,
+    pairs: &[(String, String)],
+    actor: &umbral_auth::AuthUser,
+) -> Result<(), AdminError> {
+    let Some(cfg) = cfg else { return Ok(()) };
+    // Nothing posted for any inline: no permission lookup at all.
+    let any_rows = pairs
+        .iter()
+        .any(|(k, _)| k.starts_with("inline-") && k.ends_with("-TOTAL"));
+    if cfg.inlines.is_empty() || !any_rows {
+        return Ok(());
+    }
+    // `None` = every codename is allowed (a superuser, or no PermissionsPlugin).
+    let codenames = crate::permcheck::viewer_codenames(actor).await;
+    for inline in &cfg.inlines {
+        let Some((owner, child)) = crate::discovery::find_model(&inline.model) else {
+            continue;
+        };
+        if validate_inline(parent, &child, inline).is_none() {
+            continue;
+        }
+        let perms =
+            crate::permcheck::AdminPerms::for_viewer(codenames.as_ref(), &owner, &child.table);
+        for row in parse_inline_rows(&child.table, pairs) {
+            if row.delete && !row.id.is_empty() {
+                if !inline.can_delete {
+                    return Err(AdminError::Forbidden(
+                        "Rows of this inline cannot be deleted.",
+                    ));
+                }
+                if !perms.can_delete {
+                    return Err(AdminError::Forbidden(
+                        "You do not have permission to delete rows of this inline.",
+                    ));
+                }
+            } else if row.is_blank() {
+                continue;
+            } else if row.id.is_empty() {
+                if !perms.can_add {
+                    return Err(AdminError::Forbidden(
+                        "You do not have permission to add rows to this inline.",
+                    ));
+                }
+            } else if !perms.can_change {
+                return Err(AdminError::Forbidden(
+                    "You do not have permission to change rows of this inline.",
+                ));
             }
         }
     }

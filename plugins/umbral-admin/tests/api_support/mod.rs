@@ -165,3 +165,119 @@ pub async fn make_user(username: &str, is_staff: bool, is_superuser: bool) -> i6
 pub async fn session_cookie(username: &str, is_staff: bool, is_superuser: bool) -> String {
     session_for(username, is_staff, is_superuser).await.1
 }
+
+// ---------------------------------------------------------------------------
+// A signed-in browser, the way the single-page admin behaves.
+// ---------------------------------------------------------------------------
+
+/// A signed-in client holding a session cookie AND a CSRF token (header plus
+/// the matching cookie), obtained the way the SPA does: the token comes from the
+/// 401 grant of an unauthenticated request, so it works for any user, staff or
+/// not, and with or without `SecurityPlugin`.
+pub struct Browser {
+    cookie: String,
+    token: String,
+}
+
+/// Create `username` with the given flags and return a [`Browser`] signed in as
+/// them. Usernames must be unique per test binary.
+pub async fn signed_in(
+    router: &axum::Router,
+    username: &str,
+    is_staff: bool,
+    is_superuser: bool,
+) -> Browser {
+    let (_, session) = session_for(username, is_staff, is_superuser).await;
+    let grant = get(router, "/admin/api/bootstrap", None).await;
+    let token = grant.body["error"]["csrf"]["token"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the 401 carries no csrf grant: {}", grant.raw))
+        .to_string();
+    Browser {
+        cookie: format!("{session}; umbral_csrf_token={token}"),
+        token,
+    }
+}
+
+impl Browser {
+    /// `GET uri` with the session.
+    pub async fn get(&self, router: &axum::Router, uri: &str) -> Reply {
+        call(router, Method::GET, uri, Some(&self.cookie), &[], None).await
+    }
+
+    /// A mutation, with the CSRF header the SPA sends.
+    pub async fn send(
+        &self,
+        router: &axum::Router,
+        method: Method,
+        uri: &str,
+        body: Option<serde_json::Value>,
+    ) -> Reply {
+        call(
+            router,
+            method,
+            uri,
+            Some(&self.cookie),
+            &[("X-CSRF-Token", self.token.as_str())],
+            body,
+        )
+        .await
+    }
+
+    /// A mutation that carries the cookie but NOT the CSRF header.
+    pub async fn send_without_csrf(
+        &self,
+        router: &axum::Router,
+        method: Method,
+        uri: &str,
+        body: Option<serde_json::Value>,
+    ) -> Reply {
+        call(router, method, uri, Some(&self.cookie), &[], body).await
+    }
+}
+
+/// Grant `user_id` the permission `<plugin>.<verb>_<table>`, creating the
+/// content-type and permission rows if they do not exist yet. Test setup only:
+/// it writes the permissions tables directly, like the existing permission
+/// suites do.
+pub async fn grant_perm(
+    pool: &sqlx::SqlitePool,
+    user_id: i64,
+    plugin: &str,
+    verb: &str,
+    table: &str,
+) {
+    sqlx::query("INSERT OR IGNORE INTO permissions_contenttype (app_label, model) VALUES (?, ?)")
+        .bind(plugin)
+        .bind(table)
+        .execute(pool)
+        .await
+        .expect("insert content type");
+    let content_type: i64 = sqlx::query_scalar(
+        "SELECT id FROM permissions_contenttype WHERE app_label = ? AND model = ?",
+    )
+    .bind(plugin)
+    .bind(table)
+    .fetch_one(pool)
+    .await
+    .expect("content type id");
+    let codename = format!("{plugin}.{verb}_{table}");
+    sqlx::query(
+        "INSERT OR IGNORE INTO permissions_permission (codename, content_type_id, name) \
+         VALUES (?, ?, ?)",
+    )
+    .bind(&codename)
+    .bind(content_type)
+    .bind(format!("Can {verb} {table}"))
+    .execute(pool)
+    .await
+    .expect("insert permission");
+    sqlx::query(
+        "INSERT OR IGNORE INTO permissions_userpermission (user_id, permission_id) VALUES (?, ?)",
+    )
+    .bind(user_id.to_string())
+    .bind(&codename)
+    .execute(pool)
+    .await
+    .unwrap_or_else(|e| panic!("grant {codename}: {e}"));
+}

@@ -200,8 +200,23 @@ impl AdminRegistry {
     }
 
     /// Look up the registration for a table by name.
+    ///
+    /// This holds only the EXPLICIT registrations (the ones that customise a
+    /// model). It is not a membership test: every discovered model is in the
+    /// admin, see [`Self::apps`]. Use [`Self::label_for`] for a label.
     pub fn get(&self, table: &str) -> Option<&AdminRegistration> {
         self.entries.get(table)
+    }
+
+    /// The sidebar label of `meta`: an explicit registration's label, else the
+    /// default [`Self::apps`] synthesises from the model's display name. The one
+    /// place a label is decided, so no endpoint can name a model differently
+    /// from the sidebar.
+    pub(crate) fn label_for(&self, meta: &umbral::migrate::ModelMeta) -> String {
+        match self.entries.get(&meta.table) {
+            Some(reg) => reg.label.clone(),
+            None => titlecase(&meta.display),
+        }
     }
 
     /// Iterate all registrations. Used when building the legacy

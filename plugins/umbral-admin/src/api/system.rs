@@ -16,15 +16,36 @@
 
 use std::collections::HashMap;
 
+use axum::Router;
 use axum::extract::State;
+use axum::routing::get;
 use serde_json::{Value, json};
 use umbral::migrate::{DriftReport, MigrationEntry, MigrationStatus};
+use umbral::routes::RouteSpec;
 use umbral::web::{HeaderMap, Json};
 
 use super::error::ApiError;
 use super::{catalog, gate, labels, sidebar};
 use crate::AdminState;
 use crate::discovery::discover_models;
+
+/// Mount the system endpoints under `<base>/api/`. All are superuser-only.
+pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState> {
+    router
+        .route(&format!("{base}/api/system/plugins"), get(plugins))
+        .route(&format!("{base}/api/system/migrations"), get(migrations))
+        .route(&format!("{base}/api/system/databases"), get(databases))
+}
+
+/// This module's routes for the dev-mode route list (the companion of [`mount`]).
+pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
+    let at = |suffix: &str| format!("{base}/api{suffix}");
+    vec![
+        RouteSpec::new(at("/system/plugins"), vec!["GET"]),
+        RouteSpec::new(at("/system/migrations"), vec!["GET"]),
+        RouteSpec::new(at("/system/databases"), vec!["GET"]),
+    ]
+}
 
 /// The signed-in superuser, or the envelope that says why not: 401 with no
 /// session, 403 for staff who are not superusers.

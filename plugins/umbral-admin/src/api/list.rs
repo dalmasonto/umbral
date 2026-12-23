@@ -204,7 +204,7 @@ fn column_json(col: &Column, cfg: Option<&AdminConfig>) -> Value {
 /// page, never one query per row. A label is only revealed when the viewer may
 /// view the related model; otherwise the cell still carries `id` and `table`
 /// but a `null` label, so the list cannot leak a name the sidebar would hide.
-async fn link_foreign_keys(
+pub(super) async fn link_foreign_keys(
     cx: &ModelCx,
     rows: &mut [Map<String, Value>],
     field: &str,
@@ -236,7 +236,11 @@ async fn link_foreign_keys(
 
 /// `related pk -> label` for `ids`, or empty when the viewer may not view the
 /// related model or the lookup fails (logged: the cell then shows its id).
-async fn related_labels(cx: &ModelCx, target: &str, ids: &[String]) -> HashMap<String, String> {
+pub(super) async fn related_labels(
+    cx: &ModelCx,
+    target: &str,
+    ids: &[String],
+) -> HashMap<String, String> {
     let Some((plugin, related)) = find_model(target) else {
         return HashMap::new();
     };

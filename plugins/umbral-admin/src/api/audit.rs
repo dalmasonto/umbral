@@ -24,12 +24,15 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use axum::Router;
 use axum::extract::{Path, Query, State};
+use axum::routing::get;
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value, json};
 use umbral::migrate::ModelMeta;
 use umbral::orm::audit::AUDIT_TABLE;
 use umbral::orm::{DynQuerySet, Model, typed_timestamp_window};
+use umbral::routes::RouteSpec;
 use umbral::web::{HeaderMap, Json};
 
 use super::error::ApiError;
@@ -46,6 +49,22 @@ const MAX_PAGE_SIZE: usize = 200;
 /// the record would show (when one can be derived). `None` when the lookup
 /// could not be made, so a caller can say "unknown" instead of guessing.
 type Existing = Option<HashMap<String, Option<String>>>;
+
+/// Mount the audit endpoints under `<base>/api/`.
+pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState> {
+    router
+        .route(&format!("{base}/api/audit"), get(list))
+        .route(&format!("{base}/api/audit/{{id}}"), get(detail))
+}
+
+/// This module's routes for the dev-mode route list (the companion of [`mount`]).
+pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
+    let at = |suffix: &str| format!("{base}/api{suffix}");
+    vec![
+        RouteSpec::new(at("/audit"), vec!["GET"]),
+        RouteSpec::new(at("/audit/{id}"), vec!["GET"]),
+    ]
+}
 
 /// Who is asking and what of the audit trail they may read.
 struct Reader {

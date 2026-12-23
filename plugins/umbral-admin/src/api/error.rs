@@ -38,6 +38,9 @@ pub(crate) enum ApiError {
     NotFound(String),
     /// The request itself is malformed, e.g. a body that is not JSON (400).
     BadRequest(String),
+    /// The request is well-formed but the data's current state forbids it, e.g.
+    /// deleting a record that other records still reference (409).
+    Conflict(String),
     /// Wrong password, unknown user, or an account that is not staff (401
     /// `invalid_credentials`). Deliberately one error for all three, so the
     /// response never reveals which accounts exist.
@@ -62,6 +65,7 @@ impl ApiError {
             }
             ApiError::Forbidden(_) | ApiError::CsrfFailed => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
+            ApiError::Conflict(_) => StatusCode::CONFLICT,
             ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
             ApiError::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             ApiError::Validation { .. } => StatusCode::UNPROCESSABLE_ENTITY,
@@ -75,6 +79,7 @@ impl ApiError {
             ApiError::Forbidden(_) => "forbidden",
             ApiError::CsrfFailed => "csrf_failed",
             ApiError::NotFound(_) => "not_found",
+            ApiError::Conflict(_) => "conflict",
             ApiError::BadRequest(_) => "bad_request",
             ApiError::InvalidCredentials => "invalid_credentials",
             ApiError::RateLimited { .. } => "rate_limited",
@@ -90,7 +95,7 @@ impl ApiError {
             ApiError::CsrfFailed => {
                 "The CSRF token is missing or invalid. Reload and try again.".to_string()
             }
-            ApiError::NotFound(what) => what.clone(),
+            ApiError::NotFound(what) | ApiError::Conflict(what) => what.clone(),
             ApiError::BadRequest(why) => why.clone(),
             ApiError::InvalidCredentials => "The username or password is incorrect.".to_string(),
             ApiError::RateLimited { .. } => {

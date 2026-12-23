@@ -14,10 +14,13 @@
 
 use std::collections::{HashMap, HashSet};
 
+use axum::Router;
 use axum::extract::{Path, State};
+use axum::routing::get;
 use serde_json::{Value, json};
 use umbral::migrate::ModelMeta;
 use umbral::orm::{FkAction, SqlType};
+use umbral::routes::RouteSpec;
 use umbral::web::{HeaderMap, Json};
 
 use super::error::ApiError;
@@ -26,6 +29,27 @@ use crate::AdminState;
 use crate::discovery::{discover_models, pk_column};
 use crate::permcheck::{Action as Perm, AdminPerms, viewer_codenames};
 use crate::view::sql_type_name;
+
+/// Mount the schema catalog's routes under `<base>/api/`.
+pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState> {
+    router
+        .route(
+            &format!("{base}/api/models/{{table}}/typescript"),
+            get(typescript),
+        )
+        .route(&format!("{base}/api/schema/graph"), get(graph))
+        .route(&format!("{base}/api/schema/views"), get(views))
+}
+
+/// This module's routes for the dev-mode route list (the companion of [`mount`]).
+pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
+    let at = |suffix: &str| format!("{base}/api{suffix}");
+    vec![
+        RouteSpec::new(at("/models/{table}/typescript"), vec!["GET"]),
+        RouteSpec::new(at("/schema/graph"), vec!["GET"]),
+        RouteSpec::new(at("/schema/views"), vec!["GET"]),
+    ]
+}
 
 /// The signed-in viewer and what they may open.
 struct Viewer {
