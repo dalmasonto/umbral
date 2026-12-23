@@ -233,7 +233,7 @@ async fn a_link_is_stored_as_given_and_read_back_as_a_link_and_nothing_more() {
     let id = r.body["link"]["id"].as_i64().expect("id");
     // The column holds exactly what was given.
     let row = LinkProfile::objects()
-        .filter(linkprofile::ID.eq(id))
+        .filter(link_profile::ID.eq(id))
         .get()
         .await
         .expect("the row");
@@ -457,7 +457,7 @@ async fn a_link_a_no_link_field_holds_is_read_cleared_and_may_be_sent_back_uncha
     // How a link got into a field that took links before it opted out: written by a path
     // that runs no validator.
     LinkProfile::objects()
-        .filter(linkprofile::ID.eq(id))
+        .filter(link_profile::ID.eq(id))
         .update_values(
             [("cover".to_string(), json!(held))]
                 .into_iter()
@@ -512,7 +512,7 @@ async fn a_link_a_no_link_field_holds_is_read_cleared_and_may_be_sent_back_uncha
 /// field, a raw-SQL write, an import.
 async fn store_raw(id: i64, field: &str, value: &str) {
     LinkProfile::objects()
-        .filter(linkprofile::ID.eq(id))
+        .filter(link_profile::ID.eq(id))
         .update_values(
             [(field.to_string(), json!(value))]
                 .into_iter()
@@ -604,7 +604,7 @@ async fn a_record_holding_a_legacy_value_saves_replaces_and_clears_it_without_to
         invalid_descriptor(legacy)
     );
     let row = LinkProfile::objects()
-        .filter(linkprofile::ID.eq(id))
+        .filter(link_profile::ID.eq(id))
         .get()
         .await
         .expect("the row");

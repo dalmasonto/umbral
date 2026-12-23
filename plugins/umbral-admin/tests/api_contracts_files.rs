@@ -320,7 +320,7 @@ async fn the_file_contract_fixtures_match_the_api() {
         .await;
     assert_eq!(r.status.as_u16(), 201, "body: {}", r.raw);
     CProfile::objects()
-        .filter(cprofile::ID.eq(3))
+        .filter(c_profile::ID.eq(3))
         .update_values(
             [
                 ("badge".to_string(), json!("/static/badge.png")),
@@ -375,7 +375,7 @@ async fn the_file_contract_fixtures_match_the_api() {
     // validator: a typed update.
     for (id, value) in [(2, "uploads/ada.png"), (3, "/static/old.png")] {
         CFolderFile::objects()
-            .filter(cfolderfile::ID.eq(id))
+            .filter(c_folder_file::ID.eq(id))
             .update_values(
                 [("file".to_string(), json!(value))]
                     .into_iter()
