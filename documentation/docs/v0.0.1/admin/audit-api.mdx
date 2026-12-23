@@ -28,6 +28,7 @@ A signed-in staff user needs the `view` permission on the audit trail itself, an
       "source": "web",
       "scope": null,
       "erased": false,
+      "after_unavailable": false,
       "fields": ["title", "status"]
     }
   ],
@@ -39,6 +40,7 @@ A signed-in staff user needs the `view` permission on the audit trail itself, an
 - `target` on `actor`, `model` and `record` says which screen a link to that table opens (see [Where a link goes](/docs/v0.0.1/admin/system-api#where-a-link-goes)).
 - `record.exists` is `false` for a record that has since been deleted, and `null` when the lookup could not be made. `label` is the record's current label.
 - The list names the changed `fields` but carries no values. They are in the detail.
+- `after_unavailable` is `true` when the write was recorded but the row could not be read back afterwards, so the new values are not known. It is on every event, so a client never has to infer it from a missing key. See [One event](#one-event) for what the detail shows then.
 - `enabled` is `false`, with an empty page, in an app that audits no model (it has no audit table). That is a normal state, not an error.
 
 Filters are exact matches on the query string: `model` (the table), `row` (its primary key), `actor` (a user id), `action` and `source`. `page` and `page_size` page the results (`page_size` is 25 by default and at most 200). A page past the end is the last page.
@@ -57,6 +59,8 @@ Filters are exact matches on the query string: `model` (the table), `row` (its p
 ```
 
 A field marked `#[umbral(secret)]` or `#[umbral(private)]`, or declared `audit = "redact"` or `audit = "skip"`, comes back as `redacted: true` with no values. This is decided from the model as it is **now**, not from what was stored, so history written by an older version that recorded a secret in plaintext still never reaches the response. It fails closed: a field the model no longer has, or a model that no longer exists, is withheld too. An event whose values were erased for privacy (`erase_record_values`) has `erased: true` and no fields.
+
+An event with `after_unavailable: true` still says which fields the write set, and each one carries its old value as `before` and **no `after` at all**. The key is absent rather than `null`, because `null` would read as "the field became empty", which is not what is known. A secret field in such an event is `redacted` like any other. An erased event is never `after_unavailable`: an erasure removes the field data and the event reads as erased, nothing more.
 
 <Callout type="warning">
   This endpoint is the way to read history, and the only one. The admin's generic model endpoints do not serve `umbral_audit` (or the admin's own `admin_audit_log`) at all: they answer `404` for them, for everyone, so nothing can edit or delete the evidence through the admin and the raw `changes` column is never handed out. Whether someone may open the audit log is `view` on the audit trail, reported to the client as `capabilities.audit_log` in the bootstrap answer.

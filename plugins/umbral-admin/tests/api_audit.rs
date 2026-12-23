@@ -44,6 +44,18 @@ pub struct AuditBox {
     pub label: String,
 }
 
+/// Audited, and a model nothing in this suite writes to: its history is the two
+/// events inserted by hand in `boot`, one whose after-image the writer could not
+/// read back and one ordinary one.
+#[derive(Debug, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "auditshelf", audited)]
+pub struct AuditShelf {
+    pub id: i64,
+    pub label: String,
+    #[umbral(secret)]
+    pub code: String,
+}
+
 struct Fixture {
     router: axum::Router,
     superuser: String,
@@ -106,6 +118,7 @@ async fn boot() -> &'static Fixture {
             .plugin(AdminPlugin::default())
             .model::<AuditNote>()
             .model::<AuditBox>()
+            .model::<AuditShelf>()
             .build()
             .expect("App::build");
 
@@ -206,6 +219,33 @@ async fn boot() -> &'static Fixture {
         ] {
             insert_audit_row("auditclock", 1, utc(instant), action, None, json!({})).await;
         }
+
+        // Two events about one `auditshelf` record, in the shapes the writer
+        // produces: after the fact it could not read the row back (the marker,
+        // `"unavailable"` for an ordinary column, `"changed"` for a secret one), and
+        // an ordinary update.
+        insert_audit_row(
+            "auditshelf",
+            1,
+            utc("2026-01-11T09:00:00Z"),
+            "update",
+            None,
+            json!({
+                "_after_unavailable": true,
+                "label": { "from": "Old", "to": "unavailable" },
+                "code": "changed",
+            }),
+        )
+        .await;
+        insert_audit_row(
+            "auditshelf",
+            1,
+            utc("2026-01-11T10:00:00Z"),
+            "update",
+            None,
+            json!({ "label": { "from": "Old", "to": "New" } }),
+        )
+        .await;
 
         Fixture {
             router: app.into_router(),
@@ -1172,4 +1212,105 @@ async fn the_pre_fix_plaintext_reaches_no_response_by_any_path() {
         .find(|c| c["field"] == "api_key")
         .unwrap_or_else(|| panic!("the legacy event changed api_key: {}", one.raw));
     assert_eq!(api_key["redacted"], true, "{api_key}");
+}
+
+// ---------------------------------------------------------------------------
+// An event whose after-image the writer could not read back.
+// ---------------------------------------------------------------------------
+
+fn field_names(event: &Value) -> Vec<String> {
+    let mut names: Vec<String> = event["fields"]
+        .as_array()
+        .expect("fields")
+        .iter()
+        .map(|f| f.as_str().expect("field name").to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+fn change_of<'a>(detail: &'a Value, field: &str) -> &'a Value {
+    detail["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .find(|c| c["field"] == field)
+        .unwrap_or_else(|| panic!("no change for `{field}` in {detail}"))
+}
+
+#[tokio::test]
+async fn an_event_with_no_after_image_says_so_and_never_claims_a_new_value() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/audit?model=auditshelf&row=1",
+        Some(&f.superuser),
+    )
+    .await;
+    let events = rows(&r);
+    assert_eq!(events.len(), 2, "{}", r.raw);
+    let unavailable = events
+        .iter()
+        .find(|e| e["after_unavailable"] == true)
+        .unwrap_or_else(|| panic!("an after_unavailable event: {}", r.raw));
+    let ordinary = events
+        .iter()
+        .find(|e| e["after_unavailable"] == false)
+        .unwrap_or_else(|| panic!("an ordinary event: {}", r.raw));
+
+    // The marker is about the event, not a column: it is no field.
+    assert_eq!(field_names(unavailable), vec!["code", "label"]);
+    assert_eq!(field_names(ordinary), vec!["label"]);
+
+    // The detail: the old value, and NO new value (absent, not null), the secret
+    // as ever only "changed".
+    let detail = detail(f, unavailable["id"].as_i64().expect("id"), &f.superuser).await;
+    assert_eq!(detail.status.as_u16(), 200, "{}", detail.raw);
+    let detail = detail.body;
+    assert_eq!(detail["after_unavailable"], true);
+    let label = change_of(&detail, "label");
+    assert_eq!(
+        label,
+        &json!({ "field": "label", "before": "Old" }),
+        "{detail}"
+    );
+    assert!(label.get("after").is_none(), "{label}");
+    assert_eq!(
+        change_of(&detail, "code"),
+        &json!({ "field": "code", "redacted": true })
+    );
+    assert!(
+        !detail["changes"].to_string().contains("unavailable"),
+        "the writer's placeholder is not a value: {}",
+        detail["changes"]
+    );
+
+    // An ordinary event is unchanged: both values, and not flagged.
+    let detail = detail_of(f, ordinary).await;
+    assert_eq!(detail["after_unavailable"], false);
+    assert_eq!(
+        change_of(&detail, "label"),
+        &json!({ "field": "label", "before": "Old", "after": "New" })
+    );
+}
+
+/// Every event carries the flag, so a client never has to guess from absence.
+#[tokio::test]
+async fn every_event_says_whether_its_after_image_is_unavailable() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/audit?page_size=200",
+        Some(&f.superuser),
+    )
+    .await;
+    for event in rows(&r) {
+        assert!(event["after_unavailable"].is_boolean(), "{event}");
+    }
+}
+
+async fn detail_of(f: &Fixture, event: &Value) -> Value {
+    let r = detail(f, event["id"].as_i64().expect("id"), &f.superuser).await;
+    assert_eq!(r.status.as_u16(), 200, "{}", r.raw);
+    r.body
 }

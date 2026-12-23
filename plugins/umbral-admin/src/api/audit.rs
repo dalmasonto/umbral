@@ -512,7 +512,11 @@ fn text_opt(row: &Map<String, Value>, key: &str) -> Option<String> {
 fn shape(row: &Map<String, Value>, ctx: &Context, with_changes: bool) -> Value {
     let table = text(row, "table_name");
     let pk = text(row, "row_pk");
-    let (erased, changes) = parse_changes(row.get("changes"), ctx.metas.get(&table));
+    let Parsed {
+        erased,
+        after_unavailable,
+        changes,
+    } = parse_changes(row.get("changes"), ctx.metas.get(&table));
 
     let actor = text_opt(row, "actor").map(|id| {
         let user_table = <umbral_auth::AuthUser as Model>::TABLE;
@@ -552,6 +556,7 @@ fn shape(row: &Map<String, Value>, ctx: &Context, with_changes: bool) -> Value {
         "source": row.get("source").cloned().unwrap_or(Value::Null),
         "scope": row.get("scope").cloned().unwrap_or(Value::Null),
         "erased": erased,
+        "after_unavailable": after_unavailable,
         "fields": changes.iter().map(Change::field).collect::<Vec<_>>(),
     });
     if with_changes {
@@ -562,11 +567,13 @@ fn shape(row: &Map<String, Value>, ctx: &Context, with_changes: bool) -> Value {
 
 /// One field of an event.
 enum Change {
-    /// The values may be shown.
+    /// The values may be shown. `after` is `None` when the writer could not read
+    /// the row back after the write (see [`Parsed::after_unavailable`]), so the
+    /// new value is UNKNOWN, which is not the same as empty.
     Shown {
         field: String,
         before: Value,
-        after: Value,
+        after: Option<Value>,
     },
     /// The field changed; its values are not shown.
     Withheld { field: String },
@@ -584,8 +591,15 @@ impl Change {
             Change::Shown {
                 field,
                 before,
-                after,
+                after: Some(after),
             } => json!({ "field": field, "before": before, "after": after }),
+            // The new value is unknown: say so by leaving `after` out, never by
+            // sending `null`, which a client would read as "became empty".
+            Change::Shown {
+                field,
+                before,
+                after: None,
+            } => json!({ "field": field, "before": before }),
             Change::Withheld { field } => json!({ "field": field, "redacted": true }),
         }
     }
@@ -609,32 +623,71 @@ fn withheld(meta: Option<&ModelMeta>, field: &str) -> bool {
         || meta.audit_skip_fields.iter().any(|f| f == field)
 }
 
-/// The fields of one stored event, and whether its values were erased.
+/// One stored event, read for the client.
+struct Parsed {
+    /// The values were erased for privacy (`erase_record_values`): no fields.
+    erased: bool,
+    /// The write was recorded, but the row could not be read back afterwards, so
+    /// no field has a known new value. The writer marks it with a top-level
+    /// `"_after_unavailable": true` and gives each ordinary column
+    /// `{ "from": …, "to": "unavailable" }`.
+    after_unavailable: bool,
+    changes: Vec<Change>,
+}
+
+impl Parsed {
+    /// An event with nothing to read: no fields, not erased.
+    fn empty() -> Self {
+        Self {
+            erased: false,
+            after_unavailable: false,
+            changes: Vec::new(),
+        }
+    }
+}
+
+/// The fields of one stored event, and what kind of event it is.
 ///
 /// A field is shown only when [`withheld`] allows it AND the stored entry has
 /// the `{ "from", "to" }` shape; the `"changed"` marker the framework writes for
-/// redacted fields, and anything unrecognised, is withheld. A privacy erasure
-/// (`{ "_erased": true }`) is reported as erased, with no fields.
-fn parse_changes(raw: Option<&Value>, meta: Option<&ModelMeta>) -> (bool, Vec<Change>) {
+/// redacted fields, and anything unrecognised, is withheld.
+///
+/// Two top-level keys are about the event, not about a field, and are never
+/// listed as one:
+///
+/// - `{ "_erased": true }`, a privacy erasure, is reported as erased with no
+///   fields. It wins over everything else: an erasure removes the field data, so
+///   the event reads as erased and nothing about its fields survives.
+/// - `"_after_unavailable": true` is reported as `after_unavailable`, and every
+///   shown field carries its `before` and NO `after`, whatever its stored `to`
+///   says. The writer stores the literal `"unavailable"` there; a client must not
+///   be told that is the new value, nor that the field became empty.
+fn parse_changes(raw: Option<&Value>, meta: Option<&ModelMeta>) -> Parsed {
     let parsed: Value = match raw {
         Some(Value::String(stored)) => match serde_json::from_str(stored) {
             Ok(value) => value,
             Err(e) => {
                 tracing::warn!(error = %e, "umbral-admin: api audit: unreadable `changes` column");
-                return (false, Vec::new());
+                return Parsed::empty();
             }
         },
         Some(other) => other.clone(),
-        None => return (false, Vec::new()),
+        None => return Parsed::empty(),
     };
     let Some(map) = parsed.as_object() else {
-        return (false, Vec::new());
+        return Parsed::empty();
     };
     if map.get("_erased") == Some(&Value::Bool(true)) {
-        return (true, Vec::new());
+        return Parsed {
+            erased: true,
+            ..Parsed::empty()
+        };
     }
+    let after_unavailable = map.get("_after_unavailable") == Some(&Value::Bool(true));
     let changes = map
         .iter()
+        // Event metadata, whatever its value: never a field.
+        .filter(|(key, _)| key.as_str() != "_after_unavailable")
         .map(|(field, entry)| {
             let recorded = entry
                 .as_object()
@@ -643,7 +696,11 @@ fn parse_changes(raw: Option<&Value>, meta: Option<&ModelMeta>) -> (bool, Vec<Ch
                 Some(values) if !withheld(meta, field) => Change::Shown {
                     field: field.clone(),
                     before: values.get("from").cloned().unwrap_or(Value::Null),
-                    after: values.get("to").cloned().unwrap_or(Value::Null),
+                    after: if after_unavailable {
+                        None
+                    } else {
+                        Some(values.get("to").cloned().unwrap_or(Value::Null))
+                    },
                 },
                 _ => Change::Withheld {
                     field: field.clone(),
@@ -651,7 +708,11 @@ fn parse_changes(raw: Option<&Value>, meta: Option<&ModelMeta>) -> (bool, Vec<Ch
             }
         })
         .collect();
-    (false, changes)
+    Parsed {
+        erased: false,
+        after_unavailable,
+        changes,
+    }
 }
 
 #[cfg(test)]
@@ -708,7 +769,7 @@ mod tests {
 
     #[test]
     fn an_ordinary_field_shows_its_values() {
-        let (_, changes) = parse_changes(Some(&stored()), Some(&model()));
+        let changes = parse_changes(Some(&stored()), Some(&model())).changes;
         let title = changes
             .iter()
             .find(|c| c.field() == "title")
@@ -723,7 +784,7 @@ mod tests {
     fn plaintext_stored_by_an_older_version_never_reaches_the_wire() {
         // The stored row has plaintext values for secret columns (what
         // 0.0.7-0.0.13 wrote). The current model says they are secret.
-        let (_, changes) = parse_changes(Some(&stored()), Some(&model()));
+        let changes = parse_changes(Some(&stored()), Some(&model())).changes;
         let wire = as_text(&changes);
         for leaked in ["old-key", "new-key", "h1", "h2", "gone", "n1", "n2"] {
             assert!(!wire.contains(leaked), "{leaked} leaked: {wire}");
@@ -746,7 +807,7 @@ mod tests {
 
     #[test]
     fn a_field_the_model_no_longer_has_is_withheld() {
-        let (_, changes) = parse_changes(Some(&stored()), Some(&model()));
+        let changes = parse_changes(Some(&stored()), Some(&model())).changes;
         let dropped = changes
             .iter()
             .find(|c| c.field() == "dropped_column")
@@ -756,7 +817,7 @@ mod tests {
 
     #[test]
     fn a_model_that_no_longer_exists_withholds_every_value() {
-        let (_, changes) = parse_changes(Some(&stored()), None);
+        let changes = parse_changes(Some(&stored()), None).changes;
         assert_eq!(changes.len(), 7);
         assert!(changes.iter().all(|c| matches!(c, Change::Withheld { .. })));
     }
@@ -766,25 +827,27 @@ mod tests {
         let raw = json!({ "title": 5, "body": ["from", "to"] });
         let mut meta = model();
         meta.fields.push(column("body"));
-        let (_, changes) = parse_changes(Some(&raw), Some(&meta));
+        let changes = parse_changes(Some(&raw), Some(&meta)).changes;
         assert!(changes.iter().all(|c| matches!(c, Change::Withheld { .. })));
     }
 
     #[test]
     fn a_privacy_erasure_is_reported_as_erased_with_no_fields() {
         let raw = Value::String(r#"{"_erased":true}"#.to_string());
-        let (erased, changes) = parse_changes(Some(&raw), Some(&model()));
-        assert!(erased);
-        assert!(changes.is_empty());
+        let parsed = parse_changes(Some(&raw), Some(&model()));
+        assert!(parsed.erased);
+        assert!(!parsed.after_unavailable);
+        assert!(parsed.changes.is_empty());
     }
 
     #[test]
     fn the_stored_column_is_text_json_and_is_parsed() {
         let raw = Value::String(json!({ "title": { "from": null, "to": "hi" } }).to_string());
-        let (erased, changes) = parse_changes(Some(&raw), Some(&model()));
-        assert!(!erased);
+        let parsed = parse_changes(Some(&raw), Some(&model()));
+        assert!(!parsed.erased);
+        assert!(!parsed.after_unavailable);
         assert_eq!(
-            changes[0].json(),
+            parsed.changes[0].json(),
             json!({ "field": "title", "before": null, "after": "hi" })
         );
     }
@@ -792,9 +855,100 @@ mod tests {
     #[test]
     fn an_unreadable_column_yields_no_fields() {
         let raw = Value::String("not json".to_string());
-        let (erased, changes) = parse_changes(Some(&raw), Some(&model()));
-        assert!(!erased);
-        assert!(changes.is_empty());
+        let parsed = parse_changes(Some(&raw), Some(&model()));
+        assert!(!parsed.erased);
+        assert!(parsed.changes.is_empty());
+    }
+
+    /// What the writer stores when it recorded a write but could not read the
+    /// row back: the marker, `{ from, to: "unavailable" }` per ordinary column and
+    /// `"changed"` for a secret one.
+    fn stored_unavailable() -> Value {
+        json!({
+            "_after_unavailable": true,
+            "title": { "from": "a", "to": "unavailable" },
+            "api_key": "changed",
+        })
+    }
+
+    #[test]
+    fn an_after_unavailable_event_is_flagged_and_the_marker_is_not_a_field() {
+        let parsed = parse_changes(Some(&stored_unavailable()), Some(&model()));
+        assert!(parsed.after_unavailable);
+        assert!(!parsed.erased);
+        let names: Vec<&str> = parsed.changes.iter().map(Change::field).collect();
+        assert_eq!(
+            names,
+            vec!["api_key", "title"],
+            "no `_after_unavailable` field"
+        );
+    }
+
+    #[test]
+    fn an_after_unavailable_field_has_a_before_and_no_after() {
+        let parsed = parse_changes(Some(&stored_unavailable()), Some(&model()));
+        let title = parsed
+            .changes
+            .iter()
+            .find(|c| c.field() == "title")
+            .expect("title");
+        let wire = title.json();
+        // `after` is absent, not `null` and not the writer's "unavailable".
+        assert_eq!(wire, json!({ "field": "title", "before": "a" }));
+        assert!(wire.get("after").is_none(), "{wire}");
+        assert!(!wire.to_string().contains("unavailable"), "{wire}");
+        // A secret is still just "changed".
+        let key = parsed
+            .changes
+            .iter()
+            .find(|c| c.field() == "api_key")
+            .expect("api_key");
+        assert_eq!(key.json(), json!({ "field": "api_key", "redacted": true }));
+    }
+
+    #[test]
+    fn an_after_unavailable_create_has_a_null_before_and_no_after() {
+        let raw = json!({
+            "_after_unavailable": true,
+            "title": { "from": null, "to": "unavailable" },
+        });
+        let parsed = parse_changes(Some(&raw), Some(&model()));
+        assert_eq!(
+            parsed.changes[0].json(),
+            json!({ "field": "title", "before": null })
+        );
+    }
+
+    #[test]
+    fn the_marker_alone_is_an_event_with_no_fields() {
+        // Every column the write set was `audit = "skip"`.
+        let raw = json!({ "_after_unavailable": true });
+        let parsed = parse_changes(Some(&raw), Some(&model()));
+        assert!(parsed.after_unavailable);
+        assert!(parsed.changes.is_empty());
+    }
+
+    #[test]
+    fn an_erasure_wins_over_the_marker() {
+        // They are never stored together, but if they were, privacy outranks
+        // diagnostics: the event reads as erased and nothing else survives.
+        let raw = json!({ "_erased": true, "_after_unavailable": true, "title": { "from": "a", "to": "unavailable" } });
+        let parsed = parse_changes(Some(&raw), Some(&model()));
+        assert!(parsed.erased);
+        assert!(!parsed.after_unavailable);
+        assert!(parsed.changes.is_empty());
+    }
+
+    #[test]
+    fn a_marker_that_is_not_true_is_neither_a_flag_nor_a_field() {
+        let raw = json!({ "_after_unavailable": false, "title": { "from": "a", "to": "b" } });
+        let parsed = parse_changes(Some(&raw), Some(&model()));
+        assert!(!parsed.after_unavailable);
+        assert_eq!(parsed.changes.len(), 1);
+        assert_eq!(
+            parsed.changes[0].json(),
+            json!({ "field": "title", "before": "a", "after": "b" })
+        );
     }
 
     fn query_params(pairs: &[(&str, &str)]) -> HashMap<String, String> {
