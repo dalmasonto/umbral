@@ -1,0 +1,10 @@
+{
+  "body": {
+    "error": {
+      "code": "forbidden",
+      "message": "Superuser access required."
+    }
+  },
+  "request": "GET /admin/api/system/plugins",
+  "status": 403
+}

@@ -1,0 +1,309 @@
+{
+  "body": {
+    "edges": [
+      {
+        "field": "user_id",
+        "from": "auth_challenge",
+        "from_target": "model",
+        "kind": "fk",
+        "nullable": false,
+        "on_delete": "cascade",
+        "to": "auth_user",
+        "to_target": "model"
+      },
+      {
+        "field": "user_id",
+        "from": "auth_token",
+        "from_target": "model",
+        "kind": "fk",
+        "nullable": false,
+        "on_delete": "cascade",
+        "to": "auth_user",
+        "to_target": "model"
+      },
+      {
+        "field": "author",
+        "from": "ctpost",
+        "from_target": "model",
+        "kind": "fk",
+        "nullable": false,
+        "on_delete": "no_action",
+        "to": "ctauthor",
+        "to_target": "model"
+      },
+      {
+        "field": "tags",
+        "from": "ctpost",
+        "from_target": "model",
+        "kind": "m2m",
+        "nullable": null,
+        "on_delete": null,
+        "to": "cttag",
+        "to_target": "model"
+      },
+      {
+        "field": "vault",
+        "from": "ctpost",
+        "from_target": "model",
+        "kind": "fk",
+        "nullable": true,
+        "on_delete": "no_action",
+        "to": "ctvault",
+        "to_target": "model"
+      },
+      {
+        "field": "author",
+        "from": "ctprofile",
+        "from_target": "model",
+        "kind": "o2o",
+        "nullable": false,
+        "on_delete": "no_action",
+        "to": "ctauthor",
+        "to_target": "model"
+      },
+      {
+        "field": "permissions",
+        "from": "permissions_group",
+        "from_target": "model",
+        "kind": "m2m",
+        "nullable": null,
+        "on_delete": null,
+        "to": "permissions_permission",
+        "to_target": "model"
+      },
+      {
+        "field": "permission_id",
+        "from": "permissions_objectpermission",
+        "from_target": "model",
+        "kind": "fk",
+        "nullable": false,
+        "on_delete": "no_action",
+        "to": "permissions_permission",
+        "to_target": "model"
+      },
+      {
+        "field": "content_type_id",
+        "from": "permissions_permission",
+        "from_target": "model",
+        "kind": "fk",
+        "nullable": false,
+        "on_delete": "no_action",
+        "to": "permissions_contenttype",
+        "to_target": "model"
+      },
+      {
+        "field": "group_id",
+        "from": "permissions_usergroup",
+        "from_target": "model",
+        "kind": "fk",
+        "nullable": false,
+        "on_delete": "no_action",
+        "to": "permissions_group",
+        "to_target": "model"
+      },
+      {
+        "field": "permission_id",
+        "from": "permissions_userpermission",
+        "from_target": "model",
+        "kind": "fk",
+        "nullable": false,
+        "on_delete": "no_action",
+        "to": "permissions_permission",
+        "to_target": "model"
+      }
+    ],
+    "nodes": [
+      {
+        "database": "default",
+        "label": "Audit log",
+        "plugin": "admin",
+        "primary_key": "id",
+        "table": "admin_audit_log",
+        "target": "none",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "User preference",
+        "plugin": "admin",
+        "primary_key": "id",
+        "table": "admin_user_pref",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "CtAuthor",
+        "plugin": "app",
+        "primary_key": "slug",
+        "table": "ctauthor",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "CtAuthorStats",
+        "plugin": "app",
+        "primary_key": "slug",
+        "table": "ctauthorstats",
+        "target": "model",
+        "view": true
+      },
+      {
+        "database": "default",
+        "label": "Notes",
+        "plugin": "app",
+        "primary_key": "id",
+        "table": "ctnote",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "CtPost",
+        "plugin": "app",
+        "primary_key": "id",
+        "table": "ctpost",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "CtProfile",
+        "plugin": "app",
+        "primary_key": "id",
+        "table": "ctprofile",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "CtShelf",
+        "plugin": "app",
+        "primary_key": "id",
+        "table": "ctshelf",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "CtTag",
+        "plugin": "app",
+        "primary_key": "id",
+        "table": "cttag",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "CtVault",
+        "plugin": "app",
+        "primary_key": "id",
+        "table": "ctvault",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "",
+        "plugin": "app",
+        "primary_key": "id",
+        "table": "umbral_audit",
+        "target": "audit",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "AuthChallenge",
+        "plugin": "auth",
+        "primary_key": "id",
+        "table": "auth_challenge",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "AuthToken",
+        "plugin": "auth",
+        "primary_key": "id",
+        "table": "auth_token",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "AuthUser",
+        "plugin": "auth",
+        "primary_key": "id",
+        "table": "auth_user",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "Content types",
+        "plugin": "permissions",
+        "primary_key": "id",
+        "table": "permissions_contenttype",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "Groups",
+        "plugin": "permissions",
+        "primary_key": "id",
+        "table": "permissions_group",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "Object permissions",
+        "plugin": "permissions",
+        "primary_key": "id",
+        "table": "permissions_objectpermission",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "Permissions",
+        "plugin": "permissions",
+        "primary_key": "codename",
+        "table": "permissions_permission",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "User groups",
+        "plugin": "permissions",
+        "primary_key": "id",
+        "table": "permissions_usergroup",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "User permissions",
+        "plugin": "permissions",
+        "primary_key": "id",
+        "table": "permissions_userpermission",
+        "target": "model",
+        "view": false
+      },
+      {
+        "database": "default",
+        "label": "Session",
+        "plugin": "sessions",
+        "primary_key": "id",
+        "table": "session",
+        "target": "model",
+        "view": false
+      }
+    ]
+  },
+  "request": "GET /admin/api/schema/graph",
+  "status": 200
+}

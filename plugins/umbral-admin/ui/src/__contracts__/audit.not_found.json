@@ -1,0 +1,10 @@
+{
+  "body": {
+    "error": {
+      "code": "not_found",
+      "message": "No audit entry `999999`."
+    }
+  },
+  "request": "GET /admin/api/audit/999999",
+  "status": 404
+}

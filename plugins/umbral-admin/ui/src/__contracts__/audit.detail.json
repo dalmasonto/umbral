@@ -1,0 +1,41 @@
+{
+  "body": {
+    "action": "update",
+    "actor": {
+      "id": "1",
+      "label": "contract_root",
+      "table": "auth_user",
+      "target": "model"
+    },
+    "after_unavailable": false,
+    "at": "<timestamp>",
+    "changes": [
+      {
+        "after": "Launch day",
+        "before": "Launch",
+        "field": "title"
+      }
+    ],
+    "erased": false,
+    "fields": [
+      "title"
+    ],
+    "id": 2,
+    "model": {
+      "label": "Notes",
+      "table": "ctnote",
+      "target": "model"
+    },
+    "record": {
+      "exists": true,
+      "id": "1",
+      "label": "Launch day",
+      "table": "ctnote",
+      "target": "model"
+    },
+    "scope": null,
+    "source": "admin"
+  },
+  "request": "GET /admin/api/audit/2",
+  "status": 200
+}
