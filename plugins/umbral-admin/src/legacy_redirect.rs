@@ -2,11 +2,12 @@
 //! replaces the template admin (gaps8 #92).
 //!
 //! The template admin served a model's list at `<base>/<table>/`, one record at
-//! `<base>/<table>/<id>` and a custom view at `<base>/custom-views/<path>/`. Bookmarks,
-//! documentation and emails still carry those. The single-page admin keeps the same things at
-//! `<base>/models/<table>[/<id>]` and `<base>/views/<path>` (see [`crate::urls`]),
-//! so [`redirect_legacy`], mounted as a layer over the admin routes, answers
-//! `308 Permanent Redirect` to the new place.
+//! `<base>/<table>/<id>`, its add form at `<base>/<table>/new` and a custom view at
+//! `<base>/custom-views/<path>/`. Bookmarks, documentation and emails still carry those. The
+//! single-page admin keeps the same things at `<base>/models/<table>[/<id>]`,
+//! `<base>/models/<table>?mode=create` (the list with the create sheet open) and
+//! `<base>/views/<path>` (see [`crate::urls`]), so [`redirect_legacy`], mounted as a layer over
+//! the admin routes, answers `308 Permanent Redirect` to the new place.
 //!
 //! The single-page admin itself lived under `<base>/app/` before it took over the base, and
 //! bookmarks of that exist too. Every URL it had there is the URL it has now with the prefix in
@@ -49,7 +50,8 @@ const SPA_SEGMENTS: [&str; 7] = [
 ];
 
 /// Second segments of the template admin's own routes (`/<table>/new`, `/<table>/rows`, ...).
-/// None of them was ever a record id, so none is redirected as one.
+/// None of them was ever a record id, so none is redirected as one. (`new`, the add form, is
+/// redirected, but to the create sheet and by its own rule.)
 const TEMPLATE_VERBS: [&str; 8] = [
     "action",
     "actions",
@@ -99,6 +101,9 @@ pub(crate) fn legacy_target(
             Some(format!("{base}{spa_prefix}/views/{}", view.join("/")))
         }
         [table] if is_table(table) => Some(format!("{base}{spa_prefix}/models/{table}")),
+        [table, "new"] if is_table(table) => {
+            Some(format!("{base}{spa_prefix}/models/{table}?mode=create"))
+        }
         [table, id] if is_table(table) && !TEMPLATE_VERBS.contains(id) => {
             Some(format!("{base}{spa_prefix}/models/{table}/{id}"))
         }
@@ -235,6 +240,15 @@ mod tests {
             legacy_target("", "", "/app/", None, is_model).as_deref(),
             Some("/")
         );
+        assert_eq!(
+            legacy_target("/admin", "/ui", "/admin/post/new", None, is_model).as_deref(),
+            Some("/admin/ui/models/post?mode=create"),
+            "the create sheet follows it too"
+        );
+        assert_eq!(
+            legacy_target("", "", "/post/new", None, is_model).as_deref(),
+            Some("/models/post?mode=create")
+        );
     }
 
     #[test]
@@ -336,7 +350,6 @@ mod tests {
     #[test]
     fn the_template_admins_own_routes_are_not_taken_for_a_record_id() {
         for path in [
-            "/admin/post/new",
             "/admin/post/create",
             "/admin/post/rows",
             "/admin/post/action",
@@ -350,6 +363,31 @@ mod tests {
             None,
             "deeper paths are left alone"
         );
+    }
+
+    #[test]
+    fn the_old_add_link_opens_the_create_sheet() {
+        assert_eq!(
+            target("/admin/post/new").as_deref(),
+            Some("/admin/models/post?mode=create")
+        );
+        assert_eq!(
+            target("/admin/post/new/").as_deref(),
+            Some("/admin/models/post?mode=create")
+        );
+        assert_eq!(
+            target_with_query("/admin/post/new", "next=%2Fadmin%2Fpost%2F").as_deref(),
+            Some("/admin/models/post?mode=create"),
+            "the template admin's parameters mean nothing to the single-page admin"
+        );
+        for path in [
+            "/admin/nonsense/new",
+            "/admin/models/new",
+            "/admin/post/new/extra",
+            "/admin/post/newer",
+        ] {
+            assert_eq!(target(path), None, "{path}");
+        }
     }
 
     #[test]
@@ -420,6 +458,10 @@ mod tests {
         let view = send(Method::GET, "/admin/custom-views/security/rls/").await;
         assert_eq!(view.status(), StatusCode::PERMANENT_REDIRECT);
         assert_eq!(location(&view), "/admin/views/security/rls");
+
+        let add = send(Method::GET, "/admin/post/new").await;
+        assert_eq!(add.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(location(&add), "/admin/models/post?mode=create");
     }
 
     #[tokio::test]
@@ -453,7 +495,11 @@ mod tests {
     #[tokio::test]
     async fn a_write_to_a_legacy_url_is_not_re_aimed() {
         for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
-            for path in ["/admin/post/7", "/admin/app/models/post/7"] {
+            for path in [
+                "/admin/post/7",
+                "/admin/post/new",
+                "/admin/app/models/post/7",
+            ] {
                 let resp = send(method.clone(), path).await;
                 assert_eq!(
                     resp.status(),
@@ -471,7 +517,7 @@ mod tests {
             "/admin/api/bootstrap",
             "/admin/nonsense/",
             "/admin/application/models/post",
-            "/admin/post/new",
+            "/admin/post/new-sheet",
             "/elsewhere/post/",
             "/elsewhere/app/models/post",
         ] {

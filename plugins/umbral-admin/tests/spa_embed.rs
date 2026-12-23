@@ -317,6 +317,8 @@ async fn an_old_list_or_record_url_redirects_permanently_to_the_screen_that_repl
             "/admin/custom-views/reports/sales/",
             "/admin/views/reports/sales",
         ),
+        // The old "add" link opens the create sheet over the model's list.
+        ("/admin/post/new", "/admin/models/post?mode=create"),
     ] {
         let r = get(old).await;
         assert_eq!(r.status, StatusCode::PERMANENT_REDIRECT, "{old}");
@@ -371,9 +373,11 @@ async fn only_a_registered_model_and_only_a_get_are_redirected() {
     assert_eq!(moved.header(header::LOCATION), "/admin/models/post/7");
 
     // Not a model: the shell answers (its client-side router shows the not-found page).
-    let r = get("/admin/nonsense/").await;
-    assert_eq!(r.status, StatusCode::OK);
-    assert!(r.headers.get(header::LOCATION).is_none());
+    for path in ["/admin/nonsense/", "/admin/nonsense/new"] {
+        let r = get(path).await;
+        assert_eq!(r.status, StatusCode::OK, "{path}");
+        assert!(r.headers.get(header::LOCATION).is_none(), "{path}");
+    }
 
     // A write to the SAME old URL is not silently re-aimed at a different resource.
     let req = Request::builder()
@@ -391,7 +395,11 @@ async fn nothing_under_the_base_is_a_server_rendered_page_any_more() {
     // The old admin's pages and its static mount no longer exist as such: each answers with the
     // single-page shell (or a redirect), never a template.
     let shell = get("/admin/").await.text();
-    for path in ["/admin/login", "/admin/static/admin.css", "/admin/post/new"] {
+    for path in [
+        "/admin/login",
+        "/admin/static/admin.css",
+        "/admin/post/rows",
+    ] {
         let r = get(path).await;
         assert_eq!(r.status, StatusCode::OK, "{path}");
         let text = r.text();
