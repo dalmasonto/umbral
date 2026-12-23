@@ -147,14 +147,15 @@ fn is_long_display_type(col: &Column) -> bool {
 }
 
 /// Return the user's saved theme preference (`"dark"` | `"light"` |
-/// `"system"`). Falls back to `"dark"` on any error so the page always
-/// renders something — this is the server-side read that prevents the
-/// theme-flash on first paint.
+/// `"system"`). Falls back to `"system"` on any error, the same value a person
+/// with no saved row gets from `AdminUserPref::default_for`, so the page always
+/// renders something and the fallback never disagrees with the default. This is
+/// the server-side read that prevents the theme-flash on first paint.
 pub(crate) async fn user_theme(user: &umbral_auth::AuthUser) -> String {
     crate::models::fetch_or_default(user.id)
         .await
         .map(|p| p.theme)
-        .unwrap_or_else(|_| "dark".to_string())
+        .unwrap_or_else(|_| "system".to_string())
 }
 
 #[cfg(test)]

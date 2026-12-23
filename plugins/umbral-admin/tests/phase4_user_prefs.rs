@@ -115,8 +115,8 @@ async fn prefs_get_returns_defaults_for_new_user() {
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
-    assert_eq!(json["theme"].as_str().unwrap_or(""), "dark");
-    assert_eq!(json["density"].as_str().unwrap_or(""), "comfortable");
+    assert_eq!(json["theme"].as_str().unwrap_or(""), "system");
+    assert_eq!(json["density"].as_str().unwrap_or(""), "compact");
     assert!(!json["sidebar_collapsed"].as_bool().unwrap_or(true));
 }
 
