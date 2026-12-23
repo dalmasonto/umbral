@@ -1035,6 +1035,8 @@ impl Plugin for AdminPlugin {
             ),
             RouteSpec::new(route("/api/bootstrap", &self.base_path), g()),
             RouteSpec::new(route("/api/nav", &self.base_path), g()),
+            RouteSpec::new(route("/api/models/{table}", &self.base_path), g()),
+            RouteSpec::new(route("/api/models/{table}/schema", &self.base_path), g()),
             RouteSpec::new(route("/api/prefs", &self.base_path), gput()),
             RouteSpec::new(route("/upload-image", &self.base_path), p()),
             RouteSpec::new(route("/api/palette", &self.base_path), g()),

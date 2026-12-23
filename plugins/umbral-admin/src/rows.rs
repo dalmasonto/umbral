@@ -147,6 +147,41 @@ pub(crate) async fn count_rows_filtered(
     Ok(count as usize)
 }
 
+/// The changelist query for the JSON API: the same trash, search and filter
+/// rules as [`count_rows_filtered`] / [`fetch_rows_paged`], returned as a
+/// builder so the caller chooses the terminal (a typed `fetch_as_json` for rows,
+/// a `count` for the pager) instead of getting every cell as a string.
+///
+/// The security-relevant parts are the shared helpers, not copies:
+/// [`effective_search_fields_owned`] restricts search to queryable columns and
+/// `apply_active_filters` drops filters on secret/private/masked ones, so
+/// neither can be used as a blind extraction oracle.
+///
+/// `None` means the search term cannot match anything (no queryable search
+/// column exists), i.e. the result is empty; this mirrors the empty result
+/// the string-based path returns in the same case.
+pub(crate) fn list_queryset<'a>(
+    model: &'a ModelMeta,
+    search_term: Option<&str>,
+    cfg: Option<&AdminConfig>,
+    active_filters: &[(String, String)],
+    trash: bool,
+) -> Option<DynQuerySet<'a>> {
+    let mut qs = DynQuerySet::for_meta(model);
+    // `only_deleted()` is a no-op on a model that is not soft-delete.
+    if trash {
+        qs = qs.only_deleted();
+    }
+    if let Some(term) = search_term {
+        let restrict = effective_search_fields_owned(cfg, model);
+        if restrict.is_empty() {
+            return None;
+        }
+        qs = qs.search(&restrict, term);
+    }
+    Some(apply_active_filters(qs, model, active_filters))
+}
+
 /// Fetch one page of rows for the changelist. Phase 2's paginated
 /// counterpart to `fetch_rows_filtered`.
 ///

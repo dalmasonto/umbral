@@ -73,6 +73,65 @@ The sidebar tree: models grouped under the plugin that owns them, then your cust
 
 Add `?counts=1` to include a `count` per model. Counts cost one query per model, so they are off by default.
 
+## Record links
+
+Every response that names a related record carries what a client needs to link to it, so no client has to guess a URL: a record is `{ "id": 7, "table": "authors", "label": "Ada" }` and a model is its `table`. A foreign-key cell in a list is a record link, and a `null` foreign key stays `null`. The `label` is only filled in when the signed-in user may view the related model; otherwise it is `null` and the client shows the id as a plain, non-link value, so a list can never reveal a name the sidebar hides.
+
+## `GET /api/models/{table}/schema`
+
+Everything a client needs to draw a model's list and its create or edit form, derived from the model and its `AdminModel`. Fields that are `#[umbral(secret)]` or `#[umbral(private)]` are never listed, because a row can never contain them.
+
+```json
+{
+  "table": "post", "plugin": "blog", "label": "Posts", "icon": "file-text", "pk": "id", "soft_delete": false,
+  "perms": { "view": true, "add": true, "change": true, "delete": false },
+  "fields": [
+    { "name": "title", "label": "Title", "type": "text", "kind": "text", "widget": null,
+      "nullable": false, "readonly": false, "in_form": true, "required": true,
+      "max_length": 120, "help": "Shown in lists", "default": null, "choices": [], "multi": false,
+      "relation": null, "sortable": true, "searchable": true, "filterable": false }
+  ],
+  "list": { "display": ["title", "status"], "filters": ["status"], "search_fields": ["title"], "ordering": ["-views"], "per_page": 25 },
+  "inlines": [ { "model": "comment", "label": "Comment", "fk_field": "post", "fields": ["text"], "kind": "tabular", "extra": 1, "can_delete": true, "readonly_fields": [] } ],
+  "actions": [ { "key": "view", "label": "View", "icon": "eye", "variant": "default", "scope": "row", "confirm": null, "permission": null, "builtin": true } ]
+}
+```
+
+`type` is the storage type (`text`, `bigint`, `boolean`, `datetime`, `fk`, `json`, …) and `kind` is the editor to render (`text`, `textarea`, `number`, `bool`, `select`, `markdown`, `json`, `fk`, `m2m`, …); `widget` is the `#[umbral(widget = "...")]` name if you set one. `required` follows the server's own rule (not nullable, no default, not a checkbox or upload), so the form a client draws and the server's verdict on a submit agree. A foreign key carries `relation: { "kind": "fk", "table": "authors" }`, a one-to-one `"o2o"`, and a many-to-many field appears as `kind: "m2m"`.
+
+## `GET /api/models/{table}`
+
+The changelist in one response: the columns, a page of rows as typed JSON (numbers stay numbers, booleans stay booleans, and the primary key is always present), the filter facets, the pager, and the actions each row offers.
+
+```bash
+curl -b cookies.txt 'http://localhost:8000/admin/api/models/post?search=rust&filter_status=live,draft&sort=title&order=asc&page=2&page_size=25'
+```
+
+```json
+{
+  "columns": [ { "key": "title", "label": "Title", "type": "text", "kind": "text", "sortable": true, "align": "left", "width": null } ],
+  "rows": [ { "id": 3, "title": "Rust", "views": 40, "published": true, "author": { "id": 7, "table": "authors", "label": "Ada" } } ],
+  "facets": [ { "field": "status", "label": "Status", "type": "text", "values": ["draft", "live"], "truncated": false } ],
+  "page": { "page": 2, "page_size": 25, "total": 61, "total_pages": 3 },
+  "row_actions": { "3": ["view", "edit", "delete", "archive"] },
+  "trash": false, "soft_delete": false
+}
+```
+
+| Parameter | Meaning |
+|---|---|
+| `search` (or `q`) | Substring match over the model's search fields. |
+| `filter_<field>=a,b` | Keep rows where the field equals any of the comma-separated values. |
+| `sort`, `order` | Sort by a column, `asc` (default) or `desc`. Without them the model's configured ordering applies. |
+| `page`, `page_size` | Page number (clamped to the last page) and size (1 to 200). |
+| `trash=1` | A soft-delete model's trash instead of its live rows. |
+
+This is a stateless read: it never redirects to a saved view and never stores your preferences. Search, filter and sort only ever apply to columns the API may expose, so a secret column cannot be probed through them. A foreign-key or many-to-many facet carries a `relation` instead of values, so the client fetches options on demand.
+
+## Actions
+
+The `actions` list in the schema, and `row_actions` in the list, name what the signed-in user may do. The built-in `view`, `edit` and `delete` appear first, then your custom actions. An action the user lacks permission for is absent, not disabled: any action needs `change` on the model, the delete actions also need `delete`, and an action's own `permission` codename must be held.
+
 ## See also
 
 - Design: `docs/superpowers/specs/2026-12-23-admin-spa-design.md` and `docs/admin-backend/backend-prd.md` (sections 5 to 9).

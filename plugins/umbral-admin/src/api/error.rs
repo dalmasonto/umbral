@@ -25,6 +25,8 @@ pub(crate) enum ApiError {
     Unauthenticated,
     /// Signed in, but not allowed to do this (403).
     Forbidden(&'static str),
+    /// The model, row or path does not exist (404).
+    NotFound(String),
     /// The server failed (500). The cause is logged where it happened; the
     /// body never carries it, so a response cannot leak SQL or paths.
     Internal,
@@ -35,6 +37,7 @@ impl ApiError {
         match self {
             ApiError::Unauthenticated => StatusCode::UNAUTHORIZED,
             ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
+            ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -43,6 +46,7 @@ impl ApiError {
         match self {
             ApiError::Unauthenticated => "unauthenticated",
             ApiError::Forbidden(_) => "forbidden",
+            ApiError::NotFound(_) => "not_found",
             ApiError::Internal => "internal",
         }
     }
@@ -51,6 +55,7 @@ impl ApiError {
         match self {
             ApiError::Unauthenticated => "Sign in required.".to_string(),
             ApiError::Forbidden(why) => (*why).to_string(),
+            ApiError::NotFound(what) => what.clone(),
             ApiError::Internal => "Something went wrong on the server.".to_string(),
         }
     }

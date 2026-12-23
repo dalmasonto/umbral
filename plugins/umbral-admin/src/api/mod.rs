@@ -14,10 +14,15 @@
 //! `docs/admin-backend/backend-prd.md` §5–9. User docs:
 //! `documentation/docs/v0.0.1/admin/data-api.mdx`.
 
+mod actions;
 mod bootstrap;
 mod error;
 mod gate;
+mod labels;
+mod list;
+mod model;
 mod nav;
+mod schema;
 
 use axum::Router;
 use axum::routing::get;
@@ -33,4 +38,9 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
     router
         .route(&format!("{base}/api/bootstrap"), get(bootstrap::bootstrap))
         .route(&format!("{base}/api/nav"), get(nav::nav))
+        .route(&format!("{base}/api/models/{{table}}"), get(list::list))
+        .route(
+            &format!("{base}/api/models/{{table}}/schema"),
+            get(schema::schema),
+        )
 }
