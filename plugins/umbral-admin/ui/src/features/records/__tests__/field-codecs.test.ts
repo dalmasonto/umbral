@@ -138,3 +138,23 @@ describe("telling whether something changed", () => {
     expect(sameFormValue("", null)).toBe(false);
   });
 });
+
+describe("a write-only password", () => {
+  const f = field("password", { write_only: true, nullable: true });
+
+  it("never loads a value, whatever the record holds under the name", () => {
+    expect(toFormValue(f, "$argon2id$v=19$leaked")).toBe("");
+    expect(toFormValue(f, undefined)).toBe("");
+    expect(emptyFormValue(f)).toBe("");
+  });
+
+  it("is sent only when something was typed: empty is left out, even for a nullable column, because '' is refused and null would be a clear", () => {
+    expect(toApiValue(f, "")).toEqual(ok(undefined));
+    expect(toApiValue(f, null)).toEqual(ok(undefined));
+    expect(toApiValue(f, "correct horse")).toEqual(ok("correct horse"));
+  });
+
+  it("is sent exactly as typed: no trimming, since a password may begin or end with a space", () => {
+    expect(toApiValue(f, "  spaced  ")).toEqual(ok("  spaced  "));
+  });
+});

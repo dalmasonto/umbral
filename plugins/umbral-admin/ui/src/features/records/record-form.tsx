@@ -32,6 +32,7 @@ interface Props {
 export function RecordForm({ formId, schema, doc, fields, values, onChange, errors, disabled, onSubmit, children }: Props) {
   const uid = useId();
   const readOnly = doc ? readOnlyFields(schema, doc) : [];
+  const creating = doc === null;
   return (
     <form
       id={formId}
@@ -59,9 +60,11 @@ export function RecordForm({ formId, schema, doc, fields, values, onChange, erro
           const id = `${uid}-${field.name}`;
           const fieldErrors = errors.byField[field.name] ?? [];
           const hint = hintFor(field);
+          // A write-only field is required on create only: saving an existing record without it keeps what is stored.
+          const shown = field.write_only && !creating && field.required ? { ...field, required: false } : field;
           return (
             <div key={field.name} className={cn(wide && "sm:col-span-2")}>
-              <FieldShell field={field} id={id} errors={fieldErrors} hint={hint}>
+              <FieldShell field={shown} id={id} errors={fieldErrors} hint={hint}>
                 <Edit
                   field={field}
                   value={values[field.name] ?? null}
@@ -71,6 +74,7 @@ export function RecordForm({ formId, schema, doc, fields, values, onChange, erro
                   describedBy={describedByFor(id, field, hint, fieldErrors)}
                   disabled={disabled}
                   table={schema.table}
+                  creating={creating}
                 />
               </FieldShell>
             </div>

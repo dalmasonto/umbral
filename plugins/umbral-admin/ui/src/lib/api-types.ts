@@ -126,7 +126,9 @@ export type FieldKind =
   | "rte"
   | "code"
   | "file"
-  | "image";
+  | "image"
+  /** A write-only secret: never in a record document, only ever sent (gaps8 #78). */
+  | "password";
 
 export interface FieldChoice {
   value: string | number | boolean;
@@ -160,6 +162,11 @@ export interface SchemaField {
   filterable: boolean;
   primary_key: boolean;
   unique: boolean;
+  /**
+   * The field can be written but never read: no value comes back in any record, so a form shows a closed
+   * "Change password" control instead of one filled with the current value. Absent on every other field.
+   */
+  write_only?: boolean;
 }
 
 export type ActionVariant = "default" | "secondary" | "destructive" | "outline" | "ghost";
@@ -333,6 +340,19 @@ export interface RecordDoc {
   row_actions: string[];
   /** Child rows to edit with this record; a child the viewer may not view is not listed. */
   inlines?: InlineSpec[];
+  /** Present on the answer to a write whose body set a password: what that did. Never on a read. */
+  password?: PasswordOutcome;
+}
+
+/**
+ * What writing a password did. On the user model the counts say how many sign-ins ended: `sessions_revoked` is
+ * `null` when the session store cannot end sessions (or the app opted out), so nothing may be promised then. Any
+ * other model with a password column answers `{ changed: true }` and no counts, as there are no sessions to end.
+ */
+export interface PasswordOutcome {
+  changed: boolean;
+  sessions_revoked?: number | null;
+  tokens_revoked?: number | null;
 }
 
 /**
@@ -344,6 +364,7 @@ export interface RecordWriteBare {
   pk: string;
   id: RecordId;
   perms: ModelPerms;
+  password?: PasswordOutcome;
 }
 
 export type RecordWriteAnswer = RecordDoc | RecordWriteBare;

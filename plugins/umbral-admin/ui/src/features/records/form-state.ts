@@ -4,9 +4,16 @@ import { emptyFormValue, sameFormValue, toApiValue, toFormValue, type FormValue 
 
 export type FormValues = Record<string, FormValue>;
 
-/** The fields a person fills in: in the form, not read-only, not the primary key, and not the password column (set by its own flow). */
+/**
+ * The stored password hash, which is never edited as a plain field. The write-only "password" entry that stands for
+ * it in the schema is a different thing: it is how the hash gets set, so it is not this column even if it shares
+ * the name.
+ */
+const isHashColumn = (schema: ModelSchema, field: SchemaField) => field.name === schema.password_field && !field.write_only;
+
+/** The fields a person fills in: in the form, not read-only, not the primary key, and not the stored password hash. */
 export function editableFields(schema: ModelSchema): SchemaField[] {
-  return schema.fields.filter((field) => field.in_form && !field.readonly && !field.primary_key && field.name !== schema.password_field);
+  return schema.fields.filter((field) => field.in_form && !field.readonly && !field.primary_key && !isHashColumn(schema, field));
 }
 
 /**
@@ -19,7 +26,7 @@ export function readOnlyFields(schema: ModelSchema, doc: RecordDoc): SchemaField
     (field) =>
       !editable.has(field.name) &&
       !field.primary_key &&
-      field.name !== schema.password_field &&
+      !isHashColumn(schema, field) &&
       (field.name in doc.record || field.name in doc.m2m),
   );
 }

@@ -7,6 +7,7 @@ import { useSaveRecord } from "@/features/records/api";
 import { DiscardDialog } from "@/features/records/discard-dialog";
 import type { FormValue } from "@/features/records/field-codecs";
 import { buildPayload, changedFields, editableFields, initialValues, sortServerErrors, type FormValues, type ServerErrors } from "@/features/records/form-state";
+import { passwordNotice } from "@/features/records/password-notice";
 import type { RecordNav } from "@/features/records/record-nav";
 import { InlineEditor } from "@/features/records/inlines/inline-editor";
 import { buildInlinePayload, initialInlines, inlinesChanged, sortInlineErrors, type InlineErrors, type InlineValues } from "@/features/records/inlines/inline-state";
@@ -79,6 +80,9 @@ export function RecordEditor({ schema, doc, nav }: Props) {
       return;
     }
     if (Object.keys(inline.body).length > 0) body["inlines"] = inline.body;
+    const passwordNames = new Set(fields.filter((field) => field.kind === "password").map((field) => field.name));
+    const sentPassword = Object.keys(body).some((key) => passwordNames.has(key));
+    const sentOther = Object.keys(body).some((key) => !passwordNames.has(key));
     if (!creating && Object.keys(body).length === 0) {
       toast.info("Nothing to save: no field was changed.");
       return;
@@ -89,7 +93,12 @@ export function RecordEditor({ schema, doc, nav }: Props) {
         onSuccess: (answer) => {
           setErrors(NO_ERRORS);
           setInlineErrors({});
-          toast.success(creating ? `Created the ${label}.` : "Saved.");
+          // What the password change did is only known now, from the answer. A new account has no sign-ins to end, so
+          // only an edit reports it; one that left sessions alive stays on screen until it is dismissed.
+          const notice = !creating && sentPassword && answer.password ? passwordNotice(answer.password) : null;
+          if (!notice || sentOther) toast.success(creating ? `Created the ${label}.` : "Saved.");
+          if (notice?.tone === "warning") toast.warning(notice.message, { duration: Infinity, closeButton: true });
+          else if (notice) toast.success(notice.message);
           const id = idOf(answer);
           if (after === "another") {
             setValues(initialValues(schema, null));

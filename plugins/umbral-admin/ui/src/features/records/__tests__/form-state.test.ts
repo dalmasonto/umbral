@@ -97,3 +97,42 @@ describe("a 422", () => {
     expect(sortServerErrors(error({}), editableFields(schema)).general).toEqual(["Please fix the errors below."]);
   });
 });
+
+describe("the write-only password", () => {
+  const withPassword = (passwordField: string | null, entry = schemaField("password", "text", "password", { write_only: true })) =>
+    modelSchema({
+      password_field: passwordField,
+      fields: [schemaField("id", "integer", "number", { primary_key: true, readonly: true }), schemaField("title", "text", "text"), entry],
+    });
+
+  it("is a field of the form, while the stored hash column is not", () => {
+    const hashed = modelSchema({
+      password_field: "password_hash",
+      fields: [
+        schemaField("id", "integer", "number", { primary_key: true, readonly: true }),
+        schemaField("password_hash", "text", "text"),
+        schemaField("password", "text", "password", { write_only: true }),
+      ],
+    });
+    expect(editableFields(hashed).map((f) => f.name)).toEqual(["password"]);
+  });
+
+  it("is still a field when the column it stands for has the same name", () => {
+    expect(editableFields(withPassword("password")).map((f) => f.name)).toEqual(["title", "password"]);
+  });
+
+  it("is never a read-only detail, and is empty when the form opens", () => {
+    const record = withPassword("password_hash");
+    expect(readOnlyFields(record, { ...doc, record: { id: 1, title: "Hello", password: "$argon2id$leaked" } }).map((f) => f.name)).toEqual([]);
+    expect(initialValues(record, doc)).toEqual({ title: "Hello", password: "" });
+  });
+
+  it("is in the request only when typed, on create and on edit alike", () => {
+    const record = withPassword("password_hash");
+    const initial = initialValues(record, doc);
+    expect(buildPayload(record, initial, { ...initial, title: "x" }, false).body).toEqual({ title: "x" });
+    expect(buildPayload(record, initial, { ...initial, password: "correct horse" }, false).body).toEqual({ password: "correct horse" });
+    expect(buildPayload(record, initialValues(record, null), { title: "new", password: "" }, true).body).toEqual({ title: "new" });
+    expect(buildPayload(record, initialValues(record, null), { title: "new", password: "correct horse" }, true).body).toEqual({ title: "new", password: "correct horse" });
+  });
+});

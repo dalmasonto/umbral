@@ -24,7 +24,9 @@ export function inlineColumns(spec: InlineSpec): SchemaField[] {
 
 /** The columns a person can edit; the rest are shown read-only. */
 export function editableInlineColumns(spec: InlineSpec): SchemaField[] {
-  return inlineColumns(spec).filter((field) => field.in_form && !field.readonly && !spec.readonly_fields.includes(field.name));
+  // A write-only field (a password) is written through the record's own body; the inline payload has no contract for
+  // one, so it is not offered here (gaps8 #57).
+  return inlineColumns(spec).filter((field) => field.in_form && !field.readonly && !field.write_only && !spec.readonly_fields.includes(field.name));
 }
 
 export const isEditableInline = (spec: InlineSpec) => spec.perms.change || spec.perms.add;

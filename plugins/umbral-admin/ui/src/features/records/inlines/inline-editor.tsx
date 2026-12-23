@@ -111,6 +111,7 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId 
                               describedBy={describedByFor(id, field, undefined, cellErrors)}
                               disabled={disabled}
                               table={spec.model}
+                              creating={row.id === null}
                             />
                             {cellErrors.length > 0 && (
                               <p id={errorId(id)} role="alert" className="mt-1 text-xs font-medium text-destructive">

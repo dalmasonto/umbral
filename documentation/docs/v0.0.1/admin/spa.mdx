@@ -39,6 +39,7 @@ Click a row (or press Enter on it) and the record opens in a wide panel beside t
 - **Child rows** (a model's inlines) are edited in a table inside the record's form: change a cell, add a row, or remove one (undoable until you save). Only the rows you touched are sent, and a message about a row appears on that row.
 - **Unsaved changes are never lost silently.** Closing the panel, pressing Esc, opening another record, following a link or pressing Back asks first; reloading the tab uses the browser's own prompt.
 - **Validation** messages appear under the field they are about. JSON that does not parse is flagged as you type and is never sent.
+- **Passwords** are write-only. A model with a password column shows a **Password** field on its New form (type it, with an eye button to check it) and, on an existing record, a closed "Hidden. It is never shown." row with a **Change password** button. Opening it and leaving it empty changes nothing, **Cancel** throws away what was typed, and a typed password counts as an unsaved change. After saving, the message says what actually happened ("Password changed. 3 sessions ended."); if the app's session store cannot end other sessions, it says so in a warning that stays until you dismiss it, because that is when someone resetting a compromised account needs to know.
 
 The JSON and markdown editors are plain text areas with a live check and preview, so they work under a strict content security policy.
 

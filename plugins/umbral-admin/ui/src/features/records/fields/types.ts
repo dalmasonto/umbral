@@ -14,6 +14,8 @@ export interface EditProps {
   disabled: boolean;
   /** The model being edited: relation pickers ask `/models/{table}/{field}/options`. */
   table: string;
+  /** The record is being created. A write-only field has nothing stored to keep then, so it is simply open. */
+  creating: boolean;
 }
 
 export interface DisplayProps {

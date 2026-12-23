@@ -52,6 +52,9 @@ export function toFormValue(field: SchemaField, api: unknown, m2m?: RecordRef[])
     case "file":
     case "image":
       return api !== null && typeof api === "object" ? (api as FileDescriptor) : null;
+    case "password":
+      // Write-only: there is never a value to load, whatever the record happens to hold under the name.
+      return "";
     default:
       if (api === null || api === undefined) return "";
       return typeof api === "string" ? api : typeof api === "object" ? JSON.stringify(api) : String(api);
@@ -105,6 +108,10 @@ export function toApiValue(field: SchemaField, form: FormValue | undefined): Con
     case "image":
       // Uploads are not part of the JSON record contract yet (gaps8): a stored file is shown, never rewritten.
       return { ok: true, value: undefined };
+    case "password":
+      // An empty password is never sent, on create or on edit: the server refuses "" (422) and an absent key leaves
+      // the stored password alone, which is what an untouched or cancelled field means.
+      return { ok: true, value: form === "" || form === null || form === undefined ? undefined : form };
     default:
       return { ok: true, value: form === "" || form === null || form === undefined ? (field.nullable ? null : "") : form };
   }

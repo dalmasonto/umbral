@@ -15,6 +15,7 @@ import {
 } from "@/features/records/fields/edit-controls";
 import { JsonDisplay, JsonEdit } from "@/features/records/fields/json-edit";
 import { MarkdownDisplay, MarkdownEdit } from "@/features/records/fields/markdown-edit";
+import { PasswordDisplay, PasswordEdit } from "@/features/records/fields/password-edit";
 import { FkEdit, ManyToManyEdit } from "@/features/records/fields/relation-edit";
 import type { FieldRenderer } from "@/features/records/fields/types";
 
@@ -43,6 +44,8 @@ export const FIELD_RENDERERS: Record<string, FieldRenderer> = {
   rte: { Edit: CodeEdit, Display: CodeDisplay, wide: true },
   file: { Edit: FileEdit, Display: FileDisplay, wide: true },
   image: { Edit: FileEdit, Display: FileDisplay, wide: true },
+  // Write-only: edited with a closed "Change password" control, never filled in, never shown.
+  password: { Edit: PasswordEdit, Display: PasswordDisplay },
 };
 
 const warned = new Set<string>();

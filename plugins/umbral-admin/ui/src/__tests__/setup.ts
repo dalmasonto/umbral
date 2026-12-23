@@ -5,9 +5,16 @@
  */
 import "@testing-library/jest-dom/vitest";
 import { cleanup, configure } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, vi } from "vitest";
 
-afterEach(() => cleanup());
+// A toast belongs to the module-level store, not to the Toaster that drew it: a toast still on screen when a test
+// ends would be drawn again by the next test's Toaster, and one with no timeout (the warning that waits to be
+// dismissed) would be there for every test after it.
+afterEach(() => {
+  toast.dismiss();
+  cleanup();
+});
 
 // Test files run in parallel and each renders the whole app, so a CPU-starved worker can take longer than
 // Testing Library's one-second default to settle a screen. A longer wait changes nothing a passing test asserts.
