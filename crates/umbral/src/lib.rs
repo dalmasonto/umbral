@@ -109,8 +109,8 @@ pub use umbral_macros::model;
 /// use umbral::prelude::*;
 /// use ecommerce::models::{Product, Order, Customer};
 ///
-/// AdminPlugin::default()
-///     .dashboard_models_only(&models![Product, Order, Customer])
+/// let tables: [&str; 3] = models![Product, Order, Customer];
+/// // pass `&tables` to any `&[&str]`-accepting API
 /// ```
 ///
 /// Each type must implement `umbral::orm::Model` (every

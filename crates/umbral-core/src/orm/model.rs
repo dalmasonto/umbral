@@ -355,6 +355,21 @@ pub trait Model: Sized + Send + Sync + Unpin + 'static {
     /// their names. Default `false`, so application models keep today's behaviour.
     const INTERNAL: bool = false;
 
+    /// gaps8 #91 — `#[umbral(admin_create = false)]`. The framework owns this
+    /// table's rows (a media-tracking row that feeds the file access gate, a
+    /// content type, a per-user preference row), so the admin must not create
+    /// them by hand. It may still list, edit and delete them for a staff user who
+    /// holds those permissions.
+    ///
+    /// The admin refuses a create with a 403, and reports `perms.add: false` so a
+    /// client leaves its "New" button out. A permission cannot do this job: a
+    /// superuser holds every one. `noedit` cannot either: it is about changing a
+    /// column AFTER a record exists, not about whether the record may exist.
+    ///
+    /// Read through [`ModelMeta::admin_create`](crate::migrate::ModelMeta::admin_create).
+    /// Default `true`, so application models keep today's behaviour.
+    const ADMIN_CREATE: bool = true;
+
     /// gaps8 #18 — optional tenant/scope column name set via
     /// `#[umbral(audited(scope = "club_id"))]`. When set, every audit row
     /// copies that column's value into `umbral_audit.scope` so multi-tenant
@@ -739,6 +754,10 @@ pub struct FieldSpec {
     /// form. Pure UX hint — no effect on the REST API or the OpenAPI
     /// spec; clients can still POST/PUT/PATCH the column normally.
     /// Set via `#[umbral(noedit)]`.
+    ///
+    /// In the admin the column is writable when a record is CREATED and
+    /// read-only afterwards, so a NOT NULL `noedit` column (an account's
+    /// `email`) can be filled in on the create form.
     ///
     /// Use case: a value the user supplies once at signup (`email`,
     /// `username`) but isn't supposed to change later through the

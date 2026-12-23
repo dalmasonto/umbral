@@ -373,12 +373,19 @@ pub(crate) async fn save_inlines_in_tx(
         // skip-set (`noform`, `sensitive`, `model-readonly`, `auto_now*`, etc.)
         // with `inline.readonly_fields` so crafted inline POSTs cannot write
         // protected child columns.
-        let mut skip: Vec<String> = crate::rows::readonly_set(&child, None);
-        for field in &inline.readonly_fields {
-            if !skip.contains(field) {
-                skip.push(field.clone());
+        // A NEW row is a create, so a `noedit` column is writable on it; an
+        // existing row is not (gaps8 #87), hence one skip-set per intent.
+        let skip_for = |mode: crate::rows::WriteMode| -> Vec<String> {
+            let mut skip: Vec<String> = crate::rows::readonly_set(&child, None, mode);
+            for field in &inline.readonly_fields {
+                if !skip.contains(field) {
+                    skip.push(field.clone());
+                }
             }
-        }
+            skip
+        };
+        let skip_create = skip_for(crate::rows::WriteMode::Create);
+        let skip_update = skip_for(crate::rows::WriteMode::Update);
 
         let parsed = parse_inline_rows(&child.table, pairs);
         for (idx, row) in parsed.iter().enumerate() {
@@ -404,9 +411,14 @@ pub(crate) async fn save_inlines_in_tx(
             form.insert(inline.fk_field.clone(), parent_pk.to_string());
 
             if row.id.is_empty() {
+                // gaps8 #91: a child model that opted out of creation is not
+                // created through its parent either.
+                if !child.admin_create {
+                    return Err(AdminError::Forbidden(crate::rows::NOT_CREATABLE));
+                }
                 // Insert a new child.
                 DynQuerySet::for_meta(&child)
-                    .insert_form_in_tx(tx, &form, &skip)
+                    .insert_form_in_tx(tx, &form, &skip_create)
                     .await
                     .map_err(|e| inline_err(&child.table, idx, e))?;
             } else {
@@ -415,7 +427,7 @@ pub(crate) async fn save_inlines_in_tx(
                 DynQuerySet::for_meta(&child)
                     .filter_eq_string(&child_pk_col.name, &row.id)
                     .filter_eq_string(&inline.fk_field, parent_pk)
-                    .update_form_in_tx(tx, &form, &skip)
+                    .update_form_in_tx(tx, &form, &skip_update)
                     .await
                     .map_err(|e| inline_err(&child.table, idx, e))?;
             }
@@ -460,8 +472,7 @@ pub(crate) async fn authorize_rows(
         if validate_inline(parent, &child, inline).is_none() {
             continue;
         }
-        let perms =
-            crate::permcheck::AdminPerms::for_viewer(codenames.as_ref(), &owner, &child.table);
+        let perms = crate::permcheck::AdminPerms::for_model(codenames.as_ref(), &owner, &child);
         for row in parse_inline_rows(&child.table, pairs) {
             if row.delete && !row.id.is_empty() {
                 if !inline.can_delete {

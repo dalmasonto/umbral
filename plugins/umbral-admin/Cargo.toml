@@ -80,3 +80,7 @@ sha2 = "0.10"
 # registers is closed to anonymous readers. Dev-only and path-only (a versioned
 # dev-dep would block `cargo publish`); umbral-rest does not depend on this crate.
 umbral-rest = { path = "../umbral-rest" }
+# gaps8 #91: tests/api_admin_create_flag.rs creates a `MediaFile` through the admin API as a
+# superuser and expects a 403. Dev-only and path-only (a versioned dev-dep would block
+# `cargo publish`); umbral-storage does not depend on this crate.
+umbral-storage = { path = "../umbral-storage" }

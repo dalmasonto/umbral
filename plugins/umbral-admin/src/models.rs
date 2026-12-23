@@ -41,7 +41,14 @@ use umbral::orm::Model;
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, Model)]
 // gaps8 #31 `internal`: per-user UI state is the admin's own bookkeeping,
 // closed to REST by default.
-#[umbral(display = "User preference", icon = "settings-2", internal)]
+// gaps8 #91 `admin_create = false`: one row per user, kept so by this module's helpers
+// (the framework cannot yet express UNIQUE here), so a second row made by hand breaks it.
+#[umbral(
+    display = "User preference",
+    icon = "settings-2",
+    internal,
+    admin_create = false
+)]
 pub struct AdminUserPref {
     pub id: i64,
     /// FK to `auth_user` (typed FK at the Model level is a follow-on;

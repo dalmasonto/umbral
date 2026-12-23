@@ -919,7 +919,10 @@ async fn record_tracking_row(filename: &str, content_type: &str, stored: &Stored
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
 // gaps8 #31 `internal`: the media tracking table maps storage keys to owners and
 // feeds the file access gate, so it is closed to REST by default.
-#[umbral(display = "Media file", icon = "file", internal)]
+// gaps8 #91 `admin_create = false`: a row here is how the file access gate learns who
+// owns a stored file, so a row made by hand (an arbitrary `key`, an empty `owner`)
+// would be a way to publish or claim a file. Uploads create these rows.
+#[umbral(display = "Media file", icon = "file", internal, admin_create = false)]
 pub struct MediaFile {
     pub id: i64,
     /// Storage key — the relative path under the media dir.
