@@ -29,7 +29,8 @@ One surface, two shells: the Sheet is the primary place to act on a record, but 
 - Test mock: the handler gets `request.clone()` so reading the body to answer never uses up the body a test reads afterwards (a race otherwise: "Body is unusable").
 - A write can answer without a `record` (viewer may change but not view): `useSaveRecord` only caches a full record; check `isFullRecord`.
 - `rte` fields are edited as HTML source (gaps8 #56). Files are shown, never rewritten: uploads are not in the JSON record contract yet.
-- History and inline children are NOT built yet: they wait for Codex's pinned `history` endpoint and `inlines` document (room 194). Do not invent their shape.
+- **Inlines** (`features/records/inlines/`): `inline-state.ts` is pure (rows, payload, error placement) and has the tests; `InlineEditor` renders each cell with the same registry. Sent as `{inlines:{<child table>:[{id,…},{…},{id,_delete:true}]}}` with the id exactly as the server gave it. A 422 reports `inlines.<table>.<i>[.<field>]` where `<i>` is the position in the array SENT, so `buildInlinePayload` returns `sent` (row keys in order) for `sortInlineErrors`. An offered blank row (`extra`) that nobody typed in is not sent and does not make the form dirty.
+- History is NOT built yet: it waits for Codex's pinned `history` endpoint (room 194). Do not invent its shape.
 
 ## See also
 

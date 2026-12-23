@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { describedByFor, FieldShell } from "@/features/records/fields/field-shell";
 import { rendererFor } from "@/features/records/fields/registry";
@@ -20,6 +20,8 @@ interface Props {
   errors: ServerErrors;
   disabled: boolean;
   onSubmit: () => void;
+  /** Rendered after the fields and before the read-only details: the inline tables. */
+  children?: ReactNode;
 }
 
 /**
@@ -27,7 +29,7 @@ interface Props {
  * kind (or its named widget). Errors from the server sit under the control they belong to; what does not belong
  * to a visible control is listed at the top, so nothing the server said is dropped.
  */
-export function RecordForm({ formId, schema, doc, fields, values, onChange, errors, disabled, onSubmit }: Props) {
+export function RecordForm({ formId, schema, doc, fields, values, onChange, errors, disabled, onSubmit, children }: Props) {
   const uid = useId();
   const readOnly = doc ? readOnlyFields(schema, doc) : [];
   return (
@@ -75,6 +77,8 @@ export function RecordForm({ formId, schema, doc, fields, values, onChange, erro
           );
         })}
       </div>
+
+      {children}
 
       {doc && readOnly.length > 0 && (
         <dl className="grid grid-cols-1 gap-x-5 gap-y-3 border-t border-border pt-4 text-sm sm:grid-cols-2">

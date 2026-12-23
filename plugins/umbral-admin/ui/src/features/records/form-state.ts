@@ -72,9 +72,12 @@ export function sortServerErrors(error: ApiError, shown: SchemaField[]): ServerE
   const byField: Record<string, string[]> = {};
   const general = [...error.nonField];
   for (const [name, messages] of Object.entries(error.fields)) {
+    // Messages about inline rows are placed on their rows by `sortInlineErrors`, not listed again here.
+    if (name.startsWith("inlines.")) continue;
     if (names.has(name)) byField[name] = messages;
     else general.push(...messages.map((message) => `${name}: ${message}`));
   }
-  if (general.length === 0 && Object.keys(byField).length === 0) general.push(error.message);
+  const hasInlineErrors = Object.keys(error.fields).some((name) => name.startsWith("inlines."));
+  if (general.length === 0 && Object.keys(byField).length === 0 && !hasInlineErrors) general.push(error.message);
   return { byField, general };
 }

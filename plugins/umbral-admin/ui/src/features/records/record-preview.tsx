@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { Icon } from "@/components/icon";
 import { rendererFor } from "@/features/records/fields/registry";
+import { InlinePreview } from "@/features/records/inlines/inline-preview";
 import type { ModelSchema, RecordDoc, SchemaField } from "@/lib/api-types";
 import { paths } from "@/lib/links";
 import { cn } from "@/lib/utils";
@@ -19,6 +20,9 @@ export function previewFields(schema: ModelSchema, doc: RecordDoc): SchemaField[
  */
 export function RecordPreview({ schema, doc }: { schema: ModelSchema; doc: RecordDoc }) {
   const fields = previewFields(schema, doc);
+  const inlines = doc.inlines ?? [];
+  // A reverse relation that is also an inline is already shown as its table: do not list it twice.
+  const otherRelations = doc.reverse.filter((relation) => !inlines.some((spec) => spec.model === relation.table && spec.fk_field === relation.field));
   return (
     <div className="space-y-8">
       <dl className="grid grid-cols-1 gap-x-8 gap-y-4 text-sm sm:grid-cols-2">
@@ -35,13 +39,16 @@ export function RecordPreview({ schema, doc }: { schema: ModelSchema; doc: Recor
         })}
       </dl>
 
-      {doc.reverse.length > 0 && (
+      {(inlines.length > 0 || otherRelations.length > 0) && (
         <section aria-labelledby="record-related" className="space-y-3">
           <h3 id="record-related" className="text-sm font-medium">
             Related
           </h3>
+          {inlines.map((spec) => (
+            <InlinePreview key={spec.model} spec={spec} parentId={String(doc.record[doc.pk])} />
+          ))}
           <ul className="space-y-2">
-            {doc.reverse.map((relation) => (
+            {otherRelations.map((relation) => (
               <li key={`${relation.table}.${relation.field}`}>
                 <Link
                   to={paths.related(relation.table, relation.field, String(doc.record[doc.pk]))}

@@ -8,6 +8,8 @@ import { DiscardDialog } from "@/features/records/discard-dialog";
 import type { FormValue } from "@/features/records/field-codecs";
 import { buildPayload, changedFields, editableFields, initialValues, sortServerErrors, type FormValues, type ServerErrors } from "@/features/records/form-state";
 import type { RecordNav } from "@/features/records/record-nav";
+import { InlineEditor } from "@/features/records/inlines/inline-editor";
+import { buildInlinePayload, initialInlines, inlinesChanged, sortInlineErrors, type InlineErrors, type InlineValues } from "@/features/records/inlines/inline-state";
 import { RecordForm } from "@/features/records/record-form";
 import { useLeaveGuard } from "@/features/records/use-leave-guard";
 import { useRecordActions } from "@/features/records/use-record-actions";
@@ -41,7 +43,13 @@ export function RecordEditor({ schema, doc, nav }: Props) {
   const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
   const save = useSaveRecord(schema.table);
 
-  const dirty = changedFields(fields, initial, values).length > 0;
+  // Child rows edited with the record. A new record's descriptors come with the schema, without rows.
+  const specs = useMemo(() => (doc ? (doc.inlines ?? []) : (schema.inlines ?? [])).filter((spec) => spec.perms.add || spec.perms.change || spec.perms.delete || (spec.rows?.length ?? 0) > 0), [doc, schema]);
+  const initialInline = useMemo(() => initialInlines(specs), [specs]);
+  const [inlines, setInlines] = useState<InlineValues>(initialInline);
+  const [inlineErrors, setInlineErrors] = useState<InlineErrors["byRow"]>({});
+
+  const dirty = changedFields(fields, initial, values).length > 0 || inlinesChanged(specs, initialInline, inlines);
   const guard = useLeaveGuard(dirty);
   // Deleting from the form leaves it: let that navigation through without the "discard changes" question.
   const actions = useRecordActions({
@@ -64,10 +72,13 @@ export function RecordEditor({ schema, doc, nav }: Props) {
 
   const submit = (after: After) => {
     const { body, errors: clientErrors } = buildPayload(schema, initial, values, creating);
-    if (Object.keys(clientErrors).length > 0) {
+    const inline = buildInlinePayload(specs, initialInline, inlines);
+    if (Object.keys(clientErrors).length > 0 || Object.keys(inline.errors).length > 0) {
       setErrors({ byField: clientErrors, general: [] });
+      setInlineErrors(Object.fromEntries(Object.entries(inline.errors).map(([key, byField]) => [key, { byField, row: [] }])));
       return;
     }
+    if (Object.keys(inline.body).length > 0) body["inlines"] = inline.body;
     if (!creating && Object.keys(body).length === 0) {
       toast.info("Nothing to save: no field was changed.");
       return;
@@ -77,10 +88,12 @@ export function RecordEditor({ schema, doc, nav }: Props) {
       {
         onSuccess: (answer) => {
           setErrors(NO_ERRORS);
+          setInlineErrors({});
           toast.success(creating ? `Created the ${label}.` : "Saved.");
           const id = idOf(answer);
           if (after === "another") {
             setValues(initialValues(schema, null));
+            setInlines(initialInlines((schema.inlines ?? []).filter((spec) => spec.perms.add)));
             if (!creating) nav.toCreate();
             return;
           }
@@ -94,7 +107,12 @@ export function RecordEditor({ schema, doc, nav }: Props) {
           }
         },
         onError: (error) => {
-          if (isApiError(error) && error.code === "validation_failed") setErrors(sortServerErrors(error, fields));
+          if (isApiError(error) && error.code === "validation_failed") {
+            const sorted = sortServerErrors(error, fields);
+            const placed = sortInlineErrors(error, inline.sent);
+            setErrors({ byField: sorted.byField, general: [...sorted.general, ...placed.unplaced] });
+            setInlineErrors(placed.errors.byRow);
+          }
           else toast.error(`Could not save: ${error instanceof Error ? error.message : String(error)}`);
         },
       },
@@ -114,7 +132,23 @@ export function RecordEditor({ schema, doc, nav }: Props) {
           }
         }}
       >
-        <RecordForm formId={formId} schema={schema} doc={doc} fields={fields} values={values} onChange={change} errors={errors} disabled={save.isPending} onSubmit={() => submit("view")} />
+        <RecordForm formId={formId} schema={schema} doc={doc} fields={fields} values={values} onChange={change} errors={errors} disabled={save.isPending} onSubmit={() => submit("view")}>
+          {specs.length > 0 && (
+            <div className="space-y-6">
+              {specs.map((spec) => (
+                <InlineEditor
+                  key={spec.model}
+                  spec={spec}
+                  rows={inlines[spec.model] ?? []}
+                  onChange={(rows) => setInlines((current) => ({ ...current, [spec.model]: rows }))}
+                  errors={inlineErrors}
+                  disabled={save.isPending}
+                  parentId={doc ? String(doc.record[doc.pk]) : null}
+                />
+              ))}
+            </div>
+          )}
+        </RecordForm>
       </div>
 
       <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-background px-6 py-3">

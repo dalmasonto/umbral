@@ -22,6 +22,7 @@ const schema: ModelSchema = modelSchema({
 const doc: RecordDoc = {
   table: "post",
   pk: "id",
+  soft_delete: false,
   record: { id: 7, title: "Hello", views: 40, subtitle: null, meta: { a: 1 }, created: "2026-12-19T06:12:04Z", source: "web" },
   label: "Hello",
   link: { id: 7, table: "post", label: "Hello" },

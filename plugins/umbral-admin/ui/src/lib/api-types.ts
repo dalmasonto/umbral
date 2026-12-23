@@ -198,6 +198,8 @@ export interface ModelSchema {
     per_page: number;
   };
   actions: ModelAction[];
+  /** The inline children, without rows: what the create form offers. */
+  inlines?: InlineSpec[];
   /** Choice and boolean badge styling per field: how a value should be drawn. */
   badges: Record<string, Record<string, BadgeSpec>>;
 }
@@ -289,9 +291,33 @@ export interface ReverseRelation {
   count: number | null;
 }
 
+/**
+ * Child rows edited inside their parent's record (`InlineModel`): the same field descriptors as the schema, the
+ * rows themselves (absent in the schema's copy, which is for the create form), and what the viewer may do to them.
+ */
+export interface InlineSpec {
+  /** The child's table. */
+  model: string;
+  /** The child's foreign key to the parent: set by the server, never edited here. */
+  fk_field: string;
+  label: string;
+  label_singular: string;
+  kind: "tabular" | "stacked" | string;
+  /** How many blank rows the form offers. */
+  extra: number;
+  can_delete: boolean;
+  readonly_fields: string[];
+  perms: { add: boolean; change: boolean; delete: boolean };
+  fields: SchemaField[];
+  rows?: Array<Record<string, unknown>>;
+  /** More rows exist than were sent. */
+  truncated?: boolean;
+}
+
 export interface RecordDoc {
   table: string;
   pk: string;
+  soft_delete: boolean;
   /**
    * Typed JSON, one entry per readable column. A foreign key is a `RecordRef`, a file or image a
    * `FileDescriptor`; a secret column is not here at all. Many-to-many selections are in `m2m`, not here.
@@ -305,6 +331,8 @@ export interface RecordDoc {
   perms: ModelPerms;
   /** The action keys this viewer may run on this record (`view`, `edit`, `delete`, and the app's own). */
   row_actions: string[];
+  /** Child rows to edit with this record; a child the viewer may not view is not listed. */
+  inlines?: InlineSpec[];
 }
 
 /**

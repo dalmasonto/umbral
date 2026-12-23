@@ -36,6 +36,7 @@ Click a row (or press Enter on it) and the record opens in a wide panel beside t
 
 - **Preview** shows every value the way its field is meant to be read: dates in your time zone with the relative time on hover, choices as badges, JSON as a collapsible tree, markdown rendered, files as cards. Every related record is a link, and related lists open filtered to this record. Press `e` to edit.
 - **Edit and New** are generated from the model's fields, in declared order. Foreign keys and many-to-many fields are chosen by searching the server, so large tables are never loaded into a dropdown. `Save` sends only the fields you changed; the menu beside it saves and continues, or saves and starts another. `Ctrl+S` / `Cmd+S` saves.
+- **Child rows** (a model's inlines) are edited in a table inside the record's form: change a cell, add a row, or remove one (undoable until you save). Only the rows you touched are sent, and a message about a row appears on that row.
 - **Unsaved changes are never lost silently.** Closing the panel, pressing Esc, opening another record, following a link or pressing Back asks first; reloading the tab uses the browser's own prompt.
 - **Validation** messages appear under the field they are about. JSON that does not parse is flagged as you type and is never sent.
 

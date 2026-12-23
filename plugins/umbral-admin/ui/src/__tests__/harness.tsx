@@ -227,6 +227,7 @@ export function recordDoc(overrides: Partial<RecordDoc> = {}): RecordDoc {
   return {
     table: "post",
     pk: "id",
+    soft_delete: false,
     label: "Hello world",
     link: { id: 1, table: "post", label: "Hello world" },
     record: {
