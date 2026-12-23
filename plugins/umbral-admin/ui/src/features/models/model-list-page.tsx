@@ -173,9 +173,9 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
     <div className="space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <h1 className="flex items-baseline gap-2 text-2xl font-semibold tracking-tight">
+          <h1 className="flex items-baseline gap-2 text-xl font-semibold tracking-tight">
             {schema.label}
-            {total !== undefined && <span className="text-base font-normal tabular-nums text-muted-foreground">{formatNumber(total)}</span>}
+            {total !== undefined && <span className="text-sm font-normal tabular-nums text-muted-foreground">{formatNumber(total)}</span>}
           </h1>
           <p className="text-sm text-muted-foreground">
             Model <code className="font-mono">{table}</code> in the <span className="font-medium text-foreground">{pluginLabel}</span> plugin

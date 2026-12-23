@@ -31,6 +31,20 @@ describe("the list", () => {
     expect(within(second).getByLabelText("No value")).toBeInTheDocument(); // an unpublished date: null, not empty
   });
 
+  it("weighs the page by role: a 20px title, a quiet 14px count, and column headings that recede behind the rows", async () => {
+    renderApp({ api: postServer(), entries: [open()] });
+
+    const heading = await screen.findByRole("heading", { name: /Posts/ });
+    expect(heading).toHaveClass("text-xl", "font-semibold");
+    await waitFor(() => expect(heading).toHaveTextContent("2"));
+    expect(within(heading).getByText("2")).toHaveClass("text-sm", "text-muted-foreground");
+    // The rows are what the page is for, so the headings are small and muted; the rows keep the ink.
+    const table = await findTable();
+    const column = within(table).getByRole("columnheader", { name: /Views/ });
+    expect(column).toHaveClass("text-xs", "font-medium", "text-muted-foreground");
+    expect(column.className).not.toContain("text-foreground");
+  });
+
   it("the breadcrumb names the model, from the nav", async () => {
     renderApp({ api: postServer(), entries: [open()] });
     await findTable();

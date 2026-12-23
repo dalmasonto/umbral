@@ -32,7 +32,7 @@ export function DashboardPage() {
   const catalog = useDashboardCatalog();
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
+      <h1 className="text-xl font-semibold tracking-tight">Dashboard</h1>
       <QueryBoundary
         // A catalog read that fails while tiles are on screen (a refused move being put back with the server away) must not
         // replace them with an error: the error state is for having nothing to show.
