@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { SchemaGraph, SchemaViews } from "@/lib/api-types";
 import { superuserBootstrap, json, renderApp, signedInServer } from "@/__tests__/harness";
-import { incomingOf, modelsInScope, outgoingKind, incomingKind, relationsInScope } from "@/features/system/schema-relations";
+import { incomingOf, modelsInScope, mostRelated, outgoingKind, incomingKind, relationsInScope } from "@/features/system/schema-relations";
 
 const node = (table: string, label: string, plugin: string, over: Partial<SchemaGraph["nodes"][number]> = {}) => ({ table, label, plugin, database: "default", view: false, primary_key: "id", ...over });
 const graph: SchemaGraph = {
@@ -38,6 +38,18 @@ const server = (extra: Record<string, () => Response>) => signedInServer({ "GET 
 
 beforeEach(() => window.localStorage.clear());
 
+describe("the model the Schema screen opens on", () => {
+  it("counts what a model links to and what links to it, and ties go to the first in order", () => {
+    // membership: owns 2 (account, tags) + 1 incoming (invoice) = 3; account: 1 + 1 = 2.
+    expect(mostRelated(graph, graph.nodes)?.table).toBe("membership");
+    // A scope without it: account (2) beats tag (1) and invoice (1).
+    expect(mostRelated(graph, graph.nodes.filter((n) => n.table !== "membership"))?.table).toBe("account");
+    // Nothing related anywhere: the first of them.
+    expect(mostRelated({ nodes: graph.nodes, edges: [] }, graph.nodes)?.table).toBe("membership");
+    expect(mostRelated(graph, [])).toBeUndefined();
+  });
+});
+
 describe("the Schema screen", () => {
   const open = ["/staff/app/system/schema"];
   const api = () => server({ "GET /staff/api/schema/graph": () => json(200, graph) });
@@ -71,6 +83,19 @@ describe("the Schema screen", () => {
     renderApp({ api: api(), entries: open });
     await screen.findByRole("table", { name: /Relations of/ });
     expect(screen.getByText(/models,/).textContent).toMatch(/5\s*models,\s*4\s*relations/);
+  });
+
+  it("opens on the model with the most relations when the address names none, not the first by name", async () => {
+    // The first model by name has no relations at all: it used to be the one shown, and its first sentence was "no relations".
+    const bare: SchemaGraph = { ...graph, nodes: [node("aaa_note", "Aaa notes", "club"), ...graph.nodes] };
+    renderApp({ api: server({ "GET /staff/api/schema/graph": () => json(200, bare) }), entries: open });
+    expect(await screen.findByRole("table", { name: "Relations of Memberships" })).toBeInTheDocument();
+    expect(screen.queryByText("This model has no relations to other models you can see.")).not.toBeInTheDocument();
+  });
+
+  it("the model the address names still wins over the most related one", async () => {
+    renderApp({ api: api(), entries: ["/staff/app/system/schema?model=tag"] });
+    expect(await screen.findByRole("heading", { name: /Member tags/ })).toBeInTheDocument();
   });
 
   it("a model with no relations says so, rather than drawing an empty table", async () => {

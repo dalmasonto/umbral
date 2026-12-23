@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useNav } from "@/app/nav";
 import { useSchemaGraph } from "@/features/system/api";
 import { humanize } from "@/features/system/plugins-page";
-import { incomingKind, incomingOf, modelsInScope, onDeleteWords, outgoingKind, outgoingOf, pluginsOf, relationsInScope } from "@/features/system/schema-relations";
+import { incomingKind, incomingOf, modelsInScope, mostRelated, onDeleteWords, outgoingKind, outgoingOf, pluginsOf, relationsInScope } from "@/features/system/schema-relations";
 import type { ModelTarget, SchemaGraph } from "@/lib/api-types";
 import { cn } from "@/lib/utils";
 import { inProse } from "@/lib/text";
@@ -28,7 +28,8 @@ function SchemaBody({ graph }: { graph: SchemaGraph }) {
   const plugin = search.get("plugin");
   const scope = modelsInScope(graph, plugin);
   const labelOf = new Map(graph.nodes.map((node) => [node.table, node.label]));
-  const centre = scope.find((node) => node.table === search.get("model")) ?? scope[0];
+  // The model the address names, else the one with the most relations: never just the first by name, which may have none.
+  const centre = scope.find((node) => node.table === search.get("model")) ?? mostRelated(graph, scope);
   // The other end of a relation opens its own schema view, except a model the server says leads to the audit log (that
   // has only the log) or nowhere (named, with no link).
   const RelationName = ({ table, target }: { table: string; target: ModelTarget | undefined }) => {
