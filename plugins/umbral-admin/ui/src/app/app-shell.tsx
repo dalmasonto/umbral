@@ -21,13 +21,13 @@ function TopBar() {
           variant="outline"
           aria-label="Search"
           onClick={() => setOpen(true)}
-          className="h-8 gap-2 px-2 text-muted-foreground max-md:w-8 max-md:px-0 md:w-56 md:justify-between"
+          className="h-9 gap-2 px-2.5 text-muted-foreground max-md:w-9 max-md:px-0 md:w-80 md:justify-between"
         >
-          <span className="flex items-center gap-2">
-            <Icon name="search" className="size-3.5" />
-            <span className="hidden md:inline">Search</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <Icon name="search" className="size-4 shrink-0" />
+            <span className="hidden truncate md:inline">Search records, models and pages</span>
           </span>
-          <kbd className="hidden rounded border border-border bg-muted px-1.5 font-sans text-xs md:inline">⌘K</kbd>
+          <kbd className="hidden shrink-0 rounded border border-border bg-muted px-1.5 font-sans text-xs md:inline">⌘K</kbd>
         </Button>
         <ThemeMenu />
       </div>
