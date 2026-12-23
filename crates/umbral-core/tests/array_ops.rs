@@ -53,9 +53,11 @@ fn contains_renders_at_arrow_operator() {
         sql.contains("\"tags\""),
         "column identifier should appear quoted; got {sql}"
     );
+    // gaps8 #44: the element binds as ONE array parameter. An `ARRAY[$1]` template put the placeholder
+    // inside sea-query's `[ ... ]` quoting, so Postgres got a literal `$1` and no bound value.
     assert!(
-        sql.contains("ARRAY"),
-        "rendered SQL should include the ARRAY literal; got {sql}"
+        sql.contains("@> $1") && !sql.contains("ARRAY"),
+        "expected `@> $1` and no ARRAY[...] template; got {sql}"
     );
 }
 
@@ -68,14 +70,15 @@ fn contains_all_renders_multi_element_array() {
     // only, so the SQLite path isn't a real consumer here).
     let sql = qs.to_sql_pg();
     assert!(sql.contains("@>"), "expected `@>`; got {sql}");
+    // Three elements bind as ONE array parameter: a single `$1`, never `$2` / `$3`. (How many values
+    // are bound, and with what, is pinned in `orm/column.rs::array_predicate_values`: an integration
+    // test only sees the SQL text, which is how the old `ARRAY[$1, $2, $3]` shape passed while binding
+    // nothing.)
+    assert!(sql.contains("@> $1"), "expected `@> $1`; got {sql}");
     assert!(
-        sql.contains("ARRAY"),
-        "should render an ARRAY literal; got {sql}"
+        !sql.contains("$2") && !sql.contains("$3") && !sql.contains("ARRAY"),
+        "elements must not be spread over several placeholders; got {sql}"
     );
-    // Three values → `$1, $2, $3` in the Postgres-rendered SQL.
-    assert!(sql.contains("$1"), "expected $1 placeholder; got {sql}");
-    assert!(sql.contains("$2"), "expected $2 placeholder; got {sql}");
-    assert!(sql.contains("$3"), "expected $3 placeholder; got {sql}");
 }
 
 #[test]
@@ -146,8 +149,8 @@ fn to_sql_pg_emits_dollar_placeholders_and_at_arrow() {
     let sql = qs.to_sql_pg();
     // The operator string survives the render.
     assert!(sql.contains("@>"), "got {sql}");
-    // Two values → at least `$1` and `$2`.
-    assert!(sql.contains("$1") && sql.contains("$2"), "got {sql}");
+    // Two elements → still one array parameter.
+    assert!(sql.contains("@> $1") && !sql.contains("$2"), "got {sql}");
 }
 
 /// Type-level pin: the manager surface accepts a `&PgPool` via
@@ -233,6 +236,53 @@ async fn array_operators_filter_real_postgres_rows() {
         .await
         .unwrap();
     assert_eq!(subset.len(), 1);
+
+    // contains_all: both elements must be present IN THE SAME ROW. "info" and "boot" live together in
+    // row one, "info" and "wip" are in different rows, so the second finds nothing.
+    let both = Event::objects()
+        .filter(event::TAGS.contains_all(["info", "boot"]))
+        .fetch_pg(&pool)
+        .await
+        .unwrap();
+    assert_eq!(both.len(), 1, "info+boot are together in one row");
+    let split = Event::objects()
+        .filter(event::TAGS.contains_all(["info", "wip"]))
+        .fetch_pg(&pool)
+        .await
+        .unwrap();
+    assert_eq!(split.len(), 0, "info and wip are in different rows");
+
+    // An integer array, on the nullable column: the NULL-scores row never matches.
+    let has_20 = Event::objects()
+        .filter(event::SCORES.contains(20i64))
+        .fetch_pg(&pool)
+        .await
+        .unwrap();
+    assert_eq!(has_20.len(), 1);
+    assert_eq!(has_20[0].scores, Some(vec![10, 20, 30]));
+    let none = Event::objects()
+        .filter(event::SCORES.overlaps([999i64]))
+        .fetch_pg(&pool)
+        .await
+        .unwrap();
+    assert_eq!(none.len(), 0);
+
+    // Two array filters in ONE query: each template writes a local `$1`, so sea-query must renumber the
+    // second to `$2`. Both must bind, or Postgres rejects the statement.
+    let combined = Event::objects()
+        .filter(event::TAGS.contains("info"))
+        .filter(event::SCORES.overlaps([30i64]))
+        .fetch_pg(&pool)
+        .await
+        .unwrap();
+    assert_eq!(combined.len(), 1);
+    let combined_miss = Event::objects()
+        .filter(event::TAGS.contains("wip"))
+        .filter(event::SCORES.overlaps([30i64]))
+        .fetch_pg(&pool)
+        .await
+        .unwrap();
+    assert_eq!(combined_miss.len(), 0, "the wip row has NULL scores");
 
     let _unused = pg_sql_for(SelectStatement::new());
 }

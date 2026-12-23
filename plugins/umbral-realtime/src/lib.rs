@@ -870,7 +870,27 @@ impl RedisBroker {
         use futures_util::StreamExt;
 
         let client = redis::Client::open(url)?;
-        let mut publisher = redis::aio::ConnectionManager::new(client.clone()).await?;
+        // gaps8 #43: bound the connect. redis-rs 0.27's default
+        // `ConnectionManagerConfig` retries with `factor = 100` (a tokio-retry
+        // millisecond leftover that backon reads as a MULTIPLIER) on top of a 1 s
+        // minimum delay, six times, with no connection or response timeout, so an
+        // unreachable Redis held this pump for five to ten minutes before it could
+        // even log "reconnecting". Factor 2 and two retries give a refused port
+        // roughly 1 s + 2 s before the error; the timeouts bound a blackholed host.
+        let config = redis::aio::ConnectionManagerConfig::new()
+            .set_factor(2)
+            .set_number_of_retries(2)
+            .set_connection_timeout(std::time::Duration::from_secs(5))
+            .set_response_timeout(std::time::Duration::from_secs(5));
+        let mut publisher = redis::aio::ConnectionManager::new_with_config(client.clone(), config)
+            .await
+            .map_err(|e| {
+                redis::RedisError::from((
+                    redis::ErrorKind::IoError,
+                    "Redis unreachable",
+                    format!("{}: {e}", umbral::settings::redact_url_userinfo(url)),
+                ))
+            })?;
         let mut pubsub = client.get_async_pubsub().await?;
         pubsub.subscribe(channel).await?;
         let mut messages = pubsub.on_message();
@@ -3136,5 +3156,64 @@ mod audit_realtime4_tests {
             .ws_max_messages_per_sec(7);
         assert_eq!(p.max_connections, Some(5));
         assert_eq!(p.ws_max_messages_per_sec, 7);
+    }
+}
+
+/// gaps8 #43: the Redis pump must not sit on an unbounded connect.
+///
+/// `RedisBroker::run_once` is private (the pump only reports its error as a
+/// "reconnecting" warning), so this lives beside it. Against a closed port the
+/// first connect used to hold the pump for five to ten minutes (redis-rs 0.27's
+/// default `ConnectionManagerConfig`: `factor = 100`, no timeouts) before it could
+/// even log. No running Redis is needed: the port was free a moment ago and is
+/// closed now. The call is wrapped in a timeout so a regression is a fast, clear
+/// failure instead of a stalled test queue.
+#[cfg(all(test, feature = "redis"))]
+mod redis_connect_is_bounded {
+    use super::*;
+
+    #[tokio::test]
+    async fn run_once_against_an_unreachable_redis_errors_promptly() {
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        // A password in the URL, to prove it never reaches the error text.
+        let url = format!("redis://user:s3cret@127.0.0.1:{port}/0");
+        let registry = Arc::new(Registry::default());
+        let (_tx, mut rx) = tokio::sync::mpsc::channel::<Envelope>(1);
+
+        let started = std::time::Instant::now();
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            RedisBroker::run_once(&url, "umbral:realtime:test", &registry, &mut rx),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "RedisBroker::run_once did not return within 20 s against a closed port: \
+                 the connect is unbounded again (gaps8 #43)"
+            )
+        });
+        let elapsed = started.elapsed();
+
+        let err = result.expect_err("connecting to a closed port must be an error");
+        let text = err.to_string();
+        assert!(
+            text.contains("Redis unreachable"),
+            "the error should say Redis is unreachable: {text}"
+        );
+        assert!(
+            text.contains(&format!("127.0.0.1:{port}")),
+            "the error should name the server it could not reach: {text}"
+        );
+        assert!(
+            !text.contains("s3cret"),
+            "the password in the URL leaked into the error: {text}"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(15),
+            "an unreachable Redis took {elapsed:?} to fail; it should take a few seconds"
+        );
     }
 }

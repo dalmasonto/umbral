@@ -258,13 +258,17 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
 
     /// Pre-image of the rows this write will touch, read through the tx.
     /// Empty (and free) unless the model is `#[umbral(audited)]`.
+    ///
+    /// **Fails closed (gaps8 #74):** when the pre-image cannot be read the error is returned
+    /// before any statement runs, so the caller's transaction rolls back and the write is not
+    /// made (a write that cannot be recorded is not made).
     async fn audit_pre_in_tx(
         &mut self,
         backend: &str,
-    ) -> Vec<serde_json::Map<String, serde_json::Value>> {
+    ) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, sqlx::Error> {
         let meta = crate::migrate::ModelMeta::for_::<T>();
         if !meta.audited {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let conds: Vec<sea_query::Condition> = {
             let mut conds = Vec::new();
@@ -276,41 +280,54 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             }
             conds
         };
-        crate::orm::dynamic::audit_snapshot_in_tx(&meta, &conds, &mut *self.tx).await
+        crate::orm::dynamic::audit_before_image_in_tx(&meta, &conds, &mut *self.tx).await
     }
 
     /// Record an audited write against the rows `ids` names, through the tx.
     /// DELETE has no after-image; CREATE/UPDATE re-read the after-image BY PK
     /// on the tx connection (so it reflects the in-flight, uncommitted write).
+    ///
+    /// `written` is the set of columns the write SET (empty for a delete); a secret
+    /// column in it is recorded as `"changed"` with no value, because the images
+    /// read through the client-facing field policy never carry secret columns
+    /// (gaps8 #31). See `QuerySet::audit_post`.
     async fn audit_post_in_tx(
         &mut self,
         before: Vec<serde_json::Map<String, serde_json::Value>>,
         ids: &[serde_json::Value],
         action: &str,
+        written: &[&str],
     ) {
         let meta = crate::migrate::ModelMeta::for_::<T>();
         if !meta.audited {
             return;
         }
-        let after = if action == crate::orm::audit::DELETE {
-            Vec::new()
-        } else {
-            match crate::orm::audit::pk_in_condition(&meta, ids) {
-                Some(c) => {
-                    crate::orm::dynamic::audit_snapshot_in_tx(&meta, &[c], &mut *self.tx).await
-                }
-                None => Vec::new(),
-            }
-        };
-        let pairs = if action == crate::orm::audit::CREATE {
-            after
-                .into_iter()
-                .map(|a| (crate::orm::audit::pk_of(&meta, &a), None, Some(a)))
-                .collect()
-        } else {
-            crate::orm::dynamic::audit_pairs(&meta, before, after)
-        };
-        crate::orm::audit::record_many_in_tx(&meta, action, pairs, &mut *self.tx).await;
+        if action == crate::orm::audit::DELETE {
+            let pairs = crate::orm::dynamic::audit_pairs(&meta, before, Vec::new());
+            let marked = crate::orm::audit::secret_columns_written(&meta, written.iter().copied());
+            crate::orm::audit::record_many_in_tx_marked(
+                &meta,
+                action,
+                pairs,
+                &marked,
+                &mut *self.tx,
+            )
+            .await;
+            return;
+        }
+        // CREATE/UPDATE: re-read the after-image BY PK on the tx connection. gaps8 #74: if it
+        // cannot be read the write still happened, so the helper records "after-image
+        // unavailable" instead of diffing an empty image.
+        let written: Vec<String> = written.iter().map(|w| w.to_string()).collect();
+        crate::orm::dynamic::audit_record_after_in_tx(
+            &meta,
+            action,
+            before,
+            ids,
+            &written,
+            &mut *self.tx,
+        )
+        .await;
     }
 
     // -----------------------------------------------------------------------
@@ -340,13 +357,20 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         let backend = self.tx.backend_name();
         // gaps6 #16: pre-image for the audit trail, read through the tx before
         // the rows are gone. Empty (and free) unless the model is audited.
-        let audit_before = self.audit_pre_in_tx(backend).await;
+        let audit_before = self.audit_pre_in_tx(backend).await?;
         let mut stmt = self.qs.build_delete_for(backend);
         let pk = pk_field::<T>();
         let has_sub =
             pk.is_some() && crate::signals::has_subscribers(&format!("post_delete:{}", T::TABLE));
         if has_sub {
-            stmt.returning_all();
+            match crate::orm::write::typed_returning::<T>() {
+                Some(clause) => {
+                    stmt.returning(clause);
+                }
+                None => {
+                    stmt.returning_all();
+                }
+            }
         } else if let Some(field) = pk {
             stmt.returning_col(sea_query::Alias::new(field.name));
         }
@@ -404,7 +428,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         // bulk-signal buffering below moves `ids`). Runs through the tx, so it
         // rolls back with the delete it describes.
         if count > 0 {
-            self.audit_post_in_tx(audit_before, &ids, crate::orm::audit::DELETE)
+            self.audit_post_in_tx(audit_before, &ids, crate::orm::audit::DELETE, &[])
                 .await;
         }
         if !ids.is_empty() {
@@ -456,7 +480,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         let backend = self.tx.backend_name();
         // gaps6 #16: a soft delete is logged as a DELETE, matching the non-tx
         // `soft_delete_update`. Pre-image read through the tx before stamping.
-        let audit_before = self.audit_pre_in_tx(backend).await;
+        let audit_before = self.audit_pre_in_tx(backend).await?;
         let now = chrono::Utc::now();
         let table = crate::db::router::schema_qualified_table(T::TABLE);
 
@@ -527,7 +551,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         // gaps6 #16: audit the soft delete as a DELETE (needs `&ids`; the bulk
         // signal below moves `ids`).
         if count > 0 {
-            self.audit_post_in_tx(audit_before, &ids, crate::orm::audit::DELETE)
+            self.audit_post_in_tx(audit_before, &ids, crate::orm::audit::DELETE, &[])
                 .await;
         }
         if !ids.is_empty() {
@@ -551,7 +575,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         let backend = self.tx.backend_name();
         // gaps6 #16: pre-image for the audit trail, read through the tx before
         // the UPDATE lands. Empty (and free) unless the model is audited.
-        let audit_before = self.audit_pre_in_tx(backend).await;
+        let audit_before = self.audit_pre_in_tx(backend).await?;
         let mut stmt = self.qs.build_update_for(backend, &values, true)?;
         let input_values = values;
         let pk = pk_field::<T>();
@@ -601,8 +625,13 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         // bulk signal below moves `ids`). The after-image is re-read by PK
         // through the tx, so it reflects the in-flight UPDATE.
         if count > 0 {
-            self.audit_post_in_tx(audit_before, &ids, crate::orm::audit::UPDATE)
-                .await;
+            self.audit_post_in_tx(
+                audit_before,
+                &ids,
+                crate::orm::audit::UPDATE,
+                &input_values.keys().map(String::as_str).collect::<Vec<_>>(),
+            )
+            .await;
         }
         if !ids.is_empty() {
             let table = T::TABLE;
@@ -628,10 +657,17 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             + serde::Serialize,
     {
         let backend = self.tx.backend_name();
-        let audit_before = self.audit_pre_in_tx(backend).await;
+        let audit_before = self.audit_pre_in_tx(backend).await?;
         let mut stmt = self.qs.build_update_for(backend, &values, true)?;
         let input_values = values;
-        stmt.returning_all();
+        match crate::orm::write::typed_returning::<T>() {
+            Some(clause) => {
+                stmt.returning(clause);
+            }
+            None => {
+                stmt.returning_all();
+            }
+        }
 
         let rows: Vec<T> = match self.tx.backend_name() {
             "sqlite" => {
@@ -668,8 +704,13 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
                 })
                 .unwrap_or_default();
             if !ids.is_empty() {
-                self.audit_post_in_tx(audit_before, &ids, crate::orm::audit::UPDATE)
-                    .await;
+                self.audit_post_in_tx(
+                    audit_before,
+                    &ids,
+                    crate::orm::audit::UPDATE,
+                    &input_values.keys().map(String::as_str).collect::<Vec<_>>(),
+                )
+                .await;
                 let table = T::TABLE;
                 self.tx.push_pending_signal(Box::new(move || {
                     Box::pin(async move {

@@ -1,0 +1,50 @@
+---
+title: Internal models
+description: "#[umbral(internal)] keeps a framework or plugin table off generic data APIs like REST unless the operator opts in."
+sidebar_position: 28
+icon: lock-keyhole
+tags: [orm, security, plugins, rest]
+badge: new
+---
+
+# Internal models
+
+Some tables are not application data. A user table, a bearer-token table, a session store, a job queue, a request log and the audit trail are the framework's own state, and putting `GET /api/<table>/` in front of them is almost never what you meant. `#[umbral(internal)]` marks a model as that kind of table. A generic data API (today, `RestPlugin`) skips it **by default**, and you serve it only by naming it.
+
+```rust
+use umbral::prelude::*;
+
+#[derive(Model)]
+#[umbral(table = "billing_ledger", internal)]
+struct Ledger {
+    id: i64,
+    account_id: i64,
+    amount_cents: i64,
+}
+```
+
+With `RestPlugin::default()` mounted, `GET /api/billing_ledger/` is a `404`, even if you set a permissive default permission. To serve it anyway, say so:
+
+```rust
+RestPlugin::default().expose(["billing_ledger"])
+```
+
+An exposed internal table is still governed by whatever permission class you give it, and its `#[umbral(secret)]` columns are still stripped.
+
+## Who sets it
+
+The plugin that owns a table marks it, so the REST plugin never keeps a list of other plugins' table names. If you write a plugin that ships a model, add `internal` to every model that holds credentials, personal data, job payloads, logs or anything else a visitor to `/api/` should not browse. Built-in plugins already mark: users, bearer tokens and verification challenges (`auth_*`), sessions, the permission tables, the task queue and periodic schedule, request logs, tenants, linked OAuth accounts, media tracking, the admin's own preference and audit tables, and `umbral_audit`.
+
+Your own application models are **not** internal unless you say so; they keep serving exactly as before.
+
+## What it is not
+
+- **Not a permission.** It decides which tables a generic data API offers, not who may call it. The admin still lists internal models for staff who may manage them.
+- **Not column privacy.** Hiding a column from responses is [`#[umbral(secret)]` and `private`](/docs/v0.0.1/orm/field-privacy). A model can be both: `AuthChallenge` is `internal`, and its `secret_hash` is `secret`, so it never leaves the server even if an operator exposes the table.
+- **Not a schema change.** The flag is never written to a migration snapshot, so adding it to a model generates no migration.
+
+## Prove your plugin does it
+
+Boot your plugin next to `RestPlugin::default()`, walk `Plugin::models()`, and assert that every table answers `404` unless you list it, with a reason, in a `PUBLIC_BY_DESIGN` constant. A table added to the plugin later then fails the test until someone decides. The built-in plugins each ship one: see `plugins/umbral-sessions/tests/rest_internal_default.rs` for the smallest.
+
+Design rationale: [`docs/decisions/2026-12-23-internal-model-marker.md`](https://github.com/dalmasonto/umbral/blob/main/docs/decisions/2026-12-23-internal-model-marker.md).

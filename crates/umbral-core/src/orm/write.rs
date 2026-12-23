@@ -1212,6 +1212,74 @@ pub fn normalize_json(trim: bool, lowercase: bool, v: &JsonValue) -> Option<Json
 /// Sea-query value representing SQL NULL for the given SqlType. The
 /// variant tag matters for sea-query's encoding even when the inner
 /// option is `None`.
+/// True for the three Postgres-only, text-backed field types that need an explicit cast
+/// at the SQL boundary (gaps8 #45, #71): `xml`, `ltree` and `bit varying`.
+///
+/// They are Rust `String`s, but Postgres refuses a text parameter for such a column on
+/// write (SQLSTATE 42804) and sqlx refuses a `String` decode of such a column on read, so
+/// writes cast the bound value TO the type and reads / RETURNING cast the column TO text.
+pub(crate) fn is_text_backed_pg_type(ty: SqlType) -> bool {
+    matches!(ty, SqlType::Xml | SqlType::Ltree | SqlType::Bit)
+}
+
+/// The Postgres type a bound value must be cast TO for a text-backed column, or `None`.
+///
+/// `bit varying` is spelled out (not `varbit`) to match the DDL the migration engine emits.
+fn text_backed_cast_name(ty: SqlType) -> Option<&'static str> {
+    match ty {
+        SqlType::Xml => Some("xml"),
+        SqlType::Ltree => Some("ltree"),
+        SqlType::Bit => Some("bit varying"),
+        _ => None,
+    }
+}
+
+/// The INSERT / UPDATE expression for one bound column value (gaps8 #45).
+///
+/// `json_to_sea_value` binds xml / ltree / bit varying as a TEXT parameter, and Postgres
+/// refuses a text parameter for such a column (SQLSTATE 42804). Those three are wrapped in
+/// `CAST($n AS <type>)`, which also makes Postgres validate the value (a malformed XML
+/// document is refused, not stored). Every other column is the plain bound value, so the SQL
+/// of every other model is exactly what it was.
+pub(crate) fn bound_value_expr(ty: SqlType, value: SeaValue) -> sea_query::SimpleExpr {
+    match text_backed_cast_name(ty) {
+        Some(name) => sea_query::Expr::val(value).cast_as(sea_query::Alias::new(name)),
+        None => value.into(),
+    }
+}
+
+/// [`returning_with_text_casts`] for a typed model's `FIELDS`.
+pub(crate) fn typed_returning<T: crate::orm::Model>() -> Option<sea_query::ReturningClause> {
+    returning_with_text_casts(T::FIELDS.iter().map(|f| (f.name, f.ty)))
+}
+
+/// A `RETURNING` list that reads xml / ltree / bit varying columns as text, for a
+/// statement whose returned rows are decoded as strings.
+///
+/// `None` when none of `cols` needs the cast: the caller keeps `returning_all()`, so every
+/// other model's statement is byte for byte what it was. Column names come from model
+/// metadata and are quoted here regardless.
+pub(crate) fn returning_with_text_casts<'a>(
+    cols: impl IntoIterator<Item = (&'a str, SqlType)>,
+) -> Option<sea_query::ReturningClause> {
+    let cols: Vec<(&str, SqlType)> = cols.into_iter().collect();
+    if !cols.iter().any(|(_, ty)| is_text_backed_pg_type(*ty)) {
+        return None;
+    }
+    let exprs = cols
+        .into_iter()
+        .map(|(name, ty)| {
+            if is_text_backed_pg_type(ty) {
+                let quoted = format!("\"{}\"", name.replace('"', "\"\""));
+                sea_query::Expr::cust(format!("CAST({quoted} AS text) AS {quoted}"))
+            } else {
+                sea_query::Expr::col(sea_query::Alias::new(name)).into()
+            }
+        })
+        .collect();
+    Some(sea_query::ReturningClause::Exprs(exprs))
+}
+
 pub(crate) fn null_for(sql_type: SqlType) -> SeaValue {
     match sql_type {
         SqlType::Boolean => SeaValue::Bool(None),
@@ -1412,6 +1480,93 @@ pub fn is_default_pk(sql_type: SqlType, value: &JsonValue) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The control for every other model: a column that is not xml / ltree / bit varying binds
+    /// as the plain value, exactly what it did before, so no other model's SQL changes.
+    #[test]
+    fn bound_value_expr_is_the_plain_value_for_every_other_type() {
+        let text = SeaValue::String(Some(Box::new("v".to_string())));
+        let int = SeaValue::BigInt(Some(7));
+        for (ty, value) in [
+            (SqlType::Text, text.clone()),
+            (SqlType::BigInt, int.clone()),
+            (SqlType::Integer, SeaValue::Int(Some(7))),
+            (SqlType::Boolean, SeaValue::Bool(Some(true))),
+            (
+                SqlType::Json,
+                SeaValue::Json(Some(Box::new(serde_json::json!({"a": 1})))),
+            ),
+            (SqlType::ForeignKey, int),
+            (SqlType::Inet, text.clone()),
+            (SqlType::MacAddr, text.clone()),
+            (SqlType::FullText, text.clone()),
+            (SqlType::Uuid, SeaValue::Uuid(None)),
+            (SqlType::Timestamptz, SeaValue::ChronoDateTimeUtc(None)),
+            (SqlType::Bytes, SeaValue::Bytes(None)),
+        ] {
+            assert_eq!(
+                bound_value_expr(ty, value.clone()),
+                sea_query::SimpleExpr::from(value),
+                "{ty:?} must bind as the plain value"
+            );
+        }
+    }
+
+    #[test]
+    fn bound_value_expr_casts_only_the_text_backed_types() {
+        use sea_query::{Alias, PostgresQueryBuilder, Query};
+        let text = |s: &str| SeaValue::String(Some(Box::new(s.to_string())));
+        let (sql, values) = Query::insert()
+            .into_table(Alias::new("t"))
+            .columns([
+                Alias::new("a"),
+                Alias::new("b"),
+                Alias::new("c"),
+                Alias::new("d"),
+                Alias::new("e"),
+            ])
+            .values_panic([
+                bound_value_expr(SqlType::Xml, text("<a/>")),
+                bound_value_expr(SqlType::Ltree, text("A.B")),
+                bound_value_expr(SqlType::Bit, text("101")),
+                bound_value_expr(SqlType::Text, text("plain")),
+                bound_value_expr(SqlType::Xml, SeaValue::String(None)),
+            ])
+            .build(PostgresQueryBuilder);
+        assert_eq!(
+            sql,
+            r#"INSERT INTO "t" ("a", "b", "c", "d", "e") VALUES (CAST($1 AS xml), CAST($2 AS ltree), CAST($3 AS bit varying), $4, CAST($5 AS xml))"#
+        );
+        assert_eq!(values.0.len(), 5, "every value is still a bound parameter");
+    }
+
+    #[test]
+    fn returning_casts_only_the_text_backed_columns_and_only_when_there_are_some() {
+        use sea_query::{Alias, PostgresQueryBuilder, Query};
+        let render = |clause: sea_query::ReturningClause| {
+            Query::delete()
+                .from_table(Alias::new("t"))
+                .returning(clause)
+                .to_string(PostgresQueryBuilder)
+        };
+        let with = returning_with_text_casts([
+            ("id", SqlType::BigInt),
+            ("body", SqlType::Xml),
+            ("path", SqlType::Ltree),
+            ("flags", SqlType::Bit),
+            ("title", SqlType::Text),
+        ])
+        .expect("a model with text-backed columns gets an explicit list");
+        assert_eq!(
+            render(with),
+            r#"DELETE FROM "t" RETURNING "id", CAST("body" AS text) AS "body", CAST("path" AS text) AS "path", CAST("flags" AS text) AS "flags", "title""#
+        );
+        assert!(
+            returning_with_text_casts([("id", SqlType::BigInt), ("title", SqlType::Text)])
+                .is_none(),
+            "a model with none of the three types keeps returning_all(), unchanged"
+        );
+    }
 
     #[test]
     fn json_to_sea_value_passes_basic_types() {

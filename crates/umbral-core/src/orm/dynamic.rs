@@ -1184,7 +1184,9 @@ impl<'a> DynQuerySet<'a> {
         let mut q = Query::select();
         q.distinct();
         q.from(crate::db::router::schema_qualified_table(&self.meta.table));
-        q.column(Alias::new(col));
+        // `DISTINCT` over an xml column is a database error (xml has no equality
+        // operator), so the cast matters here beyond the decode.
+        push_dyn_column(&mut q, &self.meta.fields, col);
         let where_clauses = self.effective_where_clauses();
         for cond in &where_clauses {
             q.cond_where(cond.clone());
@@ -1247,7 +1249,7 @@ impl<'a> DynQuerySet<'a> {
         // gaps3 #54: once the DELETE runs the row is gone — the pre-image IS the
         // record. Snapshot before, not after.
         let audit_before = if self.meta.audited {
-            audit_snapshot(self.meta, &where_clauses).await
+            audit_before_image(self.meta, &where_clauses).await?
         } else {
             Vec::new()
         };
@@ -1282,7 +1284,19 @@ impl<'a> DynQuerySet<'a> {
             q.cond_where(cond.clone());
         }
         if has_sub {
-            q.returning_all();
+            // gaps8 #71: the returned rows are decoded as text, so an xml / ltree / bit
+            // varying column is returned as `CAST(.. AS text)`. Any other model keeps
+            // `RETURNING *`.
+            match crate::orm::write::returning_with_text_casts(
+                self.meta.fields.iter().map(|c| (c.name.as_str(), c.ty)),
+            ) {
+                Some(clause) => {
+                    q.returning(clause);
+                }
+                None => {
+                    q.returning_all();
+                }
+            }
         }
 
         let (rows_affected, full_rows) =
@@ -1369,7 +1383,7 @@ impl<'a> DynQuerySet<'a> {
         // anyone reading the log. Record it as one, or the audit trail will not
         // say what a human means by "deleted".
         let audit_before = if self.meta.audited {
-            audit_snapshot(self.meta, &where_clauses).await
+            audit_before_image(self.meta, &where_clauses).await?
         } else {
             Vec::new()
         };
@@ -1600,24 +1614,39 @@ impl<'a> DynQuerySet<'a> {
 
         let mut q = Query::update();
         q.table(crate::db::router::schema_qualified_table(&self.meta.table));
-        q.value(Alias::new(col), sea_value);
+        q.value(
+            Alias::new(col),
+            crate::orm::write::bound_value_expr(col_meta.ty, sea_value),
+        );
         let where_clauses = self.effective_where_clauses();
         for cond in &where_clauses {
             q.cond_where(cond.clone());
         }
+        // gaps8 #73 / #80: a single-cell edit (the admin's inline edit, and its password
+        // change through `update_server_column`) is a write like any other, so an audited
+        // model reads its before-image first and records the UPDATE afterwards.
+        let audit_before = if self.meta.audited {
+            audit_before_image(self.meta, &where_clauses).await?
+        } else {
+            Vec::new()
+        };
 
-        match resolve_pool_dyn(self.meta, crate::db::RouteOp::Write) {
+        let rows_affected = match resolve_pool_dyn(self.meta, crate::db::RouteOp::Write) {
             DbPool::Sqlite(pool) => {
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
                 let res = sqlx::query_with(&sql, values).execute(&pool).await?;
-                Ok(res.rows_affected())
+                res.rows_affected()
             }
             DbPool::Postgres(pool) => {
                 let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
                 let res = sqlx::query_with(&sql, values).execute(&pool).await?;
-                Ok(res.rows_affected())
+                res.rows_affected()
             }
+        };
+        if self.meta.audited && !audit_before.is_empty() {
+            audit_record_update(self.meta, audit_before, &[col.to_string()]).await;
         }
+        Ok(rows_affected)
     }
 
     /// Terminal: `UPDATE <table> SET <col1> = ?, <col2> = ?, ...` with
@@ -1632,22 +1661,33 @@ impl<'a> DynQuerySet<'a> {
         skip: &[String],
     ) -> Result<u64, DynError> {
         self.ensure_writable()?;
-        let Some(q) = self.build_update_form_query(form, skip)? else {
+        let Some((q, written)) = self.build_update_form_query(form, skip)? else {
             return Ok(0);
         };
+        // gaps8 #73 / #80: the admin's edit forms write through here, and an audited model
+        // records every edit: before-image first, UPDATE row afterwards.
+        let audit_before = if self.meta.audited {
+            audit_before_image(self.meta, &self.effective_where_clauses()).await?
+        } else {
+            Vec::new()
+        };
 
-        match resolve_pool_dyn(self.meta, crate::db::RouteOp::Write) {
+        let rows_affected = match resolve_pool_dyn(self.meta, crate::db::RouteOp::Write) {
             DbPool::Sqlite(pool) => {
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
                 let res = sqlx::query_with(&sql, values).execute(&pool).await?;
-                Ok(res.rows_affected())
+                res.rows_affected()
             }
             DbPool::Postgres(pool) => {
                 let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
                 let res = sqlx::query_with(&sql, values).execute(&pool).await?;
-                Ok(res.rows_affected())
+                res.rows_affected()
             }
+        };
+        if self.meta.audited && !audit_before.is_empty() {
+            audit_record_update(self.meta, audit_before, &written).await;
         }
+        Ok(rows_affected)
     }
 
     /// Build the `UPDATE` statement (SET clauses + accumulated WHERE)
@@ -1661,8 +1701,10 @@ impl<'a> DynQuerySet<'a> {
         &self,
         form: &HashMap<String, String>,
         skip: &[String],
-    ) -> Result<Option<sea_query::UpdateStatement>, DynError> {
+    ) -> Result<Option<(sea_query::UpdateStatement, Vec<String>)>, DynError> {
         let mut q = Query::update();
+        // The columns this statement SETS, for the audit trail's secret-column markers.
+        let mut written: Vec<String> = Vec::new();
         q.table(crate::db::router::schema_qualified_table(&self.meta.table));
         let mut any = false;
         for col in &self.meta.fields {
@@ -1691,6 +1733,7 @@ impl<'a> DynQuerySet<'a> {
                     Alias::new(&col.name),
                     crate::orm::write::user_for_column(col.ty),
                 );
+                written.push(col.name.clone());
                 any = true;
                 continue;
             }
@@ -1699,6 +1742,7 @@ impl<'a> DynQuerySet<'a> {
                     Alias::new(&col.name),
                     crate::orm::write::now_for_column(col.ty),
                 );
+                written.push(col.name.clone());
                 any = true;
                 continue;
             }
@@ -1731,7 +1775,11 @@ impl<'a> DynQuerySet<'a> {
                     }));
                 }
             };
-            q.value(Alias::new(&col.name), sea_value);
+            q.value(
+                Alias::new(&col.name),
+                crate::orm::write::bound_value_expr(col.ty, sea_value),
+            );
+            written.push(col.name.clone());
             any = true;
         }
         if !any {
@@ -1741,7 +1789,7 @@ impl<'a> DynQuerySet<'a> {
         for cond in &where_clauses {
             q.cond_where(cond.clone());
         }
-        Ok(Some(q))
+        Ok(Some((q, written)))
     }
 
     /// Transaction-aware sibling of [`Self::update_form`]. Builds and
@@ -1758,24 +1806,35 @@ impl<'a> DynQuerySet<'a> {
         skip: &[String],
     ) -> Result<u64, DynError> {
         self.ensure_writable()?;
-        let Some(q) = self.build_update_form_query(form, skip)? else {
+        let Some((q, written)) = self.build_update_form_query(form, skip)? else {
             return Ok(0);
         };
+        // gaps8 #73 / #80: read through the open `tx`, record through it too, so the audit
+        // row commits or rolls back with the write.
+        let audit_before = if self.meta.audited {
+            audit_before_image_in_tx(self.meta, &self.effective_where_clauses(), tx).await?
+        } else {
+            Vec::new()
+        };
 
-        match tx.backend_name() {
+        let rows_affected = match tx.backend_name() {
             "sqlite" => {
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
                 let inner = tx.as_sqlite_mut().expect("sqlite backend_name");
                 let res = sqlx::query_with(&sql, values).execute(&mut **inner).await?;
-                Ok(res.rows_affected())
+                res.rows_affected()
             }
             _ => {
                 let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
                 let inner = tx.as_pg_mut().expect("postgres backend_name");
                 let res = sqlx::query_with(&sql, values).execute(&mut **inner).await?;
-                Ok(res.rows_affected())
+                res.rows_affected()
             }
+        };
+        if self.meta.audited && !audit_before.is_empty() {
+            audit_record_update_in_tx(self.meta, audit_before, &written, tx).await;
         }
+        Ok(rows_affected)
     }
 
     /// Terminal: `INSERT INTO <table> (...) VALUES (...)` from a form
@@ -1792,12 +1851,12 @@ impl<'a> DynQuerySet<'a> {
         skip: &[String],
     ) -> Result<InsertedPk, DynError> {
         self.ensure_writable()?;
-        let Some(mut q) = self.build_insert_form_query(form, skip)? else {
+        let Some((mut q, written)) = self.build_insert_form_query(form, skip)? else {
             return Ok(InsertedPk::None);
         };
         let pk_col = self.meta.fields.iter().find(|c| c.primary_key);
 
-        match resolve_pool_dyn(self.meta, crate::db::RouteOp::Write) {
+        let inserted: InsertedPk = match resolve_pool_dyn(self.meta, crate::db::RouteOp::Write) {
             DbPool::Sqlite(pool) => {
                 // Integer PK: `last_insert_rowid` IS the PK, no RETURNING needed.
                 // Non-integer PK (String/Uuid): the rowid is NOT the key, so ask
@@ -1807,12 +1866,12 @@ impl<'a> DynQuerySet<'a> {
                         q.returning_col(Alias::new(&pk.name));
                         let (sql, vals) = q.build_sqlx(SqliteQueryBuilder);
                         let row = sqlx::query_with(&sql, vals).fetch_one(&pool).await?;
-                        Ok(InsertedPk::Text(decode_to_string(&row, pk)?))
+                        InsertedPk::Text(decode_to_string(&row, pk)?)
                     }
                     _ => {
                         let (sql, vals) = q.build_sqlx(SqliteQueryBuilder);
                         let res = sqlx::query_with(&sql, vals).execute(&pool).await?;
-                        Ok(InsertedPk::Int(res.last_insert_rowid()))
+                        InsertedPk::Int(res.last_insert_rowid())
                     }
                 }
             }
@@ -1824,16 +1883,24 @@ impl<'a> DynQuerySet<'a> {
                         q.returning_col(Alias::new(&pk.name));
                         let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
                         let row = sqlx::query_with(&sql, vals).fetch_one(&pool).await?;
-                        Ok(pg_inserted_pk(&row, pk)?)
+                        pg_inserted_pk(&row, pk)?
                     }
                     None => {
                         let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
                         let _ = sqlx::query_with(&sql, vals).execute(&pool).await?;
-                        Ok(InsertedPk::None)
+                        InsertedPk::None
                     }
                 }
             }
+        };
+        // gaps8 #73 / #80: the form insert is a write like any other, so an audited model
+        // records it, with the after-image read back by the new row's primary key.
+        if self.meta.audited
+            && let Some(pk) = audit_inserted_pk(&inserted)
+        {
+            audit_record_create(self.meta, &pk, &written).await;
         }
+        Ok(inserted)
     }
 
     /// Build the `INSERT` statement for [`Self::insert_form`] /
@@ -1848,9 +1915,9 @@ impl<'a> DynQuerySet<'a> {
         &self,
         form: &HashMap<String, String>,
         skip: &[String],
-    ) -> Result<Option<sea_query::InsertStatement>, DynError> {
+    ) -> Result<Option<(sea_query::InsertStatement, Vec<String>)>, DynError> {
         let mut cols: Vec<&str> = Vec::new();
-        let mut values: Vec<SeaValue> = Vec::new();
+        let mut values: Vec<sea_query::SimpleExpr> = Vec::new();
         for col in &self.meta.fields {
             if skip.iter().any(|s| s == &col.name) {
                 continue;
@@ -1884,14 +1951,14 @@ impl<'a> DynQuerySet<'a> {
             // form carried — you cannot create a row authored by someone else.
             if col.auto_user_add || col.auto_user {
                 cols.push(&col.name);
-                values.push(crate::orm::write::user_for_column(col.ty));
+                values.push(crate::orm::write::user_for_column(col.ty).into());
                 continue;
             }
             if (col.auto_now_add || col.auto_now)
                 && form.get(&col.name).is_none_or(|v| v.is_empty())
             {
                 cols.push(&col.name);
-                values.push(crate::orm::write::now_for_column(col.ty));
+                values.push(crate::orm::write::now_for_column(col.ty).into());
                 continue;
             }
             let raw = form.get(&col.name).map(|s| s.as_str()).unwrap_or("");
@@ -1907,7 +1974,7 @@ impl<'a> DynQuerySet<'a> {
                 }
             };
             cols.push(&col.name);
-            values.push(sea_value);
+            values.push(crate::orm::write::bound_value_expr(col.ty, sea_value));
         }
         if cols.is_empty() {
             return Ok(None);
@@ -1916,9 +1983,9 @@ impl<'a> DynQuerySet<'a> {
         let mut q = Query::insert();
         q.into_table(crate::db::router::schema_qualified_table(&self.meta.table));
         q.columns(cols.iter().map(|c| Alias::new(*c)).collect::<Vec<_>>());
-        let exprs: Vec<sea_query::SimpleExpr> = values.into_iter().map(Into::into).collect();
-        q.values_panic(exprs);
-        Ok(Some(q))
+        q.values_panic(values);
+        let written: Vec<String> = cols.iter().map(|c| c.to_string()).collect();
+        Ok(Some((q, written)))
     }
 
     /// Transaction-aware sibling of [`Self::insert_form`]. Builds and
@@ -1936,12 +2003,12 @@ impl<'a> DynQuerySet<'a> {
         skip: &[String],
     ) -> Result<InsertedPk, DynError> {
         self.ensure_writable()?;
-        let Some(mut q) = self.build_insert_form_query(form, skip)? else {
+        let Some((mut q, written)) = self.build_insert_form_query(form, skip)? else {
             return Ok(InsertedPk::None);
         };
         let pk_col = self.meta.fields.iter().find(|c| c.primary_key);
 
-        match tx.backend_name() {
+        let inserted: InsertedPk = match tx.backend_name() {
             "sqlite" => {
                 let inner = tx.as_sqlite_mut().expect("sqlite backend_name");
                 // Same split as the pool path: integer PK via last_insert_rowid,
@@ -1951,12 +2018,12 @@ impl<'a> DynQuerySet<'a> {
                         q.returning_col(Alias::new(&pk.name));
                         let (sql, vals) = q.build_sqlx(SqliteQueryBuilder);
                         let row = sqlx::query_with(&sql, vals).fetch_one(&mut **inner).await?;
-                        Ok(InsertedPk::Text(decode_to_string(&row, pk)?))
+                        InsertedPk::Text(decode_to_string(&row, pk)?)
                     }
                     _ => {
                         let (sql, vals) = q.build_sqlx(SqliteQueryBuilder);
                         let res = sqlx::query_with(&sql, vals).execute(&mut **inner).await?;
-                        Ok(InsertedPk::Int(res.last_insert_rowid()))
+                        InsertedPk::Int(res.last_insert_rowid())
                     }
                 }
             }
@@ -1969,16 +2036,24 @@ impl<'a> DynQuerySet<'a> {
                         q.returning_col(Alias::new(&pk.name));
                         let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
                         let row = sqlx::query_with(&sql, vals).fetch_one(&mut **inner).await?;
-                        Ok(pg_inserted_pk(&row, pk)?)
+                        pg_inserted_pk(&row, pk)?
                     }
                     None => {
                         let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
                         let _ = sqlx::query_with(&sql, vals).execute(&mut **inner).await?;
-                        Ok(InsertedPk::None)
+                        InsertedPk::None
                     }
                 }
             }
+        };
+        // gaps8 #73 / #80: the form insert is a write like any other, so an audited model
+        // records it, with the after-image read back by the new row's primary key.
+        if self.meta.audited
+            && let Some(pk) = audit_inserted_pk(&inserted)
+        {
+            audit_record_create_in_tx(self.meta, &pk, &written, tx).await;
         }
+        Ok(inserted)
     }
 
     /// Terminal: fetch every row, decoding each cell to its string
@@ -1993,7 +2068,7 @@ impl<'a> DynQuerySet<'a> {
         let mut q = Query::select();
         q.from(crate::db::router::schema_qualified_table(&self.meta.table));
         for c in &select_cols {
-            q.column(Alias::new(c));
+            push_dyn_column(&mut q, &self.meta.fields, c);
         }
         for (alias, expr) in &self.extra_selects {
             q.expr_as(expr.clone(), Alias::new(alias));
@@ -2072,7 +2147,7 @@ impl<'a> DynQuerySet<'a> {
         let mut q = Query::select();
         q.from(crate::db::router::schema_qualified_table(&self.meta.table));
         for c in &select_cols {
-            q.column(Alias::new(c));
+            push_dyn_column(&mut q, &self.meta.fields, c);
         }
         for (alias, expr) in &self.extra_selects {
             q.expr_as(expr.clone(), Alias::new(alias));
@@ -2202,7 +2277,7 @@ impl<'a> DynQuerySet<'a> {
         let mut q = Query::select();
         q.from(crate::db::router::schema_qualified_table(&self.meta.table));
         for c in &select_cols {
-            q.column(Alias::new(c));
+            push_dyn_column(&mut q, &self.meta.fields, c);
         }
         for (alias, expr) in &self.extra_selects {
             q.expr_as(expr.clone(), Alias::new(alias));
@@ -2639,7 +2714,7 @@ impl<'a> DynQuerySet<'a> {
         let mut q = Query::select();
         q.from(crate::db::router::schema_qualified_table(&self.meta.table));
         for c in &select_cols {
-            q.column(Alias::new(c));
+            push_dyn_column(&mut q, &self.meta.fields, c);
         }
         for cond in &self.effective_where_clauses() {
             q.cond_where(cond.clone());
@@ -2717,7 +2792,7 @@ impl<'a> DynQuerySet<'a> {
         let mut q = Query::select();
         q.from(crate::db::router::schema_qualified_table(&self.meta.table));
         for c in &self.meta.fields {
-            q.column(Alias::new(&c.name));
+            push_dyn_column(&mut q, &self.meta.fields, &c.name);
         }
         let where_clauses = self.effective_where_clauses();
         for cond in &where_clauses {
@@ -2799,7 +2874,7 @@ impl<'a> DynQuerySet<'a> {
         // path column-for-column — this is not a redaction regression, just a
         // wider in-memory SELECT for an audit-only, non-reader-facing read.
         for c in &self.meta.fields {
-            q.column(Alias::new(&c.name));
+            push_dyn_column(&mut q, &self.meta.fields, &c.name);
         }
         let where_clauses = self.effective_where_clauses();
         for cond in &where_clauses {
@@ -2961,7 +3036,7 @@ impl<'a> DynQuerySet<'a> {
                 let mut sel = Query::select();
                 sel.from(crate::db::router::schema_qualified_table(&self.meta.table));
                 for c in &self.meta.fields {
-                    sel.column(Alias::new(&c.name));
+                    push_dyn_column(&mut sel, &self.meta.fields, &c.name);
                 }
                 sel.cond_where(Condition::all().add(pk_pred));
                 let (sel_sql, sel_vals) = sel.build_sqlx(SqliteQueryBuilder);
@@ -2982,7 +3057,16 @@ impl<'a> DynQuerySet<'a> {
                 // row in one round trip. sea-query's chained
                 // `returning_col` calls don't accumulate, so we use the
                 // explicit "all columns" variant.
-                q.returning_all();
+                match crate::orm::write::returning_with_text_casts(
+                    self.meta.fields.iter().map(|c| (c.name.as_str(), c.ty)),
+                ) {
+                    Some(clause) => {
+                        q.returning(clause);
+                    }
+                    None => {
+                        q.returning_all();
+                    }
+                }
                 let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
                 let mut out = serde_json::Map::new();
                 {
@@ -3028,12 +3112,24 @@ impl<'a> DynQuerySet<'a> {
         // Boxed because the audit row is itself written through `insert_json` —
         // a real cycle. It terminates: the audit table is not `audited`, so
         // `record` returns before writing another.
-        Box::pin(crate::orm::audit::record(
+        //
+        // gaps8 #31: `out` is the row as a CLIENT may see it, so it cannot carry the
+        // secret columns this insert wrote. Derive their `"changed"` markers from the
+        // write set (the post-normalisation body) instead of reading a secret value
+        // back; a null secret is not a recorded value, as on the typed create path.
+        let marked = crate::orm::audit::secret_columns_written(
+            self.meta,
+            body.iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, _)| k.as_str()),
+        );
+        Box::pin(crate::orm::audit::record_marked(
             self.meta,
             &crate::orm::audit::pk_of(self.meta, &out),
             crate::orm::audit::CREATE,
             None,
             Some(&out),
+            &marked,
         ))
         .await;
         Ok(out)
@@ -3111,7 +3207,7 @@ impl<'a> DynQuerySet<'a> {
             pk_ty,
         } = plan;
 
-        match tx.backend_name() {
+        let out = match tx.backend_name() {
             "sqlite" => {
                 let (sql, vals) = q.build_sqlx(SqliteQueryBuilder);
                 let res = {
@@ -3141,7 +3237,7 @@ impl<'a> DynQuerySet<'a> {
                 let mut sel = Query::select();
                 sel.from(crate::db::router::schema_qualified_table(&self.meta.table));
                 for c in &self.meta.fields {
-                    sel.column(Alias::new(&c.name));
+                    push_dyn_column(&mut sel, &self.meta.fields, &c.name);
                 }
                 sel.cond_where(Condition::all().add(pk_pred));
                 let (sel_sql, sel_vals) = sel.build_sqlx(SqliteQueryBuilder);
@@ -3159,10 +3255,19 @@ impl<'a> DynQuerySet<'a> {
                 let pk_value = out.get(&pk_name).cloned();
                 write_m2m_junctions_in_tx(self.meta, pk_value.as_ref(), body, tx).await?;
                 hydrate_m2m_into_tx(self.meta, pk_value.as_ref(), &mut out, tx).await?;
-                Ok(out)
+                out
             }
             _ => {
-                q.returning_all();
+                match crate::orm::write::returning_with_text_casts(
+                    self.meta.fields.iter().map(|c| (c.name.as_str(), c.ty)),
+                ) {
+                    Some(clause) => {
+                        q.returning(clause);
+                    }
+                    None => {
+                        q.returning_all();
+                    }
+                }
                 let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
                 let mut out = serde_json::Map::new();
                 {
@@ -3181,9 +3286,36 @@ impl<'a> DynQuerySet<'a> {
                 let pk_value = out.get(&pk_name).cloned();
                 write_m2m_junctions_in_tx(self.meta, pk_value.as_ref(), body, tx).await?;
                 hydrate_m2m_into_tx(self.meta, pk_value.as_ref(), &mut out, tx).await?;
-                Ok(out)
+                out
             }
+        };
+        // gaps8 #73: the audit row is inserted through the SAME transaction, so it commits or
+        // rolls back with the write. Boxed because the audit row is itself written through
+        // `insert_json_in_tx`: a real cycle. It terminates, since the audit table is not
+        // `audited`, so `record_in_tx_marked` returns before writing another.
+        //
+        // gaps8 #31: `out` is the row as a CLIENT may see it and cannot carry the secret
+        // columns this insert wrote, so their `"changed"` markers come from the write set
+        // (the post-normalisation body); a null secret is not a recorded value.
+        if self.meta.audited {
+            let marked = crate::orm::audit::secret_columns_written(
+                self.meta,
+                body.iter()
+                    .filter(|(_, v)| !v.is_null())
+                    .map(|(k, _)| k.as_str()),
+            );
+            Box::pin(crate::orm::audit::record_in_tx_marked(
+                self.meta,
+                &crate::orm::audit::pk_of(self.meta, &out),
+                crate::orm::audit::CREATE,
+                None,
+                Some(&out),
+                &marked,
+                tx,
+            ))
+            .await;
         }
+        Ok(out)
     }
 
     /// Transaction-aware sibling of [`Self::update_json`]. PATCH semantics —
@@ -3214,6 +3346,14 @@ impl<'a> DynQuerySet<'a> {
                 }
                 None => body,
             };
+
+        // gaps8 #73: an audited update reads the rows it is about to change, through the
+        // open tx (the same pre-image `update_json` reads on the pool).
+        let audit_before = if self.meta.audited {
+            audit_before_image_in_tx(self.meta, &self.live_where_clauses(), tx).await?
+        } else {
+            Vec::new()
+        };
 
         // Phase 0 — structural pre-DB validation, same shape as `update_json`.
         // FK existence reads through the open tx so an FK at an uncommitted
@@ -3305,7 +3445,10 @@ impl<'a> DynQuerySet<'a> {
                     continue;
                 }
             };
-            q.value(Alias::new(&col.name), sea_value);
+            q.value(
+                Alias::new(&col.name),
+                crate::orm::write::bound_value_expr(col.ty, sea_value),
+            );
             any = true;
         }
         // TaskFlow #436: return every field error together, before any SQL runs.
@@ -3359,6 +3502,13 @@ impl<'a> DynQuerySet<'a> {
         for pk in &parent_pks {
             write_m2m_junctions_in_tx(self.meta, Some(pk), body, tx).await?;
         }
+        // gaps8 #73: record the UPDATE through the same tx, with the after-image re-read BY PK
+        // (an update of the filtered column would otherwise find nothing), and the secret
+        // columns this body SET as `"changed"` (gaps8 #31).
+        if self.meta.audited && !audit_before.is_empty() {
+            let written: Vec<String> = body.keys().cloned().collect();
+            audit_record_update_in_tx(self.meta, audit_before, &written, tx).await;
+        }
         // The REAL matched-row count — a WHERE that matched nothing must
         // report 0, exactly like `update_json` on the pool path. This used to
         // return `parent_pks.len().max(1)` whenever any column was set, so a
@@ -3387,6 +3537,13 @@ impl<'a> DynQuerySet<'a> {
             self.live_where_clauses()
         } else {
             self.effective_where_clauses()
+        };
+        // gaps8 #73: once the DELETE (or the soft-delete UPDATE) runs the row's old state is
+        // gone, so an audited model reads its pre-image first, through the open tx.
+        let audit_before = if self.meta.audited {
+            audit_before_image_in_tx(self.meta, &where_clauses, tx).await?
+        } else {
+            Vec::new()
         };
 
         // Build the SQL for the active backend. Soft-delete is an UPDATE
@@ -3441,6 +3598,17 @@ impl<'a> DynQuerySet<'a> {
                     .rows_affected()
             }
         };
+        if self.meta.audited {
+            let pairs = audit_pairs(self.meta, audit_before, Vec::new());
+            crate::orm::audit::record_many_in_tx_marked(
+                self.meta,
+                crate::orm::audit::DELETE,
+                pairs,
+                &[],
+                tx,
+            )
+            .await;
+        }
         Ok(rows_affected)
     }
 
@@ -3477,7 +3645,7 @@ impl<'a> DynQuerySet<'a> {
         // gaps3 #54: the ORM keeps no pre-image, so an audited update reads the
         // rows it is about to change. Paid only by `#[umbral(audited)]` models.
         let audit_before = if self.meta.audited {
-            audit_snapshot(self.meta, &self.live_where_clauses()).await
+            audit_before_image(self.meta, &self.live_where_clauses()).await?
         } else {
             Vec::new()
         };
@@ -3573,7 +3741,10 @@ impl<'a> DynQuerySet<'a> {
                     continue;
                 }
             };
-            q.value(Alias::new(&col.name), sea_value);
+            q.value(
+                Alias::new(&col.name),
+                crate::orm::write::bound_value_expr(col.ty, sea_value),
+            );
             any = true;
         }
         // TaskFlow #436: return every field error together, before any SQL runs.
@@ -3673,13 +3844,21 @@ impl<'a> DynQuerySet<'a> {
         // title='a'`) would find nothing the second time, and the audit row would
         // claim the update wiped the data.
         if self.meta.audited && !audit_before.is_empty() {
-            let pks: Vec<serde_json::Value> = parent_pks.clone();
-            let after = match crate::orm::audit::pk_in_condition(self.meta, &pks) {
-                Some(cond) => audit_snapshot(self.meta, &[cond]).await,
-                None => Vec::new(),
-            };
-            let pairs = audit_pairs(self.meta, audit_before, after);
-            crate::orm::audit::record_many(self.meta, crate::orm::audit::UPDATE, pairs).await;
+            // gaps8 #31: both images come through the client-facing field policy, which
+            // strips secret columns, so `diff` cannot see them. The helper marks the secret
+            // columns this update SET (from the post-normalisation body, never by reading a
+            // value back); an unchanged value written again still records "changed", which
+            // is the honest answer for an audit trail. gaps8 #74: if the after-image cannot
+            // be read the row is recorded as "after-image unavailable", not as a wipe.
+            let written: Vec<String> = body.keys().cloned().collect();
+            audit_record_after(
+                self.meta,
+                crate::orm::audit::UPDATE,
+                audit_before,
+                &parent_pks,
+                &written,
+            )
+            .await;
         }
 
         // audit_2 core-orm #4 — report the UPDATE's real affected-row
@@ -4012,13 +4191,16 @@ pub fn decode_pg_to_string(
             // through a best-effort string decode for now since the admin
             // only needs a glance. Decode failures fall through to empty
             // string (the admin still renders something useful).
+            // gaps8 #71: xml / ltree / bit varying are read as `CAST(col AS text)`; a decode that
+            // still fails is an ORM bug to surface, never an empty string.
+            SqlType::Xml | SqlType::Ltree | SqlType::Bit => row
+                .try_get::<Option<String>, _>(name)
+                .map_err(|e| text_backed_decode_error(col, e))?
+                .unwrap_or_default(),
             SqlType::Array(_)
             | SqlType::Inet
             | SqlType::Cidr
             | SqlType::MacAddr
-            | SqlType::Xml
-            | SqlType::Ltree
-            | SqlType::Bit
             | SqlType::FullText => row
                 .try_get::<Option<String>, _>(name)
                 .ok()
@@ -4069,13 +4251,14 @@ pub fn decode_pg_to_string(
         SqlType::Uuid => row.try_get::<Uuid, _>(name)?.to_string(),
         SqlType::Json => row.try_get::<Value, _>(name)?.to_string(),
         // Same as the nullable branch: lift through best-effort string.
+        // gaps8 #71: see the nullable branch above.
+        SqlType::Xml | SqlType::Ltree | SqlType::Bit => row
+            .try_get::<String, _>(name)
+            .map_err(|e| text_backed_decode_error(col, e))?,
         SqlType::Array(_)
         | SqlType::Inet
         | SqlType::Cidr
         | SqlType::MacAddr
-        | SqlType::Xml
-        | SqlType::Ltree
-        | SqlType::Bit
         | SqlType::FullText => row.try_get::<String, _>(name).unwrap_or_default(),
         SqlType::ForeignKey => match fk_target_pk_sql_type(col) {
             Some(SqlType::Text) => row.try_get::<String, _>(name)?,
@@ -4147,6 +4330,44 @@ pub fn decode_pg_to_json_aliased(
 /// decode loop (e.g. 1000 rows × 50 columns × per-FK decode) this
 /// drops the per-row registry-walk cost from a few milliseconds
 /// to a single hashmap probe.
+/// Add one model column to a dynamic SELECT list (gaps8 #71).
+///
+/// `xml`, `ltree` and `bit varying` columns decode as strings, but sqlx's `String`
+/// decode accepts only text-like Postgres types, so those three are selected as
+/// `CAST("col" AS text) AS "col"`, the same projection the typed read path uses
+/// ([`crate::orm::queryset::push_typed_column`]). Every other column, and a name the
+/// model does not declare, is selected exactly as before.
+pub(crate) fn push_dyn_column(sel: &mut sea_query::SelectStatement, fields: &[Column], name: &str) {
+    match fields.iter().find(|c| c.name == name) {
+        Some(c) => crate::orm::queryset::push_typed_column(sel, &c.name, c.ty),
+        None => {
+            sel.column(Alias::new(name));
+        }
+    }
+}
+
+/// The error for a Postgres `xml` / `ltree` / `bit varying` cell that reached a decoder
+/// WITHOUT the `CAST(.. AS text)` projection (gaps8 #71).
+///
+/// This is an ORM bug (a SELECT builder that forgot the cast), not bad stored data, so
+/// the message says so and the same text is logged here: the API's opaque `internal`
+/// answer then still leaves an actionable line in the server log. The decoders have no
+/// table name (a [`Column`] does not carry one), so the message names the column and its
+/// declared type; the log line of the failing request names the rest.
+fn text_backed_decode_error(col: &Column, source: sqlx::Error) -> sqlx::Error {
+    let msg = format!(
+        "umbral internal error: column `{}` ({:?}) was read without its CAST(.. AS text) \
+         projection, so it could not be decoded as text ({source}). This is a bug in the ORM's \
+         SELECT builder, not in the stored data",
+        col.name, col.ty
+    );
+    tracing::error!(column = %col.name, ty = ?col.ty, "{msg}");
+    sqlx::Error::ColumnDecode {
+        index: col.name.clone(),
+        source: msg.into(),
+    }
+}
+
 fn fk_target_pk_sql_type(col: &Column) -> Option<SqlType> {
     if !matches!(col.ty, SqlType::ForeignKey) {
         return None;
@@ -4323,13 +4544,16 @@ pub fn decode_pg_to_json(
             SqlType::Json => row
                 .try_get::<Option<Value>, _>(name)?
                 .unwrap_or(Value::Null),
+            // gaps8 #71: xml / ltree / bit varying are read as `CAST(col AS text)`; a decode that
+            // still fails is an ORM bug to surface, never a `null` for a stored value.
+            SqlType::Xml | SqlType::Ltree | SqlType::Bit => row
+                .try_get::<Option<String>, _>(name)
+                .map_err(|e| text_backed_decode_error(col, e))?
+                .map_or(Value::Null, Value::from),
             SqlType::Array(_)
             | SqlType::Inet
             | SqlType::Cidr
             | SqlType::MacAddr
-            | SqlType::Xml
-            | SqlType::Ltree
-            | SqlType::Bit
             | SqlType::FullText => row
                 .try_get::<Option<String>, _>(name)
                 .ok()
@@ -4380,13 +4604,15 @@ pub fn decode_pg_to_json(
         | SqlType::Inet
         | SqlType::Cidr
         | SqlType::MacAddr
-        | SqlType::Xml
-        | SqlType::Ltree
-        | SqlType::Bit
         | SqlType::FullText => row
             .try_get::<String, _>(name)
             .map(Value::from)
             .unwrap_or(Value::Null),
+        // gaps8 #71: see the nullable branch above.
+        SqlType::Xml | SqlType::Ltree | SqlType::Bit => Value::from(
+            row.try_get::<String, _>(name)
+                .map_err(|e| text_backed_decode_error(col, e))?,
+        ),
         // PK lift Pass A: FK columns dispatch on their target's PK
         // type (i64 / String / Uuid).
         SqlType::ForeignKey => match fk_target_pk_sql_type(col) {
@@ -5055,39 +5281,320 @@ fn read_junction_id_pg(
     Ok(serde_json::Value::String(s))
 }
 
-/// Run `SELECT <pk> FROM <table> WHERE <conds>` to find every
-/// row the dynamic UPDATE would touch. Returns each matched PK
-/// as the raw JSON value the parent table holds — number for
-/// integer PKs, string for UUID / String PKs. Used by
-/// `update_json` so we know which junction-table parent_ids
-/// to write to even when the body has no regular column changes.
-/// Snapshot the rows `clauses` selects — the before/after image an audited write
-/// records (gaps3 #54). Best-effort: a failed snapshot must not fail the write.
-pub(crate) async fn audit_snapshot(
+/// Read the rows `clauses` selects, as the client-facing JSON image an audit row diffs
+/// (gaps3 #54). The raw building block of [`audit_before_image`] and [`audit_after_image`],
+/// which are its only callers: each decides what a FAILED read means (gaps8 #74).
+async fn audit_snapshot(
     meta: &crate::migrate::ModelMeta,
     clauses: &[Condition],
-) -> Vec<serde_json::Map<String, serde_json::Value>> {
+) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, sqlx::Error> {
     let mut qs = DynQuerySet::for_meta(meta);
     for c in clauses {
         qs = qs.filter_condition(c.clone());
     }
-    qs.fetch_as_json().await.unwrap_or_default()
+    qs.fetch_as_json().await.map_err(audit_read_error)
 }
 
-/// Transaction-bound sibling of [`audit_snapshot`] (gaps6 #16): reads the
-/// matched rows through the open `tx`, so an audited write inside `on_tx()`
-/// snapshots its pre-image (and re-reads its after-image) against the tx's own
-/// uncommitted state — the correct image for a change made inside the tx.
-pub(crate) async fn audit_snapshot_in_tx(
+/// Transaction-bound sibling of [`audit_snapshot`] (gaps6 #16): reads the matched rows
+/// through the open `tx`, so an audited write inside `on_tx()` snapshots its pre-image (and
+/// re-reads its after-image) against the tx's own uncommitted state, which is the correct
+/// image for a change made inside the tx.
+async fn audit_snapshot_in_tx(
     meta: &crate::migrate::ModelMeta,
     clauses: &[Condition],
     tx: &mut crate::db::Transaction,
-) -> Vec<serde_json::Map<String, serde_json::Value>> {
+) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, sqlx::Error> {
     let mut qs = DynQuerySet::for_meta(meta);
     for c in clauses {
         qs = qs.filter_condition(c.clone());
     }
-    qs.fetch_all_json_in_tx(tx).await.unwrap_or_default()
+    qs.fetch_all_json_in_tx(tx).await.map_err(audit_read_error)
+}
+
+/// A snapshot SELECT's [`DynError`] as the driver error it is. A plain read does not produce
+/// a validator error; if one ever did, its text is kept (as `Protocol`) rather than dropped.
+fn audit_read_error(e: DynError) -> sqlx::Error {
+    match e {
+        DynError::Sqlx(e) => e,
+        DynError::Write(crate::orm::write::WriteError::Sqlx(e)) => e,
+        DynError::Write(other) => sqlx::Error::Protocol(other.to_string()),
+    }
+}
+
+/// The BEFORE image of an audited write: the rows it is about to change, read before it runs.
+///
+/// **Fails closed (gaps8 #74).** `audited` is a guarantee, so a write whose before-image
+/// cannot be read is not made: the caller propagates this error before any statement runs,
+/// and inside a transaction the transaction rolls back. This read used to end in
+/// `unwrap_or_default()`, so a dropped connection or a missing column let the write through
+/// with no audit row and nothing in the log. The error returned is the driver's own, so the
+/// chain names the cause; it is also logged at ERROR with the table.
+pub(crate) async fn audit_before_image(
+    meta: &crate::migrate::ModelMeta,
+    clauses: &[Condition],
+) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, sqlx::Error> {
+    audit_snapshot(meta, clauses)
+        .await
+        .inspect_err(|e| log_before_image_refused(meta, e))
+}
+
+/// Transaction-bound [`audit_before_image`]: the caller's `?` rolls the transaction back.
+pub(crate) async fn audit_before_image_in_tx(
+    meta: &crate::migrate::ModelMeta,
+    clauses: &[Condition],
+    tx: &mut crate::db::Transaction,
+) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, sqlx::Error> {
+    audit_snapshot_in_tx(meta, clauses, tx)
+        .await
+        .inspect_err(|e| log_before_image_refused(meta, e))
+}
+
+fn log_before_image_refused(meta: &crate::migrate::ModelMeta, e: &sqlx::Error) {
+    tracing::error!(
+        table = %meta.table,
+        "umbral: audited write REFUSED: the before-image of the rows it would change could not \
+         be read, and a write that cannot be recorded is not made: {e}",
+    );
+}
+
+/// The AFTER image of an audited write that has ALREADY run.
+pub(crate) enum AuditAfter {
+    /// The rows as they are now (empty when the model has no primary key to re-read by, or
+    /// nothing matched).
+    Rows(Vec<serde_json::Map<String, serde_json::Value>>),
+    /// The write happened but the rows could not be read back. Never diffed as an empty
+    /// image, which would read as "this update wiped the row" (gaps8 #74).
+    Unavailable,
+}
+
+/// Re-read the rows `pks` names BY PRIMARY KEY, after the write (re-running the caller's
+/// filter would miss a row whose filtered column just changed). The write has already
+/// happened, so a failed read cannot refuse it: it is logged at ERROR and reported as
+/// [`AuditAfter::Unavailable`].
+pub(crate) async fn audit_after_image(
+    meta: &crate::migrate::ModelMeta,
+    pks: &[serde_json::Value],
+) -> AuditAfter {
+    let Some(cond) = crate::orm::audit::pk_in_condition(meta, pks) else {
+        return AuditAfter::Rows(Vec::new());
+    };
+    match audit_snapshot(meta, &[cond]).await {
+        Ok(rows) => AuditAfter::Rows(rows),
+        Err(e) => {
+            log_after_image_unavailable(meta, &e);
+            AuditAfter::Unavailable
+        }
+    }
+}
+
+/// Transaction-bound [`audit_after_image`].
+pub(crate) async fn audit_after_image_in_tx(
+    meta: &crate::migrate::ModelMeta,
+    pks: &[serde_json::Value],
+    tx: &mut crate::db::Transaction,
+) -> AuditAfter {
+    let Some(cond) = crate::orm::audit::pk_in_condition(meta, pks) else {
+        return AuditAfter::Rows(Vec::new());
+    };
+    match audit_snapshot_in_tx(meta, &[cond], tx).await {
+        Ok(rows) => AuditAfter::Rows(rows),
+        Err(e) => {
+            log_after_image_unavailable(meta, &e);
+            AuditAfter::Unavailable
+        }
+    }
+}
+
+fn log_after_image_unavailable(meta: &crate::migrate::ModelMeta, e: &sqlx::Error) {
+    tracing::error!(
+        table = %meta.table,
+        "umbral: the after-image of an audited write could not be read back (the write already \
+         happened); its audit row is recorded as `_after_unavailable`: {e}",
+    );
+}
+
+/// The primary-key values of the rows in an audit snapshot, for re-reading the AFTER image by
+/// PK (not by the caller's filter, which the write may have changed).
+fn audit_pks_of(
+    meta: &crate::migrate::ModelMeta,
+    rows: &[serde_json::Map<String, serde_json::Value>],
+) -> Vec<serde_json::Value> {
+    let Some(pk) = meta.pk_column() else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|r| r.get(&pk.name).cloned())
+        .collect()
+}
+
+/// A primary-key value as the text `umbral_audit.row_pk` stores (what `audit::pk_of` produces
+/// for the same row).
+fn audit_pk_text(pk: &serde_json::Value) -> String {
+    match pk {
+        serde_json::Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// Pair the images of a write that has run: a CREATE has no before-image, anything else pairs
+/// each before-row with its after-row by primary key.
+#[allow(clippy::type_complexity)]
+pub(crate) fn audit_after_pairs(
+    meta: &crate::migrate::ModelMeta,
+    action: &str,
+    before: Vec<serde_json::Map<String, serde_json::Value>>,
+    after: Vec<serde_json::Map<String, serde_json::Value>>,
+) -> Vec<(
+    String,
+    Option<serde_json::Map<String, serde_json::Value>>,
+    Option<serde_json::Map<String, serde_json::Value>>,
+)> {
+    if action == crate::orm::audit::CREATE {
+        after
+            .into_iter()
+            .map(|a| (crate::orm::audit::pk_of(meta, &a), None, Some(a)))
+            .collect()
+    } else {
+        audit_pairs(meta, before, after)
+    }
+}
+
+/// The rows to record when the after-image is unavailable: each affected row's primary key and
+/// (for an update) its before-image.
+fn audit_unavailable_rows(
+    meta: &crate::migrate::ModelMeta,
+    action: &str,
+    before: Vec<serde_json::Map<String, serde_json::Value>>,
+    pks: &[serde_json::Value],
+) -> Vec<(String, Option<serde_json::Map<String, serde_json::Value>>)> {
+    if action == crate::orm::audit::CREATE {
+        pks.iter().map(|p| (audit_pk_text(p), None)).collect()
+    } else {
+        before
+            .into_iter()
+            .map(|b| (crate::orm::audit::pk_of(meta, &b), Some(b)))
+            .collect()
+    }
+}
+
+/// Record the audit rows of a dynamic write that has ALREADY run (gaps8 #73 / #74).
+///
+/// `action` is `UPDATE` or `CREATE`; `pks` names the rows to re-read the after-image of;
+/// `written` is the columns the write SET: a secret column among them is recorded as
+/// `"changed"` with no value (gaps8 #31). If the after-image cannot be read back the write
+/// still happened, so the rows say so (`"_after_unavailable": true`) instead of diffing an
+/// empty image. Pool path; the transaction path is [`audit_record_after_in_tx`].
+pub(crate) async fn audit_record_after(
+    meta: &crate::migrate::ModelMeta,
+    action: &str,
+    before: Vec<serde_json::Map<String, serde_json::Value>>,
+    pks: &[serde_json::Value],
+    written: &[String],
+) {
+    match audit_after_image(meta, pks).await {
+        AuditAfter::Rows(after) => {
+            let pairs = audit_after_pairs(meta, action, before, after);
+            let marked =
+                crate::orm::audit::secret_columns_written(meta, written.iter().map(String::as_str));
+            crate::orm::audit::record_many_marked(meta, action, pairs, &marked).await;
+        }
+        AuditAfter::Unavailable => {
+            let rows = audit_unavailable_rows(meta, action, before, pks);
+            crate::orm::audit::record_after_unavailable_many(meta, action, rows, written).await;
+        }
+    }
+}
+
+/// Transaction-bound [`audit_record_after`]: the after-image is read, and the audit rows are
+/// inserted, through the caller's open transaction, so they commit or roll back with the write.
+pub(crate) async fn audit_record_after_in_tx(
+    meta: &crate::migrate::ModelMeta,
+    action: &str,
+    before: Vec<serde_json::Map<String, serde_json::Value>>,
+    pks: &[serde_json::Value],
+    written: &[String],
+    tx: &mut crate::db::Transaction,
+) {
+    match audit_after_image_in_tx(meta, pks, tx).await {
+        AuditAfter::Rows(after) => {
+            let pairs = audit_after_pairs(meta, action, before, after);
+            let marked =
+                crate::orm::audit::secret_columns_written(meta, written.iter().map(String::as_str));
+            crate::orm::audit::record_many_in_tx_marked(meta, action, pairs, &marked, tx).await;
+        }
+        AuditAfter::Unavailable => {
+            let rows = audit_unavailable_rows(meta, action, before, pks);
+            crate::orm::audit::record_after_unavailable_many_in_tx(meta, action, rows, written, tx)
+                .await;
+        }
+    }
+}
+
+/// The `UPDATE` audit rows for a dynamic write whose before-image was read first (gaps8 #73 /
+/// #80). `written` are the columns the write SET. Pool path; the transaction path is
+/// [`audit_record_update_in_tx`].
+pub(crate) async fn audit_record_update(
+    meta: &crate::migrate::ModelMeta,
+    before: Vec<serde_json::Map<String, serde_json::Value>>,
+    written: &[String],
+) {
+    let pks = audit_pks_of(meta, &before);
+    audit_record_after(meta, crate::orm::audit::UPDATE, before, &pks, written).await;
+}
+
+/// Transaction-bound [`audit_record_update`].
+async fn audit_record_update_in_tx(
+    meta: &crate::migrate::ModelMeta,
+    before: Vec<serde_json::Map<String, serde_json::Value>>,
+    written: &[String],
+    tx: &mut crate::db::Transaction,
+) {
+    let pks = audit_pks_of(meta, &before);
+    audit_record_after_in_tx(meta, crate::orm::audit::UPDATE, before, &pks, written, tx).await;
+}
+
+/// The primary key an [`InsertedPk`] reports, as the JSON value the audit helpers key on.
+fn audit_inserted_pk(pk: &InsertedPk) -> Option<serde_json::Value> {
+    match pk {
+        InsertedPk::Int(i) => Some(serde_json::Value::from(*i)),
+        InsertedPk::Text(s) => Some(serde_json::Value::String(s.clone())),
+        InsertedPk::None => None,
+    }
+}
+
+/// The `CREATE` audit row for a dynamic form insert (gaps8 #73 / #80): the after-image is read
+/// back by the new row's primary key, so the audited row carries what the database stored.
+async fn audit_record_create(
+    meta: &crate::migrate::ModelMeta,
+    pk: &serde_json::Value,
+    written: &[String],
+) {
+    audit_record_after(
+        meta,
+        crate::orm::audit::CREATE,
+        Vec::new(),
+        std::slice::from_ref(pk),
+        written,
+    )
+    .await;
+}
+
+/// Transaction-bound [`audit_record_create`].
+async fn audit_record_create_in_tx(
+    meta: &crate::migrate::ModelMeta,
+    pk: &serde_json::Value,
+    written: &[String],
+    tx: &mut crate::db::Transaction,
+) {
+    audit_record_after_in_tx(
+        meta,
+        crate::orm::audit::CREATE,
+        Vec::new(),
+        std::slice::from_ref(pk),
+        written,
+        tx,
+    )
+    .await;
 }
 
 /// Pair each before-row with its after-row by primary key, for `record_many`.
@@ -5138,6 +5645,12 @@ fn row_to_full_json<R>(
     Ok(serde_json::Value::Object(map))
 }
 
+/// Run `SELECT <pk> FROM <table> WHERE <conds>` to find every
+/// row the dynamic UPDATE would touch. Returns each matched PK
+/// as the raw JSON value the parent table holds — number for
+/// integer PKs, string for UUID / String PKs. Used by
+/// `update_json` so we know which junction-table parent_ids
+/// to write to even when the body has no regular column changes.
 async fn collect_parent_pks(
     meta: &crate::migrate::ModelMeta,
     pk_col: &crate::migrate::Column,
@@ -5336,7 +5849,7 @@ fn build_insert_plan(
     use crate::orm::write::{WriteError, is_default_pk};
 
     let mut cols: Vec<&str> = Vec::new();
-    let mut values: Vec<SeaValue> = Vec::new();
+    let mut values: Vec<sea_query::SimpleExpr> = Vec::new();
     let mut errors: Vec<WriteError> = Vec::new();
     for col in &meta.fields {
         if col.primary_key {
@@ -5358,14 +5871,14 @@ fn build_insert_plan(
         // putting their id in the payload.
         if col.auto_user_add || col.auto_user {
             cols.push(&col.name);
-            values.push(crate::orm::write::user_for_column(col.ty));
+            values.push(crate::orm::write::user_for_column(col.ty).into());
             continue;
         }
         let Some(json) = body.get(&col.name) else {
             if col.auto_now_add || col.auto_now {
                 let now_value = crate::orm::write::now_for_column(col.ty);
                 cols.push(&col.name);
-                values.push(now_value);
+                values.push(now_value.into());
                 continue;
             }
             continue;
@@ -5425,7 +5938,7 @@ fn build_insert_plan(
             }
         };
         cols.push(&col.name);
-        values.push(sea_value);
+        values.push(crate::orm::write::bound_value_expr(col.ty, sea_value));
     }
 
     let pk_col = meta.fields.iter().find(|c| c.primary_key).ok_or_else(|| {
@@ -5439,8 +5952,7 @@ fn build_insert_plan(
     let mut q = Query::insert();
     q.into_table(crate::db::router::schema_qualified_table(&meta.table));
     q.columns(cols.iter().map(|c| Alias::new(*c)).collect::<Vec<_>>());
-    let exprs: Vec<sea_query::SimpleExpr> = values.into_iter().map(Into::into).collect();
-    q.values_panic(exprs);
+    q.values_panic(values);
 
     Ok((InsertPlan { q, pk_name, pk_ty }, errors))
 }

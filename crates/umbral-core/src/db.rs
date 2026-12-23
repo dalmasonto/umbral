@@ -222,6 +222,15 @@ pub fn try_pool_dispatched() -> Option<&'static DbPool> {
     POOLS.get().and_then(|pools| pools.get("default"))
 }
 
+/// Whether any build-time pool is Postgres. `false` before `App::build()` has run (nothing is
+/// configured yet), so it never panics. Used by `block_on_ready` to refuse a current-thread runtime
+/// whose Postgres connections it would starve (gaps8 #42).
+pub(crate) fn has_postgres_pool() -> bool {
+    POOLS
+        .get()
+        .is_some_and(|pools| pools.values().any(|p| matches!(p, DbPool::Postgres(_))))
+}
+
 /// Return a named connection pool, typed as a [`SqlitePool`].
 ///
 /// # Panics

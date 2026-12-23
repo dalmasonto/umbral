@@ -2011,13 +2011,50 @@ fn array_op_predicate<T>(
         // Each operator picks the right tautology in the caller.
         return Predicate::new(Expr::cust("1 = 1"));
     }
-    let placeholders: Vec<String> = (1..=values.len()).map(|i| format!("${i}")).collect();
-    let sql = format!(
-        "\"{}\" {op} ARRAY[{}]",
-        col.replace('"', "\"\""),
-        placeholders.join(", ")
-    );
-    Predicate::new(Expr::cust_with_values(&sql, values))
+    // ONE native array parameter, not an `ARRAY[$1, $2, ...]` template (gaps8 #44). sea-query's
+    // tokenizer reads `[ ... ]` as a quoted identifier, so a placeholder inside the brackets is
+    // never recognised: the SQL kept a literal `$1` while the bound values were dropped, and
+    // Postgres answered `bind message supplies 0 parameters, but prepared statement requires 1`.
+    // A single `$1` typed as an array also keeps the GIN-indexable `@>` / `<@` / `&&` operators.
+    let sql = format!("\"{}\" {op} $1", col.replace('"', "\"\""));
+    Predicate::new(Expr::cust_with_values(&sql, [array_value_of(values)]))
+}
+
+/// Fold the element values into one `Value::Array`, typed from the first element's variant.
+///
+/// All elements come from one generic `V: Into<sea_query::Value>`, so they share a variant. A
+/// variant with no array form is a programming error (`ArrayCol` only holds element types that have
+/// one), so it panics with the offending variant rather than binding something wrong.
+fn array_value_of(values: Vec<sea_query::Value>) -> sea_query::Value {
+    use sea_query::{ArrayType as A, Value as V};
+    let ty = match &values[0] {
+        V::Bool(_) => A::Bool,
+        V::TinyInt(_) => A::TinyInt,
+        V::SmallInt(_) => A::SmallInt,
+        V::Int(_) => A::Int,
+        V::BigInt(_) => A::BigInt,
+        V::TinyUnsigned(_) => A::TinyUnsigned,
+        V::SmallUnsigned(_) => A::SmallUnsigned,
+        V::Unsigned(_) => A::Unsigned,
+        V::BigUnsigned(_) => A::BigUnsigned,
+        V::Float(_) => A::Float,
+        V::Double(_) => A::Double,
+        V::String(_) => A::String,
+        V::Char(_) => A::Char,
+        V::Bytes(_) => A::Bytes,
+        V::Json(_) => A::Json,
+        V::Uuid(_) => A::Uuid,
+        V::ChronoDate(_) => A::ChronoDate,
+        V::ChronoTime(_) => A::ChronoTime,
+        V::ChronoDateTime(_) => A::ChronoDateTime,
+        V::ChronoDateTimeUtc(_) => A::ChronoDateTimeUtc,
+        V::ChronoDateTimeLocal(_) => A::ChronoDateTimeLocal,
+        V::ChronoDateTimeWithTimeZone(_) => A::ChronoDateTimeWithTimeZone,
+        other => {
+            panic!("umbral: ArrayCol operators cannot bind {other:?} elements as a Postgres array")
+        }
+    };
+    V::Array(ty, Some(Box::new(values)))
 }
 
 fn array_contains_predicate<T, I>(col: &'static str, elems: I) -> Predicate<T>
@@ -3779,3 +3816,94 @@ impl_col_name!(
     NullableBigDecimalCol,
     GeometryCol,
 );
+
+/// gaps8 #44: the ArrayCol operators must BIND their elements.
+///
+/// The original `ARRAY[$1, $2]` template put the placeholders inside sea-query's `[ ... ]` quoting, so
+/// the SQL kept a literal `$1` while the values were silently dropped (Postgres: `bind message supplies
+/// 0 parameters`). The old SQL-text tests could not see that: they discarded the bound values.
+#[cfg(test)]
+mod array_predicate_values {
+    use super::*;
+    use sea_query::{Alias, ArrayType, PostgresQueryBuilder, Query, Value};
+
+    struct Doc;
+
+    fn render(preds: Vec<Predicate<Doc>>) -> (String, Vec<Value>) {
+        let mut q = Query::select();
+        q.expr(Expr::cust("1")).from(Alias::new("t"));
+        for p in preds {
+            q.and_where(p.cond_for("postgres"));
+        }
+        let (sql, values) = q.build(PostgresQueryBuilder);
+        (sql, values.0)
+    }
+
+    fn strings(items: &[&str]) -> Value {
+        let elems = items
+            .iter()
+            .map(|s| Value::String(Some(Box::new((*s).to_string()))))
+            .collect();
+        Value::Array(ArrayType::String, Some(Box::new(elems)))
+    }
+
+    #[test]
+    fn contains_binds_one_array_holding_the_element() {
+        let (sql, values) = render(vec![ArrayCol::<Doc>::new("tags").contains("info")]);
+        assert!(sql.contains("\"tags\" @> $1"), "{sql}");
+        assert!(
+            !sql.contains("ARRAY"),
+            "no bracketed template any more: {sql}"
+        );
+        assert_eq!(values, vec![strings(&["info"])]);
+    }
+
+    #[test]
+    fn contains_all_binds_every_element_in_one_array() {
+        let (sql, values) = render(vec![
+            ArrayCol::<Doc>::new("tags").contains_all(["alpha", "beta", "gamma"]),
+        ]);
+        assert!(sql.contains("\"tags\" @> $1"), "{sql}");
+        assert_eq!(values, vec![strings(&["alpha", "beta", "gamma"])]);
+    }
+
+    #[test]
+    fn contained_by_and_overlaps_bind_their_elements_too() {
+        let (sql, values) = render(vec![ArrayCol::<Doc>::new("tags").contained_by(["a", "b"])]);
+        assert!(sql.contains("\"tags\" <@ $1"), "{sql}");
+        assert_eq!(values, vec![strings(&["a", "b"])]);
+
+        let (sql, values) = render(vec![ArrayCol::<Doc>::new("scores").overlaps([20i64, 99])]);
+        assert!(sql.contains("\"scores\" && $1"), "{sql}");
+        let ints = Value::Array(
+            ArrayType::BigInt,
+            Some(Box::new(vec![
+                Value::BigInt(Some(20)),
+                Value::BigInt(Some(99)),
+            ])),
+        );
+        assert_eq!(values, vec![ints]);
+    }
+
+    #[test]
+    fn the_nullable_column_variant_binds_as_well() {
+        let (sql, values) = render(vec![
+            NullableArrayCol::<Doc>::new("scores").overlaps([1i64]),
+        ]);
+        assert!(sql.contains("\"scores\" && $1"), "{sql}");
+        assert_eq!(values.len(), 1, "one bound array: {values:?}");
+    }
+
+    /// Each template writes a LOCAL `$1`; sea-query must renumber it when other predicates already
+    /// consumed parameters, or two array filters in one query would both bind to `$1`.
+    #[test]
+    fn two_array_predicates_in_one_query_are_numbered_apart() {
+        let (sql, values) = render(vec![
+            ArrayCol::<Doc>::new("tags").contains("info"),
+            ArrayCol::<Doc>::new("scores").overlaps([5i64]),
+        ]);
+        assert!(sql.contains("\"tags\" @> $1"), "{sql}");
+        assert!(sql.contains("\"scores\" && $2"), "{sql}");
+        assert_eq!(values.len(), 2, "both arrays bound: {values:?}");
+    }
+}

@@ -2248,9 +2248,9 @@ dependencies = [
 
 [[package]]
 name = "inventory"
-version = "0.3.27"
+version = "0.3.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e1441be27a32db5bbd5cc938e6f105fb6b3b89a00b89640c85faed43d1287fe"
+checksum = "6928282826c822ad91bf1c9a1cb90a30ba1c26770749929b4656cd6be829cd7c"
 dependencies = [
  "rustversion",
 ]
@@ -5236,6 +5236,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "toml 0.8.23",
  "umbral-core",
  "umbral-macros",
 ]
@@ -5262,6 +5263,7 @@ dependencies = [
  "umbral",
  "umbral-auth",
  "umbral-permissions",
+ "umbral-rest",
  "umbral-security",
  "umbral-sessions",
  "uuid",
@@ -5307,7 +5309,9 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "umbral",
+ "umbral-rest",
  "umbral-sessions",
  "uuid",
 ]
@@ -5499,6 +5503,7 @@ dependencies = [
  "umbral",
  "umbral-admin",
  "umbral-auth",
+ "umbral-rest",
 ]
 
 [[package]]
@@ -5541,6 +5546,7 @@ dependencies = [
  "tracing",
  "umbral",
  "umbral-auth",
+ "umbral-rest",
  "umbral-sessions",
  "url",
  "uuid",
@@ -5591,6 +5597,7 @@ dependencies = [
  "umbral-permissions",
  "umbral-rest",
  "umbral-sessions",
+ "umbral-tasks",
 ]
 
 [[package]]
@@ -5671,6 +5678,7 @@ dependencies = [
  "umbral",
  "umbral-admin",
  "umbral-auth",
+ "umbral-rls",
  "umbral-sessions",
 ]
 
@@ -5720,6 +5728,7 @@ dependencies = [
  "tracing",
  "umbral",
  "umbral-auth",
+ "umbral-rest",
  "uuid",
 ]
 
@@ -5770,6 +5779,7 @@ dependencies = [
  "tracing",
  "umbral",
  "umbral-cache",
+ "umbral-rest",
  "uuid",
 ]
 
@@ -5781,6 +5791,7 @@ dependencies = [
  "apalis-core",
  "apalis-cron",
  "async-trait",
+ "axum",
  "chrono",
  "clap",
  "cron 0.12.1",
@@ -5796,6 +5807,7 @@ dependencies = [
  "umbral",
  "umbral-admin",
  "umbral-auth",
+ "umbral-rest",
 ]
 
 [[package]]
@@ -5810,9 +5822,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "tempfile",
  "tokio",
+ "tower",
  "tracing",
  "umbral",
+ "umbral-rest",
 ]
 
 [[package]]

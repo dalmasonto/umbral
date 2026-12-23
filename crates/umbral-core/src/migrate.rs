@@ -187,6 +187,18 @@ pub(crate) fn model_meta_ref_for_table(table: &str) -> Option<&'static ModelMeta
     model_meta_cache()?.get(table)
 }
 
+/// Whether the registered model that owns `table` declared itself
+/// `#[umbral(internal)]` (gaps8 #31): framework or infrastructure state that a
+/// generic data API must not serve unless the operator opts in.
+///
+/// `false` when the registry isn't initialised yet or no registered model owns
+/// the table: "unknown" is never treated as "internal", so code that runs before
+/// `App::build()` (unit tests, tooling) sees the same default-open behaviour an
+/// application model gets. Allocation-free, so it is safe on a per-request path.
+pub fn table_is_internal(table: &str) -> bool {
+    model_meta_ref_for_table(table).is_some_and(|m| m.internal)
+}
+
 /// The SQL type a column's value actually binds / decodes as (PK lift).
 /// Equals `col.ty` for everything except a `ForeignKey`, where it resolves
 /// to the referenced model's PK type via [`pk_meta_for_table`] — so an FK
@@ -435,6 +447,19 @@ pub struct ModelMeta {
     /// same source of truth the typed one does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub audited: bool,
+    /// gaps8 #31 — mirrors `Model::INTERNAL` (`#[umbral(internal)]`): framework or
+    /// infrastructure state that a generic data API must not serve by default.
+    /// `RestPlugin` reads it; the admin deliberately does not.
+    ///
+    /// `#[serde(skip)]`: this is runtime API-exposure policy, not schema, so it
+    /// never enters a migration snapshot. That keeps every snapshot file and every
+    /// recorded `umbral_migrations.snapshot_hash` byte-identical to what 0.0.13
+    /// wrote, so marking a model `internal` can never cause migration churn or
+    /// drift detection to flag an already-applied migration. The flag is always
+    /// read from the live registry (built from `Model::INTERNAL`), never from a
+    /// deserialized snapshot, where it reads as `false`.
+    #[serde(skip)]
+    pub internal: bool,
     /// features #73 — `#[umbral(view = "...")]`. `Some(sql)` means this model is
     /// backed by a database VIEW whose body is `sql`; the migration engine emits
     /// `CREATE VIEW` for it and never `CREATE TABLE`. Carried on `ModelMeta` (not
@@ -521,6 +546,7 @@ impl Default for ModelMeta {
             m2m_relations: Vec::new(),
             soft_delete: false,
             audited: false,
+            internal: false,
             view: None,
             materialized: false,
             app_label: default_app_label(),
@@ -655,6 +681,7 @@ impl ModelMeta {
                 .collect(),
             soft_delete: T::SOFT_DELETE,
             audited: T::AUDITED,
+            internal: T::INTERNAL,
             view: T::VIEW.map(|s| s.to_string()),
             materialized: T::MATERIALIZED,
             app_label: T::APP_LABEL.to_string(),
@@ -7461,6 +7488,7 @@ mod tests {
                 m2m_relations: Vec::new(),
                 soft_delete: false,
                 audited: false,
+                internal: false,
                 app_label: "app".to_string(),
                 list_display: Vec::new(),
                 search_fields: Vec::new(),
@@ -7493,6 +7521,7 @@ mod tests {
                 m2m_relations: Vec::new(),
                 soft_delete: false,
                 audited: false,
+                internal: false,
                 app_label: "app".to_string(),
                 list_display: Vec::new(),
                 search_fields: Vec::new(),
@@ -7906,6 +7935,7 @@ mod tests {
                 m2m_relations: Vec::new(),
                 soft_delete: false,
                 audited: false,
+                internal: false,
                 app_label: "app".into(),
                 list_display: Vec::new(),
                 search_fields: Vec::new(),
