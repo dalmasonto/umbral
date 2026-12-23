@@ -54,6 +54,8 @@ import type {
   RelationResolved,
   SearchHit,
   SearchResponse,
+  ViewSection,
+  CustomView,
   ReverseRelation,
   RunActionResponse,
   SchemaField,
@@ -362,7 +364,17 @@ export const widgetPayload: Check = tagged("kind", {
   ),
 });
 
-export const dashboardCatalog: Check = arr(obj<WidgetCatalogEntry>({ key: str, title: str, kind: widgetKind, default_span: span, span, filters: arr(filterSpec) }));
+const catalogEntry = obj<WidgetCatalogEntry>({ key: str, title: str, kind: widgetKind, default_span: span, span, filters: arr(filterSpec) });
+export const dashboardCatalog: Check = arr(catalogEntry);
+/** A custom view: its tiles are catalog entries, in sections. */
+export const customView: Check = obj<CustomView>({
+  path: str,
+  title: str,
+  subtitle: nullable(str),
+  icon: nullable(str),
+  group: str,
+  sections: arr(obj<ViewSection>({ index: num, title: str, subtitle: nullable(str), widgets: arr(catalogEntry) })),
+});
 export const widgetData: Check = obj<WidgetData>({ key: str, kind: widgetKind, title: str, payload: widgetPayload, exportable: bool, filters: arr(filterSpec) });
 export const layoutSaved: Check = obj<{ ok: boolean }>({ ok: bool });
 

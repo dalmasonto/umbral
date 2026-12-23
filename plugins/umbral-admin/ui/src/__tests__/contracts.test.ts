@@ -69,6 +69,9 @@ const CONSUMERS: Record<string, { status: number; check: Check }> = {
   "system.plugins": { status: 200, check: shape.systemPlugins },
   // No screen reads the per-model TypeScript yet: this pins the server's shape for when one does.
   "typescript.ctpost": { status: 200, check: shape.modelTypescript },
+  "views.forbidden": { status: 403, check: shape.errorEnvelope },
+  "views.not_found": { status: 404, check: shape.errorEnvelope },
+  "views.sales": { status: 200, check: shape.customView },
 };
 
 describe("the contract fixtures", () => {

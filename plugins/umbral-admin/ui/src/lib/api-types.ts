@@ -570,6 +570,29 @@ export interface WidgetCatalogEntry {
   filters: WidgetFilterSpec[];
 }
 
+/** A group of a custom view's tiles, under its own heading. `index` is the section's declared position: the same for every viewer, with a gap where a section is left out for this one. */
+export interface ViewSection {
+  index: number;
+  title: string;
+  subtitle: string | null;
+  widgets: WidgetCatalogEntry[];
+}
+
+/**
+ * `GET /views/{path}`: an app's own page made of widgets (`AdminPlugin::view`). The tiles are the dashboard's, with the same
+ * data endpoint; a widget this viewer may not see is absent, and a view they may not open is a 403. A view has no saved
+ * layout, so it is never rearranged.
+ */
+export interface CustomView {
+  path: string;
+  title: string;
+  subtitle: string | null;
+  icon: string | null;
+  /** The sidebar group it is listed under. */
+  group: string;
+  sections: ViewSection[];
+}
+
 /**
  * `GET /dashboard/widgets/{key}/data`. `filters` is what is in force for THIS request (an `active` value, or
  * `active_start`/`active_end` for a range), so a control is drawn from the answer, never from what was asked for.

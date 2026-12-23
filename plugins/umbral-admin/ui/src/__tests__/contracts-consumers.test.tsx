@@ -378,3 +378,64 @@ describe("the search dialog on the server's real search answers", () => {
     expect(within(dialog).queryByText("Records")).not.toBeInTheDocument();
   });
 });
+
+describe("a custom view on the server's real answers", () => {
+  const VIEW = "GET /staff/api/views/reports/sales";
+  const sales = body<{ title: string; subtitle: string; sections: Array<{ title: string; subtitle: string | null; widgets: Array<{ key: string; title: string }> }> }>("views.sales");
+  const card = (key: string, title: string) => json(200, { key, kind: "card", title, payload: { kind: "card", value: title.toUpperCase() }, exportable: false, filters: [] });
+  const data = Object.fromEntries(sales.sections.flatMap((section) => section.widgets).map((widget) => [DATA(widget.key), () => card(widget.key, widget.title)]));
+
+  it("draws the page's title and subtitle, each section under its own heading, and every tile from the dashboard's data endpoint", async () => {
+    const api = signedInServer({ [VIEW]: () => reply("views.sales"), ...data });
+    renderApp({ api, entries: ["/staff/app/views/reports/sales"] });
+
+    expect(await screen.findByRole("heading", { level: 1, name: sales.title })).toBeInTheDocument();
+    expect(screen.getByText(sales.subtitle)).toBeInTheDocument();
+    for (const section of sales.sections) {
+      const heading = screen.getByRole("heading", { level: 2, name: section.title });
+      // The subtitle follows the title on the same line.
+      if (section.subtitle) expect(within(heading.parentElement!).getByText(section.subtitle)).toBeInTheDocument();
+      const region = screen.getByRole("region", { name: section.title });
+      for (const widget of section.widgets) expect(await within(region).findByRole("region", { name: widget.title })).toBeInTheDocument();
+    }
+    // A view is not rearranged: a drag on one used to overwrite the dashboard's saved layout.
+    expect(screen.queryByRole("button", { name: /^Options for/ })).not.toBeInTheDocument();
+  });
+
+  it("reads Dashboard, then the group, then the view in the trail, the group being a label and not a link", async () => {
+    renderApp({ api: signedInServer({ [VIEW]: () => reply("views.sales"), ...data }), entries: ["/staff/app/views/reports/sales"] });
+    await screen.findByRole("heading", { level: 1, name: sales.title });
+    const trail = screen.getByRole("navigation", { name: "breadcrumb" });
+    expect(within(trail).getByRole("link", { name: "Dashboard" })).toBeInTheDocument();
+    expect(within(trail).getByText("Reports")).not.toHaveAttribute("href");
+    expect(within(trail).queryByRole("link", { name: "Reports" })).not.toBeInTheDocument();
+    expect(within(trail).getByText("Sales report")).toHaveAttribute("aria-current", "page");
+  });
+
+  it("says a page the viewer may not open is not open to them, in the server's words", async () => {
+    renderApp({ api: signedInServer({ "GET /staff/api/views/ops/locked": () => reply("views.forbidden") }), entries: ["/staff/app/views/ops/locked"] });
+    expect(await screen.findByText("You don't have access to this")).toBeInTheDocument();
+    expect(screen.getByText(body<{ error: { message: string } }>("views.forbidden").error.message)).toBeInTheDocument();
+  });
+
+  it("says a page that does not exist is not found, in the server's words", async () => {
+    renderApp({ api: signedInServer({ "GET /staff/api/views/no/such/view": () => reply("views.not_found") }), entries: ["/staff/app/views/no/such/view"] });
+    expect(await screen.findByText("Not found")).toBeInTheDocument();
+    expect(screen.getByText(body<{ error: { message: string } }>("views.not_found").error.message)).toBeInTheDocument();
+  });
+
+  it("with one section there is no heading, and two sections with the same title stay two", async () => {
+    const entry = (key: string) => ({ key, title: key, kind: "card", default_span: { cols: 3, rows: 1 }, span: { cols: 3, rows: 1 }, filters: [] });
+    const one = { ...sales, sections: [{ index: 0, title: "Only", subtitle: null, widgets: [entry("alpha")] }] };
+    const first = renderApp({ api: signedInServer({ [VIEW]: () => json(200, one), [DATA("alpha")]: () => card("alpha", "Alpha") }), entries: ["/staff/app/views/reports/sales"] });
+    await screen.findByRole("region", { name: "alpha" });
+    // (Inside the page: the closed search dialog keeps a visually hidden heading of its own.)
+    expect(within(screen.getByRole("main")).queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
+    first.unmount();
+
+    const twins = { ...sales, sections: [{ index: 0, title: "Stats", subtitle: null, widgets: [entry("alpha")] }, { index: 2, title: "Stats", subtitle: null, widgets: [entry("beta")] }] };
+    renderApp({ api: signedInServer({ [VIEW]: () => json(200, twins), [DATA("alpha")]: () => card("alpha", "Alpha"), [DATA("beta")]: () => card("beta", "Beta") }), entries: ["/staff/app/views/reports/sales"] });
+    // Grouped by the declared position, not by equal titles: two sections that share a name never merge into one heading.
+    expect(await within(await screen.findByRole("main")).findAllByRole("heading", { level: 2, name: "Stats" })).toHaveLength(2);
+  });
+});
