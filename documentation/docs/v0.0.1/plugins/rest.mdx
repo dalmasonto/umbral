@@ -11,7 +11,7 @@ icon: api
 
 Before mounting a single route, `umbral-rest` enforces four security defaults out of the box:
 
-- **Blocked internal tables (`DEFAULT_BLOCKED_TABLES`):** `auth_user`, `auth_token`, `session`, `permissions_*`, `umbral_migrations`, `admin_audit_log`, `umbral_tasks_*`, and other framework tables are **never** exposed unless explicitly opted in.
+- **Blocked internal tables (`DEFAULT_BLOCKED_TABLES`):** exactly `auth_user`, `session`, `umbral_migrations`, `permissions_permission`, `permissions_contenttype`, `permissions_group`, `permissions_usergroup`, `permissions_userpermission`, `task_row` and `admin_audit_log` are not served unless you opt in with `.expose([...])`. Every other registered model is served, including the tables other plugins own, so for a public API prefer allowlist mode below.
 - **Un-overridable field denylist (`HARD_DENIED_FIELDS`):** `password_hash` and `#[umbral(secret)]` / `#[umbral(private)]` columns are stripped from responses and blocked from `?filter=`, `?search=`, and `?ordering=` (no blind extraction oracle).
 - **`ReadOnly` default permission:** writes (`POST`/`PUT`/`PATCH`/`DELETE`) return `403` until you attach an authentication backend and permission class.
 - **Allowlist mode:** whenever your app holds sensitive domain tables (PIN hashes, sync ledgers, internal tokens), use `.include_only(["shop", "order"])` so **only** the tables you name are ever mounted.

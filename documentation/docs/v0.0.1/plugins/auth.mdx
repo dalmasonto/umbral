@@ -26,7 +26,7 @@ let app = App::builder()
     .build()?;
 ```
 
-Running `migrate` after registration creates the `auth_user` and `auth_token` tables.
+Running `migrate` after registration creates the `auth_user`, `auth_token` and `auth_challenge` tables.
 
 ## Reserved table names
 
@@ -34,13 +34,14 @@ Built-in Umbral plugins claim a small set of table names when registered:
 
 | Plugin | Reserved tables |
 |---|---|
-| `umbral-auth` | `auth_user`, `auth_token` |
+| `umbral-auth` | `auth_user`, `auth_token`, `auth_challenge` |
 | `umbral-sessions` | `session` |
-| `umbral-permissions` | `permissions_group`, `permissions_permission`, `permissions_user_group`, `permissions_group_permission`, `permissions_user_permission` |
+| `umbral-permissions` | `permissions_contenttype`, `permissions_permission`, `permissions_group`, `permissions_usergroup`, `permissions_userpermission`, `permissions_objectpermission`, plus the auto-generated junction `permissions_group_permissions` |
+| `umbral-admin` | `admin_user_pref`, `admin_audit_log` |
 | `umbral-storage` | `media_file` |
 | `umbral-logs` | `logs_requestlog` |
 | `umbral-tenants` | `tenant` |
-| `umbral-tasks` | `umbral_tasks_job`, `umbral_tasks_cron` |
+| `umbral-tasks` | `task_row`, `periodic_task` |
 | `umbral-core` (audited models) | `umbral_audit` |
 
 If an application model would generate the same snake-case table name (for example a custom `struct AuthToken`), override its table name with `#[umbral(table = "app_auth_token")]`. `App::build()` catches table collisions immediately at startup with `BuildError::DuplicateTableName` instead of failing later during `migrate`.
