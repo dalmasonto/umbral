@@ -37,7 +37,8 @@ use crate::handlers::dashboard::{can_view_widget, resolve_widget_params, widget_
 use crate::models;
 use crate::util::is_htmx;
 use crate::widgets::{
-    CatalogEntry, FilterSpec, Span, Widget, WidgetFilter, WidgetFilterKind, WidgetInstance,
+    CatalogEntry, CatalogSection, FilterSpec, Span, Widget, WidgetFilter, WidgetFilterKind,
+    WidgetInstance,
 };
 
 /// A filter as the data answer reports it: the declaration plus what is in
@@ -92,64 +93,130 @@ async fn may_view(
     }
 }
 
-/// `GET /api/dashboard/catalog`: the widgets this viewer may see, in the order and
-/// at the size they arranged them, each with the filters it declares.
+/// A run of widgets the dashboard draws under one heading, as this viewer sees it.
+struct Group<'a> {
+    /// `None` for the widgets that are in no dashboard section: the ones a custom
+    /// view declares, which the data endpoint serves like any other.
+    section: Option<CatalogSection>,
+    widgets: Vec<&'a Widget>,
+}
+
+/// The widgets `user` may see, grouped the way the dashboard declares them.
 ///
-/// The arrangement is the viewer's saved layout, applied by the SAME function the
-/// template dashboard uses ([`crate::view::apply_saved_layout`]), so the two
-/// admins cannot disagree about where a widget goes: saved widgets first, in
-/// saved order and at their saved size; every other widget after them, in
-/// registration order (a newly installed plugin's widget appears rather than
-/// vanishing); an entry naming a widget that is gone, or that the viewer may not
-/// see, is ignored, and so is a saved size the layout `PUT` would refuse (that
-/// widget keeps its default size). `span` is the size in force; `default_span`
-/// stays the size the widget was registered with.
+/// Sections come in declaration order, each with the widgets of it the viewer
+/// may see; a section with none left is absent. `section.index` is the section's
+/// position as declared (the implicit "Widgets" section for `register_widget`
+/// last), the same number for every viewer, so a viewer who may not see one
+/// section sees a gap in the numbers. The widgets that are in no section follow
+/// as one group with no section. A widget key appears once, in the first place it
+/// is declared.
+///
+/// This is the one definition of who sees what and where it sits. The catalog
+/// draws from it, and so does the check on a saved layout, so the two cannot
+/// disagree about which widgets exist or which section holds them.
+async fn visible_groups<'a>(state: &'a AdminState, user: &umbral_auth::AuthUser) -> Vec<Group<'a>> {
+    let mut groups: Vec<Group<'a>> = Vec::new();
+    let mut placed: HashSet<&str> = HashSet::new();
+    for (index, declared) in state.dashboard_sections.iter().enumerate() {
+        let mut widgets = Vec::new();
+        for w in &declared.widgets {
+            if !placed.contains(w.key) && can_view_widget(state, user, w).await {
+                placed.insert(w.key);
+                widgets.push(w);
+            }
+        }
+        if !widgets.is_empty() {
+            groups.push(Group {
+                section: Some(CatalogSection {
+                    index,
+                    title: declared.title.clone(),
+                    subtitle: declared.subtitle.clone(),
+                }),
+                widgets,
+            });
+        }
+    }
+    let mut loose = Vec::new();
+    for w in state.widget_catalog.iter() {
+        if !placed.contains(w.key) && can_view_widget(state, user, w).await {
+            placed.insert(w.key);
+            loose.push(w);
+        }
+    }
+    if !loose.is_empty() {
+        groups.push(Group {
+            section: None,
+            widgets: loose,
+        });
+    }
+    groups
+}
+
+/// `GET /api/dashboard/catalog`: the widgets this viewer may see, section by
+/// section, in the order and at the size they arranged them, each with the filters
+/// it declares.
+///
+/// Every entry carries the `section` it is declared in (`{ index, title, subtitle }`,
+/// `null` for a widget that is in none), and the list runs section by section in
+/// the order the developer declared them, so a client groups by `section.index`
+/// and draws a heading over each group. The arrangement is the viewer's saved
+/// layout, applied to each section on its own by the SAME function the template
+/// dashboard uses ([`crate::view::apply_saved_layout`]), so the two admins cannot
+/// disagree about where a widget goes: saved widgets first, in saved order and at
+/// their saved size; every other widget after them, in registration order (a newly
+/// installed plugin's widget appears rather than vanishing); an entry naming a
+/// widget that is gone, or that the viewer may not see, is ignored, and so is a
+/// saved size the layout `PUT` would refuse (that widget keeps its default size).
+/// A widget never leaves its section, however the saved order reads. `span` is the
+/// size in force; `default_span` stays the size the widget was registered with.
 pub(crate) async fn catalog(
     State(state): State<AdminState>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<CatalogEntry>>, ApiError> {
     let user = gate::staff(&headers).await?;
-    let mut entries = Vec::with_capacity(state.widget_catalog.len());
-    for w in state.widget_catalog.iter() {
-        if !can_view_widget(&state, &user, w).await {
-            continue;
-        }
-        entries.push(CatalogEntry {
-            key: w.key,
-            title: w.title.clone(),
-            kind: w.kind.as_str().to_string(),
-            default_span: w.default_span.clone(),
-            span: w.default_span.clone(),
-            filters: w.effective_filters().iter().map(FilterSpec::from).collect(),
-        });
-    }
+    let groups: Vec<Vec<CatalogEntry>> = visible_groups(&state, &user)
+        .await
+        .into_iter()
+        .map(|group| {
+            group
+                .widgets
+                .into_iter()
+                .map(|w| CatalogEntry::for_widget(w, group.section.clone(), w.default_span.clone()))
+                .collect()
+        })
+        .collect();
     let layout = crate::view::saved_layout(user.id).await;
-    Ok(Json(arrange(entries, &layout, user.id)))
+    Ok(Json(arrange(groups, &layout, user.id)))
 }
 
-/// `entries` ordered and sized by `layout`, through the template admin's own
-/// [`crate::view::apply_saved_layout`] (one rule, no copy).
+/// The entries of every group, each group ordered and sized by `layout`, through
+/// the template admin's own [`crate::view::apply_saved_layout`] (one rule, no copy).
 ///
-/// The layout reaches that function as the one-section widget list it takes, and
-/// the arranged list is read back onto the entries. A saved span the layout `PUT`
-/// would refuse never gets here: that function leaves such a widget at its default
-/// size and logs a warning (see [`Span::is_valid`]).
+/// The groups reach that function as the section list it takes, one JSON section
+/// per group, and the arranged list is read back onto the entries. A saved span the
+/// layout `PUT` would refuse never gets here: that function leaves such a widget at
+/// its default size and logs a warning (see [`Span::is_valid`]).
 fn arrange(
-    entries: Vec<CatalogEntry>,
+    groups: Vec<Vec<CatalogEntry>>,
     layout: &[WidgetInstance],
     user_id: i64,
 ) -> Vec<CatalogEntry> {
-    if layout.is_empty() {
-        return entries;
-    }
-    let widgets: Vec<Value> = entries
+    let sections: Vec<Value> = groups
         .iter()
-        .map(|e| json!({ "key": e.key, "span": { "cols": e.span.cols, "rows": e.span.rows } }))
+        .map(|entries| {
+            let widgets: Vec<Value> = entries
+                .iter()
+                .map(|e| {
+                    json!({ "key": e.key, "span": { "cols": e.span.cols, "rows": e.span.rows } })
+                })
+                .collect();
+            json!({ "widgets": widgets })
+        })
         .collect();
-    let arranged =
-        crate::view::apply_saved_layout(vec![json!({ "widgets": widgets })], layout, user_id);
-    let mut by_key: HashMap<String, CatalogEntry> = entries
+    let arranged = crate::view::apply_saved_layout(sections, layout, user_id);
+    let mut by_key: HashMap<String, CatalogEntry> = groups
         .into_iter()
+        .flatten()
         .map(|e| (e.key.to_string(), e))
         .collect();
     let mut out = Vec::with_capacity(by_key.len());
@@ -191,6 +258,12 @@ pub(crate) async fn layout(headers: HeaderMap) -> Result<Response, ApiError> {
 /// used to find which hidden widgets exist. Every bad entry is reported at once,
 /// keyed `layout[i]`; an empty array is valid and means "back to the default
 /// arrangement".
+///
+/// The entries run section by section, in the order the catalog lists the
+/// sections ([`visible_groups`]): a widget that turns up after one from a LATER
+/// section is a widget moved out of its own section, and is refused (`"A widget
+/// stays in its section."`) where the same stored order would only be ignored
+/// when read. Entries need not name every widget, only keep that order.
 async fn validate_layout(
     state: &AdminState,
     user: &umbral_auth::AuthUser,
@@ -215,6 +288,15 @@ async fn validate_layout(
         });
     };
 
+    // Where each widget the viewer may see sits: the position of its group, which
+    // is the order the entries must keep.
+    let ranks: HashMap<&str, usize> = visible_groups(state, user)
+        .await
+        .iter()
+        .enumerate()
+        .flat_map(|(rank, group)| group.widgets.iter().map(move |w| (w.key, rank)))
+        .collect();
+    let mut furthest = 0;
     let mut seen: HashSet<&str> = HashSet::new();
     let mut layout = Vec::with_capacity(entries.len());
     for (i, entry) in entries.iter().enumerate() {
@@ -248,13 +330,16 @@ async fn validate_layout(
             );
             ok = false;
         }
-        let known = match state.widget_catalog.iter().find(|w| w.key == key) {
-            Some(widget) => can_view_widget(state, user, widget).await,
-            None => false,
-        };
-        if !known {
-            flag(&mut problems, &at, "Unknown widget.");
-            ok = false;
+        match ranks.get(key) {
+            None => {
+                flag(&mut problems, &at, "Unknown widget.");
+                ok = false;
+            }
+            Some(&rank) if rank < furthest => {
+                flag(&mut problems, &at, "A widget stays in its section.");
+                ok = false;
+            }
+            Some(&rank) => furthest = rank,
         }
         if !seen.insert(key) {
             flag(&mut problems, &at, "Each widget may appear only once.");
@@ -284,7 +369,8 @@ async fn validate_layout(
 ///
 /// The body is an array of `{ key, span: { cols, rows } }`, checked by
 /// [`validate_layout`] (a `422` keyed `layout[i]` for each bad entry, an unknown or
-/// forbidden widget included); `[]` resets to the default arrangement. A body that
+/// forbidden widget included, and a widget placed outside its section); `[]` resets
+/// to the default arrangement. A body that
 /// is not JSON at all is a `400`. What is stored is the validated layout, not the
 /// bytes the client sent.
 pub(crate) async fn save_layout(

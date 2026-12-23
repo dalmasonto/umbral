@@ -106,10 +106,10 @@ pub fn admin_base_path() -> String {
     branding::current().base_path
 }
 pub use widgets::{
-    BarPayload, CardPayload, CatalogEntry, ChartPoint, DonutPayload, DonutSlice, FeedItem,
-    FeedPayload, FilterOption, FilterSpec, HeatmapCell, HeatmapPayload, HeatmapRow, KpiPayload,
-    LinePayload, ProgressItem, ProgressPayload, RadialPayload, RadialTrack, Series, Span,
-    TableColumn, TablePayload, Widget, WidgetDataFn, WidgetFilter, WidgetFilterKind,
+    BarPayload, CardPayload, CatalogEntry, CatalogSection, ChartPoint, DonutPayload, DonutSlice,
+    FeedItem, FeedPayload, FilterOption, FilterSpec, HeatmapCell, HeatmapPayload, HeatmapRow,
+    KpiPayload, LinePayload, ProgressItem, ProgressPayload, RadialPayload, RadialTrack, Series,
+    Span, TableColumn, TablePayload, Widget, WidgetDataFn, WidgetFilter, WidgetFilterKind,
     WidgetInstance, WidgetKind, WidgetParams, WidgetPayload, WidgetSection, format_thousands,
     humanize_number,
 };
