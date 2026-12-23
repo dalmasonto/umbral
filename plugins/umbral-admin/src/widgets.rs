@@ -58,6 +58,18 @@ impl Default for Span {
     }
 }
 
+impl Span {
+    /// The widest a tile may be: the dashboard is a 12-column grid.
+    pub(crate) const MAX_COLS: u8 = 12;
+
+    /// Whether this is a size `PUT /dashboard/layout` accepts: 1 to 12 columns,
+    /// at least one row. The read side hands out only spans the write side
+    /// would accept, so there is exactly one definition.
+    pub(crate) fn is_valid(&self) -> bool {
+        (1..=Self::MAX_COLS).contains(&self.cols) && self.rows >= 1
+    }
+}
+
 // =========================================================================
 // WidgetKind
 // =========================================================================
@@ -972,9 +984,14 @@ impl WidgetParams {
             .filter(|v| !v.is_empty())
     }
 
-    /// The resolved window as `(start, end)` ISO dates, if a date-range filter
-    /// supplied both. Takes precedence over `period` — a caller who picked
-    /// explicit dates meant them.
+    /// The resolved window as `(start, end)` ISO dates (`YYYY-MM-DD`), if a
+    /// date-range filter supplied both. Takes precedence over `period` — a caller
+    /// who picked explicit dates meant them.
+    ///
+    /// **Both days are included**: `("2026-12-01", "2026-12-19")` is Dec 1 through
+    /// the end of Dec 19, and `start == end` is that one day. The admin API has
+    /// already refused (a `422`) a day that is not a calendar day or an `end`
+    /// before the `start`, so what arrives here is a valid range.
     pub fn date_range(&self) -> Option<(&str, &str)> {
         match (self.start.as_deref(), self.end.as_deref()) {
             (Some(s), Some(e)) if !s.is_empty() && !e.is_empty() => Some((s, e)),
@@ -1072,7 +1089,8 @@ fn assert_one_range_filter(widget: &str, filters: &[WidgetFilter]) {
 pub enum WidgetFilterKind {
     /// A chip strip of presets — `7d`, `30d`, `90d`. Writes `?period=`.
     Period { presets: Vec<FilterOption> },
-    /// Two `<input type="date">` boxes. Writes `?start=` and `?end=`.
+    /// Two `<input type="date">` boxes. Writes `?start=` and `?end=`, whole days
+    /// written `YYYY-MM-DD` with BOTH days included (one day is `start == end`).
     DateRange,
     /// A window with a time of day. Writes `?start=` and `?end=`, the same pair
     /// a [`DateRange`](Self::DateRange) writes, as RFC 3339 instants with an

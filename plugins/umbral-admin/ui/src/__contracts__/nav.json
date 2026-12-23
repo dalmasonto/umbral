@@ -1,0 +1,204 @@
+{
+  "body": {
+    "apps": [
+      {
+        "label": "admin",
+        "models": [
+          {
+            "icon": "settings-2",
+            "label": "User preference",
+            "perms": {
+              "add": true,
+              "change": true,
+              "delete": true,
+              "view": true
+            },
+            "table": "admin_user_pref"
+          }
+        ],
+        "plugin": "admin"
+      },
+      {
+        "label": "auth",
+        "models": [
+          {
+            "icon": "database",
+            "label": "AuthChallenge",
+            "perms": {
+              "add": true,
+              "change": true,
+              "delete": true,
+              "view": true
+            },
+            "table": "auth_challenge"
+          },
+          {
+            "icon": "database",
+            "label": "AuthToken",
+            "perms": {
+              "add": true,
+              "change": true,
+              "delete": true,
+              "view": true
+            },
+            "table": "auth_token"
+          },
+          {
+            "icon": "database",
+            "label": "AuthUser",
+            "perms": {
+              "add": true,
+              "change": true,
+              "delete": true,
+              "view": true
+            },
+            "table": "auth_user"
+          }
+        ],
+        "plugin": "auth"
+      },
+      {
+        "label": "permissions",
+        "models": [
+          {
+            "icon": "list",
+            "label": "Content types",
+            "perms": {
+              "add": true,
+              "change": true,
+              "delete": true,
+              "view": true
+            },
+            "table": "permissions_contenttype"
+          },
+          {
+            "icon": "users",
+            "label": "Groups",
+            "perms": {
+              "add": true,
+              "change": true,
+              "delete": true,
+              "view": true
+            },
+            "table": "permissions_group"
+          },
+          {
+            "icon": "shield-check",
+            "label": "Object permissions",
+            "perms": {
+              "add": true,
+              "change": true,
+              "delete": true,
+              "view": true
+            },
+            "table": "permissions_objectpermission"
+          },
+          {
+            "icon": "key",
+            "label": "Permissions",
+            "perms": {
+              "add": true,
+              "change": true,
+              "delete": true,
+              "view": true
+            },
+            "table": "permissions_permission"
+          },
+          {
+            "icon": "user-check",
+            "label": "User groups",
+            "perms": {
+              "add": true,
+              "change": true,
+              "delete": true,
+              "view": true
+            },
+            "table": "permissions_usergroup"
+          },
+          {
+            "icon": "user-cog",
+            "label": "User permissions",
+            "perms": {
+              "add": true,
+              "change": true,
+              "delete": true,
+              "view": true
+            },
+            "table": "permissions_userpermission"
+          }
+        ],
+        "plugin": "permissions"
+      },
+      {
+        "label": "sessions",
+        "models": [
+          {
+            "icon": "database",
+            "label": "Session",
+            "perms": {
+              "add": true,
+              "change": true,
+              "delete": true,
+              "view": true
+            },
+            "table": "session"
+          }
+        ],
+        "plugin": "sessions"
+      },
+      {
+        "label": "app",
+        "models": [
+          {
+            "icon": "database",
+            "label": "CAuthor",
+            "perms": {
+              "add": true,
+              "change": true,
+              "delete": true,
+              "view": true
+            },
+            "table": "cauthor"
+          },
+          {
+            "icon": "database",
+            "label": "CComment",
+            "perms": {
+              "add": true,
+              "change": true,
+              "delete": true,
+              "view": true
+            },
+            "table": "ccomment"
+          },
+          {
+            "icon": "database",
+            "label": "CTag",
+            "perms": {
+              "add": true,
+              "change": true,
+              "delete": true,
+              "view": true
+            },
+            "table": "ctag"
+          },
+          {
+            "icon": "database",
+            "label": "Posts",
+            "perms": {
+              "add": true,
+              "change": true,
+              "delete": true,
+              "view": true
+            },
+            "table": "cpost"
+          }
+        ],
+        "plugin": "app"
+      }
+    ],
+    "views": []
+  },
+  "request": "GET /admin/api/nav",
+  "status": 200
+}

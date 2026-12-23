@@ -1,0 +1,15 @@
+{
+  "body": {
+    "error": {
+      "code": "unauthenticated",
+      "csrf": {
+        "header": "X-CSRF-Token",
+        "token": "<token>"
+      },
+      "login_url": "/admin/login",
+      "message": "Sign in required."
+    }
+  },
+  "request": "GET /admin/api/bootstrap",
+  "status": 401
+}

@@ -17,8 +17,9 @@
 //!   one end alone is a `422` keyed `start` / `end`, on the data and on the
 //!   export: never "no window", which would draw every row as if it were the
 //!   answer;
-//! - the same holds for a `date_range` widget's whole days: a day that is not
-//!   `YYYY-MM-DD`, an end not after the start, or one end alone is a `422`;
+//! - the same holds for a `date_range` widget's whole days, except that both
+//!   days are included (one day is a valid pick): a day that is not `YYYY-MM-DD`,
+//!   an end before the start, or one end alone is a `422`;
 //! - a refused value is not remembered, and both ends empty is a deliberate
 //!   clear;
 //! - a widget declares one range filter, not two.
@@ -386,10 +387,8 @@ async fn a_day_range_that_ends_early_or_has_one_end_is_refused() {
     let who = browser("dt_day_order").await;
 
     for (query, field) in [
-        // An end before the start, and the same day (an empty half-open window:
-        // one whole day is `start=2026-01-31&end=2026-02-01`).
+        // An end before the start.
         ("start=2026-02-01&end=2026-01-01", "end"),
-        ("start=2026-01-31&end=2026-01-31", "end"),
         // One end alone is half a range.
         ("start=2026-01-01", "end"),
         ("end=2026-01-31", "start"),
@@ -402,6 +401,26 @@ async fn a_day_range_that_ends_early_or_has_one_end_is_refused() {
             "{query}: expected a problem with `{field}`, got {fields}"
         );
     }
+}
+
+#[tokio::test]
+async fn both_days_of_a_day_range_are_included_so_one_day_is_a_valid_pick() {
+    let who = browser("dt_day_inclusive").await;
+
+    // A person who picks Dec 19 to Dec 19 means that one day, and a picker
+    // that sends the two picked days as they are must not be refused.
+    let one = data_of(&who, "dated", "start=2026-12-19&end=2026-12-19").await;
+    assert_eq!(one.status.as_u16(), 200, "body: {}", one.raw);
+    assert_eq!(window(&one), "days=2026-12-19..2026-12-19", "{}", one.raw);
+
+    // The widget is told the two days exactly as picked, the end included.
+    let range = data_of(&who, "dated", "start=2026-12-01&end=2026-12-19").await;
+    assert_eq!(
+        window(&range),
+        "days=2026-12-01..2026-12-19",
+        "{}",
+        range.raw
+    );
 }
 
 #[tokio::test]

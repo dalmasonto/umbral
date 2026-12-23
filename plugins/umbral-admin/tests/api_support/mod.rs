@@ -281,3 +281,177 @@ pub async fn grant_perm(
     .await
     .unwrap_or_else(|e| panic!("grant {codename}: {e}"));
 }
+
+// ---------------------------------------------------------------------------
+// Contract fixtures
+// ---------------------------------------------------------------------------
+
+/// Collects the API's real answers as the contract fixtures the single-page
+/// admin's tests parse (`ui/src/__contracts__/<name>.json`).
+///
+/// A server test that asserts the server's own shape and a client test that
+/// asserts the client's own types can both stay green while the two disagree
+/// (a facet's `values`, an action's `variant`). A fixture is the shared witness:
+/// this side proves the server STILL answers exactly this, the client side
+/// proves its real types and parsers accept exactly this.
+///
+/// By default a fixture that differs from, or is missing next to, the real
+/// answer FAILS the test. `UPDATE_CONTRACTS=1` rewrites them instead, so a
+/// deliberate change to the wire shows up as a reviewable diff of the fixture.
+/// Only what is volatile is normalised: a timestamp becomes `"<timestamp>"` and
+/// a CSRF token `"<token>"`; keys are sorted so the files do not depend on how
+/// `serde_json` was built. A resolved filter's `active_start` / `active_end`, a
+/// request's own `start` / `end` and every id are kept: they are the contract.
+pub struct Contracts {
+    dir: std::path::PathBuf,
+    update: bool,
+    problems: Vec<String>,
+}
+
+impl Default for Contracts {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Contracts {
+    pub fn new() -> Self {
+        Self {
+            dir: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/src/__contracts__"),
+            update: std::env::var("UPDATE_CONTRACTS").is_ok_and(|v| v == "1"),
+            problems: Vec::new(),
+        }
+    }
+
+    /// Record `reply` as the contract `name`. `expect` is the status the
+    /// exchange is MEANT to have; any other is a mistake in the generator and is
+    /// reported, never written as if it were the contract. `request` is the
+    /// human-readable `METHOD /path` line stored beside the answer.
+    pub fn record(&mut self, name: &str, request: &str, expect: u16, reply: &Reply) {
+        if reply.status.as_u16() != expect {
+            self.problems.push(format!(
+                "{name}: `{request}` answered {} where {expect} was meant: {}",
+                reply.status.as_u16(),
+                reply.raw
+            ));
+            return;
+        }
+        if expect != 204 && !reply.is_json() {
+            self.problems
+                .push(format!("{name}: `{request}` is not JSON: {}", reply.raw));
+            return;
+        }
+        let mut body = reply.body.clone();
+        scrub(&mut body, None);
+        let fixture = sorted(serde_json::json!({
+            "request": request,
+            "status": expect,
+            "body": body,
+        }));
+        let text = serde_json::to_string_pretty(&fixture).expect("fixture json") + "\n";
+        let path = self.dir.join(format!("{name}.json"));
+        if self.update {
+            std::fs::create_dir_all(&self.dir).expect("create the contracts directory");
+            std::fs::write(&path, text).unwrap_or_else(|e| panic!("write {path:?}: {e}"));
+            return;
+        }
+        match std::fs::read_to_string(&path) {
+            Ok(existing) if existing == text => {}
+            Ok(existing) => self.problems.push(format!(
+                "{name}: the API's answer no longer matches {}\n    {}",
+                path.display(),
+                first_difference(&existing, &text)
+            )),
+            Err(_) => self.problems.push(format!(
+                "{name}: no fixture at {}; run with UPDATE_CONTRACTS=1 to write it",
+                path.display()
+            )),
+        }
+    }
+
+    /// Fail with every problem found, not just the first.
+    pub fn finish(self) {
+        assert!(
+            self.problems.is_empty(),
+            "{} contract problem(s) (UPDATE_CONTRACTS=1 rewrites the fixtures after a deliberate change):\n\n{}",
+            self.problems.len(),
+            self.problems.join("\n\n")
+        );
+    }
+}
+
+/// The first line where two texts differ, for a readable failure.
+fn first_difference(existing: &str, actual: &str) -> String {
+    for (n, (a, b)) in existing.lines().zip(actual.lines()).enumerate() {
+        if a != b {
+            return format!(
+                "line {}: fixture `{}` vs answer `{}`",
+                n + 1,
+                a.trim(),
+                b.trim()
+            );
+        }
+    }
+    format!(
+        "one has more lines ({} in the fixture, {} in the answer)",
+        existing.lines().count(),
+        actual.lines().count()
+    )
+}
+
+/// Replace what is volatile with a fixed marker.
+fn scrub(value: &mut serde_json::Value, key: Option<&str>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                scrub(v, Some(k.as_str()));
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for v in items {
+                scrub(v, key);
+            }
+        }
+        serde_json::Value::String(s) => {
+            if key == Some("token") {
+                *s = "<token>".to_string();
+            } else if !matches!(key, Some("active_start" | "active_end" | "start" | "end"))
+                && looks_like_a_timestamp(s)
+            {
+                *s = "<timestamp>".to_string();
+            }
+        }
+        _ => {}
+    }
+}
+
+fn looks_like_a_timestamp(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 19
+        && b[..4].iter().all(u8::is_ascii_digit)
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[10] == b'T'
+        && b[13] == b':'
+        && b[16] == b':'
+}
+
+/// The same value with every object's keys in sorted order.
+fn sorted(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut keys: Vec<String> = map.keys().cloned().collect();
+            keys.sort();
+            let mut out = serde_json::Map::new();
+            for k in keys {
+                let v = map.get(&k).cloned().unwrap_or(serde_json::Value::Null);
+                out.insert(k, sorted(v));
+            }
+            serde_json::Value::Object(out)
+        }
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.into_iter().map(sorted).collect())
+        }
+        other => other,
+    }
+}

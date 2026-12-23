@@ -1,0 +1,107 @@
+{
+  "body": {
+    "inlines": [
+      {
+        "can_delete": true,
+        "extra": 1,
+        "fields": [
+          {
+            "choices": [],
+            "default": null,
+            "filterable": false,
+            "help": "",
+            "in_form": true,
+            "kind": "textarea",
+            "label": "Text",
+            "max_length": null,
+            "multi": false,
+            "name": "text",
+            "nullable": false,
+            "primary_key": false,
+            "readonly": false,
+            "relation": null,
+            "required": true,
+            "searchable": false,
+            "sortable": true,
+            "type": "text",
+            "unique": false,
+            "widget": null
+          }
+        ],
+        "fk_field": "post",
+        "kind": "tabular",
+        "label": "CComment",
+        "label_singular": "CComment",
+        "model": "ccomment",
+        "perms": {
+          "add": true,
+          "change": true,
+          "delete": true
+        },
+        "readonly_fields": [],
+        "rows": [
+          {
+            "id": 1,
+            "text": "First!"
+          },
+          {
+            "id": 2,
+            "text": "Second."
+          }
+        ],
+        "truncated": false
+      }
+    ],
+    "label": "Post 01",
+    "link": {
+      "id": 1,
+      "label": "Post 01",
+      "table": "cpost"
+    },
+    "m2m": {
+      "tags": []
+    },
+    "perms": {
+      "add": true,
+      "change": true,
+      "delete": true,
+      "view": true
+    },
+    "pk": "id",
+    "record": {
+      "author": {
+        "id": 2,
+        "label": "Grace Hopper",
+        "table": "cauthor"
+      },
+      "body": "Body of post 01",
+      "id": 1,
+      "published": false,
+      "status": "draft",
+      "subtitle": null,
+      "tags": [],
+      "title": "Post 01",
+      "views": 10
+    },
+    "reverse": [
+      {
+        "count": 2,
+        "field": "post",
+        "label": "CComment",
+        "table": "ccomment"
+      }
+    ],
+    "row_actions": [
+      "view",
+      "edit",
+      "delete",
+      "publish",
+      "archive",
+      "purge"
+    ],
+    "soft_delete": false,
+    "table": "cpost"
+  },
+  "request": "GET /admin/api/models/cpost/1",
+  "status": 200
+}
