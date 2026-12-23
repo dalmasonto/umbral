@@ -1517,9 +1517,10 @@ pub struct CatalogEntry {
     /// The size in force for this viewer: the span they saved for the widget,
     /// otherwise `default_span`. A client draws the tile from this one.
     pub span: Span,
-    /// The dashboard section the widget is declared in, or `None` for a widget
-    /// that is in none (one that belongs to a custom view). A client draws one
-    /// heading per `section.index`.
+    /// The dashboard section the widget is declared in. A client draws one
+    /// heading per `section.index`. `None` where the entry is already listed
+    /// inside its section (a custom view's own widget list), so the entry need
+    /// not say which section it is in.
     pub section: Option<CatalogSection>,
     /// The controls the widget declares, so a client can draw them before it
     /// has fetched a payload.

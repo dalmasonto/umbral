@@ -17,7 +17,7 @@ use tokio::sync::OnceCell;
 
 use umbral_admin::{
     AdminPlugin, AdminView, CardPayload, Widget, WidgetDataFn, WidgetKind, WidgetPayload,
-    WidgetSection,
+    WidgetSection, builtin_recent_users_widget, builtin_total_models_widget,
 };
 use umbral_auth::{AuthPlugin, AuthUser};
 use umbral_permissions::PermissionsPlugin;
@@ -58,6 +58,10 @@ async fn boot() -> &'static Fixture {
             .plugin(PermissionsPlugin)
             .plugin(
                 AdminPlugin::default()
+                    // The dashboard's own widgets. A view's widgets are not listed
+                    // by the dashboard catalog, so these are what it lists here.
+                    .register_widget(builtin_total_models_widget())
+                    .register_widget(builtin_recent_users_widget())
                     .view(
                         AdminView::new("reports/sales", "Sales report")
                             .with_subtitle("Revenue and orders")
@@ -311,25 +315,44 @@ async fn the_endpoint_requires_a_staff_session() {
     assert_eq!(anonymous.body["error"]["code"], "unauthenticated");
 }
 
-/// One entry shape for the grid: a view's widget is the dashboard catalog's
-/// entry for the same widget, field for field, so a single tile component draws
-/// both. If the two ever differ, this fails and says which field.
+/// One entry shape for the grid: a view's widget has the fields of an entry in the
+/// dashboard catalog (both are built by `CatalogEntry::for_widget`), so a single tile
+/// component draws both. The view's own sections list its widgets, so the dashboard
+/// catalog does not: a widget is on the dashboard only when it was declared in a
+/// dashboard section or registered with `register_widget`.
 #[tokio::test]
-async fn a_views_widget_is_the_dashboard_catalogs_entry_for_it() {
+async fn a_views_widget_has_a_dashboard_entrys_shape_and_is_not_on_the_dashboard() {
     let f = boot().await;
     let catalog = f.root.get(&f.router, "/admin/api/dashboard/catalog").await;
     assert_eq!(catalog.status.as_u16(), 200, "{}", catalog.raw);
     let entries = catalog.body.as_array().expect("catalog array");
+    let mut shape: Vec<&String> = entries
+        .first()
+        .expect("the dashboard's own widgets are listed")
+        .as_object()
+        .expect("an entry is an object")
+        .keys()
+        .collect();
+    shape.sort();
 
     let r = view(&f.root, "reports/sales").await;
     let mut compared = 0;
     for section in ok(&r)["sections"].as_array().expect("sections") {
         for w in section["widgets"].as_array().expect("widgets") {
             let key = w["key"].as_str().expect("key");
-            let in_catalog = entries.iter().find(|e| e["key"] == key).unwrap_or_else(|| {
-                panic!("{key} is not in the dashboard catalog: {}", catalog.raw)
-            });
-            assert_eq!(w, in_catalog, "{key}");
+            assert!(
+                entries.iter().all(|e| e["key"] != key),
+                "{key} belongs to a view and must not be on the dashboard: {}",
+                catalog.raw
+            );
+            let mut fields: Vec<&String> = w
+                .as_object()
+                .expect("a widget is an object")
+                .keys()
+                .collect();
+            fields.sort();
+            assert_eq!(fields, shape, "{key}");
+            assert_eq!(w["section"], Value::Null, "{key}");
             compared += 1;
         }
     }
@@ -342,7 +365,8 @@ async fn a_views_widget_is_the_dashboard_catalogs_entry_for_it() {
 #[tokio::test]
 async fn a_saved_dashboard_layout_does_not_rearrange_a_view() {
     let f = boot().await;
-    // Save a layout that puts `v_second` first and makes it wide.
+    // Save a layout that puts `umbral_recent_users` first and makes it wide. (A
+    // layout can only name the dashboard's own widgets, not a view's.)
     let saved = f
         .locked
         .send(
@@ -350,8 +374,8 @@ async fn a_saved_dashboard_layout_does_not_rearrange_a_view() {
             Method::PUT,
             "/admin/api/dashboard/layout",
             Some(json!([
-                { "key": "v_second", "span": { "cols": 6, "rows": 2 } },
-                { "key": "v_open", "span": { "cols": 6, "rows": 2 } },
+                { "key": "umbral_recent_users", "span": { "cols": 6, "rows": 2 } },
+                { "key": "umbral_total_models", "span": { "cols": 6, "rows": 2 } },
             ])),
         )
         .await;
@@ -383,6 +407,6 @@ async fn a_saved_dashboard_layout_does_not_rearrange_a_view() {
         .get(&f.router, "/admin/api/dashboard/catalog")
         .await;
     let first = &catalog.body[0];
-    assert_eq!(first["key"], "v_second", "{}", catalog.raw);
+    assert_eq!(first["key"], "umbral_recent_users", "{}", catalog.raw);
     assert_eq!(first["span"], json!({ "cols": 6, "rows": 2 }), "{first}");
 }

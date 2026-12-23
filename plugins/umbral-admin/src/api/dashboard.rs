@@ -95,9 +95,7 @@ async fn may_view(
 
 /// A run of widgets the dashboard draws under one heading, as this viewer sees it.
 struct Group<'a> {
-    /// `None` for the widgets that are in no dashboard section: the ones a custom
-    /// view declares, which the data endpoint serves like any other.
-    section: Option<CatalogSection>,
+    section: CatalogSection,
     widgets: Vec<&'a Widget>,
 }
 
@@ -107,9 +105,13 @@ struct Group<'a> {
 /// may see; a section with none left is absent. `section.index` is the section's
 /// position as declared (the implicit "Widgets" section for `register_widget`
 /// last), the same number for every viewer, so a viewer who may not see one
-/// section sees a gap in the numbers. The widgets that are in no section follow
-/// as one group with no section. A widget key appears once, in the first place it
-/// is declared.
+/// section sees a gap in the numbers. A widget key appears once, in the first
+/// place it is declared.
+///
+/// The widgets a custom view declares are NOT here: they belong to that view's
+/// own endpoint (`GET /api/views/{path}`), not to the dashboard. They stay
+/// resolvable by key (the data endpoint and the export find them in
+/// `AdminState::widget_catalog`), only the dashboard does not list them.
 ///
 /// This is the one definition of who sees what and where it sits. The catalog
 /// draws from it, and so does the check on a saved layout, so the two cannot
@@ -127,27 +129,14 @@ async fn visible_groups<'a>(state: &'a AdminState, user: &umbral_auth::AuthUser)
         }
         if !widgets.is_empty() {
             groups.push(Group {
-                section: Some(CatalogSection {
+                section: CatalogSection {
                     index,
                     title: declared.title.clone(),
                     subtitle: declared.subtitle.clone(),
-                }),
+                },
                 widgets,
             });
         }
-    }
-    let mut loose = Vec::new();
-    for w in state.widget_catalog.iter() {
-        if !placed.contains(w.key) && can_view_widget(state, user, w).await {
-            placed.insert(w.key);
-            loose.push(w);
-        }
-    }
-    if !loose.is_empty() {
-        groups.push(Group {
-            section: None,
-            widgets: loose,
-        });
     }
     groups
 }
@@ -156,8 +145,8 @@ async fn visible_groups<'a>(state: &'a AdminState, user: &umbral_auth::AuthUser)
 /// section, in the order and at the size they arranged them, each with the filters
 /// it declares.
 ///
-/// Every entry carries the `section` it is declared in (`{ index, title, subtitle }`,
-/// `null` for a widget that is in none), and the list runs section by section in
+/// Every entry carries the `section` it is declared in (`{ index, title, subtitle }`),
+/// and the list runs section by section in
 /// the order the developer declared them, so a client groups by `section.index`
 /// and draws a heading over each group. The arrangement is the viewer's saved
 /// layout, applied to each section on its own by the SAME function the template
@@ -181,7 +170,9 @@ pub(crate) async fn catalog(
             group
                 .widgets
                 .into_iter()
-                .map(|w| CatalogEntry::for_widget(w, group.section.clone(), w.default_span.clone()))
+                .map(|w| {
+                    CatalogEntry::for_widget(w, Some(group.section.clone()), w.default_span.clone())
+                })
                 .collect()
         })
         .collect();

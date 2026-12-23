@@ -11,8 +11,8 @@
 //!   sections that share a title stay two groups;
 //! - a section whose every widget the viewer may not see is absent, and the
 //!   viewer's numbers keep the gap;
-//! - a widget declared in no dashboard section (one that belongs to a custom view)
-//!   comes last with `section: null`;
+//! - a widget a custom view declares is not on the dashboard (it is listed by that
+//!   view's own endpoint), but the data endpoint still serves it by key;
 //! - the saved layout arranges each section on its own and never moves a widget
 //!   out of its section, however the stored order reads;
 //! - writing is stricter than reading: a layout that puts a widget after one from
@@ -68,7 +68,8 @@ fn widget(key: &'static str) -> Widget {
 /// | 3     | Trends       | `c1` (same title as index 2)    |
 /// | 4     | Widgets      | `loose` (`register_widget`)     |
 ///
-/// plus `v1`, which belongs to a custom view and so to no dashboard section.
+/// plus `v1`, which belongs to a custom view and so to no dashboard section: it is
+/// not listed, but it is still served by key.
 async fn boot() -> &'static axum::Router {
     BOOT.get_or_init(|| async {
         let settings = umbral::Settings::from_env().expect("settings");
@@ -191,7 +192,7 @@ async fn the_catalog_runs_section_by_section_and_says_which_section_each_entry_i
     // order they were declared in, the section-less widget last.
     assert_eq!(
         keys(&c),
-        ["a1", "a2", "a3", "b1", "b2", "c1", "loose", "v1"],
+        ["a1", "a2", "a3", "b1", "b2", "c1", "loose"],
         "{c:?}"
     );
     let first = &c[0]["section"];
@@ -249,8 +250,7 @@ async fn a_section_the_viewer_may_not_see_is_absent_and_the_numbers_keep_the_gap
             Some(2),
             Some(2),
             Some(3),
-            Some(4),
-            None
+            Some(4)
         ],
         "index 1 is the section this viewer may not see: {seen_by_staff:?}"
     );
@@ -264,21 +264,22 @@ async fn a_section_the_viewer_may_not_see_is_absent_and_the_numbers_keep_the_gap
 }
 
 #[tokio::test]
-async fn a_widget_in_no_dashboard_section_comes_last_with_a_null_section() {
-    let who = staff("sec_loose").await;
+async fn a_custom_views_widget_is_not_on_the_dashboard_but_is_still_served_by_key() {
+    let who = staff("sec_view_widget").await;
 
     let c = catalog(&who).await;
+    let data = who
+        .get(boot().await, "/admin/api/dashboard/widgets/v1/data")
+        .await;
 
-    let last = c.last().expect("a last entry");
-    assert_eq!(last["key"], "v1", "{c:?}");
-    assert!(last["section"].is_null(), "{last}");
-    assert!(
-        last.get("section").is_some(),
-        "`section` is present: {last}"
-    );
+    assert!(!keys(&c).contains(&"v1"), "{c:?}");
     // `register_widget` puts its widget in the implicit "Widgets" section.
     let loose = c.iter().find(|e| e["key"] == "loose").expect("loose");
     assert_eq!(loose["section"]["title"], "Widgets", "{loose}");
+    // Every listed entry is in a section.
+    assert!(c.iter().all(|e| e["section"].is_object()), "{c:?}");
+    assert_eq!(data.status.as_u16(), 200, "body: {}", data.raw);
+    assert_eq!(data.body["key"], "v1", "{}", data.raw);
 }
 
 #[tokio::test]
@@ -303,7 +304,7 @@ async fn a_saved_layout_arranges_each_section_on_its_own() {
     // layout does not mention (`a2`) after them; section order untouched.
     assert_eq!(
         keys(&c),
-        ["a3", "a1", "a2", "b2", "b1", "c1", "loose", "v1"],
+        ["a3", "a1", "a2", "b2", "b1", "c1", "loose"],
         "{c:?}"
     );
     let a1 = c.iter().find(|e| e["key"] == "a1").expect("a1");
@@ -326,7 +327,7 @@ async fn a_stored_layout_that_crosses_sections_is_still_drawn_in_its_sections() 
 
     assert_eq!(
         keys(&c),
-        ["a2", "a1", "a3", "b1", "b2", "c1", "loose", "v1"],
+        ["a2", "a1", "a3", "b1", "b2", "c1", "loose"],
         "each section is arranged by the saved order of ITS widgets, and the \
          sections stay in the order they were declared: {c:?}"
     );
@@ -356,18 +357,11 @@ async fn a_layout_that_moves_a_widget_out_of_its_section_is_refused_and_not_save
 async fn a_layout_that_keeps_each_section_together_in_order_is_accepted() {
     let who = staff("sec_accepted").await;
 
-    // Every section it names, in declaration order, in any order inside each;
-    // sections it skips; and the section-less widget last.
+    // Every section it names, in declaration order, in any order inside each,
+    // and sections it skips.
     let all = put(
         &who,
-        json!([
-            at("a2"),
-            at("a1"),
-            at("b2"),
-            at("c1"),
-            at("loose"),
-            at("v1")
-        ]),
+        json!([at("a2"), at("a1"), at("b2"), at("c1"), at("loose")]),
     )
     .await;
     assert_eq!(all.status.as_u16(), 200, "body: {}", all.raw);
@@ -394,4 +388,15 @@ async fn an_unknown_widget_is_still_unknown_and_does_not_move_the_order_check() 
     assert_eq!(fields["layout[1]"][0], "Unknown widget.");
     assert_eq!(fields["layout[2]"][0], "Unknown widget.");
     assert_eq!(fields.as_object().map(|o| o.len()), Some(2), "{fields}");
+}
+
+#[tokio::test]
+async fn a_custom_views_widget_cannot_be_placed_on_the_dashboard() {
+    let who = staff("sec_view_placed").await;
+
+    let r = put(&who, json!([at("a1"), at("v1")])).await;
+
+    let fields = refused(&r, "a view's widget in a dashboard layout");
+    assert_eq!(fields["layout[1]"][0], "Unknown widget.", "{fields}");
+    assert_eq!(fields.as_object().map(|o| o.len()), Some(1), "{fields}");
 }
