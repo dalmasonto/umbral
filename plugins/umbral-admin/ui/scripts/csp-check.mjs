@@ -12,7 +12,7 @@
  *
  * The unit suite (src/__tests__/csp.test.tsx) pins the three known causes; this is the measurement that finds the next one.
  *
- * A screen may also carry a layout `check`: an expression run in the page that returns a list of problems (empty is fine). jsdom has
+ * A screen may also carry layout `checks`: expressions run in the page that each return a list of problems (empty is fine). jsdom has
  * no layout, so a pinned column that clips its buttons can only be seen here. The same exit code covers both.
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -66,13 +66,40 @@ const ROW_ACTIONS_REACHABLE = `(() => {
 const wait = (ms) => ({ wait: ms });
 const press = (key) => ({ keydown: key });
 const click = (selector) => ({ click: selector });
+/** The search box, Filter and View are one height: a 36px box beside 32px buttons reads as a mistake. */
+const TOOLBAR_CONTROLS_ALIGNED = `(() => {
+  const heights = [
+    ["Search this list", document.querySelector("input[aria-label='Search this list']")],
+    ["Filter", [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("Filter"))],
+    ["View options", document.querySelector("button[aria-label='View options']")],
+  ].map(([name, el]) => [name, el ? Math.round(el.getBoundingClientRect().height) : null]);
+  const missing = heights.filter(([, h]) => h === null).map(([name]) => name + " not found");
+  const distinct = new Set(heights.map(([, h]) => h));
+  return missing.length ? missing : distinct.size === 1 ? [] : ["toolbar controls differ in height: " + heights.map(([n, h]) => n + " " + h + "px").join(", ")];
+})()`;
+
+/** The View menu's two headings read as headings (small, muted), not as a third and fourth menu item. */
+const MENU_LABELS_QUIET = `(() => {
+  const labels = [...document.querySelectorAll("[data-slot=dropdown-menu-label]")];
+  if (labels.length === 0) return ["no menu headings found"];
+  return labels.flatMap((label) => {
+    const style = getComputedStyle(label);
+    const item = document.querySelector("[role=menuitemradio], [role=menuitemcheckbox], [role=menuitem]");
+    const itemStyle = item ? getComputedStyle(item) : null;
+    const problems = [];
+    if (parseFloat(style.fontSize) > 12.5) problems.push("heading " + JSON.stringify(label.textContent) + " is " + style.fontSize + ", it should be 12px");
+    if (itemStyle && style.color === itemStyle.color) problems.push("heading " + JSON.stringify(label.textContent) + " is the same colour as the items (" + style.color + ")");
+    return problems;
+  });
+})()`;
+
 const SCREENS = [
   { name: "dashboard (every widget kind)", path: "/admin/app/", steps: [wait(3500)] },
   { name: "search dialog open", path: "/admin/app/", steps: [wait(1500), press("k"), wait(1200)] },
   { name: "account menu open", path: "/admin/app/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
-  { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], check: ROW_ACTIONS_REACHABLE },
+  { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED] },
   { name: "record sheet open", path: "/admin/app/models/cpost?record=1", steps: [wait(3000)] },
-  { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)] },
+  { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)], checks: [MENU_LABELS_QUIET] },
 ];
 
 // -- the mock server ----------------------------------------------------------------------------------------------
@@ -196,11 +223,13 @@ try {
     for (const step of screen.steps) {
       if (step.wait) await new Promise((r) => setTimeout(r, step.wait));
       if (step.keydown) await cdp.call("Runtime.evaluate", { expression: `document.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(step.keydown)}, ctrlKey: true, bubbles: true }))` });
-      if (step.click) await cdp.call("Runtime.evaluate", { expression: `document.querySelector(${JSON.stringify(step.click)})?.click()` });
+      // A Radix menu opens on pointerdown, not on click: a bare .click() leaves it shut and the screen measured would be the closed one.
+      if (step.click) await cdp.call("Runtime.evaluate", { expression: `(() => { const el = document.querySelector(${JSON.stringify(step.click)}); if (!el) return; for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" })); })()` });
     }
     const found = JSON.parse((await cdp.call("Runtime.evaluate", { expression: "JSON.stringify(window.__csp)", returnByValue: true })).result.result.value);
     const h1 = (await cdp.call("Runtime.evaluate", { expression: "document.querySelector('h1')?.textContent ?? '(no h1)'", returnByValue: true })).result.result.value;
-    const layout = screen.check ? (await cdp.call("Runtime.evaluate", { expression: screen.check, returnByValue: true })).result.result.value : [];
+    const layout = [];
+    for (const expression of screen.checks ?? []) layout.push(...(await cdp.call("Runtime.evaluate", { expression, returnByValue: true })).result.result.value);
     if (process.env.SHOTS) {
       const shot = await cdp.call("Page.captureScreenshot", { format: "png" });
       writeFileSync(join(process.env.SHOTS, `${screen.name.split(" ")[0]}-${SCREENS.indexOf(screen)}.png`), Buffer.from(shot.result.data, "base64"));

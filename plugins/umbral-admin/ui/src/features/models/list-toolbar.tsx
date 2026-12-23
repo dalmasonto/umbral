@@ -23,6 +23,8 @@ import { useDebounced } from "@/lib/use-debounced";
 import { cn } from "@/lib/utils";
 
 const SEARCH_DELAY_MS = 300;
+/** A heading inside a menu is a label for the items under it, not another item: the size and tone of a field name in the Filter popover. */
+const MENU_HEADING = "text-xs font-medium text-muted-foreground";
 
 /** Typing searches after a short pause; Enter searches now; a search changed elsewhere (back, Clear) is adopted. */
 function SearchBox({ value, onSearch }: { value: string; onSearch: (value: string) => void }) {
@@ -55,7 +57,7 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (value: strin
         placeholder="Search…"
         aria-label="Search this list"
         // The browser's own clear control would sit under ours.
-        className={cn("pl-8 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-cancel-button]:appearance-none", text !== "" && "pr-9")}
+        className={cn("h-8 pl-8 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-cancel-button]:appearance-none", text !== "" && "pr-9")}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter") {
@@ -293,7 +295,7 @@ function ViewMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuLabel>Row density</DropdownMenuLabel>
+        <DropdownMenuLabel className={MENU_HEADING}>Row density</DropdownMenuLabel>
         {/* A radio group reports the chosen value; density always has one, so there is no "none" to handle. */}
         <DropdownMenuRadioGroup value={density} onValueChange={(value) => onDensityChange(value as Density)}>
           <DropdownMenuRadioItem value="compact" onSelect={(event) => event.preventDefault()}>
@@ -304,7 +306,7 @@ function ViewMenu({
           </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuLabel>Columns</DropdownMenuLabel>
+        <DropdownMenuLabel className={MENU_HEADING}>Columns</DropdownMenuLabel>
         <div className="max-h-64 overflow-y-auto">
           {columns.map((column) => {
             const shown = !hidden.includes(column.key);
