@@ -85,7 +85,7 @@ Every audit row for a `Member` then records its `club_id` as `scope`. When the m
 
 ## Source: where a change came from
 
-`umbral_audit.source` is a free tag for the origin of a write (`"web"`, `"api"`, `"job"`, `"cli"`, `"bot"`), so you can tell a person's edit from a nightly import. **umbral does not fill it in for you**: it stays `NULL` unless you wrap the write.
+`umbral_audit.source` is a free tag for the origin of a write (`"web"`, `"api"`, `"job"`, `"cli"`, `"bot"`), so you can tell a person's edit from a nightly import. **the admin fills it in for its own writes** (the source is `"admin"` and the actor is the signed-in user), and nothing else in umbral does, so it stays `NULL` for every other write unless you wrap it.
 
 ```rust
 use umbral::orm::audit::with_audit_source;
