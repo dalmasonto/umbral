@@ -1,5 +1,7 @@
+import { RecordLink } from "@/components/entity-link";
 import { Icon } from "@/components/icon";
-import type { AuditChange, AuditRow, FieldKind } from "@/lib/api-types";
+import { useResolvedOptions } from "@/features/records/api";
+import type { AuditChange, AuditRow, SchemaField } from "@/lib/api-types";
 import { formatDate, parseTemporal } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -23,12 +25,24 @@ export function ActionBadge({ action }: { action: string }) {
 }
 
 /**
- * A stored before/after value: nothing is a dash, a boolean or number its own text, structure a compact line. When the model's
- * schema says the field is a date or a date and time, it is shown the way the list shows one ("Dec 23, 2026, 4:03 PM") with the
- * stored text on hover; any other kind stays as stored. Long unbroken text (a timestamp, a UUID) wraps anywhere rather than
- * pushing the table wider than its panel.
+ * A linked record, drawn as a link to it with its name (the stored id in the title). Until the name arrives, or for a viewer who may not
+ * read the related model (the resolve is refused), the stored value stands in as text: it is the one fact that is certain.
  */
-export function AuditValue({ value, kind }: { value: unknown; kind?: FieldKind | undefined }) {
+function LinkedValue({ table, field, value }: { table: string; field: SchemaField; value: string | number }) {
+  const stored = String(value);
+  const resolved = useResolvedOptions(table, field.name, [stored]);
+  const label = resolved.data?.items.find((item) => String(item.value) === stored)?.label;
+  if (!label || !field.relation) return <span title={stored} className="[overflow-wrap:anywhere]">{stored}</span>;
+  return <RecordLink record={{ table: field.relation.table, id: value, label }} title={stored} />;
+}
+
+/**
+ * A stored before/after value, drawn by the field's kind with the stored text on hover: a date as a date ("Dec 23, 2026, 4:03 PM"),
+ * a choice as its label, a linked record as a link to it. Any other kind stays as stored. Nothing is a dash except a value that is
+ * empty (a muted dash); an empty string says "empty". Long unbroken text (a timestamp, a UUID) wraps anywhere rather than pushing
+ * the table wider than its sheet. `table` is the audited model, which the linked record's name is resolved through.
+ */
+export function AuditValue({ value, field, table }: { value: unknown; field?: SchemaField | undefined; table?: string | undefined }) {
   if (value === null || value === undefined) return <span className="text-muted-foreground">—</span>;
   if (typeof value === "object") {
     const compact = JSON.stringify(value);
@@ -39,6 +53,7 @@ export function AuditValue({ value, kind }: { value: unknown; kind?: FieldKind |
     );
   }
   if (value === "") return <span className="italic text-muted-foreground">empty</span>;
+  const kind = field?.kind;
   if ((kind === "datetime-local" || kind === "date") && typeof value === "string") {
     const temporal = kind === "date" ? "date" : "datetime";
     const date = parseTemporal(value, temporal);
@@ -49,6 +64,10 @@ export function AuditValue({ value, kind }: { value: unknown; kind?: FieldKind |
         </time>
       );
   }
+  const choice = field?.choices.find((candidate) => String(candidate.value) === String(value));
+  if (choice) return <span title={String(value)} className="[overflow-wrap:anywhere]">{choice.label}</span>;
+  if (field && table && field.relation && (field.relation.kind === "fk" || field.relation.kind === "o2o") && (typeof value === "string" || typeof value === "number"))
+    return <LinkedValue table={table} field={field} value={value} />;
   return <span className="[overflow-wrap:anywhere]">{String(value)}</span>;
 }
 
@@ -68,11 +87,15 @@ export function changeSummary(row: Pick<AuditRow, "action" | "fields" | "erased"
   return rest > 0 ? `${row.fields.slice(0, SHOWN_FIELDS).join(", ")} +${rest}` : row.fields.join(", ");
 }
 
-/** The detail panel's count, in the same words: a create "sets" fields, anything else "changes" them. */
+/**
+ * The sheet's count, in the same words as the list: a create "sets" fields, a delete "removes" them, an update "changes" them. A hidden
+ * field is counted (it did change). An erased entry says so where the count would be, and an entry that is not erased and still has no
+ * rows says "Not recorded".
+ */
 export function changeCount(action: string, count: number, erased: boolean): string {
   if (erased) return "Values erased";
-  if (count === 0) return "No field changes";
-  return `${plural(count, "field")} ${action === "create" ? "set" : "changed"}`;
+  if (count === 0) return "Not recorded";
+  return `${plural(count, "field")} ${action === "create" ? "set" : action === "delete" ? "removed" : "changed"}`;
 }
 
 /**
@@ -88,60 +111,113 @@ export function AfterUnavailableNote() {
   );
 }
 
+const HIDDEN = (
+  <span className="inline-flex items-center gap-1.5">
+    <Icon name="lock" className="size-3.5 shrink-0" />
+    Hidden. This field&apos;s values are never recorded.
+  </span>
+);
+
+const NOT_RECORDED = <span className="font-normal text-muted-foreground">Not recorded</span>;
+
+/** The value a create or a delete shows for a field: a create's is what was set, a delete's is what the record had. Undefined when the entry did not keep it. */
+function singleValue(action: string, change: Exclude<AuditChange, { redacted: true }>): { kept: boolean; value: unknown } {
+  if (action === "delete") return { kept: "before" in change, value: "before" in change ? change.before : undefined };
+  return { kept: "after" in change, value: "after" in change ? change.after : undefined };
+}
+
 /**
- * The field / before / after table of one entry. A secret column was recorded as changed with no values (`redacted`):
- * its row is the field name and ONE muted cell across Before and After, never a dash in each (which would read as
- * "was empty, is empty"). An erased entry (a privacy erasure) keeps no values at all and says so. When the new values
- * were not recorded (`afterUnavailable`) a note says so once and each change shows its Before as usual with "Not
- * recorded" in place of the After, never a dash, "null" or "empty": the value is unknown, not empty. A change with no
- * `after` key is that, whatever the flag says, and a real `after: null` still shows as the emptied field it is.
+ * The table of what one entry changed. An update has Field, Before and After; a create and a delete have Field and Value, because the
+ * other column would be all dashes. In a create or a delete a field with no value gets no row: the empty ones are named in one line
+ * under the table (the header still counts them). A field the model keeps out of the log (`redacted`) is its name and ONE muted cell
+ * across the value columns, never a dash in each, which would read "was empty, is empty". When the new values were lost
+ * (`afterUnavailable`) one note says so and each After says "Not recorded", never a dash or "empty": the value is unknown. A change
+ * with no `after` key is that whatever the flag says, and a real `after: null` is a field that was emptied. An erased entry (a privacy
+ * erasure) keeps no values and says so in one sentence, and an entry with no rows that is not erased says what changed was not
+ * recorded; neither draws an empty table.
  */
-export function ChangesTable({ changes, erased, afterUnavailable = false, kinds }: { changes: AuditChange[]; erased: boolean; afterUnavailable?: boolean; kinds?: ReadonlyMap<string, FieldKind> }) {
-  if (erased) return <p className="text-sm text-muted-foreground">Values erased.</p>;
-  if (changes.length === 0) return afterUnavailable ? <AfterUnavailableNote /> : <p className="text-sm text-muted-foreground">This entry has no field-level changes.</p>;
+export function ChangesTable({
+  action,
+  changes,
+  erased,
+  afterUnavailable = false,
+  fields,
+  table,
+}: {
+  action: string;
+  changes: AuditChange[];
+  erased: boolean;
+  afterUnavailable?: boolean;
+  fields?: ReadonlyMap<string, SchemaField>;
+  table?: string;
+}) {
+  if (erased) return <p className="text-sm text-foreground">The values of this entry were erased for privacy.</p>;
+  if (changes.length === 0) return afterUnavailable ? <AfterUnavailableNote /> : <p className="text-sm text-muted-foreground">What changed was not recorded.</p>;
+
+  const single = action === "create" || action === "delete";
+  const empty = single ? changes.filter((change) => !("redacted" in change) && singleValue(action, change).kept && singleValue(action, change).value == null) : [];
+  const shown = single ? changes.filter((change) => !empty.includes(change)) : changes;
+  const named = (list: AuditChange[]) => list.map((change) => change.field).join(", ");
+
+  const field = (change: AuditChange) => (
+    <th scope="row" title={change.field} className="py-2.5 pr-4 align-top font-normal text-foreground [overflow-wrap:anywhere]">
+      {change.field}
+    </th>
+  );
+  const valueCell = (value: unknown, change: AuditChange) => <AuditValue value={value} field={fields?.get(change.field)} table={table} />;
+
   return (
     <div className="space-y-3">
+      {action === "delete" && <p className="text-sm text-muted-foreground">This record no longer exists. These are the values it had when it was deleted.</p>}
       {afterUnavailable && <AfterUnavailableNote />}
-      {/* Fixed layout: the columns are shares of the panel, not of their contents, so a long value wraps in its cell instead of widening the table past the panel (and the page past the window). */}
-      <table className="w-full table-fixed text-left">
-        <thead className="text-xs font-medium text-muted-foreground">
-          <tr>
-            <th scope="col" className="w-2/5 pb-2 pr-3 font-medium">
+      {/* Fixed layout: the columns are shares of the sheet, not of their contents, so a long value wraps in its cell instead of widening the table past it. */}
+      <table className="w-full table-fixed text-left text-sm">
+        <thead className="text-xs text-muted-foreground">
+          <tr className="border-b border-border">
+            <th scope="col" className={cn("pb-2 pr-4 font-medium", single ? "w-1/3" : "w-1/4")}>
               Field
             </th>
-            <th scope="col" className="pb-2 pr-3 font-medium">
-              Before
-            </th>
-            <th scope="col" className="pb-2 font-medium">
-              After
-            </th>
+            {single ? (
+              <th scope="col" className="pb-2 font-medium">
+                Value
+              </th>
+            ) : (
+              <>
+                <th scope="col" className="pb-2 pr-4 font-medium">
+                  Before
+                </th>
+                <th scope="col" className="pb-2 font-medium">
+                  After
+                </th>
+              </>
+            )}
           </tr>
         </thead>
-        <tbody>
-          {changes.map((change) => (
-            <tr key={change.field} className="border-t border-border align-top">
-              <td className="py-2 pr-3 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{change.field}</td>
+        <tbody className="divide-y divide-border">
+          {shown.map((change) => (
+            <tr key={change.field}>
+              {field(change)}
               {"redacted" in change ? (
-                <td colSpan={2} className="py-2 text-sm text-muted-foreground">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Icon name="lock" className="size-3.5" />
-                    Changed. Value not recorded.
-                  </span>
+                <td colSpan={single ? 1 : 2} className="py-2.5 align-top text-muted-foreground">
+                  {HIDDEN}
                 </td>
+              ) : single ? (
+                <td className="py-2.5 align-top font-medium">{singleValue(action, change).kept ? valueCell(singleValue(action, change).value, change) : NOT_RECORDED}</td>
               ) : (
                 <>
-                  <td className="py-2 pr-3 text-sm">
-                    <AuditValue value={change.before} kind={kinds?.get(change.field)} />
-                  </td>
-                  <td className="py-2 text-sm font-medium">
-                    {"after" in change ? <AuditValue value={change.after} kind={kinds?.get(change.field)} /> : <span className="font-normal text-muted-foreground">Not recorded</span>}
-                  </td>
+                  <td className="py-2.5 pr-4 align-top text-muted-foreground">{valueCell(change.before, change)}</td>
+                  <td className="py-2.5 align-top font-medium">{"after" in change ? valueCell(change.after, change) : <span className="font-normal text-muted-foreground">Not recorded</span>}</td>
                 </>
               )}
             </tr>
           ))}
         </tbody>
       </table>
+      {empty.length > 0 && (
+        <p className="border-t border-border pt-3 text-sm text-muted-foreground">
+          <span className="text-foreground">{action === "delete" ? `${plural(empty.length, "field")} ${empty.length === 1 ? "was" : "were"} empty:` : `${plural(empty.length, "field")} left empty:`}</span> {named(empty)}.
+        </p>
+      )}
     </div>
   );
 }

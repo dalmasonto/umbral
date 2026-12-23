@@ -11,7 +11,7 @@ import { auditForRecord } from "@/features/audit/audit-params";
 import { useAuditEntry } from "@/features/audit/api";
 import { useModelSchema } from "@/features/models/api";
 import { formatDate, formatRelative, parseTemporal } from "@/lib/format";
-import type { AuditEntry, AuditRow, FieldKind } from "@/lib/api-types";
+import type { AuditEntry, AuditRow, SchemaField } from "@/lib/api-types";
 import { paths } from "@/lib/links";
 
 /** One audit entry in full: what happened, who did it and when, what it went through, and every field that changed. */
@@ -72,10 +72,10 @@ function AuditDetail({ id, onClose }: { id: string; onClose: () => void }) {
 }
 
 function EntryDetail({ row, onClose }: { row: AuditEntry; onClose: () => void }) {
-  // The model's schema says what kind each changed field is, so a date reads as a date. A viewer who cannot read the schema, or
+  // The model's schema says what each changed field is, so a date reads as a date, a choice as its label and a linked record as a link. A viewer who cannot read the schema, or
   // before it arrives, sees the values as stored: the entry itself never waits for it.
   const schema = useModelSchema(row.model.table);
-  const kinds = useMemo<ReadonlyMap<string, FieldKind>>(() => new Map((schema.data?.fields ?? []).map((field) => [field.name, field.kind])), [schema.data]);
+  const fields = useMemo<ReadonlyMap<string, SchemaField>>(() => new Map((schema.data?.fields ?? []).map((field) => [field.name, field])), [schema.data]);
   const when = parseTemporal(row.at, "datetime");
   const count = changeCount(row.action, row.changes.length, row.erased);
   const recordGone = row.record.exists === false;
@@ -128,7 +128,7 @@ function EntryDetail({ row, onClose }: { row: AuditEntry; onClose: () => void })
         </dl>
       </div>
       <div className="flex-1 px-5 py-5">
-        <ChangesTable changes={row.changes} erased={row.erased} afterUnavailable={row.after_unavailable} kinds={kinds} />
+        <ChangesTable action={row.action} changes={row.changes} erased={row.erased} afterUnavailable={row.after_unavailable} fields={fields} table={row.model.table} />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-5 py-3">
         <Button asChild variant="ghost" className="text-muted-foreground">
