@@ -35,7 +35,8 @@ fn ui_dir() -> PathBuf {
 }
 
 fn is_test_file(rel: &str) -> bool {
-    rel.split('/').any(|segment| segment == "__tests__" || segment == "__contracts__")
+    rel.split('/')
+        .any(|segment| segment == "__tests__" || segment == "__contracts__")
         || rel.ends_with(".test.ts")
         || rel.ends_with(".test.tsx")
 }
