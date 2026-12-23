@@ -4,15 +4,18 @@
 //! type so a `#[umbral(table = "...")]` rename propagates
 //! without chasing strings.
 
-use ecommerce::models::{Order, order};
+use ecommerce::models::{Order, OrderStatus, order};
+use umbral::orm::ChoiceField;
 use umbral_admin::{
     Span, TableColumn, TablePayload, Widget, WidgetDataFn, WidgetKind, WidgetPayload,
 };
 
+use super::aggregates::choice_label;
+
 pub fn shop_recent_orders_table() -> Widget {
     Widget {
         key: "shop_recent_orders",
-        title: "Recent Orders".to_string(),
+        title: "Recent orders".to_string(),
         kind: WidgetKind::Table,
         default_span: Span { cols: 4, rows: 3 },
         permission: None,
@@ -43,7 +46,7 @@ pub fn shop_recent_orders_table() -> Widget {
                 .map(|o| {
                     serde_json::json!({
                         "number":      o.number,
-                        "status":      format!("{:?}", o.status).to_lowercase(),
+                        "status":      choice_label::<OrderStatus>(o.status.as_str()),
                         "grand_total": format!("${}", o.grand_total),
                     })
                 })

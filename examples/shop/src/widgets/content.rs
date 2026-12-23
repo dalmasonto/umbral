@@ -4,19 +4,22 @@
 //! domain's section to the dashboard is a data-closure change,
 //! not a framework change.
 
-use content::models::{Post, Subscriber, post, subscriber};
+use content::models::{Post, PostStatus, Subscriber, post, subscriber};
 use std::collections::HashMap;
+use umbral::orm::ChoiceField;
 use umbral_admin::{
     CardPayload, DonutPayload, Span, TableColumn, TablePayload, Widget, WidgetDataFn, WidgetKind,
     WidgetPayload,
 };
+
+use super::aggregates::choice_label;
 
 /// Recent-posts table — five most-recent posts with a "View
 /// all →" link to /admin/post/.
 pub fn content_recent_posts_table() -> Widget {
     Widget {
         key: "content_recent_posts",
-        title: "Recent Posts".to_string(),
+        title: "Recent posts".to_string(),
         kind: WidgetKind::Table,
         default_span: Span { cols: 6, rows: 3 },
         permission: None,
@@ -47,7 +50,7 @@ pub fn content_recent_posts_table() -> Widget {
                 .map(|p| {
                     serde_json::json!({
                         "title":  p.title,
-                        "status": format!("{:?}", p.status).to_lowercase(),
+                        "status": choice_label::<PostStatus>(p.status.as_str()),
                         "views":  umbral_admin::humanize_number(p.view_count as f64),
                     })
                 })
@@ -62,7 +65,7 @@ pub fn content_recent_posts_table() -> Widget {
 pub fn content_post_status_donut() -> Widget {
     Widget {
         key: "content_post_status_donut",
-        title: "Post Status".to_string(),
+        title: "Post status".to_string(),
         kind: WidgetKind::Donut,
         default_span: Span { cols: 3, rows: 3 },
         permission: None,
@@ -83,6 +86,10 @@ pub fn content_post_status_donut() -> Widget {
                 }
             }
             pairs.extend(counts.into_iter());
+            let pairs: Vec<(String, f64)> = pairs
+                .into_iter()
+                .map(|(stored, n)| (choice_label::<PostStatus>(&stored), n))
+                .collect();
             WidgetPayload::Donut(DonutPayload::from_pairs(pairs))
         }),
     }
@@ -108,7 +115,6 @@ pub fn content_subscribers_card() -> Widget {
                 .unwrap_or(0);
             WidgetPayload::Card(
                 CardPayload::new(umbral_admin::humanize_number(total as f64))
-                    .unit("total")
                     .icon("mail")
                     .subtitle(format!("{confirmed} confirmed")),
             )
