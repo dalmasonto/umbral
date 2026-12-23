@@ -184,22 +184,34 @@ describe("tiles drawn without a chart library", () => {
     expect(screen.queryByRole("link", { name: "View all" })).not.toBeInTheDocument();
   });
 
-  it("a table keeps every value on one line: cut, with its full text in a title, and never wrapped onto a second line (D6)", () => {
+  it("a table keeps every row on one line with no width of its own: the text column takes what the card leaves and is cut to it, the others keep their content's width (D6, D7)", () => {
     const title = "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest";
-    const payload = { kind: "table" as const, columns: [{ key: "order", label: "Order" }, { key: "seats", label: "Seats" }], rows: [{ order: "CANCEL-005", seats: 1204 }, { order: title, seats: null }], view_all_url: null };
-    show(<WidgetTile spec={spec({ kind: "table", title: "Recent", span: { cols: 12, rows: 1 } })} status="ready" payload={payload} />);
+    const payload = {
+      kind: "table" as const,
+      columns: [{ key: "title", label: "Title" }, { key: "status", label: "Status" }, { key: "views", label: "Views" }],
+      rows: [{ title, status: "Published", views: 1204 }, { title: "CANCEL-005", status: "Draft", views: null }],
+      view_all_url: null,
+    };
+    const { container } = show(<WidgetTile spec={spec({ kind: "table", title: "Recent posts", span: { cols: 4, rows: 1 } })} status="ready" payload={payload} />);
 
-    // The long value is cut (`truncate` is nowrap, hidden overflow and an ellipsis) and still readable in full on hover.
+    // The text column is the first one that is not numeric. Its cell is `w-full max-w-0` (a table cell ignores overflow until it has a width
+    // to be cut to), its content is a truncating block, and the full value is on hover. "CANCEL-005" is one cell on one line.
     const long = screen.getByText(title);
-    expect(long).toHaveClass("truncate");
+    expect(long).toHaveClass("block", "truncate");
     expect(long).toHaveAttribute("title", title);
-    // A short one carries its title too, and breaks at no hyphen: "CANCEL-005" is one cell on one line.
-    expect(screen.getByText("CANCEL-005")).toHaveClass("truncate");
+    expect(long.closest("td")).toHaveClass("w-full", "max-w-0");
     expect(screen.getByText("CANCEL-005")).toHaveAttribute("title", "CANCEL-005");
-    // A number is formatted and still right-aligned; the dash for no value is not a title.
-    expect(screen.getByText("1,204")).toHaveAttribute("title", "1,204");
-    expect(screen.getByRole("columnheader", { name: "Seats" })).toHaveClass("text-right");
+
+    // A status and a number keep their content's width and are never cut: no truncation, no title, no wrapping. The number stays right-aligned.
+    const status = screen.getByText("Published");
+    expect(status).toHaveClass("whitespace-nowrap");
+    expect(status).not.toHaveAttribute("title");
+    expect(screen.getByText("1,204")).toHaveClass("whitespace-nowrap", "text-right");
+    expect(screen.getByRole("columnheader", { name: "Views" })).toHaveClass("text-right");
+    // The dash for no value is not a title either.
     expect(screen.getByText("—")).not.toHaveAttribute("title");
+    // And no width in characters or pixels anywhere in the table: that cap is what pushed the Total column out of a 304px card (D7).
+    expect(container.querySelector("table [class*='max-w-[']")).toBeNull();
   });
 
   it("a feed names who did what to what, links only local objects, and shows the time", () => {
