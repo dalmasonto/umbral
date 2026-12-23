@@ -1039,21 +1039,48 @@ pub(crate) fn input_kind(col: &umbral::migrate::Column) -> &'static str {
 /// `textarea`, as it is in Django.
 const LONGEST_ONE_LINE_TEXT: u32 = 255;
 
+/// Column names that hold prose, so an unbounded `String` called one of these is
+/// drawn as a `textarea` without the model saying so. Exact names, lower case:
+/// `short_description` is not on the list and is one line. A model that wants
+/// prose under any other name says `#[umbral(widget = "textarea")]`.
+const LONG_TEXT_NAMES: &[&str] = &[
+    "description",
+    "body",
+    "content",
+    "notes",
+    "message",
+    "bio",
+    "summary",
+];
+
 /// The editor kind the JSON API reports for a column: [`input_kind`] plus the
-/// two distinctions only the single-page admin draws.
+/// distinctions only the single-page admin draws.
 ///
 /// - **`decimal`** for a `Decimal` / `BigDecimal` / `DecimalN` column. It is a
 ///   text input that holds a string (`"19.95"`), never a JavaScript number that
 ///   would round it, and a client may want to right-align it or format it.
 /// - **`textarea`** for a bounded `String` whose cap is past
 ///   [`LONGEST_ONE_LINE_TEXT`].
+/// - **`text`** for an unbounded `String` unless it is long text. SQL `TEXT` has
+///   no cap, so "no `max_length`" says nothing about length: a `username`, a
+///   `barcode` and a `keywords` column are one line. A column is a `textarea`
+///   when the model declares it (`#[umbral(widget = "textarea")]`, which always
+///   wins) or when its name is one of [`LONG_TEXT_NAMES`].
 ///
-/// The rest is Django's rule, and it never guesses from a column's name: an
-/// explicit `widget` wins; a `String` with a `max_length` is `text`; an unbounded
-/// `String` is `textarea` (the `TextField` equivalent). A column that should be
-/// a one-line input and has no cap says so with `#[umbral(widget = "text")]`.
+/// An explicit `widget` always wins; a `String` with a `max_length` is `text`.
+/// The template admin's own forms keep [`input_kind`]'s older rule (unbounded is
+/// a `textarea`) until that admin is removed.
 pub(crate) fn editor_kind(col: &umbral::migrate::Column) -> &'static str {
     let kind = input_kind(col);
+    // `input_kind` calls an unbounded `String` with no hint a `textarea`; here
+    // that is the default only a long-text name keeps.
+    if kind == "textarea"
+        && col.widget.is_none()
+        && matches!(col.ty, SqlType::Text)
+        && !LONG_TEXT_NAMES.contains(&col.name.to_ascii_lowercase().as_str())
+    {
+        return "text";
+    }
     if kind != "text" || col.widget.is_some() {
         return kind;
     }

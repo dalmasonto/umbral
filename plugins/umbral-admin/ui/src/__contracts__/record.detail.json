@@ -11,7 +11,7 @@
             "filterable": false,
             "help": "",
             "in_form": true,
-            "kind": "textarea",
+            "kind": "text",
             "label": "Text",
             "max_length": null,
             "multi": false,
