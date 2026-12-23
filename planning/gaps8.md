@@ -338,13 +338,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
     *(src: Designer #17885, Codex #17898, Builder #17901)*
 
-115. [ ] **[MEDIUM] umbral-core (orm) — a typed `update_values` and the form writes (`insert_form`, `update_form`) run none of the pre-write validators, so the same value is checked on one write path and not on another**
-    - Where: `DynQuerySet::insert_json` / `update_json` run `validate_on_create` / `validate_on_update` (required, choices, text lengths, foreign keys and `nolink`), and a typed `create` runs `validate_on_typed_create`. `QuerySet::update_values` (`queryset/mod.rs`, `update_values_inner`) and `DynQuerySet::insert_form` / `update_form` (and their `_in_tx` forms in `dynamic.rs`) call none of them. (A file column's key rules and link rules are not among the missing ones: they run in the value coercion that every JSON and form write goes through, `validate_file_field_json` in `form_str_to_sea_value` and `json_to_sea_value`, so a malformed key and a bad link are refused on every path.) The admin API writes through the form path, so it carries its own copy of the `nolink` check and of "a client cannot name a key" (`api/records.rs`: `take_link`, `refuse_links_where_not_taken`; `api/inline_rows.rs`: `file_text`).
-    - What happens: a rule added to the validators (`nolink` of TaskFlow #1719 is the example) reaches REST and GraphQL writes but not a typed `update_values` or a form write. Each caller that uses those paths must copy the rule, and a copy can drift from the original. The #1719 tests seed legacy values with `update_values` for the same reason: it is the one write that meets no validator.
-    - Close when: one of two things is decided and written down. Either the pre-write checks the ORM owns run on every write path (the form path calls the same function the JSON path does, and the admin's copy is deleted), or `update_values` is documented as the unchecked escape hatch and the form path calls the shared checks. Say which in the commit.
-    - Test: for each of the four paths, a link written to a `nolink` column and a value that breaks a `choices` constraint are refused with the same message.
-
-    *(src: Codex #1719)*
+115. [x] **[MEDIUM] umbral-core (orm) — a typed `update_values` and the form writes (`insert_form`, `update_form`) run none of the pre-write validators, so the same value is checked on one write path and not on another** — archived in `planning/archive/gaps8-done.md` (2026-12-24)
 
 116. [ ] **[MEDIUM] umbral-core (orm) — `FileField` / `ImageField`'s `Deserialize` runs the write rules on a stored value, so a row written before the rules cannot be rebuilt from its own JSON, and a related row that fails to hydrate is a `warn` and silently missing data**
     - Where: `impl_string_newtype!` in `orm/file_field.rs`: `Deserialize` calls `validate_file_value` (the key rules and the link rules). The JSON hydration path rebuilds a related row through the related model's own `Deserialize` (`hydrate_fk`, generated in `umbral-macros`, then `ForeignKey::deserialize`); on failure it calls `__hydrate_failed`, which logs one `warn` and leaves the relation unresolved. The typed fast path (`prefetch_typed`) reads through `sqlx::FromRow` and never meets it. The JSON path runs for the relation kinds the fast path declines (M2M, reverse FK, O2O, hand-written models), for joined nested paths (`a__b`), and when `UMBRAL_TYPED_PREFETCH=off`.
@@ -385,3 +379,16 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - Test: a `spa_embed` test that the injected meta carries `siteTitle`, and a vitest that the sign-in tab and brand use it.
 
     *(src: Designer #18105 T1; Antigravity)*
+
+121. [ ] **[LOW] umbral-admin (API) — when `feat/admin-api` (#1719) lands, its admin-side copy of the `nolink` check goes: the form path now runs the ORM's own validators (gaps8 #115)**
+    - Where: on the unmerged branch `feat/admin-api`, `plugins/umbral-admin/src/api/records.rs` (`take_link`, `refuse_links_where_not_taken`) and `api/inline_rows.rs` (`file_text`), which copy the `nolink` rule because the form write used to run no validator.
+    - Why: since #115 `insert_form` / `update_form` (and `_in_tx`) run the same pre-write checks as `insert_json` / `update_json`. If `nolink` lives in those validators on that branch, the admin's copy is a second source of truth that can drift.
+    - Close when: the branch is merged with `nolink` in `orm::validation` only, the admin copies deleted, and a test writes a link to a `nolink` column through each of the four paths (JSON and form, pool and tx) and gets the same refusal.
+
+    *(src: Builder, gaps8 #115 close-out, 2026-12-24)*
+
+122. [ ] **[LOW] umbral-core (orm) — on the JSON write path a number sent as a string skips the `min` / `max` check, so a bound is enforced only by the database's CHECK, with no field named**
+    - Where: `orm/validation.rs::validate_numeric_bounds` reads only JSON numbers (`value.as_f64()`); `{"qty": "11"}` on a column declared `max = 10` passes it and fails at the database as `CheckViolation { constraint: None }`, while `{"qty": 11}` gets the field error "Must be at most 10". Seen while writing `crates/umbral-core/tests/form_write_validators.rs` (the form path types a numeric field before the check, so it does name the field).
+    - Close when: the bound check reads a numeric string on a numeric column the way the coercion will (or runs after coercion), and a test sends the bound-breaking value both as a number and as a string and gets the same field error.
+
+    *(src: Builder, gaps8 #115 close-out, 2026-12-24)*
