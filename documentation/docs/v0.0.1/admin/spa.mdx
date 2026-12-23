@@ -48,6 +48,10 @@ Superusers get a **System** group in the sidebar. Its first screen is the audit 
 
 A column marked `#[umbral(secret)]` is recorded as changed without its values, and the entry says so ("Changed. Value not recorded.") instead of showing an empty before and after. An entry whose values were erased on request says "Values erased." In an app that audits nothing the screen says how to start.
 
+## Plugins
+
+The **Plugins** screen in the System group (superusers only) lists everything the app loads, in load order: how many models each plugin owns, and where its migrations stand. Pick a plugin to see its models (each opens its list), the plugins it depends on, its newest migrations with their status (pending, out of order, or applied but missing from disk are named, never folded into "applied") and the commands it adds. If the migration report cannot be built the screen says so instead of showing zeros.
+
 ## Content Security Policy
 
 The app is designed for a strict policy such as `SecurityConfig::production_hardened()` (`default-src 'self'`): its page has no inline scripts, it loads nothing from a CDN, and it bundles its own fonts and icons. The page bootstrap is a `<meta>` tag, not a script, and the build fails if an inline `<script>` ever appears in the shell.

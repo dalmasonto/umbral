@@ -502,3 +502,35 @@ export type AuditChange = { field: string; before: unknown; after: unknown } | {
 export interface AuditEntry extends AuditRow {
   changes: AuditChange[];
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// System screens (superuser only). `GET system/plugins` (Atlas, room 194 message 16428; not yet run).
+// ---------------------------------------------------------------------------------------------------------
+
+export type MigrationStatus = "applied" | "pending" | "out_of_order" | "applied_but_missing";
+
+export interface MigrationCounts {
+  applied: number;
+  pending: number;
+  out_of_order: number;
+  applied_but_missing: number;
+}
+
+export interface PluginInfo {
+  name: string;
+  /** 1-based position in load (migration) order: dependencies first, the app last. */
+  order: number;
+  depends_on: string[];
+  /** The models this plugin owns, labelled as the sidebar shows them. */
+  models: Array<{ table: string; label: string }>;
+  commands: Array<{ name: string; about: string }>;
+  /** Null when the migration report could not be built (the cause is in the server log). */
+  migrations: { counts: MigrationCounts; entries: Array<{ name: string; status: MigrationStatus }> } | null;
+}
+
+export interface PluginsPayload {
+  plugins: PluginInfo[];
+  /** One list for the whole app: no plugin owns a view in the registry (gaps8 #67). */
+  views: Array<{ path: string; label: string; group: string }>;
+  migrations_available: boolean;
+}

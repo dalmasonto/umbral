@@ -33,6 +33,8 @@ export const paths = {
   recordPage: (table: string, id: string | number) => `/models/${enc(table)}/${enc(String(id))}`,
   /** The audit log; a model's or record's own history is the same page with filters (`audit-params.ts`). */
   audit: "/system/audit",
+  /** The plugins this app loads and what each adds. */
+  plugins: "/system/plugins",
   view: (path: string) => `/views/${path.split("/").map(enc).join("/")}`,
 } as const;
 

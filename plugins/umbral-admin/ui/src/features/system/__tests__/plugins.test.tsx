@@ -1,0 +1,117 @@
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { MigrationCounts, PluginInfo, PluginsPayload } from "@/lib/api-types";
+import { bootstrapPayload, envelope, json, renderApp, signedInServer } from "@/__tests__/harness";
+
+const counts = (over: Partial<MigrationCounts> = {}): MigrationCounts => ({ applied: 0, pending: 0, out_of_order: 0, applied_but_missing: 0, ...over });
+const plugin = (over: Partial<PluginInfo> = {}): PluginInfo => ({
+  name: "auth",
+  order: 1,
+  depends_on: [],
+  models: [{ table: "auth_user", label: "Users" }],
+  commands: [],
+  migrations: { counts: counts({ applied: 2 }), entries: [{ name: "0001_initial", status: "applied" }, { name: "0002_user_flags", status: "applied" }] },
+  ...over,
+});
+const payload = (plugins: PluginInfo[], over: Partial<PluginsPayload> = {}): PluginsPayload => ({ plugins, views: [], migrations_available: true, ...over });
+
+const superuser = bootstrapPayload({ user: { ...bootstrapPayload().user, is_superuser: true } });
+const server = (body: PluginsPayload | Response) =>
+  signedInServer({ "GET /staff/api/bootstrap": () => json(200, superuser), "GET /staff/api/system/plugins": () => (body instanceof Response ? body : json(200, body)) });
+const open = ["/staff/app/system/plugins"];
+
+const CLUB = plugin({
+  name: "blog",
+  order: 2,
+  depends_on: ["auth"],
+  models: [{ table: "post", label: "Posts" }, { table: "comment", label: "Comments" }],
+  commands: [{ name: "send-renewal-reminders", about: "Email members whose plan renews this week" }],
+  migrations: {
+    counts: counts({ applied: 14, pending: 2 }),
+    entries: [
+      { name: "0013_comment_flag", status: "applied" },
+      { name: "0014_post_auto_renew", status: "applied" },
+      { name: "0015_post_refund_reason", status: "pending" },
+      { name: "0016_post_promo_code", status: "pending" },
+    ],
+  },
+});
+
+beforeEach(() => window.localStorage.clear());
+
+describe("the plugins screen", () => {
+  it("lists every plugin in load order with its models and migrations, flagging what is pending", async () => {
+    renderApp({ api: server(payload([plugin(), CLUB])), entries: open });
+    const table = await screen.findByRole("table", { name: "Plugins in load order" });
+
+    const auth = within(table).getByRole("row", { name: "Auth" });
+    expect(within(auth).getAllByRole("cell")[0]).toHaveTextContent("1");
+    expect(within(auth).getByText("2 applied")).toBeInTheDocument();
+
+    // "blog" is labelled as the sidebar labels it ("Blog"), not as the raw plugin name.
+    const blog = within(table).getByRole("row", { name: "Blog" });
+    expect(within(blog).getByText("14 applied")).toBeInTheDocument();
+    expect(within(blog).getByText("2 pending")).toBeInTheDocument();
+  });
+
+  it("a plugin opens its models as links, its newest migrations with their status, and its commands", async () => {
+    renderApp({ api: server(payload([plugin(), CLUB])), entries: open });
+    await userEvent.click(await screen.findByRole("row", { name: "Blog" }));
+
+    expect(await screen.findByRole("heading", { name: "Blog" })).toBeInTheDocument();
+    expect(screen.getByText(/Loaded 2nd/)).toBeInTheDocument();
+    const models = screen.getByRole("heading", { name: /^Models/ }).closest("section")!;
+    expect(within(models).getByRole("link", { name: "Posts" })).toHaveAttribute("href", "/staff/app/models/post");
+    expect(within(models).getByRole("link", { name: "Comments" })).toHaveAttribute("href", "/staff/app/models/comment");
+
+    // Newest first, three of them, the older one counted rather than listed.
+    const names = screen.getAllByText(/^00\d\d_/).map((el) => el.textContent);
+    expect(names).toEqual(["0016_post_promo_code", "0015_post_refund_reason", "0014_post_auto_renew"]);
+    expect(screen.getAllByText("Pending")).toHaveLength(2);
+    expect(screen.getByText("1 earlier migration is listed in the total above.")).toBeInTheDocument();
+
+    expect(screen.getByText("send-renewal-reminders")).toBeInTheDocument();
+    expect(screen.getByText("Email members whose plan renews this week")).toBeInTheDocument();
+  });
+
+  it("the plugins it depends on are buttons that go to them, and the choice is in the URL", async () => {
+    const { router } = renderApp({ api: server(payload([plugin(), CLUB])), entries: ["/staff/app/system/plugins?plugin=blog"] });
+    await userEvent.click(await screen.findByRole("button", { name: "Auth" }));
+    expect(router.state.location.search).toBe("?plugin=auth");
+    expect(await screen.findByRole("heading", { name: "Auth" })).toBeInTheDocument();
+  });
+
+  it("when the migration report cannot be built it says unavailable, never a zero", async () => {
+    renderApp({ api: server(payload([plugin({ migrations: null })], { migrations_available: false })), entries: ["/staff/app/system/plugins?plugin=auth"] });
+    expect(await screen.findByText("Unavailable")).toBeInTheDocument();
+    expect(screen.getByText("The migration status could not be read.")).toBeInTheDocument();
+    expect(screen.queryByText(/0 applied/)).not.toBeInTheDocument();
+    expect(screen.getByText("Migration status could not be read, so it is not shown.")).toBeInTheDocument();
+  });
+
+  it("drift is visible: out-of-order and missing-file migrations are named, not folded into 'applied'", async () => {
+    const drifted = plugin({ migrations: { counts: counts({ applied: 3, out_of_order: 1, applied_but_missing: 1 }), entries: [{ name: "0002_x", status: "out_of_order" }, { name: "0003_y", status: "applied_but_missing" }] } });
+    renderApp({ api: server(payload([drifted])), entries: ["/staff/app/system/plugins?plugin=auth"] });
+    expect(await screen.findByText("1 out of order")).toBeInTheDocument();
+    expect(screen.getByText("1 applied, file missing")).toBeInTheDocument();
+    expect(screen.getAllByText("Out of order").length).toBeGreaterThan(0);
+  });
+
+  it("filters the list by name, and says when nothing matches", async () => {
+    renderApp({ api: server(payload([plugin(), CLUB])), entries: open });
+    await screen.findByRole("table", { name: "Plugins in load order" });
+    await userEvent.type(screen.getByRole("textbox", { name: "Filter plugins" }), "blo");
+    expect(screen.queryByRole("row", { name: "Auth" })).not.toBeInTheDocument();
+    expect(screen.getByRole("row", { name: "Blog" })).toBeInTheDocument();
+    await userEvent.clear(screen.getByRole("textbox", { name: "Filter plugins" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Filter plugins" }), "zzz");
+    expect(screen.getByText("No plugin matches.")).toBeInTheDocument();
+  });
+
+  it("anyone but a superuser is told they do not have access, rather than shown an empty list", async () => {
+    renderApp({ api: server(envelope(403, "forbidden", "Only superusers may see this.")), entries: open });
+    expect(await screen.findByText("You don't have access to this")).toBeInTheDocument();
+    expect(screen.getByText("Only superusers may see this.")).toBeInTheDocument();
+  });
+});

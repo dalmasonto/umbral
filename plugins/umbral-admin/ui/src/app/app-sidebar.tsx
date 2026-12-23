@@ -110,7 +110,10 @@ function ViewGroup({ group, pathname }: { group: NavViewGroup; pathname: string 
  * The built-in system screens, for superusers. A screen is listed here only once it exists: a link to a page that is
  * not there is a dead end.
  */
-const SYSTEM_SCREENS = [{ to: paths.audit, label: "Audit log", icon: "history" }];
+const SYSTEM_SCREENS = [
+  { to: paths.audit, label: "Audit log", icon: "history" },
+  { to: paths.plugins, label: "Plugins", icon: "package" },
+];
 
 function SystemGroup({ pathname }: { pathname: string }) {
   return (
