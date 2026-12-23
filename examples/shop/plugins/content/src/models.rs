@@ -104,7 +104,9 @@ pub struct Post {
     #[serde(skip)]
     pub tags: M2M<Tag>,
     pub cover_image: Option<String>,
-    pub attachment: Option<String>,
+    /// A file readers can download with the post (a PDF, say). A file field:
+    /// upload one, or paste an https link to a file that lives elsewhere.
+    pub attachment: Option<FileField>,
     #[umbral(default = "false")]
     pub is_featured: bool,
     #[umbral(default = "0")]

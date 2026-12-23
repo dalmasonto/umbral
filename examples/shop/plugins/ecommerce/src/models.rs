@@ -127,7 +127,9 @@ pub struct Product {
     pub weight_kg: Option<f64>,
     pub dimensions: Option<serde_json::Value>,
     pub barcode: Option<String>,
-    pub thumbnail: Option<String>,
+    /// The product picture. An image field: upload a file, or paste an https link
+    /// to a picture that lives elsewhere (stored as given, never fetched).
+    pub thumbnail: Option<ImageField>,
     pub spec_sheet: Option<String>,
     #[umbral(default = "false")]
     pub is_featured: bool,
