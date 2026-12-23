@@ -1285,7 +1285,6 @@ mod tests {
         assert!(keys.contains(&"default_signups"));
         let cols = |key: &str| {
             assembled
-                .section
                 .widgets
                 .iter()
                 .find(|w| w.key == key)
@@ -1313,7 +1312,6 @@ mod tests {
         assert_eq!(assembled.title, SECTION_TITLE);
         assert_eq!(assembled.subtitle, None, "no subtitle on the staff's screen");
         let cols: Vec<u8> = assembled
-            .section
             .widgets
             .iter()
             .map(|w| w.default_span.cols)
@@ -1332,7 +1330,6 @@ mod tests {
         let assembled = assemble_with(list, true, &HashSet::new()).expect("sourceless ones remain");
         let cols = |key: &str| {
             assembled
-                .section
                 .widgets
                 .iter()
                 .find(|w| w.key == key)

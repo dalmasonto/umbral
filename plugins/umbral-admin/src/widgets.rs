@@ -2015,6 +2015,7 @@ mod csv_tests {
                 ],
             }],
             x_type: "day".into(),
+            ..Default::default()
         });
         let csv = payload.to_csv().expect("a bar chart has rows");
         assert_eq!(csv, "series,x,y\nsales,Mon,3\nsales,Tue,4.5\n");

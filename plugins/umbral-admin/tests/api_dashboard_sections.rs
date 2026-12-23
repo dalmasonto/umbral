@@ -52,6 +52,7 @@ fn widget(key: &'static str) -> Widget {
                     }],
                 }],
                 x_type: "t".to_string(),
+                ..Default::default()
             })
         }),
     )
