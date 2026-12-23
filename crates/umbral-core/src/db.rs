@@ -775,8 +775,9 @@ fn is_valid_guc_name(name: &str) -> bool {
 /// `idle_timeout`, `max_lifetime`, and `test_before_acquire` — read from
 /// [`crate::settings`] when available (falling back to the documented
 /// production defaults if the pool is opened before settings are
-/// installed). `idle_timeout`/`max_lifetime` are only applied when `Some`;
-/// a `None` (env `0`/empty) leaves that recycling disabled.
+/// installed). A `None` for `idle_timeout`/`max_lifetime` (env `0`/empty) turns that
+/// recycling OFF: it is passed to sqlx as `None`, because sqlx's own default (10
+/// minutes idle, 30 minutes lifetime) would otherwise stay on (gaps8 #103).
 pub async fn connect_postgres(url: &str) -> Result<PgPool, sqlx::Error> {
     pg_pool_options()
         .connect_with(pg_connect_options(url)?)
@@ -847,7 +848,7 @@ fn pg_pool_options() -> sqlx::postgres::PgPoolOptions {
     let cfg = PoolConfig::resolve();
     cfg.log("postgres");
 
-    let mut opts = sqlx::postgres::PgPoolOptions::new()
+    let opts = sqlx::postgres::PgPoolOptions::new()
         .max_connections(cfg.max_connections.max(1))
         .min_connections(cfg.min_connections)
         .acquire_timeout(Duration::from_secs(cfg.acquire_timeout_secs))
@@ -862,13 +863,25 @@ fn pg_pool_options() -> sqlx::postgres::PgPoolOptions {
                 Ok(true)
             })
         });
-    if let Some(secs) = cfg.idle_timeout_secs {
-        opts = opts.idle_timeout(Duration::from_secs(secs));
-    }
-    if let Some(secs) = cfg.max_lifetime_secs {
-        opts = opts.max_lifetime(Duration::from_secs(secs));
-    }
-    opts
+    apply_recycling(opts, &cfg)
+}
+
+/// Apply the recycling knobs (`idle_timeout`, `max_lifetime`) to a pool's options, for
+/// either backend (gaps8 #103).
+///
+/// The `Option` goes to sqlx AS IT IS. sqlx's own defaults are `Some(10 min)` and
+/// `Some(30 min)`, so a `None` that is not passed on (the operator's `0` or empty
+/// `UMBRAL_DB_*_SECS`) leaves the reaper running with those defaults: the pool the operator
+/// believed they had turned off. `None` is also what sqlx 0.8.6 needs to start no
+/// maintenance task at all (`pool/inner.rs`, `spawn_maintenance_tasks`: both `None` with
+/// `min_connections == 0` spawns nothing), which is the workaround for the idle-counter
+/// underflow that sqlx fixed in 0.9.1.
+fn apply_recycling<DB: sqlx::Database>(
+    opts: sqlx::pool::PoolOptions<DB>,
+    cfg: &PoolConfig,
+) -> sqlx::pool::PoolOptions<DB> {
+    opts.idle_timeout(cfg.idle_timeout_secs.map(Duration::from_secs))
+        .max_lifetime(cfg.max_lifetime_secs.map(Duration::from_secs))
 }
 
 /// Open a SQLite-backed pool from a URL.
@@ -990,17 +1003,12 @@ fn sqlite_options(url: &str) -> Result<(SqlitePoolOptions, SqliteConnectOptions)
     // knob is still honoured rather than hardcoding a divergent SQLite path.
     let cfg = PoolConfig::resolve();
     cfg.log("sqlite");
-    let mut pool_opts = SqlitePoolOptions::new()
+    let pool_opts = SqlitePoolOptions::new()
         .max_connections(cfg.max_connections.max(1))
         .min_connections(cfg.min_connections)
         .acquire_timeout(Duration::from_secs(cfg.acquire_timeout_secs))
         .test_before_acquire(cfg.test_before_acquire);
-    if let Some(secs) = cfg.idle_timeout_secs {
-        pool_opts = pool_opts.idle_timeout(Duration::from_secs(secs));
-    }
-    if let Some(secs) = cfg.max_lifetime_secs {
-        pool_opts = pool_opts.max_lifetime(Duration::from_secs(secs));
-    }
+    let pool_opts = apply_recycling(pool_opts, &cfg);
     Ok((pool_opts, opts))
 }
 
