@@ -22,10 +22,10 @@ use axum::http::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use umbral::orm::ImageField;
+use umbral::orm::{FileField, ForeignKey, ImageField};
 use umbral::plugin::Plugin;
 use umbral::storage::{Storage, StorageError, StoredFile, set_storage};
-use umbral_admin::{AdminModel, AdminPlugin, FileOptions};
+use umbral_admin::{AdminModel, AdminPlugin, FileOptions, InlineKind, InlineModel};
 use umbral_auth::{AuthPlugin, AuthUser};
 use umbral_sessions::SessionsPlugin;
 
@@ -39,6 +39,26 @@ struct CProfile {
     avatar: Option<ImageField>,
     /// Required: a create needs one.
     badge: ImageField,
+}
+
+/// A parent with an inline whose rows carry a file column, so the wire shows a stored file,
+/// a link and a value written before the column was a file field INSIDE a row.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "cfolder")]
+struct CFolder {
+    id: i64,
+    #[umbral(string, unique)]
+    name: String,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "cfolderfile")]
+struct CFolderFile {
+    id: i64,
+    folder: ForeignKey<CFolder>,
+    #[umbral(max_length = 40)]
+    caption: String,
+    file: Option<FileField>,
 }
 
 /// In-memory storage with a predictable key (`uploads/<filename>`), so a
@@ -123,14 +143,19 @@ async fn the_file_contract_fixtures_match_the_api() {
         "avatar",
         FileOptions::new().max_size(2048).accept(&["image/png"]),
     );
+    let folders = AdminModel::new("cfolder").inlines(vec![
+        InlineModel::new("cfolderfile", "folder", &["caption", "file"]).kind(InlineKind::Tabular),
+    ]);
     let app = umbral::App::builder()
         .settings(settings)
         .database("default", pool)
         .plugin(AuthPlugin::<AuthUser>::default())
         .plugin(SessionsPlugin::default().without_auto_layer())
         .plugin(MemMediaPlugin(Arc::new(MemStorage::default())))
-        .plugin(AdminPlugin::default().register(profiles))
+        .plugin(AdminPlugin::default().register(profiles).register(folders))
         .model::<CProfile>()
+        .model::<CFolder>()
+        .model::<CFolderFile>()
         .build()
         .expect("App::build");
     umbral::migrate::create_tables_for_tests()
@@ -311,6 +336,78 @@ async fn the_file_contract_fixtures_match_the_api() {
         .expect("store the legacy values");
     let r = root.get(&router, &format!("{table}/3")).await;
     contracts.record("record.file_invalid", &format!("GET {table}/3"), 200, &r);
+
+    // The same three values INSIDE an inline row. A row is read as the record's own file
+    // column is: a stored file's descriptor, a link, or an invalid value as stored.
+    let folder = "/admin/api/models/cfolder";
+    let r = root
+        .send(
+            &router,
+            Method::POST,
+            folder,
+            Some(json!({
+                "name": "Docs",
+                "inlines": { "cfolderfile": [
+                    { "caption": "spec", "file": "https://docs.example.com/spec.pdf" },
+                ] },
+            })),
+        )
+        .await;
+    contracts.record(
+        "record.inline_file_created",
+        &format!("POST {folder} (JSON: one inline row with a link)"),
+        201,
+        &r,
+    );
+    let r = root
+        .send(
+            &router,
+            Method::PATCH,
+            &format!("{folder}/1"),
+            Some(json!({ "inlines": { "cfolderfile": [
+                { "caption": "stored" },
+                { "caption": "legacy" },
+            ] } })),
+        )
+        .await;
+    assert_eq!(r.status.as_u16(), 200, "body: {}", r.raw);
+    // A stored key and a value written before the rule, put in the one way that meets no
+    // validator: a typed update.
+    for (id, value) in [(2, "uploads/ada.png"), (3, "/static/old.png")] {
+        CFolderFile::objects()
+            .filter(cfolderfile::ID.eq(id))
+            .update_values(
+                [("file".to_string(), json!(value))]
+                    .into_iter()
+                    .collect::<serde_json::Map<_, _>>(),
+            )
+            .await
+            .expect("store the raw value");
+    }
+    let r = root.get(&router, &format!("{folder}/1")).await;
+    contracts.record(
+        "record.inline_files",
+        &format!("GET {folder}/1 (inline rows: a link, a stored file, an invalid value)"),
+        200,
+        &r,
+    );
+    // The rows sent back as they were read are unchanged; a bare key is refused.
+    let r = root
+        .send(
+            &router,
+            Method::PATCH,
+            &format!("{folder}/1"),
+            Some(json!({ "inlines": { "cfolderfile": [
+                { "id": 1, "file": "uploads/somebody-elses.pdf" },
+            ] } })),
+        )
+        .await;
+    contracts.record(
+        "record.inline_file_refused",
+        &format!("PATCH {folder}/1 (JSON: an inline row names a storage key)"),
+        422,
+        &r,
+    );
 
     contracts.finish();
 }
