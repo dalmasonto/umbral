@@ -599,7 +599,7 @@ pub mod storage {
     //! don't pollute the prelude with bare names.
 
     pub use umbral_core::storage::{
-        ByteStream, DEFAULT, STATICFILES, Storage, StorageError, StoredFile, cap_stream,
+        ByteStream, DEFAULT, STATICFILES, Storage, StorageError, StoredFile, cap_stream, check_key,
         is_cap_exceeded, set_storage, set_storage_named, storage, storage_named, storage_opt,
         storage_opt_named, try_storage, try_storage_named,
     };
