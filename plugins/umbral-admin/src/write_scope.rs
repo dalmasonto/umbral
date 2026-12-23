@@ -8,8 +8,7 @@
 //!
 //! [`scope_writes`] is a router layer that scopes every request that can change
 //! data (any method except GET, HEAD and OPTIONS) to the signed-in user with
-//! source `admin`, in ONE place, so the template admin and the JSON API cannot
-//! differ and a route added later is covered by construction. Reads are not
+//! source `admin`, in ONE place, so a route added later is covered by construction. Reads are not
 //! touched: they never write, so they pay nothing for it.
 //!
 //! The existing routing context is extended, not replaced, so a tenant or a

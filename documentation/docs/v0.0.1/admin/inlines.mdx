@@ -91,12 +91,7 @@ The child's FK column must exist and point at the parent table. If the declared 
 
 ## Where it works
 
-Inlines render and save in **both** of the admin's edit surfaces, from the same declaration:
-
-- The **full-page change form** (`/{table}/new` and `/{table}/{id}/edit`) - the path the changelist's "Add" and "Edit" buttons link to.
-- The **slide-over sheet** - the HTMX right-side panel that opens when you create or edit a row inline on the changelist.
-
-Both surfaces share one formset macro, so the child fields, the "Add another" button, and the DELETE checkbox look and behave identically. The save path is the same atomic transaction in either place: a bad child rolls back the parent and every sibling, and the sheet re-renders the slide-over (not a full page) with your edits and the error intact.
+Inlines render in the record panel the admin opens to create or edit a row, from your one declaration, and save through the Data API: the create or update request carries the child rows under `inlines`, e.g. `{"title": "Hello", "inlines": {"comment": [{"body": "First"}, {"id": 3, "_delete": true}]}}`. The save path is one atomic transaction: a bad child rolls back the parent and every sibling, and the response names the failing field of the failing row (`inlines.comment.0.body`), so the panel keeps your edits and shows the error where it belongs.
 
 ## See also
 

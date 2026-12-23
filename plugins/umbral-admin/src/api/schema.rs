@@ -106,7 +106,7 @@ pub(crate) async fn schema(
     // create form needs before any record exists.
     let inlines = inline_rows::describe(&state, &cx);
 
-    let resolved_actions = crate::handlers::actions::resolve_actions(cfg, &table);
+    let resolved_actions = crate::config::resolve_actions(cfg, &table);
     let catalog = actions::catalog(&cx.user, &cx.perms, &resolved_actions, false).await;
 
     Ok(Json(json!({
@@ -162,7 +162,7 @@ pub(super) fn field_json(
     let is_readonly = col.primary_key || col.noedit || readonly.iter().any(|n| n == &col.name);
     let is_readonly_on_create =
         col.primary_key || readonly_on_create.iter().any(|n| n == &col.name);
-    // The form's own exclusions (view::form_fields_for): the key, noform
+    // The form's own exclusions (view::form_fields_in): the key, noform
     // columns, framework-stamped timestamps, and the password column (which
     // has its own confirm flow).
     let in_form = !col.primary_key

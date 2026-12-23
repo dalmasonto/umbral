@@ -13,7 +13,7 @@
 
 mod api_support;
 
-use api_support::{Browser, Reply, call, session_cookie, signed_in, sqlite_pool};
+use api_support::{Browser, Reply, signed_in, sqlite_pool};
 use axum::http::Method;
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
@@ -307,32 +307,6 @@ async fn a_chosen_filter_is_remembered_for_the_user() {
         echoed(&again).starts_with("status=open;"),
         "the pick is sticky: {}",
         again.raw
-    );
-}
-
-#[tokio::test]
-async fn an_htmx_request_still_gets_its_html_fragment() {
-    boot().await;
-    let cookie = session_cookie("dash_htmx", true, false).await;
-
-    let r = call(
-        boot().await,
-        Method::GET,
-        "/admin/api/dashboard/widgets/echo/data",
-        Some(&cookie),
-        &[("HX-Request", "true")],
-        None,
-    )
-    .await;
-
-    assert_eq!(r.status.as_u16(), 200, "body: {}", r.raw);
-    assert!(
-        r.headers
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|ct| ct.starts_with("text/html")),
-        "the template dashboard swaps HTML: {:?}",
-        r.headers.get("content-type")
     );
 }
 

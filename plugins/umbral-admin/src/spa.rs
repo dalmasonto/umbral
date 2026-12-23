@@ -1,15 +1,16 @@
-//! The admin SPA (React + shadcn/ui; source in `ui/`), embedded at compile time and served under
-//! `<admin_base>/app/`.
+//! The admin SPA (React + shadcn/ui; source in `ui/`), embedded at compile time and served at
+//! the admin's base path (`<admin_base>/`).
 //!
 //! Design: `docs/superpowers/specs/2026-12-23-admin-spa-design.md`.
 //!
 //! - **Embedding.** `build.rs` validates `ui/dist` and generates [`SPA_ASSETS`], a static table of
 //!   `include_bytes!` entries (included below). A missing or malformed dist fails the build.
 //! - **Serving.** Everything is looked up in that in-memory table, so there is no filesystem access
-//!   at request time and no path traversal surface. `app` redirects to `app/`; `app/{*path}` serves
-//!   an exact asset match, answers 404 for a miss under `assets/` (a missing hashed bundle must
-//!   never come back as HTML with a 200), and returns `index.html` for everything else (client-side
-//!   routes).
+//!   at request time and no path traversal surface. The base path redirects to `<base>/`;
+//!   `<base>/{*path}` serves an exact asset match, answers 404 for a miss under `assets/` (a
+//!   missing hashed bundle must never come back as HTML with a 200), answers the API's JSON 404
+//!   for anything under `api/` (a mistyped API URL must not come back as the shell either), and
+//!   returns `index.html` for everything else (client-side routes).
 //! - **Bootstrap.** `index.html` carries a marker that is replaced, per process, with a
 //!   `<base href>` and a `<meta name="umbral-admin">` holding the configured bases as JSON. That
 //!   keeps the bundle independent of the mount prefix with NO inline script, so it runs under the
@@ -17,8 +18,10 @@
 //! - **Auth.** The shell and its assets are public: they hold no data, and the login screen has to
 //!   load before there is a session. Every data endpoint enforces auth and permissions itself.
 //!
-//! Known limitation (shared with `login`, `logout`, `api`): the first path segment `app` is now
-//! reserved, so a registered model whose table is literally `app` is shadowed in the classic admin.
+//! The admin's URLs are the SPA's own client routes (`<base>/login`, `<base>/models/<table>`,
+//! `<base>/views/<path>`, `<base>/system/...`); the only server-side first segment is `api`. A
+//! model whose table is named like a client route is still reachable: its page is
+//! `<base>/models/<table>`.
 
 use std::sync::Arc;
 
@@ -29,9 +32,10 @@ use axum::http::{StatusCode, header};
 use axum::response::{Redirect, Response};
 use axum::routing::get;
 
-/// Where the SPA mounts, relative to the admin base. One constant on purpose: at parity with the
-/// classic screens the SPA flips to the admin root and this becomes `""`.
-pub(crate) const SPA_PREFIX: &str = "/app";
+/// Where the SPA mounts, relative to the admin base: at the base itself. One constant on purpose,
+/// so every URL built from it (the `<base href>`, the bootstrap, the legacy redirects, the links
+/// into the admin) moves together if the mount ever does.
+pub(crate) const SPA_PREFIX: &str = "";
 
 /// The marker in `index.html` that the bootstrap replaces (checked by `build.rs`).
 const BOOTSTRAP_MARKER: &str = "<!--umbral-admin:bootstrap-->";
@@ -120,6 +124,11 @@ impl Shell {
     }
 
     fn serve(&self, path: &str) -> Response {
+        // `api` belongs to the Data API. A path under it that no API route answered is a typo
+        // in an API URL: it must get the API's own 404, not the shell with a 200.
+        if path == "api" || path.starts_with("api/") {
+            return crate::api::unknown_route();
+        }
         // The raw embedded file still has the marker; only the rendered shell may be served.
         if path == "index.html" {
             return self.index_response();
@@ -152,6 +161,9 @@ impl Shell {
 
 /// The SPA's routes for an admin mounted at `admin_base` (`""` or `"/admin"`-style, no trailing
 /// slash). Stateless, so it merges into the admin's `Router<AdminState>`.
+///
+/// An admin mounted at the root (`admin_base == ""`) has no route for the bare base: the shell is
+/// `/` itself, and a route with an empty path is not a route.
 pub(crate) fn router<S>(admin_base: &str) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
@@ -159,10 +171,13 @@ where
     let shell = Arc::new(Shell::new(admin_base));
     let app_base = format!("{admin_base}{SPA_PREFIX}");
     let app_root = format!("{app_base}/");
-    Router::new()
-        // `<base href>` and relative asset URLs need the trailing slash. A 307, not a 308: the
-        // mount is expected to move at the parity flip, and browsers cache permanent redirects.
-        .route(
+    let router = Router::new();
+    // `<base href>` and relative asset URLs need the trailing slash. A 307, not a 308: browsers
+    // cache a permanent redirect, and the base path is configuration that can change.
+    let router = if app_base.is_empty() {
+        router
+    } else {
+        router.route(
             &app_base,
             get({
                 let to = app_root.clone();
@@ -172,6 +187,8 @@ where
                 }
             }),
         )
+    };
+    router
         .route(
             &app_root,
             get({
@@ -222,7 +239,7 @@ mod tests {
             let html = render_index(admin_base);
             assert!(!html.contains(BOOTSTRAP_MARKER), "marker left in: {html}");
             assert!(
-                html.contains(&format!("<base href=\"{admin_base}/app/\">")),
+                html.contains(&format!("<base href=\"{admin_base}/\">")),
                 "no <base> for {admin_base:?}: {html}"
             );
             let meta = html
@@ -233,7 +250,7 @@ mod tests {
                 .replace("&quot;", "\"");
             let parsed: serde_json::Value = serde_json::from_str(&meta).expect("meta is JSON");
             assert_eq!(parsed["adminBase"], admin_base);
-            assert_eq!(parsed["appBase"], format!("{admin_base}/app"));
+            assert_eq!(parsed["appBase"], admin_base);
             assert_eq!(parsed["apiBase"], format!("{admin_base}/api"));
         }
     }

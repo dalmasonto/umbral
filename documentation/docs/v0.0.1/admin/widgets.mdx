@@ -374,7 +374,7 @@ WidgetPayload::Feed(FeedPayload {
 })
 ```
 
-The `at` value is an RFC 3339 timestamp string; the feed template renders it through the admin's `naturaltime` filter ("2 hours ago") with the absolute date in a hover tooltip.
+The `at` value is an RFC 3339 timestamp string; the admin shows it as relative time ("2 hours ago") with the absolute date in a hover tooltip.
 
 ## WidgetDataFn: closure shapes
 
@@ -444,13 +444,12 @@ Three modes:
 The runtime contract:
 
 1. `AdminPlugin::dashboard_section(...)` collects `WidgetSection` values during App build.
-2. The dashboard handler (`GET /admin/`) renders the section frame for each section + a placeholder skeleton per widget.
-3. Each skeleton kicks off an HTMX `hx-get="/admin/api/dashboard/widgets/<key>/data"` request.
-4. The widget-data handler calls the widget's `data: WidgetDataFn`, which returns a `WidgetPayload`.
-5. The handler renders the per-kind macro (`card.html` / `line.html` / `donut.html` / etc.) and HTMX swaps it into the placeholder.
-6. ApexCharts mounts on `[data-umbral-chart="<kind>"]` divs that the macros emit.
+2. `GET /admin/api/dashboard/catalog` lists the widgets the viewer may see, in the order and at the size they arranged them.
+3. The dashboard draws a skeleton per widget, then asks `GET /admin/api/dashboard/widgets/<key>/data` for each.
+4. The widget-data handler calls the widget's `data: WidgetDataFn`, which returns a `WidgetPayload`, and answers it as JSON.
+5. The app draws the payload with the component for its kind (card, line, donut, table, ...); ApexCharts draws the charts.
 
-The skeleton-first shape means the dashboard paints fast: every widget loads in parallel after the initial HTML lands.
+The skeleton-first shape means the dashboard paints fast: every widget loads in parallel after the shell lands.
 
 ## Filters: making a widget answer a question
 

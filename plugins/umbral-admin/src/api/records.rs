@@ -8,7 +8,7 @@
 //! Writing is a second TRANSPORT onto the template admin's one write pipeline,
 //! not a second implementation of it. A JSON body is turned into the same
 //! `(field, value)` pairs the HTML form posts and handed to
-//! `crud::{create,update}_parent_and_inlines_pub`, so the readonly / `noform` /
+//! `write::{create,update}_parent_and_inlines_pub`, so the readonly / `noform` /
 //! `noedit` / privileged guards, `validate_form`, the atomic parent + inlines +
 //! many-to-many transaction and the audit log are the template admin's own.
 //! The two transports cannot diverge on what they accept or write.
@@ -52,11 +52,11 @@ use crate::AdminState;
 use crate::config::{Action, AdminConfig};
 use crate::discovery::{discover_models, find_model, pk_column};
 use crate::error::AdminError;
-use crate::handlers::crud;
 use crate::permcheck::{Action as Perm, AdminPerms};
 use crate::rows::{WriteMode, readonly_set};
 use crate::util::{is_unique_violation, parse_unique_violation_column};
 use crate::view::{input_kind, validate_form_in};
+use crate::write;
 
 /// `GET /api/models/{table}/{id}`.
 pub(crate) async fn detail(
@@ -107,16 +107,21 @@ pub(crate) async fn create(
     let stored = uploads::store(checked, &cx.user.id.to_string()).await?;
     plan.attach_files(&stored);
 
-    let id =
-        match crud::create_parent_and_inlines_pub(&cx.meta, &plan.form, cfg, &plan.multi, &cx.user)
-            .await
-        {
-            Ok(id) => id,
-            Err(e) => {
-                uploads::discard(&stored).await;
-                return Err(write_failure(e));
-            }
-        };
+    let id = match write::create_parent_and_inlines_pub(
+        &cx.meta,
+        &plan.form,
+        cfg,
+        &plan.multi,
+        &cx.user,
+    )
+    .await
+    {
+        Ok(id) => id,
+        Err(e) => {
+            uploads::discard(&stored).await;
+            return Err(write_failure(e));
+        }
+    };
     audit(&cx, "create", &id, &plan.audit_detail()).await;
 
     let mut document = present(&state, &cx, pk, &id).await?;
@@ -190,7 +195,7 @@ pub(crate) async fn update(
         write_meta
             .m2m_relations
             .retain(|rel| plan.named_m2m.contains(&rel.field_name));
-        if let Err(e) = crud::update_parent_and_inlines_pub(
+        if let Err(e) = write::update_parent_and_inlines_pub(
             &write_meta,
             pk,
             &id,
@@ -1025,15 +1030,10 @@ fn write_failure(e: AdminError) -> ApiError {
             fields: BTreeMap::new(),
             non_field: vec![message],
         },
-        AdminError::NotFound(message) => ApiError::NotFound(message),
         // The shared save path's own refusal (a child-model permission, or an
         // inline that cannot delete): the API's pre-checks answer first, this
         // is the backstop.
         AdminError::Forbidden(message) => ApiError::Forbidden(message),
-        AdminError::Render(message) => {
-            tracing::error!(error = %message, "umbral-admin: api record: unexpected render error");
-            ApiError::Internal
-        }
     }
 }
 

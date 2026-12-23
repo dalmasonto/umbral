@@ -5260,7 +5260,6 @@ dependencies = [
  "futures-util",
  "http",
  "http-body-util",
- "minijinja",
  "pluralizer",
  "serde",
  "serde_json",

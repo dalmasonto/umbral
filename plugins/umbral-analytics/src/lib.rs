@@ -72,7 +72,7 @@ pub const DEFAULT_EXCLUDE_PREFIXES: &[&str] = &[
     "/readyz",
     "/favicon.ico",
     "/static/",
-    "/admin/static/",
+    "/admin/assets/",
     "/realtime/",
     "/__umbral/",
 ];
@@ -744,7 +744,7 @@ mod tests {
             "/readyz",
             "/favicon.ico",
             "/static/app.css",
-            "/admin/static/app.js",
+            "/admin/assets/index-AbC123.js",
             "/realtime/sse",
             "/__umbral/livereload",
             "/reset-password/abc",
