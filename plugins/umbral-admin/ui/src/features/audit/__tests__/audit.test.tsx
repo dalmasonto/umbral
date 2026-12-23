@@ -144,7 +144,30 @@ describe("the audit list", () => {
     expect(within(deleted).queryByRole("link", { name: "peter@example.com" })).not.toBeInTheDocument();
     expect(within(deleted).getByTitle("This record was deleted")).toHaveClass("line-through");
 
-    expect(within(within(table).getByRole("row", { name: /create Memberships/ })).getByText("System")).toBeInTheDocument();
+    // No actor is "No user", muted and not a link: not a dash (that reads as missing data) and not "System" (the UI cannot know).
+    const nobody = within(within(table).getByRole("row", { name: /create Memberships/ }));
+    expect(nobody.getByText("No user")).toHaveClass("text-muted-foreground");
+    expect(nobody.queryByText("System")).not.toBeInTheDocument();
+  });
+
+  it("an entry with no user shows where it came from as its own chip, and no chip when that is not recorded", async () => {
+    const rows = [
+      row({ id: 5, action: "create", actor: null, source: "cli", model: { table: "invite", label: "Invites" }, record: { table: "invite", id: 5, label: "a@x.test", exists: true } }),
+      row({ id: 6, action: "delete", actor: null, source: null, model: { table: "ticket", label: "Tickets" }, record: { table: "ticket", id: 6, label: "T-6", exists: true } }),
+    ];
+    renderApp({ api: server(rows), entries: open });
+    const table = await screen.findByRole("table", { name: "Audit log" });
+
+    const fromCli = within(within(table).getByRole("row", { name: /create Invites/ }));
+    expect(fromCli.getByText("No user")).toBeInTheDocument();
+    // Who and how are two facts: the source is a chip of its own, not "No user · cli".
+    expect(fromCli.getByText("cli")).toHaveAttribute("data-slot", "badge");
+    expect(fromCli.queryByText(/No user\s*·/)).not.toBeInTheDocument();
+
+    const unrecorded = within(within(table).getByRole("row", { name: /delete Tickets/ }));
+    expect(unrecorded.getByText("No user")).toBeInTheDocument();
+    expect(unrecorded.queryByText("cli")).not.toBeInTheDocument();
+    expect(unrecorded.queryByRole("link", { name: "No user" })).not.toBeInTheDocument();
   });
 
   it("an app that audits nothing says how to start, not that something failed", async () => {
@@ -192,6 +215,22 @@ describe("one entry", () => {
     expect(within(changes).getByText("14")).toBeInTheDocument();
     expect(screen.getByText("Through")).toBeInTheDocument();
     expect(screen.getByText("admin")).toBeInTheDocument();
+  });
+
+  it("an entry with no user reads 'No user' in By, and 'Through' says the source or, when there is none, a muted 'Not recorded'", async () => {
+    const first = renderApp({
+      api: server([row({ actor: null, source: "cli" })], { "1": entry({ actor: null, source: "cli" }) }),
+      entries: open,
+    });
+    await detail();
+    expect(screen.getByText("By").nextElementSibling).toHaveTextContent("No user");
+    expect(screen.getByText("Through").nextElementSibling).toHaveTextContent("cli");
+    first.unmount();
+
+    renderApp({ api: server([row({ actor: null, source: null })], { "1": entry({ actor: null, source: null }) }), entries: open });
+    await detail();
+    expect(screen.getByText("Through").nextElementSibling).toHaveTextContent("Not recorded");
+    expect(screen.getByText("Not recorded")).toHaveClass("text-muted-foreground");
   });
 
   it("a secret column is one muted cell across Before and After, never a dash in each", async () => {

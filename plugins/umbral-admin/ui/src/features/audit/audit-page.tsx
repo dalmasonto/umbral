@@ -8,7 +8,7 @@ import { EmptyState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { AuditDetail } from "@/features/audit/audit-detail";
+import { ActorName, AuditDetail } from "@/features/audit/audit-detail";
 import { parseAuditParams, withAuditChange, AUDIT_FILTERS, type AuditFilterKey } from "@/features/audit/audit-params";
 import { ActionBadge } from "@/features/audit/audit-view";
 import { useAuditList } from "@/features/audit/api";
@@ -215,7 +215,9 @@ export function AuditPage() {
                             <TableCell>
                               <When at={row.at} />
                             </TableCell>
-                            <TableCell>{row.actor ? <RecordLink record={row.actor} /> : <span className="text-muted-foreground">System</span>}</TableCell>
+                            <TableCell>
+                              <ActorName row={row} />
+                            </TableCell>
                             <TableCell>
                               <ActionBadge action={row.action} />
                             </TableCell>

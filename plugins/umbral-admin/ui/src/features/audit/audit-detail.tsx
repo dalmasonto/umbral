@@ -1,14 +1,36 @@
 import { EntityLink, RecordLink, TextLink } from "@/components/entity-link";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Icon } from "@/components/icon";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ActionBadge, ChangesTable } from "@/features/audit/audit-view";
 import { auditForRecord } from "@/features/audit/audit-params";
 import { useAuditEntry } from "@/features/audit/api";
 import { formatDate, formatRelative, parseTemporal } from "@/lib/format";
+import type { AuditRow } from "@/lib/api-types";
 import { paths } from "@/lib/links";
 
 /** One audit entry in full: what happened, who did it and when, what it went through, and every field that changed. */
+/**
+ * Who made the change. An entry with no actor (a background task, a command) says "No user", muted, with no avatar and
+ * no link: not a dash, which would read as missing data, and not "System", which the UI cannot know. Where the change
+ * came from, when the entry says, follows as a small chip.
+ */
+export function ActorName({ row }: { row: AuditRow }) {
+  if (row.actor) return <RecordLink record={row.actor} />;
+  return (
+    <span className="inline-flex items-center gap-2 text-muted-foreground">
+      No user
+      {/* Who and how are two facts: the source is its own chip, never joined to the name with a dot. */}
+      {row.source && (
+        <Badge variant="outline" className="font-normal text-muted-foreground">
+          {row.source}
+        </Badge>
+      )}
+    </span>
+  );
+}
+
 export function AuditDetail({ id }: { id: string }) {
   const entry = useAuditEntry(id);
   if (entry.isPending) return <div className="p-4"><LoadingState label="Loading the entry" rows={4} /></div>;
@@ -39,7 +61,7 @@ export function AuditDetail({ id }: { id: string }) {
         </div>
         <dl className="grid grid-cols-3 gap-x-3 gap-y-1 text-sm">
           <dt className="text-muted-foreground">By</dt>
-          <dd className="col-span-2">{row.actor ? <RecordLink record={row.actor} /> : <span className="text-muted-foreground">System</span>}</dd>
+          <dd className="col-span-2"><ActorName row={row} /></dd>
           <dt className="text-muted-foreground">When</dt>
           <dd className="col-span-2 tabular-nums">
             {when ? (
@@ -50,12 +72,8 @@ export function AuditDetail({ id }: { id: string }) {
               row.at
             )}
           </dd>
-          {row.source && (
-            <>
-              <dt className="text-muted-foreground">Through</dt>
-              <dd className="col-span-2">{row.source}</dd>
-            </>
-          )}
+          <dt className="text-muted-foreground">Through</dt>
+          <dd className="col-span-2">{row.source ?? <span className="text-muted-foreground">Not recorded</span>}</dd>
         </dl>
       </div>
       <div className="p-4">
