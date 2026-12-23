@@ -382,10 +382,14 @@ pub(crate) async fn save_inlines_in_tx(
 
         let parsed = parse_inline_rows(&child.table, pairs);
         for (idx, row) in parsed.iter().enumerate() {
-            // Delete: existing row + DELETE checked.
+            // Delete: existing row + DELETE checked. The row id is client input,
+            // so the statement also pins the row to THIS parent: without that, an
+            // id belonging to another record's child would be deleted through
+            // this one.
             if row.delete && !row.id.is_empty() {
                 DynQuerySet::for_meta(&child)
                     .filter_eq_string(&child_pk_col.name, &row.id)
+                    .filter_eq_string(&inline.fk_field, parent_pk)
                     .delete_in_tx(tx)
                     .await
                     .map_err(|e| inline_err(&child.table, idx, e))?;
@@ -406,9 +410,11 @@ pub(crate) async fn save_inlines_in_tx(
                     .await
                     .map_err(|e| inline_err(&child.table, idx, e))?;
             } else {
-                // Update an existing child.
+                // Update an existing child, of THIS parent only (see the delete
+                // above): an id from another record's child matches nothing.
                 DynQuerySet::for_meta(&child)
                     .filter_eq_string(&child_pk_col.name, &row.id)
+                    .filter_eq_string(&inline.fk_field, parent_pk)
                     .update_form_in_tx(tx, &form, &skip)
                     .await
                     .map_err(|e| inline_err(&child.table, idx, e))?;
