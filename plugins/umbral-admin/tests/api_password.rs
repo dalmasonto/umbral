@@ -212,7 +212,8 @@ async fn a_password_sent_on_create_is_hashed_and_never_comes_back() {
             "/admin/api/models/auth_user",
             Some(json!({
                 "username": "pw_created", "email": "pw_created@example.com",
-                "is_active": true, "password": STRONG
+                "is_active": true, "date_joined": "2026-12-23T09:00:00Z",
+                "password": STRONG
             })),
         )
         .await;
@@ -239,13 +240,20 @@ async fn a_create_without_a_password_is_refused_when_the_column_requires_one() {
             Method::POST,
             "/admin/api/models/auth_user",
             Some(json!({
-                "username": "pw_nopass", "email": "pw_nopass@example.com", "is_active": true
+                "username": "pw_nopass", "email": "pw_nopass@example.com",
+                "is_active": true, "date_joined": "2026-12-23T09:00:00Z"
             })),
         )
         .await;
 
     let fields = fields(&r);
     assert_eq!(fields["password"][0], "This field is required.", "{fields}");
+    // The password is the only thing wrong with this body.
+    assert_eq!(
+        fields.as_object().map(|o| o.len()),
+        Some(1),
+        "only `password` should be refused: {fields}"
+    );
     let made: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM auth_user WHERE username = 'pw_nopass'")
             .fetch_one(&umbral::db::pool())
