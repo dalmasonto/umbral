@@ -59,7 +59,7 @@ export function bootstrapPayload(overrides: Partial<BootstrapPayload> = {}): Boo
     perms: { enforced: false, all: true, codenames: [] },
     capabilities: { audit_log: false, system: false },
     csrf: { token: "session-token", header: "X-CSRF-Token" },
-    prefs: { theme: "system", density: "comfortable", sidebar_collapsed: false },
+    prefs: { theme: "system", density: "comfortable", sidebar_collapsed: false, hidden_columns: {} },
     branding: { site_title: "umbral admin", site_description: "", brand_color: "", version_label: "umbral v0.0.14" },
     ...overrides,
   };

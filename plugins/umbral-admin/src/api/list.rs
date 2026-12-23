@@ -39,7 +39,7 @@ use crate::discovery::{find_model, pk_column};
 use crate::pagination::{Pagination, parse_column_filters, parse_list_params};
 use crate::permcheck::{Action as Perm, AdminPerms};
 use crate::rows::{QueryRefusal, effective_search_fields_owned, is_queryable_col, list_queryset};
-use crate::view::{input_kind, sql_type_name};
+use crate::view::{editor_kind, sql_type_name};
 
 /// A facet lists at most this many distinct values; a column with more (a
 /// near-unique text column used as a filter) reports `truncated: true`.
@@ -125,6 +125,9 @@ pub(crate) async fn list(
             link_foreign_keys(&cx, &mut rows, &col.name, target).await;
         }
     }
+
+    // A file cell is its descriptor, one `media_file` lookup for the whole page.
+    super::uploads::describe_in_place(meta, &mut rows).await;
 
     let columns: Vec<Value> = display
         .iter()
@@ -256,7 +259,7 @@ fn column_json(col: &Column, cfg: Option<&AdminConfig>) -> Value {
         "key": col.name,
         "label": labels::humanize(&col.name),
         "type": sql_type_name(col.ty),
-        "kind": input_kind(col),
+        "kind": editor_kind(col),
         "sortable": is_queryable_col(col),
         "align": if numeric { "right" } else { "left" },
         "width": width,

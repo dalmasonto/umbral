@@ -34,6 +34,8 @@ export interface Prefs {
   theme: "light" | "dark" | "system";
   density: "comfortable" | "compact";
   sidebar_collapsed: boolean;
+  /** Columns this person hid in each list, by table. */
+  hidden_columns: Record<string, string[]>;
 }
 
 export interface Branding {
@@ -189,6 +191,12 @@ export interface SchemaField {
    * "Change password" control instead of one filled with the current value. Absent on every other field.
    */
   write_only?: boolean;
+  /**
+   * For a `file` or `image` field: the most bytes a file may have, and the MIME types it may be (empty: any type). Absent on every other
+   * field. The SPA does not read them yet; they are typed so the contract check names what the server sends.
+   */
+  max_size?: number | null;
+  accept?: string[] | null;
 }
 
 /** How an action is drawn, as the server names it: `danger` is one that destroys or cannot be undone. */
@@ -286,13 +294,19 @@ export interface ListResponse {
 
 /** A stored file or image, as the admin's `file_descriptor` builds it. */
 export interface FileDescriptor {
+  /** The storage key the file is kept under. */
+  key: string;
   filename: string;
-  size: number;
+  /** Null for a file with no `media_file` row (stored before the storage plugin was installed): the server does not know its size. */
+  size: number | null;
   mime: string;
   preview_kind: "image" | "pdf" | "video" | "audio" | "code" | "text" | "download";
   url: string;
   thumbnail_url: string | null;
   language: string | null;
+  /** An image's pixel size: null in a record read, present in the answer to an upload (`uploaded`, and the editor's upload endpoint). */
+  width: number | null;
+  height: number | null;
 }
 
 /** How a choice or boolean value is drawn (`gaps8 #27`: declarative semantic colour and icon). */
@@ -383,6 +397,8 @@ export interface RecordDoc {
   inlines?: InlineSpec[];
   /** Present on the answer to a write whose body set a password: what that did. Never on a read. */
   password?: PasswordOutcome;
+  /** What this write stored, by field: the files that arrived with it, described with their width and height (a read does not have them). */
+  uploaded?: Record<string, FileDescriptor>;
 }
 
 /**

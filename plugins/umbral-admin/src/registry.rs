@@ -31,6 +31,7 @@ use std::collections::{HashMap, HashSet};
 use umbral_auth::AuthUser;
 
 use crate::AdminModel;
+use crate::api::labels::{model_label, plugin_title};
 
 /// One registered model entry: the display config plus metadata.
 #[derive(Debug, Clone)]
@@ -40,10 +41,11 @@ pub struct AdminRegistration {
     /// The name of the plugin that registered this model
     /// (`Plugin::name()`).
     pub plugin: String,
-    /// Human-readable label shown in the sidebar. Defaults to the
-    /// table name if not supplied.
+    /// Human-readable label shown in the sidebar. Defaults to the model's
+    /// display name as a plural in sentence case (`CouponCategory` is
+    /// "Coupon categories"); `AdminModel::label(..)` overrides it.
     pub label: String,
-    /// Lucide icon name shown in the sidebar. Defaults to `"database"`.
+    /// Lucide icon name shown in the sidebar. Defaults to `"table"`.
     pub icon: Option<String>,
 }
 
@@ -52,8 +54,8 @@ pub struct AdminRegistration {
 pub struct App {
     /// The plugin name used as the group header.
     pub plugin: String,
-    /// Display label for the group (same as `plugin` today; a future
-    /// `verbose_name` field on `Plugin` could override this).
+    /// Display label for the group: the plugin's key as a title
+    /// ([`plugin_title`]), the same words the System plugins page uses.
     pub label: String,
     /// Models in this group, sorted by label.
     pub models: Vec<AdminRegistration>,
@@ -127,6 +129,9 @@ impl AdminRegistry {
         // Build the merged map: start with synthesised defaults for every
         // model in the global registry, then overlay explicit registrations.
         let mut merged: HashMap<String, AdminRegistration> = HashMap::new();
+        // What each discovered model would be called with no explicit label, so
+        // an explicit registration that sets none is named the same way.
+        let mut defaults: HashMap<String, String> = HashMap::new();
 
         // Walk every plugin known to the migration registry.
         for plugin_name in umbral::migrate::registered_plugins() {
@@ -134,9 +139,10 @@ impl AdminRegistry {
                 if crate::discovery::is_trail_table(&meta.table) {
                     continue;
                 }
-                let label = titlecase(&meta.display);
+                let label = model_label(&meta.display);
                 let icon = meta.icon.clone();
                 let table = meta.table.clone();
+                defaults.insert(table.clone(), label.clone());
                 let reg = AdminRegistration {
                     model: AdminModel::new(&table),
                     plugin: plugin_name.clone(),
@@ -152,9 +158,10 @@ impl AdminRegistry {
         // via a Plugin impl.
         for meta in umbral::migrate::registered_models() {
             if !merged.contains_key(&meta.table) && !crate::discovery::is_trail_table(&meta.table) {
-                let label = titlecase(&meta.display);
+                let label = model_label(&meta.display);
                 let icon = meta.icon.clone();
                 let table = meta.table.clone();
+                defaults.insert(table.clone(), label.clone());
                 let reg = AdminRegistration {
                     model: AdminModel::new(&table),
                     plugin: "app".to_string(),
@@ -166,7 +173,15 @@ impl AdminRegistry {
         }
         // Overlay explicit registrations — they always win.
         for (table, explicit) in &self.entries {
-            merged.insert(table.clone(), explicit.clone());
+            let mut reg = explicit.clone();
+            // Registering a model to configure it is not naming it: with no
+            // `label(..)` it is called what a discovered model is called.
+            if explicit.model.label.is_none()
+                && let Some(default) = defaults.get(table)
+            {
+                reg.label = default.clone();
+            }
+            merged.insert(table.clone(), reg);
         }
 
         // Permission gate — filter out models the viewer may not see.
@@ -194,7 +209,7 @@ impl AdminRegistry {
             .into_iter()
             .map(|(plugin, mut models)| {
                 models.sort_by(|a, b| a.label.cmp(&b.label));
-                let label = plugin.clone();
+                let label = plugin_title(&plugin);
                 App {
                     plugin,
                     label,
@@ -227,8 +242,8 @@ impl AdminRegistry {
     /// from the sidebar.
     pub(crate) fn label_for(&self, meta: &umbral::migrate::ModelMeta) -> String {
         match self.entries.get(&meta.table) {
-            Some(reg) => reg.label.clone(),
-            None => titlecase(&meta.display),
+            Some(reg) if reg.model.label.is_some() => reg.label.clone(),
+            _ => model_label(&meta.display),
         }
     }
 

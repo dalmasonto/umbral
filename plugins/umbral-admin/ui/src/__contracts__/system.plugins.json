@@ -34,17 +34,17 @@
         },
         "models": [
           {
-            "label": "AuthChallenge",
+            "label": "Auth challenges",
             "table": "auth_challenge",
             "target": "model"
           },
           {
-            "label": "AuthToken",
+            "label": "Auth tokens",
             "table": "auth_token",
             "target": "model"
           },
           {
-            "label": "AuthUser",
+            "label": "Auth users",
             "table": "auth_user",
             "target": "model"
           }
@@ -76,7 +76,7 @@
         },
         "models": [
           {
-            "label": "Session",
+            "label": "Sessions",
             "table": "session",
             "target": "model"
           }
@@ -158,12 +158,12 @@
         },
         "models": [
           {
-            "label": "Audit log",
+            "label": "Audit logs",
             "table": "admin_audit_log",
             "target": "none"
           },
           {
-            "label": "User preference",
+            "label": "User preferences",
             "table": "admin_user_pref",
             "target": "model"
           }
@@ -199,37 +199,37 @@
             "target": "audit"
           },
           {
-            "label": "CtAuthor",
-            "table": "ctauthor",
-            "target": "model"
-          },
-          {
-            "label": "CtAuthorStats",
+            "label": "Ct author stats",
             "table": "ctauthorstats",
             "target": "model"
           },
           {
-            "label": "CtPost",
+            "label": "Ct authors",
+            "table": "ctauthor",
+            "target": "model"
+          },
+          {
+            "label": "Ct posts",
             "table": "ctpost",
             "target": "model"
           },
           {
-            "label": "CtProfile",
+            "label": "Ct profiles",
             "table": "ctprofile",
             "target": "model"
           },
           {
-            "label": "CtShelf",
+            "label": "Ct shelves",
             "table": "ctshelf",
             "target": "model"
           },
           {
-            "label": "CtTag",
+            "label": "Ct tags",
             "table": "cttag",
             "target": "model"
           },
           {
-            "label": "CtVault",
+            "label": "Ct vaults",
             "table": "ctvault",
             "target": "model"
           },

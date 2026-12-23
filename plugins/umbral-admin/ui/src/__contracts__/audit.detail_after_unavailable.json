@@ -21,7 +21,7 @@
     ],
     "id": 4,
     "model": {
-      "label": "CtShelf",
+      "label": "Ct shelves",
       "table": "ctshelf",
       "target": "model"
     },
