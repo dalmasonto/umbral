@@ -320,3 +320,5 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - *(src: Antigravity #16742/#16749, Builder #16752)*
 
 84. [x] **[HIGH] umbral-core (migrate) / umbral-cli — the destructive-migration gate refused an intended drop of a table the SAME run creates, so an app with a pre-gate drop could not boot or migrate on any fresh database** — archived in `planning/archive/gaps8-done.md`
+
+86. [x] **[MEDIUM] umbral-auth — `createsuperuser` never ran the password policy: `resolve_password` handed the raw value to the hasher, while every other password path validates** — archived in `planning/archive/gaps8-done.md`
