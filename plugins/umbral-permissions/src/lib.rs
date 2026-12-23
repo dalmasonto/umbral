@@ -103,7 +103,7 @@ pub use membership::{
     revoke_user_permission, set_user_groups,
 };
 
-use umbral::plugin::{AppContext, Plugin, PluginError, block_on_ready};
+use umbral::plugin::{AppContext, Plugin, PluginError, try_block_on_ready};
 use umbral::web::Router;
 
 // =========================================================================
@@ -143,11 +143,11 @@ impl Plugin for PermissionsPlugin {
 
     fn on_ready(&self, ctx: &AppContext) -> Result<(), PluginError> {
         let pool = ctx.pool.clone();
-        // on_ready is a sync trait method; sqlx is async. Use the shared
-        // block_on_ready helper which handles multi-thread runtimes,
-        // current-thread runtimes (#[tokio::test]), and the no-runtime
-        // case without panicking.
-        block_on_ready(ensure_standard_permissions(&pool))
+        // on_ready is a sync trait method; sqlx is async. The shared bridge handles multi-thread
+        // runtimes and the no-runtime case; on a current-thread runtime with a Postgres pool it
+        // refuses with a clear error instead of hanging (gaps8 #42).
+        try_block_on_ready(ensure_standard_permissions(&pool))
+            .map_err(|e| -> PluginError { Box::new(e) })?
             .map_err(|e| -> PluginError { Box::new(e) })?;
         Ok(())
     }

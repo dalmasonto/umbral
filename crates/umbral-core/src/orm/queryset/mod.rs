@@ -1857,6 +1857,29 @@ fn describe_predicate<T>(predicate: &Predicate<T>) -> String {
         .unwrap_or_else(|| "your predicate".to_string())
 }
 
+/// Add one column to a typed-read `SELECT` list (gaps8 #45).
+///
+/// `xml`, `ltree` and `bit varying` columns are Rust `String`s, but sqlx's `String` decode accepts only
+/// text-like Postgres types, so a bare `SELECT "body"` fails on every typed read with
+/// `String (as SQL type TEXT) is not compatible with SQL type xml`. They are read as
+/// `CAST("body" AS text) AS "body"`, the same projection `backup.rs` already uses when dumping these
+/// columns. Every other column is selected as-is.
+pub(crate) fn push_typed_column(
+    sel: &mut sea_query::SelectStatement,
+    name: &str,
+    ty: crate::orm::SqlType,
+) {
+    use crate::orm::SqlType;
+    if matches!(ty, SqlType::Xml | SqlType::Ltree | SqlType::Bit) {
+        sel.expr_as(
+            Expr::col(Alias::new(name)).cast_as(Alias::new("text")),
+            Alias::new(name),
+        );
+    } else {
+        sel.column(Alias::new(name));
+    }
+}
+
 /// Terminal methods for every `QuerySet<T>` where `T: Model`.
 ///
 /// Each terminal that materializes `T` carries a FromRow bound on the
@@ -2024,7 +2047,13 @@ impl<T: Model> QuerySet<T> {
         if let Some(cols) = &self.only_cols {
             q.clear_selects();
             for c in cols {
-                q.column(Alias::new(c.as_str()));
+                // A joined alias (`category__name`) is not one of T's own fields: select it plain.
+                match T::FIELDS.iter().find(|f| f.name == c.as_str()) {
+                    Some(f) => push_typed_column(q, f.name, f.ty),
+                    None => {
+                        q.column(Alias::new(c.as_str()));
+                    }
+                }
             }
         }
     }
@@ -5031,9 +5060,11 @@ impl<T: Model> QuerySet<T> {
 /// `T::FIELDS` entry, wraps it in a fresh `QuerySet<T>`, and forwards.
 impl<T: Model> Manager<T> {
     fn queryset(&self) -> QuerySet<T> {
-        let columns: Vec<Alias> = T::FIELDS.iter().map(|f| Alias::new(f.name)).collect();
-        let query = Query::select()
-            .columns(columns)
+        let mut select = Query::select();
+        for f in T::FIELDS {
+            push_typed_column(&mut select, f.name, f.ty);
+        }
+        let query = select
             .from(crate::db::router::schema_qualified_table(T::TABLE))
             .take();
         let mut qs = QuerySet::new(query);

@@ -526,7 +526,8 @@ pub mod plugin {
     //! prelude so `use umbral::prelude::*;` brings it in.
 
     pub use umbral_core::plugin::{
-        ApiEndpoint, AppContext, Plugin, PluginError, StaticDir, StaticFile, block_on_ready,
+        ApiEndpoint, AppContext, BlockOnReadyError, Plugin, PluginError, StaticDir, StaticFile,
+        block_on_ready, try_block_on_ready,
     };
 }
 
