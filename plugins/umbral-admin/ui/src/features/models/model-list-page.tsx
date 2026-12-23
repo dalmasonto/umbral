@@ -5,16 +5,21 @@ import { EmptyState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useNav } from "@/app/nav";
-import type { ModelSchema } from "@/lib/api-types";
+import type { ModelAction, ModelSchema } from "@/lib/api-types";
 import { formatNumber } from "@/lib/format";
 import { paths, parseSheetState, withSheet } from "@/lib/links";
 import { useModelList, useModelSchema } from "@/features/models/api";
+import { bulkActionsFor, needsConfirm, rowActionsFor } from "@/features/models/actions";
+import { BulkBar } from "@/features/models/bulk-bar";
 import { Cell } from "@/features/models/cells";
+import { ConfirmActionDialog, type PendingAction } from "@/features/models/confirm-action-dialog";
 import { DataTable, type Row } from "@/features/models/data-table";
 import { ListToolbar } from "@/features/models/list-toolbar";
+import { RowActions } from "@/features/models/row-actions";
+import { useActionRunner } from "@/features/models/use-action-runner";
 import { parseListParams, withListChange, type ListParams } from "@/features/models/list-params";
 import { Pager } from "@/features/models/pager";
-import { EMPTY_SELECTION, selectAllMatching, togglePage, toggleRow, type Selection } from "@/features/models/selection";
+import { EMPTY_SELECTION, bulkTarget, selectAllMatching, selectionCount, togglePage, toggleRow, type BulkTarget, type Selection } from "@/features/models/selection";
 import { SelectionBanner } from "@/features/models/selection-banner";
 import { readTablePrefs, writeTablePrefs, type TablePrefs } from "@/features/models/table-prefs";
 
@@ -68,6 +73,23 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
   const clearSearchAndFilters = () => changeList({ search: "", filters: {} });
   const openRecord = (row: Row, mode: "preview" | "edit") =>
     setSearch((current) => withSheet(current, { mode, record: String(row[schema.pk]) }));
+
+  // Actions: ask first when the action says so (and always for a destructive one), then run and refresh.
+  const runner = useActionRunner({ table, noun, onSuccess: () => setSelection(EMPTY_SELECTION) });
+  const [pending, setPending] = useState<PendingAction | null>(null);
+  const matchQuery = { search: params.search, filters: params.filters, trash: params.trash };
+  const requestAction = (action: ModelAction, target: BulkTarget, count: number) => {
+    if (needsConfirm(action)) setPending({ action, target, count });
+    else runner.mutate({ action, target });
+  };
+  const runRowAction = (action: ModelAction, row: Row) => {
+    // View and edit are navigation: they open the Sheet. Everything else runs on the server.
+    if (action.key === "view") openRecord(row, "preview");
+    else if (action.key === "edit") openRecord(row, "edit");
+    else requestAction(action, { ids: [String(row[schema.pk])] }, 1);
+  };
+  const bulkActions = bulkActionsFor(schema.actions);
+  const selectedCount = selectionCount(selection, total ?? 0);
 
   const emptyBody = params.trash ? (
     <EmptyState icon="trash-2" title="Trash is empty" description="Deleted records show up here." />
@@ -138,6 +160,10 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
             // Stale column choices (a column that was renamed or removed) must not leave an empty table.
             const columns = shown.length > 0 ? shown : data.columns;
             const first = columns[0];
+            const rowLabelOf = (row: Row) => {
+              const value = first ? row[first.key] : undefined;
+              return typeof value === "string" || typeof value === "number" ? String(value) : `#${String(row[schema.pk])}`;
+            };
             return (
               <>
                 <SelectionBanner
@@ -162,11 +188,19 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
                   renderCell={(row, column) => (
                     <Cell value={row[column.key]} column={column} field={fields.get(column.key)} badges={schema.badges[column.key]} />
                   )}
+                  renderRowActions={
+                    data.rows.some((row) => rowActionsFor(schema.actions, data.row_actions[String(row[schema.pk])]).length > 0)
+                      ? (row) => (
+                          <RowActions
+                            label={rowLabelOf(row)}
+                            actions={rowActionsFor(schema.actions, data.row_actions[String(row[schema.pk])])}
+                            onRun={(action) => runRowAction(action, row)}
+                          />
+                        )
+                      : undefined
+                  }
                   rowHref={(row) => paths.record(table, String(row[schema.pk]))}
-                  rowLabel={(row) => {
-                    const value = first ? row[first.key] : undefined;
-                    return typeof value === "string" || typeof value === "number" ? String(value) : `#${String(row[schema.pk])}`;
-                  }}
+                  rowLabel={rowLabelOf}
                   onOpen={openRecord}
                   pageIds={pageIds}
                   onToggleRow={(id) => setSelection((current) => toggleRow(current, id, pageIds))}
@@ -185,6 +219,23 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
           }}
         </QueryBoundary>
       </div>
+
+      <BulkBar
+        count={selectedCount}
+        actions={bulkActions}
+        busy={runner.isPending}
+        onRun={(action) => requestAction(action, bulkTarget(selection, matchQuery), selectedCount)}
+        onClear={() => setSelection(EMPTY_SELECTION)}
+      />
+      <ConfirmActionDialog
+        pending={pending}
+        noun={noun}
+        onCancel={() => setPending(null)}
+        onConfirm={() => {
+          if (pending) runner.mutate({ action: pending.action, target: pending.target });
+          setPending(null);
+        }}
+      />
     </div>
   );
 }
