@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from "react";
+import { useEffect, type ComponentType, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Icon } from "@/components/icon";
 import { EmptyState, ErrorState, ForbiddenState, LoadingState } from "@/components/states";
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { rowActionsFor } from "@/features/models/actions";
 import { RowActions } from "@/features/models/row-actions";
+import { remember } from "@/app/palette-store";
 import { useBootstrapData } from "@/app/session";
 import { auditForRecord } from "@/features/audit/audit-params";
 import { useRecord } from "@/features/records/api";
@@ -46,6 +47,20 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
   const query = useRecord(schema.table, creating ? undefined : id);
   const singular = schema.label_singular ?? "record";
   const doc = query.data;
+
+  // What was opened last is what the search dialog offers first, so a record that loaded is remembered by this browser.
+  const opened = doc && "record" in doc ? { label: doc.label, id: String(doc.record[doc.pk]) } : null;
+  useEffect(() => {
+    if (!opened || creating) return;
+    remember({
+      key: `record:${schema.table}:${opened.id}`,
+      kind: "record",
+      title: opened.label,
+      detail: schema.label_singular ?? schema.label,
+      to: paths.record(schema.table, opened.id),
+      icon: schema.icon,
+    });
+  }, [creating, opened?.id, opened?.label, schema.table, schema.label, schema.label_singular, schema.icon]);
 
   const title = creating ? `New ${singular.toLowerCase()}` : (doc?.label ?? (query.isError ? "Record" : "Loading…"));
   const canChange = doc?.perms.change ?? false;

@@ -137,7 +137,7 @@ describe("the ⌘K palette", () => {
     await within(await findSidebar()).findByRole("link", { name: "Posts" });
 
     const dialog = await openPalette();
-    await userEvent.type(within(dialog).getByPlaceholderText(/jump to a model or view/i), "sales");
+    await userEvent.type(within(dialog).getByPlaceholderText(/search records, models and pages/i), "sales");
     await userEvent.click(await within(dialog).findByRole("option", { name: /sales report/i }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app/views/reports/sales"));
@@ -158,7 +158,7 @@ describe("the ⌘K palette", () => {
     expect(within(await findSidebar()).queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
 
     const dialog = await openPalette();
-    await userEvent.type(within(dialog).getByPlaceholderText(/jump to/i), "Users");
+    await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "Users");
     await userEvent.click(await within(dialog).findByRole("option", { name: /users/i }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app/models/user"));
   });
@@ -167,8 +167,8 @@ describe("the ⌘K palette", () => {
     renderApp({ api: signedInServer() });
     await within(await findSidebar()).findByRole("link", { name: "Posts" });
     const dialog = await openPalette();
-    await userEvent.type(within(dialog).getByPlaceholderText(/jump to/i), "zzzz");
-    expect(await within(dialog).findByText("No models or views match.")).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "zzzz");
+    expect(await within(dialog).findByText("Nothing matches “zzzz”")).toBeInTheDocument();
   });
 
   it("the top bar's Search button opens it too", async () => {

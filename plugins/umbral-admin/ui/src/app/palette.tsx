@@ -1,17 +1,20 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router";
+import { Command as CommandPrimitive } from "cmdk";
+import { createContext, Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useLocation, useNavigate } from "react-router";
+import { useQueries } from "@tanstack/react-query";
 import { Icon } from "@/components/icon";
 import { ErrorState, LoadingState } from "@/components/states";
-import {
-  CommandDialog,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
-import { navTargets, useNav } from "@/app/nav";
+import { Command, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useNav } from "@/app/nav";
+import { findTargets, goToTargets, highlight, paletteTargets, usableRecents, type PaletteTarget } from "@/app/palette-model";
+import { readMemory, remember, rememberModelOpened, type PaletteMemory } from "@/app/palette-store";
+import { useApi } from "@/app/services";
+import { useBootstrapData } from "@/app/session";
+import { modelKeys } from "@/features/models/api";
+import type { ModelSchema } from "@/lib/api-types";
 import { paths } from "@/lib/links";
+import { cn } from "@/lib/utils";
 
 interface PaletteContextValue {
   open: boolean;
@@ -26,7 +29,9 @@ export function usePalette(): PaletteContextValue {
   return value;
 }
 
-/** Owns the ⌘K / Ctrl+K palette: one open state, shared by the keyboard shortcut and the search buttons. */
+const NO_MEMORY: PaletteMemory = { recent: [], uses: {} };
+
+/** Owns the ⌘K / Ctrl+K dialog: one open state, shared by the keyboard shortcut and the search buttons. */
 export function PaletteProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
 
@@ -44,72 +49,230 @@ export function PaletteProvider({ children }: { children: ReactNode }) {
   const value = useMemo(() => ({ open, setOpen }), [open]);
   return (
     <PaletteContext.Provider value={value}>
+      <RememberVisits />
       {children}
       <CommandPalette />
     </PaletteContext.Provider>
   );
 }
 
-/** Reaches every model and view the user can open. Records join it when the palette search endpoint is on the envelope. */
+/** Notes where the person goes, so the dialog can open on what they use: each model's list, and each page. */
+function RememberVisits() {
+  const nav = useNav();
+  const { capabilities } = useBootstrapData();
+  const { pathname } = useLocation();
+  const targets = useMemo(() => (nav.data ? paletteTargets(nav.data, capabilities) : []), [nav.data, capabilities]);
+
+  // A model's list counts once per visit: this must not depend on `targets`, which changes when the nav arrives.
+  useEffect(() => {
+    const model = /^\/models\/([^/]+)$/.exec(pathname)?.[1];
+    if (model) rememberModelOpened(decodeURIComponent(model));
+  }, [pathname]);
+
+  // A page is remembered once the nav can say what it is called (`remember` moves an entry up, it never adds a second).
+  useEffect(() => {
+    if (pathname === paths.home) return;
+    const page = targets.find((target) => target.kind !== "model" && target.to === pathname);
+    if (page) remember({ key: page.key, kind: "page", title: page.title, detail: page.detail, to: page.to, icon: page.icon });
+  }, [pathname, targets]);
+  return null;
+}
+
+/** A label with the letters the query matched drawn semibold. */
+function Label({ text, ranges }: { text: string; ranges: Array<[number, number]> }) {
+  return (
+    <span className="truncate text-foreground">
+      {/* Plain text for the unmatched runs, so the spaces between words stay in the name a screen reader speaks. */}
+      {highlight(text, ranges).map((part, index) => (part.matched ? <b key={index} className="font-semibold">{part.text}</b> : <Fragment key={index}>{part.text}</Fragment>))}
+    </span>
+  );
+}
+
+const KBD = "inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-background px-1 font-sans text-xs text-muted-foreground";
+
+/** One row: an icon, the name, one detail in muted text, and on the right what it is. The selected row says what Enter does. */
+function Row({ value, icon, title, ranges = [], detail, kind, onSelect }: { value: string; icon: string | null; title: string; ranges?: Array<[number, number]>; detail?: string; kind: string; onSelect: () => void }) {
+  return (
+    <CommandItem value={value} onSelect={onSelect} className="group/row h-11 gap-2.5 rounded-md px-2 py-0 sm:h-9">
+      <Icon name={icon} fallback="table" className="size-4 shrink-0 text-muted-foreground" />
+      <Label text={title} ranges={ranges} />
+      {detail && <span className="hidden min-w-0 truncate text-muted-foreground sm:inline">{detail}</span>}
+      <span className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground">{kind}</span>
+      <kbd aria-hidden="true" className={cn(KBD, "hidden group-data-[selected=true]/row:inline-flex")}>
+        ↵
+      </kbd>
+    </CommandItem>
+  );
+}
+
+const GROUP = "p-0 pb-1 [&_[cmdk-group-heading]]:flex [&_[cmdk-group-heading]]:h-7 [&_[cmdk-group-heading]]:items-center [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-0";
+
+/**
+ * The model on screen, then up to two more that can be searched: where a typed query can be handed on. A model is
+ * searchable when its schema says so (the schemas are cached, so a model already seen costs nothing).
+ */
+function useSearchableModels(targets: PaletteTarget[], uses: Record<string, number>, current: string | undefined, enabled: boolean): PaletteTarget[] {
+  const api = useApi();
+  const byTable = useMemo(() => new Map(targets.flatMap((target) => (target.table ? [[target.table, target] as const] : []))), [targets]);
+  const candidates = useMemo(() => {
+    const ranked = goToTargets(targets, uses, 6).flatMap((target) => (target.table ? [target.table] : []));
+    return [...new Set([...(current && byTable.has(current) ? [current] : []), ...ranked])].slice(0, 4);
+  }, [targets, uses, current, byTable]);
+  const schemas = useQueries({
+    queries: candidates.map((table) => ({
+      queryKey: modelKeys.schema(table),
+      queryFn: () => api.get<ModelSchema>(`/models/${encodeURIComponent(table)}/schema`),
+      staleTime: 5 * 60_000,
+      enabled,
+    })),
+  });
+  return useMemo(() => {
+    const searchable = candidates.flatMap((table, index) => (schemas[index]?.data?.searchable ? [byTable.get(table)!] : []));
+    // The model on screen first, whatever its rank, then at most two others.
+    const first = searchable.filter((target) => target.table === current);
+    const others = searchable.filter((target) => target.table !== current);
+    return [...first, ...others].slice(0, first.length > 0 ? 3 : 2);
+  }, [candidates, schemas, byTable, current]);
+}
+
+/**
+ * Finds a record, a model or a page. Before anything is typed it opens on what this person had open last and the places
+ * they go most (never the whole model list: that is the sidebar's job); typing matches the start of a word in a label.
+ * Records join the answer when `GET /api/search` does (Atlas, room 194 #17055): until then the dialog says "model or page".
+ */
 function CommandPalette() {
   const { open, setOpen } = usePalette();
   const nav = useNav();
   const navigate = useNavigate();
+  const { capabilities } = useBootstrapData();
+  const { pathname } = useLocation();
+  const [query, setQuery] = useState("");
+  const typed = query.trim();
+
+  const memory = useMemo(() => (open ? readMemory() : NO_MEMORY), [open]);
+  const targets = useMemo(() => (nav.data ? paletteTargets(nav.data, capabilities) : []), [nav.data, capabilities]);
+  const current = /^\/models\/([^/]+)/.exec(pathname)?.[1];
+  const currentTable = current ? decodeURIComponent(current) : undefined;
+  const searchIn = useSearchableModels(targets, memory.uses, currentTable, open && typed.length > 0);
 
   const go = (to: string) => {
     setOpen(false);
     void navigate(to);
   };
+  const onOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (!next) setQuery("");
+  };
 
-  const groups = useMemo(() => {
-    const byGroup = new Map<string, ReturnType<typeof navTargets>>();
-    for (const target of nav.data ? navTargets(nav.data) : []) {
-      byGroup.set(target.group, [...(byGroup.get(target.group) ?? []), target]);
-    }
-    return [...byGroup.entries()];
-  }, [nav.data]);
+  const recents = useMemo(() => usableRecents(memory, targets), [memory, targets]);
+  const goTo = useMemo(() => goToTargets(targets, memory.uses), [targets, memory.uses]);
+  const hits = useMemo(() => (typed ? findTargets(targets, typed, memory.uses) : []), [targets, typed, memory.uses]);
+
+  const models = targets.filter((target) => target.kind === "model").length;
+  const pages = targets.length - models;
+  const resultCount = hits.length + searchIn.length;
+  const nothing = typed.length > 0 && resultCount === 0;
+  const hint = !nav.data ? "" : typed ? (nothing ? "No results" : `${resultCount} result${resultCount === 1 ? "" : "s"}`) : `${nav.data.apps.length} plugins, ${models} models, ${pages} pages`;
 
   return (
-    <CommandDialog open={open} onOpenChange={setOpen} title="Search" description="Jump to a model or view">
-      <CommandInput placeholder="Jump to a model or view…" />
-      <CommandList>
-        {nav.isPending && (
-          <div className="p-4">
-            <LoadingState label="Loading" rows={3} />
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogHeader className="sr-only">
+        <DialogTitle>Search</DialogTitle>
+        <DialogDescription>Search records, models and pages</DialogDescription>
+      </DialogHeader>
+      <DialogContent
+        showCloseButton={false}
+        className="top-24 translate-y-0 gap-0 overflow-hidden rounded-xl p-0 shadow-2xl sm:max-w-xl"
+      >
+        <Command shouldFilter={false} loop className="rounded-xl">
+          <div className="flex h-12 items-center gap-2.5 border-b border-border px-3.5">
+            <Icon name="search" className="size-4 shrink-0 text-muted-foreground" />
+            <CommandPrimitive.Input
+              value={query}
+              onValueChange={setQuery}
+              placeholder="Search records, models and pages"
+              aria-label="Search"
+              className="w-full bg-transparent text-sm text-foreground outline-hidden placeholder:text-muted-foreground"
+            />
+            <kbd className={KBD}>Esc</kbd>
           </div>
-        )}
-        {nav.isError && (
-          <div className="p-4">
-            <ErrorState error={nav.error} onRetry={() => void nav.refetch()} />
+          <CommandList className="max-h-[26rem] p-1.5">
+            {nav.isPending && (
+              <div className="p-4">
+                <LoadingState label="Loading" rows={3} />
+              </div>
+            )}
+            {nav.isError && (
+              <div className="p-4">
+                <ErrorState error={nav.error} onRetry={() => void nav.refetch()} />
+              </div>
+            )}
+            {nav.data && !typed && (
+              <>
+                {recents.length > 0 && (
+                  <CommandGroup heading="Recent" className={GROUP}>
+                    {recents.map((entry) => (
+                      <Row key={entry.key} value={`recent ${entry.key}`} icon={entry.icon} title={entry.title} kind={entry.detail} onSelect={() => go(entry.to)} />
+                    ))}
+                  </CommandGroup>
+                )}
+                <CommandGroup heading="Go to" className={GROUP}>
+                  {goTo.map((target) => (
+                    <Row key={target.key} value={`goto ${target.key}`} icon={target.icon} title={target.title} kind={target.detail} onSelect={() => go(target.to)} />
+                  ))}
+                </CommandGroup>
+              </>
+            )}
+            {nav.data && typed && (
+              <>
+                {hits.length > 0 && (
+                  <CommandGroup heading="Models and pages" className={GROUP}>
+                    {hits.map(({ target, ranges }) => (
+                      <Row key={target.key} value={`hit ${target.key}`} icon={target.icon} title={target.title} ranges={ranges} kind={target.detail} onSelect={() => go(target.to)} />
+                    ))}
+                  </CommandGroup>
+                )}
+                {searchIn.length > 0 && (
+                  <CommandGroup heading="Search in" className={GROUP}>
+                    {searchIn.map((target) => (
+                      <Row
+                        key={target.key}
+                        value={`searchin ${target.key}`}
+                        icon="search"
+                        title={`Search ${target.title} for “${typed}”`}
+                        kind={target.table === currentTable ? "This model" : target.detail}
+                        onSelect={() => go(`${paths.model(target.table ?? "")}?search=${encodeURIComponent(typed)}`)}
+                      />
+                    ))}
+                  </CommandGroup>
+                )}
+                {nothing && (
+                  <div className="px-4 py-10 text-center">
+                    <p className="text-sm font-medium text-foreground">Nothing matches “{typed}”</p>
+                    <p className="mt-1 text-sm text-muted-foreground">Try a model or a page.</p>
+                  </div>
+                )}
+              </>
+            )}
+          </CommandList>
+          <div className="flex items-center justify-between gap-3 border-t border-border bg-muted/40 px-3.5 py-2 text-xs text-muted-foreground">
+            <span className="flex items-center gap-3">
+              <span className="flex items-center gap-1">
+                <kbd className={KBD}>↑</kbd>
+                <kbd className={KBD}>↓</kbd>
+                to move
+              </span>
+              <span className="flex items-center gap-1">
+                <kbd className={KBD}>↵</kbd>
+                to open
+              </span>
+            </span>
+            <span role="status" className="truncate tabular-nums">
+              {hint}
+            </span>
           </div>
-        )}
-        {nav.data && (
-          <>
-            <CommandEmpty>No models or views match.</CommandEmpty>
-            <CommandGroup heading="Go to">
-              <CommandItem value="Dashboard home" onSelect={() => go(paths.home)}>
-                <Icon name="layout-dashboard" className="size-4 text-muted-foreground" />
-                Dashboard
-              </CommandItem>
-            </CommandGroup>
-            {groups.map(([group, targets]) => (
-              <CommandGroup key={group} heading={group}>
-                {targets.map((target) => (
-                  <CommandItem
-                    key={target.key}
-                    value={`${target.label} ${target.detail} ${target.group}`}
-                    onSelect={() => go(target.to)}
-                  >
-                    <Icon name={target.icon} fallback="table-2" className="size-4 text-muted-foreground" />
-                    <span className="truncate">{target.label}</span>
-                    <span className="ml-auto truncate font-mono text-xs text-muted-foreground">{target.detail}</span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            ))}
-          </>
-        )}
-      </CommandList>
-    </CommandDialog>
+        </Command>
+      </DialogContent>
+    </Dialog>
   );
 }
