@@ -20,14 +20,14 @@ export function Breadcrumbs() {
   const matches = useMatches();
   const nav = useNav().data;
   const crumbs = matches.flatMap((match) => {
-    const crumb = (match.handle as RouteHandle | undefined)?.crumb;
+    const handle = match.handle as RouteHandle | undefined;
+    const crumb = handle?.crumb;
     if (!crumb) return [];
-    return [{ label: typeof crumb === "function" ? crumb(match, nav) : crumb, to: match.pathname }];
+    return [{ label: typeof crumb === "function" ? crumb(match, nav) : crumb, to: match.pathname, linked: handle?.crumbLink !== false }];
   });
 
-  // Under `sm` the trail is the current page plus a way back to the nearest ancestor (the home icon counts).
-  const last = crumbs.at(-1);
-  const parent = crumbs.length > 1 ? crumbs[crumbs.length - 2] : last ? { label: "Overview", to: paths.home } : undefined;
+  // Under `sm` the trail is the current page plus a way back to the nearest ancestor that has a page to go to.
+  const parent = crumbs.slice(0, -1).reverse().find((crumb) => crumb.linked);
 
   return (
     <Breadcrumb className="min-w-0">
@@ -56,6 +56,8 @@ export function Breadcrumbs() {
               <BreadcrumbItem className={cn("min-w-0", !current && "max-sm:hidden")}>
                 {current ? (
                   <BreadcrumbPage className="truncate">{crumb.label}</BreadcrumbPage>
+                ) : !crumb.linked ? (
+                  <span className="truncate text-muted-foreground">{crumb.label}</span>
                 ) : (
                   <BreadcrumbLink asChild>
                     <TextLink to={crumb.to} className="truncate">

@@ -42,6 +42,12 @@ Click a row (or press Enter on it) and the record opens in a wide panel beside t
 
 The JSON and markdown editors are plain text areas with a live check and preview, so they work under a strict content security policy.
 
+## Audit log
+
+Superusers get a **System** group in the sidebar. Its first screen is the audit log at `<admin base>/app/system/audit`: who changed what, and when, across every model marked `#[umbral(audited)]`, newest first. Open an entry to see each field's before and after beside the list. Filters and the open entry live in the address bar, so a link to "every change to this record" is just a URL.
+
+A column marked `#[umbral(secret)]` is recorded as changed without its values, and the entry says so ("Changed. Value not recorded.") instead of showing an empty before and after. An entry whose values were erased on request says "Values erased." In an app that audits nothing the screen says how to start.
+
 ## Content Security Policy
 
 The app is designed for a strict policy such as `SecurityConfig::production_hardened()` (`default-src 'self'`): its page has no inline scripts, it loads nothing from a CDN, and it bundles its own fonts and icons. The page bootstrap is a `<meta>` tag, not a script, and the build fails if an inline `<script>` ever appears in the shell.

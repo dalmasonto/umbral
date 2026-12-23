@@ -1,0 +1,208 @@
+import { useMemo } from "react";
+import { useSearchParams } from "react-router";
+import { EntityLink, RecordLink } from "@/components/entity-link";
+import { Icon } from "@/components/icon";
+import { QueryBoundary } from "@/components/query-boundary";
+import { EmptyState } from "@/components/states";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { AuditDetail } from "@/features/audit/audit-detail";
+import { parseAuditParams, withAuditChange, AUDIT_FILTERS, type AuditFilterKey } from "@/features/audit/audit-params";
+import { ActionBadge } from "@/features/audit/audit-view";
+import { useAuditList } from "@/features/audit/api";
+import { Pager } from "@/features/models/pager";
+import type { AuditRow } from "@/lib/api-types";
+import { formatDate, formatNumber, formatRelative, parseTemporal } from "@/lib/format";
+import { useMediaQuery } from "@/lib/use-media-query";
+import { cn } from "@/lib/utils";
+
+const LG_UP = "(min-width: 1024px)";
+const FILTER_LABELS: Record<AuditFilterKey, string> = { model: "Model", row: "Record", actor: "Actor", action: "Action", source: "Through" };
+
+function When({ at }: { at: string }) {
+  const when = parseTemporal(at, "datetime");
+  if (!when) return <span>{at}</span>;
+  return (
+    <time dateTime={when.toISOString()} title={`${formatDate(when, "datetime")} · ${formatRelative(when, new Date())}`} className="whitespace-nowrap tabular-nums text-muted-foreground">
+      {formatDate(when, "datetime")}
+    </time>
+  );
+}
+
+function RecordCell({ row }: { row: AuditRow }) {
+  const label = row.record.label ?? `#${String(row.record.id)}`;
+  // A deleted record has nowhere to go: struck through, and it says why.
+  if (row.record.exists === false) {
+    return (
+      <span className="block max-w-40 truncate text-muted-foreground line-through" title="This record was deleted">
+        {label}
+      </span>
+    );
+  }
+  return <RecordLink record={row.record} className="block max-w-40 truncate font-medium" />;
+}
+
+/**
+ * Who changed what, and when, across every audited model. Newest first. An entry opens beside the table (a Sheet
+ * on a narrow screen) with its field-level before and after; the open entry, the filters and the page are all in the
+ * URL. A model's or record's own history opens it already filtered. There is no date filter because the API has none yet.
+ */
+export function AuditPage() {
+  const [search, setSearch] = useSearchParams();
+  const params = useMemo(() => parseAuditParams(search), [search]);
+  const list = useAuditList(params);
+  const wide = useMediaQuery(LG_UP);
+  const showChanges = useMediaQuery("(min-width: 1536px)");
+  const change = (next: Parameters<typeof withAuditChange>[1], replace = false) => setSearch((current) => withAuditChange(current, next), { replace });
+  const active = AUDIT_FILTERS.filter((key) => params.filters[key]);
+  const open = (id: string | number) => change({ entry: String(id) });
+
+  const detail = params.entry && (
+    <div className="rounded-lg border border-border bg-card">
+      <AuditDetail id={params.entry} />
+    </div>
+  );
+
+  return (
+    <div className="space-y-6">
+      <header className="space-y-1">
+        <h1 className="text-xl font-semibold tracking-tight">Audit log</h1>
+        <p className="max-w-2xl text-sm text-muted-foreground">Who changed what, and when. Before and after values are kept for models marked as audited.</p>
+      </header>
+
+      {active.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Active filters">
+          {active.map((key) => (
+            <span key={key} className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-muted pl-2.5 pr-1 text-sm">
+              <span className="text-muted-foreground">{FILTER_LABELS[key]}</span>
+              <span className="font-medium">{params.filters[key]}</span>
+              <button
+                type="button"
+                aria-label={`Remove the ${FILTER_LABELS[key]} filter`}
+                onClick={() => change({ filters: { ...params.filters, [key]: undefined } })}
+                className="inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <Icon name="x" className="size-3" />
+              </button>
+            </span>
+          ))}
+          <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" onClick={() => change({ filters: {} })}>
+            Clear
+          </Button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-12 items-start gap-4">
+        <div className={cn("col-span-12 min-w-0", params.entry && wide ? "lg:col-span-8" : "")}>
+          <QueryBoundary
+            query={list}
+            isEmpty={(data) => !data.enabled || data.rows.length === 0}
+            empty={
+              list.data && !list.data.enabled ? (
+                <EmptyState icon="history" title="Nothing is being audited" description="Mark a model #[umbral(audited)] to record who changed what, with before and after values." />
+              ) : active.length > 0 ? (
+                <EmptyState
+                  icon="search"
+                  title="No entries match"
+                  description="Remove a filter to see more."
+                  action={
+                    <Button variant="outline" size="sm" onClick={() => change({ filters: {} })}>
+                      Clear filters
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState icon="history" title="No changes recorded yet" />
+              )
+            }
+          >
+            {(data) => (
+              <div className="rounded-lg border border-border bg-card">
+                <div className={cn("overflow-x-auto transition-opacity", list.isPlaceholderData && "opacity-60")} aria-busy={list.isPlaceholderData || undefined}>
+                  <Table>
+                    <caption className="sr-only">Audit log</caption>
+                    <TableHeader>
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead>When</TableHead>
+                        <TableHead>Actor</TableHead>
+                        <TableHead>Action</TableHead>
+                        <TableHead>Model</TableHead>
+                        <TableHead>Record</TableHead>
+                        {showChanges && <TableHead>Changes</TableHead>}
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {data.rows.map((row) => {
+                        const selected = params.entry === String(row.id);
+                        return (
+                          <TableRow
+                            key={String(row.id)}
+                            tabIndex={0}
+                            aria-current={selected ? "true" : undefined}
+                            aria-label={`${row.action} ${row.model.label} ${row.record.label ?? String(row.record.id)}`}
+                            className={cn("cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", selected && "bg-accent/60")}
+                            onClick={(event) => {
+                              if ((event.target as HTMLElement).closest("a, button")) return;
+                              open(row.id);
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.target === event.currentTarget && event.key === "Enter") {
+                                event.preventDefault();
+                                open(row.id);
+                              }
+                            }}
+                          >
+                            <TableCell>
+                              <When at={row.at} />
+                            </TableCell>
+                            <TableCell>{row.actor ? <RecordLink record={row.actor} /> : <span className="text-muted-foreground">System</span>}</TableCell>
+                            <TableCell>
+                              <ActionBadge action={row.action} />
+                            </TableCell>
+                            <TableCell>
+                              <EntityLink to={{ kind: "model", table: row.model.table }}>{row.model.label}</EntityLink>
+                            </TableCell>
+                            <TableCell>
+                              <RecordCell row={row} />
+                            </TableCell>
+                            {showChanges && (
+                              <TableCell className="max-w-48 truncate text-muted-foreground" title={row.fields.join(", ")}>
+                                {row.erased ? "Values erased" : row.fields.length > 0 ? row.fields.join(", ") : "—"}
+                              </TableCell>
+                            )}
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+                <Pager
+                  page={data.page.page}
+                  pageSize={data.page.page_size}
+                  total={data.page.total}
+                  totalPages={data.page.total_pages}
+                  onPage={(page) => change({ page })}
+                  onPageSize={(pageSize) => change({ pageSize })}
+                />
+                <p className="sr-only">{formatNumber(data.page.total)} entries</p>
+              </div>
+            )}
+          </QueryBoundary>
+        </div>
+
+        {params.entry && wide && <div className="col-span-12 lg:sticky lg:top-20 lg:col-span-4">{detail}</div>}
+      </div>
+
+      {params.entry && !wide && (
+        <Sheet open onOpenChange={(next) => !next && change({ entry: null })}>
+          <SheetContent side="right" className="w-full gap-0 overflow-y-auto p-0 sm:max-w-md">
+            <SheetTitle className="sr-only">Audit entry</SheetTitle>
+            <SheetDescription className="sr-only">What changed in this entry, and who changed it.</SheetDescription>
+            <AuditDetail id={params.entry} />
+          </SheetContent>
+        </Sheet>
+      )}
+    </div>
+  );
+}

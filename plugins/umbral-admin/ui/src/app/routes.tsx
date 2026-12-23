@@ -5,6 +5,7 @@ import { RequireAuth } from "@/app/session";
 import { DashboardPage } from "@/features/dashboard/dashboard-page";
 import { ModelListPage } from "@/features/models/model-list-page";
 import { RecordPage } from "@/features/records/record-page";
+import { AuditPage } from "@/features/audit/audit-page";
 import { LoginPage } from "@/features/login/login-page";
 import { NotFoundPage } from "@/features/not-found/not-found-page";
 
@@ -32,6 +33,14 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, element: <ModelListPage /> },
           { path: ":id", element: <RecordPage />, handle: { crumb: (match) => `#${String(match.params.id)}` } satisfies RouteHandle },
+        ],
+      },
+      {
+        path: "system",
+        handle: { crumb: "System", crumbLink: false } satisfies RouteHandle,
+        children: [
+          { index: true, element: <NotFoundPage /> },
+          { path: "audit", element: <AuditPage />, handle: { crumb: "Audit log" } satisfies RouteHandle },
         ],
       },
       // Not linked from anywhere: a page for the browser check of the content security policy (see its docs).

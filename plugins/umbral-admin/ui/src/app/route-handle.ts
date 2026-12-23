@@ -7,4 +7,6 @@ import type { NavPayload } from "@/lib/api-types";
  */
 export interface RouteHandle {
   crumb?: string | ((match: UIMatch, nav: NavPayload | undefined) => string);
+  /** False for a crumb that names a section with no page of its own ("System"): shown as text, never a link. */
+  crumbLink?: boolean;
 }

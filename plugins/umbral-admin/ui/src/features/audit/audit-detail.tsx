@@ -1,0 +1,82 @@
+import { EntityLink, RecordLink, TextLink } from "@/components/entity-link";
+import { ErrorState, LoadingState } from "@/components/states";
+import { Icon } from "@/components/icon";
+import { Button } from "@/components/ui/button";
+import { ActionBadge, ChangesTable } from "@/features/audit/audit-view";
+import { auditForRecord } from "@/features/audit/audit-params";
+import { useAuditEntry } from "@/features/audit/api";
+import { formatDate, formatRelative, parseTemporal } from "@/lib/format";
+import { paths } from "@/lib/links";
+
+/** One audit entry in full: what happened, who did it and when, what it went through, and every field that changed. */
+export function AuditDetail({ id }: { id: string }) {
+  const entry = useAuditEntry(id);
+  if (entry.isPending) return <div className="p-4"><LoadingState label="Loading the entry" rows={4} /></div>;
+  if (entry.isError) return <div className="p-4"><ErrorState error={entry.error} onRetry={() => void entry.refetch()} /></div>;
+
+  const row = entry.data;
+  const when = parseTemporal(row.at, "datetime");
+  const count = row.erased ? "Values erased" : row.changes.length === 0 ? "No field changes" : `${row.changes.length} field${row.changes.length === 1 ? "" : "s"} changed`;
+  const recordGone = row.record.exists === false;
+
+  return (
+    <div aria-live="polite">
+      <div className="space-y-3 border-b border-border p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <ActionBadge action={row.action} />
+          <span className="text-sm text-muted-foreground">{count}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 text-base font-semibold">
+          <EntityLink to={{ kind: "model", table: row.model.table }}>{row.model.label}</EntityLink>
+          <Icon name="chevron-right" className="size-3.5 text-muted-foreground" />
+          {recordGone ? (
+            <span className="text-muted-foreground line-through" title="This record was deleted">
+              {row.record.label ?? `#${String(row.record.id)}`}
+            </span>
+          ) : (
+            <RecordLink record={row.record} />
+          )}
+        </div>
+        <dl className="grid grid-cols-3 gap-x-3 gap-y-1 text-sm">
+          <dt className="text-muted-foreground">By</dt>
+          <dd className="col-span-2">{row.actor ? <RecordLink record={row.actor} /> : <span className="text-muted-foreground">System</span>}</dd>
+          <dt className="text-muted-foreground">When</dt>
+          <dd className="col-span-2 tabular-nums">
+            {when ? (
+              <time dateTime={when.toISOString()} title={formatRelative(when, new Date())}>
+                {formatDate(when, "datetime")}
+              </time>
+            ) : (
+              row.at
+            )}
+          </dd>
+          {row.source && (
+            <>
+              <dt className="text-muted-foreground">Through</dt>
+              <dd className="col-span-2">{row.source}</dd>
+            </>
+          )}
+        </dl>
+      </div>
+      <div className="p-4">
+        <ChangesTable changes={row.changes} erased={row.erased} />
+      </div>
+      <div className="flex flex-wrap gap-2 border-t border-border p-4">
+        {!recordGone && (
+          <Button asChild variant="outline">
+            <TextLink to={paths.record(row.record.table, row.record.id)} className="no-underline">
+              <Icon name="eye" className="size-3.5" />
+              Open record
+            </TextLink>
+          </Button>
+        )}
+        <Button asChild variant="ghost" className="text-muted-foreground">
+          <TextLink to={auditForRecord(row.record.table, row.record.id)} className="no-underline">
+            <Icon name="history" className="size-3.5" />
+            All changes to this record
+          </TextLink>
+        </Button>
+      </div>
+    </div>
+  );
+}

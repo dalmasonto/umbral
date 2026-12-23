@@ -106,6 +106,27 @@ function ViewGroup({ group, pathname }: { group: NavViewGroup; pathname: string 
   );
 }
 
+/**
+ * The built-in system screens, for superusers. A screen is listed here only once it exists: a link to a page that is
+ * not there is a dead end.
+ */
+const SYSTEM_SCREENS = [{ to: paths.audit, label: "Audit log", icon: "history" }];
+
+function SystemGroup({ pathname }: { pathname: string }) {
+  return (
+    <SidebarGroup className="border-t border-sidebar-border py-2">
+      <SidebarGroupLabel className="text-xs">System</SidebarGroupLabel>
+      <SidebarGroupContent>
+        <SidebarMenu>
+          {SYSTEM_SCREENS.map((screen) => (
+            <NavItem key={screen.to} to={screen.to} active={pathname === screen.to} icon={screen.icon} fallback="layout-grid" label={screen.label} />
+          ))}
+        </SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  );
+}
+
 function NavBody({ pathname, term }: { pathname: string; term: string }) {
   const nav = useNav();
   if (nav.isPending) {
@@ -208,7 +229,7 @@ function UserMenu() {
 }
 
 export function AppSidebar() {
-  const { branding } = useBootstrapData();
+  const { branding, user } = useBootstrapData();
   // `useLocation` is relative to the router's basename, so these compare against `paths.*` directly.
   const { pathname } = useLocation();
   const [filter, setFilter] = useState("");
@@ -253,6 +274,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         <NavBody pathname={pathname} term={term} />
+        {user.is_superuser && <SystemGroup pathname={pathname} />}
       </SidebarContent>
 
       <SidebarFooter className="border-t border-sidebar-border p-2">

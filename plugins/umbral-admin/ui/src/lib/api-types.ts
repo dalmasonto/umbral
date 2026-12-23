@@ -465,3 +465,40 @@ export interface WidgetSpec {
   span: { cols: number; rows: number };
   filters: WidgetFilterSpec[];
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Audit log. `GET audit` and `GET audit/{id}` (Atlas, room 194 message 16428; not yet run against a server).
+// ---------------------------------------------------------------------------------------------------------
+
+export interface AuditRow {
+  id: number | string;
+  /** When it happened (an instant). */
+  at: string;
+  /** create | update | delete | action, or whatever the app's own audit calls it. */
+  action: string;
+  actor: RecordRef | null;
+  model: { table: string; label: string };
+  /** `exists` is false for a record that was deleted and null when the server could not tell. */
+  record: { table: string; id: RecordId; label: string | null; exists: boolean | null };
+  /** What the change came through ("admin", "rest", ...). */
+  source: string | null;
+  scope: string | null;
+  /** The values were erased on request (privacy): the entry is kept, its before/after are gone. */
+  erased: boolean;
+  /** The NAMES of the changed fields; the values are only in the entry. */
+  fields: string[];
+}
+
+export interface AuditList {
+  /** False in an app that audits nothing: an empty page and a hint, not an error. */
+  enabled: boolean;
+  rows: AuditRow[];
+  page: { page: number; page_size: number; total: number; total_pages: number };
+}
+
+/** One changed field: its values, or just the fact that it changed when the column is secret. */
+export type AuditChange = { field: string; before: unknown; after: unknown } | { field: string; redacted: true };
+
+export interface AuditEntry extends AuditRow {
+  changes: AuditChange[];
+}

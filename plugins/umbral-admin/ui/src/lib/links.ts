@@ -31,6 +31,8 @@ export const paths = {
   related: (table: string, field: string, id: string | number) => `/models/${enc(table)}?${new URLSearchParams({ [`filter_${field}`]: String(id) }).toString()}`,
   /** The full-page record route: the deep link, and the "open in full page" target. */
   recordPage: (table: string, id: string | number) => `/models/${enc(table)}/${enc(String(id))}`,
+  /** The audit log; a model's or record's own history is the same page with filters (`audit-params.ts`). */
+  audit: "/system/audit",
   view: (path: string) => `/views/${path.split("/").map(enc).join("/")}`,
 } as const;
 
