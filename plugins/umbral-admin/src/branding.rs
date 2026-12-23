@@ -3,10 +3,7 @@
 //!
 //! Stored on `AdminPlugin` during construction (chainable builders),
 //! sealed into the global [`BRANDING`] cell at `Plugin::routes()`
-//! time, and exposed to every template as the globals `site_title`,
-//! `site_description`, and `brand_color`. The wrapper template
-//! injects a `<style>` overriding `--primary` when a brand color is
-//! set so the entire theme tints accordingly.
+//! time, and exposed to the single-page admin through `GET <base>/api/bootstrap`.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -16,19 +13,11 @@ pub struct AdminBranding {
     pub site_title: String,
     pub site_description: String,
     pub brand_color: String,
-    /// Gap 107: admin base path (default `/admin`). Surfaced to
-    /// templates as the `admin_base` Jinja global so cross-page
-    /// links and HTMX targets resolve under whatever prefix
+    /// Gap 107: admin base path (default `/admin`). Every URL the admin
+    /// emits (API routes, `login_url`, the single-page admin's `<base>`)
+    /// derives from it, so they resolve under whatever prefix
     /// `AdminPlugin::at()` configured.
     pub base_path: String,
-    /// gaps2 #33 — whether the "restore last changelist" feature is
-    /// active. When `true` (default), `/admin/` redirects the user to
-    /// the last-visited changelist URL stored in
-    /// `admin_user_pref.preferences.last_path`, and the "Home" breadcrumb
-    /// link carries `?dashboard=1` so the dashboard is reachable in one
-    /// click. When `false`, the index always renders the dashboard and
-    /// the changelist handler stops writing `last_path` (no dead data).
-    pub restore_last_path: bool,
     /// gaps3 #67 — the version string in the sidebar and on the login page.
     pub version_label: Option<String>,
     /// gaps8 #29 — declarative `(table, column)` binding pointing at where
@@ -79,7 +68,6 @@ impl Default for AdminBranding {
             site_description: String::new(),
             brand_color: String::new(),
             base_path: "/admin".to_string(),
-            restore_last_path: true,
             version_label: Some(umbral_version_label()),
             user_avatar_field: None,
         }
@@ -205,7 +193,7 @@ pub async fn resolve_user_avatars(user_ids: &[String]) -> HashMap<String, String
     out
 }
 
-/// Build the template context object `{ url, monogram, tint }` for one user
+/// Build the context object `{ url, monogram, tint }` for one user
 /// avatar (gaps8 #29).
 pub async fn resolve_operator_avatar(user_id: &str, display_name: &str) -> serde_json::Value {
     let ids = vec![user_id.to_string()];

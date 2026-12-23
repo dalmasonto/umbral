@@ -28,9 +28,8 @@ pub(crate) struct Catalog {
 
 /// Whether the viewer may run `action` against this model.
 ///
-/// This is the same decision the template admin's dispatcher makes inline
-/// (any action needs `change` on the model; the destructive built-ins also
-/// need `delete`; an action's own `permission` codename must be held), written
+/// Any action needs `change` on the model; the destructive built-ins also
+/// need `delete`; an action's own `permission` codename must be held. Written
 /// once so the catalog never offers what the runner would refuse.
 pub(crate) async fn permitted(
     user: &umbral_auth::AuthUser,

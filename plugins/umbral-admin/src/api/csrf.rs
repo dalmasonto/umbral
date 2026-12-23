@@ -8,8 +8,7 @@
 //!   time, so the two can never disagree.
 //! - **Not mounted:** nothing else protects the request, so the API checks the
 //!   `X-CSRF-Token` header against the `umbral_csrf_token` cookie itself, in
-//!   constant time. This is the same self-protecting posture the classic login
-//!   form has.
+//!   constant time. The admin stays self-protecting without `SecurityPlugin`.
 //!
 //! The token a client is told to send comes from the same single source
 //! ([`ensure_csrf_token`]): the middleware's ambient token when there is
@@ -64,16 +63,16 @@ impl Grant {
     }
 }
 
-/// Resolve the CSRF token for an admin-rendered form.
+/// Resolve the CSRF token the single-page admin sends back on its writes.
 ///
 /// 1. Ambient (`umbral::templates::current_csrf()`): `SecurityPlugin`
 ///    is mounted — its middleware already minted (and, on first visit,
 ///    set) the token before this handler ran. The middleware owns the
 ///    cookie; the admin sets nothing.
 /// 2. Cookie fallback, then self-mint: no `SecurityPlugin`. The admin
-///    stays self-protecting — `login_post`'s own comparison is the
+///    stays self-protecting — [`verify`]'s own comparison is the
 ///    only validator in this mode, so the mint here is what makes the
-///    login form work at all.
+///    login and every write work at all.
 pub(crate) fn ensure_csrf_token(headers: &HeaderMap) -> (String, Option<String>) {
     if let Some(tok) = umbral::templates::current_csrf() {
         return (tok, None);

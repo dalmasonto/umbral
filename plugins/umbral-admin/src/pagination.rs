@@ -1,10 +1,7 @@
 //! List-view pagination + URL-param parsing + ORDER BY builder.
 //!
-//! `ListParams` is the parsed shape every list / fragment / changelist
-//! handler consumes. `Pagination` is the template-facing footer
-//! context. The order-by helpers split into two: phase 1 uses the
-//! config's static `ordering`; phase 2 layers an interactive
-//! click-to-sort on top.
+//! `ListParams` is the parsed shape every list handler consumes.
+//! `Pagination` is the footer context (page, page size, total).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -202,42 +199,7 @@ pub(crate) fn multi_values(pairs: &[(String, String)], name: &str) -> Vec<String
     combine(verbatim, &plain)
 }
 
-/// Phase 1 ORDER BY clause: honour the model's configured `ordering`,
-/// fall back to `pk ASC`. A leading `-` flips a column to `DESC`.
-pub(crate) fn build_order_clause(cfg: Option<&AdminConfig>, pk: &Column) -> String {
-    let ordering = cfg.map(|c| c.ordering.as_slice()).unwrap_or(&[]);
-    if ordering.is_empty() {
-        return format!("\"{}\" ASC", q(&pk.name));
-    }
-    ordering
-        .iter()
-        .map(|s| {
-            if let Some(col) = s.strip_prefix('-') {
-                format!("\"{}\" DESC", q(col))
-            } else {
-                format!("\"{}\" ASC", q(s))
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// Phase 2 ORDER BY: interactive column-header click wins over the
-/// configured ordering, falling back to phase 1 when no `?sort=` is set.
-pub(crate) fn build_order_clause_phase2(
-    cfg: Option<&AdminConfig>,
-    pk: &Column,
-    sort_col: &str,
-    sort_order: &str,
-) -> String {
-    if !sort_col.is_empty() {
-        let dir = if sort_order == "desc" { "DESC" } else { "ASC" };
-        return format!("\"{}\" {}", q(sort_col), dir);
-    }
-    build_order_clause(cfg, pk)
-}
-
-/// Template-facing pagination footer context.
+/// Pagination footer context.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Pagination {
     pub page: usize,

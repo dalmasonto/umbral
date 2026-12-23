@@ -1167,7 +1167,7 @@ pub struct WidgetFilter {
     pub carry: String,
     /// The same fragment without the leading `&`, for a control that starts the
     /// query string rather than appending to one (a `<select>` whose own value
-    /// htmx appends via `hx-include`).
+    /// the client puts first).
     #[serde(default)]
     pub carry_lead: String,
 }

@@ -19,12 +19,8 @@
 //! The query string is not carried over: the template admin's parameters mean nothing to the
 //! single-page admin.
 //!
-//! **Not mounted yet.** The template admin still owns `<base>/<table>/` and the record routes,
-//! so mounting this over them would re-aim live pages before the single-page admin has parity.
-//! The flip step that deletes those handlers adds one line next to `write_scope::scope_writes`
-//! in `AdminPlugin::routes`: `.layer(axum::middleware::from_fn(legacy_redirect::redirect_legacy))`.
-//! As a layer it sees a request before routing, so it works whether the single-page admin sits
-//! under `/app` or at the base.
+//! Mounted in `AdminPlugin::routes` as a layer next to `write_scope::scope_writes`. As a layer it sees
+//! a request before routing, so it works wherever the single-page admin sits under the base.
 
 use axum::extract::Request;
 use axum::http::Method;

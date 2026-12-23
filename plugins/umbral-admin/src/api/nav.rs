@@ -133,11 +133,10 @@ pub(crate) async fn nav(
         })
         .collect();
 
-    // The template sidebar already decides which custom views a viewer sees
-    // (hidden ones never, permission-gated ones only with the codename) and
-    // how they group. Reuse that so the two surfaces cannot disagree; only the
-    // shape changes: a view's identity is its `path` (the legacy `href` is a
-    // template-admin URL and is dropped).
+    // `view_groups` decides which custom views a viewer sees (hidden ones never,
+    // permission-gated ones only with the codename) and how they group. Reuse it
+    // so the nav and the system screen cannot disagree; a view's identity is its
+    // `path`.
     let views: Vec<Value> = crate::view::view_groups(&state, &user)
         .await
         .into_iter()

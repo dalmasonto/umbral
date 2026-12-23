@@ -51,14 +51,15 @@ impl ToastLevel {
 
 /// The result an action handler returns to the admin runtime.
 ///
-/// The runtime encodes each variant as HTMX response directives:
-/// - `Toast` → `HX-Trigger: {"showToast": {...}}`
-/// - `RefreshTable` → rows fragment swap
-/// - `OpenRecord` → `HX-Trigger: {"openSheet": {...}}` (the id is a string,
+/// The action runner answers with one JSON object per variant (`POST
+/// <base>/api/models/{table}/actions/{key}`):
+/// - `Toast` → `{"kind": "toast", "level", "message"}`
+/// - `RefreshTable` → `{"kind": "refresh"}`
+/// - `OpenRecord` → `{"kind": "open_record", "table", "id"}` (the id is a string,
 ///   so any primary-key type works)
-/// - `OpenSheet` → the same trigger; deprecated, see below
-/// - `Download` → `Content-Disposition: attachment` bytes
-/// - `Redirect` → `HX-Redirect` header
+/// - `OpenSheet` → the same object; deprecated, see below
+/// - `Download` → the bytes, as a `Content-Disposition: attachment` response
+/// - `Redirect` → `{"kind": "redirect", "url"}`, only for a same-origin path
 #[derive(Debug, Clone)]
 pub enum ActionResult {
     Toast {

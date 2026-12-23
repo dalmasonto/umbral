@@ -134,9 +134,8 @@ pub struct TablePref {
     pub per_page: Option<u32>,
     /// Hidden columns on this table. Round-2 follow-up to the
     /// initial gaps2 #11 ship. Render path filters
-    /// `display_cols` against this list; the toggle endpoint
-    /// `POST /admin/{table}/columns/{column}/toggle` flips
-    /// membership and returns an HX-Trigger to refresh the table.
+    /// `display_cols` against this list; [`toggle_table_col`] flips
+    /// membership.
     /// Empty vec = every column visible (the default).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_cols: Vec<String>,
@@ -386,7 +385,7 @@ pub async fn set_widget_filter(
 /// `preferences.tables.<table>.hidden_cols`. Idempotent toggle:
 /// already-hidden → visible, already-visible → hidden. Returns
 /// the new visibility (`true` = now visible, `false` = now hidden)
-/// so the caller can emit a precise HX-Trigger payload.
+/// so the caller can report what happened.
 pub async fn toggle_table_col(
     user_id: i64,
     table: &str,
@@ -499,8 +498,7 @@ pub async fn log(
 }
 
 /// Fetch the last `limit` audit entries for one object, newest first.
-/// Returned as template-friendly [`AuditEntry`] values (timestamps
-/// formatted as strings) for direct rendering by minijinja.
+/// Returned as [`AuditEntry`] values (timestamps formatted as strings).
 pub async fn audit_for_object(
     model: &str,
     object_id: &str,
@@ -545,8 +543,7 @@ pub async fn audit_page(
         .await
 }
 
-/// Template-friendly audit entry — `created_at` rendered as RFC 3339
-/// for minijinja, which has no `DateTime` codec.
+/// A flattened audit entry — `created_at` rendered as RFC 3339.
 #[derive(Debug, Clone, Serialize)]
 pub struct AuditEntry {
     pub id: i64,

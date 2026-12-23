@@ -9,7 +9,7 @@
 //! **Graceful no-op when permissions aren't installed.** If
 //! `PermissionsPlugin` is not registered with the framework, every
 //! check returns `true` so the admin reverts to pre-#75 behaviour
-//! (staff-only via `require_staff`). The opt-in is "install the
+//! (staff-only, as `api::gate::staff` enforces). The opt-in is "install the
 //! permissions plugin"; nothing in `AdminPlugin` needs flipping.
 //!
 //! Codename convention follows the permissions plugin's
@@ -18,7 +18,6 @@
 //! (e.g. `"blog.change_post"`).
 
 use serde::Serialize;
-use umbral::web::{IntoResponse, Response, StatusCode};
 use umbral_auth::AuthUser;
 
 /// Reserved permission codename enforcing `user.is_superuser` unconditionally —
@@ -99,22 +98,6 @@ pub(crate) async fn check(user: &AuthUser, plugin: &str, table: &str, action: Ac
         })
 }
 
-/// Handler-side guard. Returns a 403 [`Response`] when the user lacks
-/// the required permission, otherwise `Ok(())` so the caller can `?`
-/// the result on a single line.
-pub(crate) async fn require(
-    user: &AuthUser,
-    plugin: &str,
-    table: &str,
-    action: Action,
-) -> Result<(), Response> {
-    if check(user, plugin, table, action).await {
-        Ok(())
-    } else {
-        Err((StatusCode::FORBIDDEN, "umbral-admin: permission denied").into_response())
-    }
-}
-
 /// Check an arbitrary permission codename directly (not the
 /// `(plugin, table, action)` triple) — used by custom admin views, which
 /// aren't model-bound.
@@ -144,29 +127,6 @@ pub(crate) async fn has_codename(user: &AuthUser, codename: &str) -> bool {
         })
 }
 
-/// Handler-side guard for a raw codename. `Ok(())` when allowed, else a
-/// 403 [`Response`]. Mirrors [`require`] for the model-bound path.
-pub(crate) async fn require_codename(user: &AuthUser, codename: &str) -> Result<(), Response> {
-    require_codename_msg(user, codename, "umbral-admin: permission denied").await
-}
-
-/// [`require_codename`] with a caller-supplied 403 body. The bulk-action
-/// dispatcher reaches for this so its denial names the action explicitly
-/// ("permission denied for this action") while still routing through the
-/// one codename-check path (no-op when permissions absent, superuser-pass,
-/// deny-on-DB-error) — the check must not fork per call site.
-pub(crate) async fn require_codename_msg(
-    user: &AuthUser,
-    codename: &str,
-    denied_msg: &'static str,
-) -> Result<(), Response> {
-    if has_codename(user, codename).await {
-        Ok(())
-    } else {
-        Err((StatusCode::FORBIDDEN, denied_msg).into_response())
-    }
-}
-
 /// The viewer's full permission codename set, loaded ONCE so a whole page of
 /// per-model checks (the nav tree, a model list with row actions) is then
 /// answered in memory instead of one query per model.
@@ -193,9 +153,8 @@ pub(crate) async fn viewer_codenames(user: &AuthUser) -> Option<std::collections
     }
 }
 
-/// Per-(user, model) permission bundle passed to templates. Serializes
-/// as `{can_view, can_add, can_change, can_delete}` so template guards
-/// stay declarative: `{% if perms.can_change %}…{% endif %}`.
+/// Per-(user, model) permission bundle. Serializes as
+/// `{can_view, can_add, can_change, can_delete}`.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub(crate) struct AdminPerms {
     pub can_view: bool,
@@ -463,8 +422,8 @@ mod tests {
         );
     }
 
-    // has_codename / require_codename: when the permissions plugin is NOT
-    // installed (the unit-test process), both must allow (staff-only baseline).
+    // has_codename: when the permissions plugin is NOT installed (the unit-test
+    // process), it must allow (staff-only baseline).
     #[tokio::test]
     async fn codename_checks_allow_when_permissions_absent() {
         use chrono::Utc;
@@ -483,12 +442,6 @@ mod tests {
         assert!(
             super::has_codename(&user, "reports.view_sales").await,
             "absent permissions plugin → allow"
-        );
-        assert!(
-            super::require_codename(&user, "reports.view_sales")
-                .await
-                .is_ok(),
-            "require_codename Ok when allowed"
         );
     }
 
@@ -515,12 +468,6 @@ mod tests {
         assert!(
             !super::has_codename(&staff, super::SUPERUSER_ONLY_PERMISSION).await,
             "non-superuser staff must be denied SUPERUSER_ONLY_PERMISSION"
-        );
-        assert!(
-            super::require_codename(&staff, super::SUPERUSER_ONLY_PERMISSION)
-                .await
-                .is_err(),
-            "require_codename must return 403 for non-superuser staff"
         );
         assert!(
             super::has_codename(&superuser, super::SUPERUSER_ONLY_PERMISSION).await,

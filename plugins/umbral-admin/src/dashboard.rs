@@ -196,8 +196,7 @@ pub(crate) async fn resolve_widget_params(
     //
     // When the URL carries an explicit `?period=`, we ALSO persist
     // it as the user's new preference — chip clicks become sticky
-    // across reloads / tabs / devices without any extra UI surface
-    // or HTMX wiring.
+    // across reloads / tabs / devices without any extra UI surface.
     if let Some(explicit) = params.period.clone() {
         if let Err(e) = models::set_widget_period(user.id, &key, &explicit).await {
             tracing::warn!(

@@ -43,7 +43,7 @@ impl From<umbral::orm::DynError> for AdminError {
     fn from(e: umbral::orm::DynError) -> Self {
         // gaps2 #12: route the two-arm DynError to the matching
         // AdminError variant so the structured `WriteError` keeps
-        // its per-field map all the way to the form template.
+        // its per-field map all the way to the API's validation envelope.
         match e {
             umbral::orm::DynError::Write(w) => Self::Write(w),
             umbral::orm::DynError::Sqlx(s) => Self::Sqlx(s),

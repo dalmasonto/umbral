@@ -53,7 +53,7 @@ pub(crate) fn browsable_models() -> Vec<(String, ModelMeta)> {
 /// Look up one model by SQL table name. Returns `None` for unknown tables and
 /// for the audit trails ([`TRAIL_TABLES`]): callers map that to a 404, so a
 /// trail table is indistinguishable from one that does not exist, for every
-/// per-model route in the JSON API and the template admin alike.
+/// per-model route in the JSON API.
 pub(crate) fn find_model(table: &str) -> Option<(String, ModelMeta)> {
     if is_trail_table(table) {
         return None;
@@ -138,17 +138,6 @@ fn is_long_display_type(col: &Column) -> bool {
         SqlType::Json | SqlType::Array(_) | SqlType::FullText => true,
         _ => false,
     }
-}
-
-/// Return the user's saved theme preference (`"dark"` | `"light"` |
-/// `"system"`). Falls back to `"dark"` on any error so the page always
-/// renders something — this is the server-side read that prevents the
-/// theme-flash on first paint.
-pub(crate) async fn user_theme(user: &umbral_auth::AuthUser) -> String {
-    crate::models::fetch_or_default(user.id)
-        .await
-        .map(|p| p.theme)
-        .unwrap_or_else(|_| "dark".to_string())
 }
 
 #[cfg(test)]
