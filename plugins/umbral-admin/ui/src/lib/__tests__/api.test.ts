@@ -160,3 +160,109 @@ describe("errors use the server's envelope", () => {
     expect(e.cause).toBe(cause);
   });
 });
+
+describe("rate limiting (the login throttle)", () => {
+  it("429 rate_limited carries how long to wait, from Retry-After", async () => {
+    const { fetchImpl } = scripted(
+      new Response(JSON.stringify({ error: { code: "rate_limited", message: "Too many attempts." } }), {
+        status: 429,
+        headers: { "Content-Type": "application/json", "Retry-After": "17" },
+      }),
+    );
+    const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl });
+    api.setCsrf(CSRF);
+    const e = (await api.post("/login", {}).catch((x: unknown) => x)) as ApiError;
+    expect(e.status).toBe(429);
+    expect(e.code).toBe("rate_limited");
+    expect(e.retryAfter).toBe(17);
+  });
+
+  it("has no retryAfter when the header is absent or is not a number of seconds", async () => {
+    const { fetchImpl } = scripted(
+      json(500, { error: { code: "internal", message: "x" } }),
+      new Response(JSON.stringify({ error: { code: "rate_limited", message: "x" } }), {
+        status: 429,
+        headers: { "Content-Type": "application/json", "Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT" },
+      }),
+    );
+    const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl });
+    expect(((await api.get("/a").catch((x: unknown) => x)) as ApiError).retryAfter).toBeUndefined();
+    expect(((await api.get("/b").catch((x: unknown) => x)) as ApiError).retryAfter).toBeUndefined();
+  });
+});
+
+describe("a rejected CSRF token is refreshed and the write retried once", () => {
+  const stale = { token: "stale", header: "X-CSRF-Token" };
+  const fresh = { token: "fresh", header: "X-CSRF-Token" };
+  const plain403 = () => new Response("CSRF verification failed", { status: 403, headers: { "Content-Type": "text/plain" } });
+  const envelope403 = () => json(403, { error: { code: "csrf_failed", message: "CSRF token missing or incorrect." } });
+
+  it("recovers from a csrf_failed envelope (the API's own gate, and umbral-security for JSON requests)", async () => {
+    const { fetchImpl, requests } = scripted(envelope403(), json(200, { saved: true }));
+    const refreshCsrf = async () => fresh;
+    const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl, refreshCsrf });
+    api.setCsrf(stale);
+
+    await expect(api.post("/models/post", { title: "Hi" })).resolves.toEqual({ saved: true });
+
+    expect(requests).toHaveLength(2);
+    expect(requests[0]!.headers.get("X-CSRF-Token")).toBe("stale");
+    expect(requests[1]!.headers.get("X-CSRF-Token")).toBe("fresh");
+    expect(await requests[1]!.json()).toEqual({ title: "Hi" }); // the body is sent again, unchanged
+  });
+
+  it("keeps the refreshed token for the writes that follow", async () => {
+    const { fetchImpl, requests } = scripted(envelope403(), json(200, {}), json(200, {}));
+    const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl, refreshCsrf: async () => fresh });
+    api.setCsrf(stale);
+    await api.post("/a", {});
+    await api.post("/b", {});
+    expect(requests[2]!.headers.get("X-CSRF-Token")).toBe("fresh");
+  });
+
+  it("gives up after one retry, so a server that keeps rejecting cannot loop", async () => {
+    const { fetchImpl, requests } = scripted(envelope403(), envelope403());
+    const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl, refreshCsrf: async () => fresh });
+    api.setCsrf(stale);
+    const e = (await api.post("/x", {}).catch((x: unknown) => x)) as ApiError;
+    expect(e.code).toBe("csrf_failed");
+    expect(requests).toHaveLength(2);
+  });
+
+  it("surfaces the failure when there is no way to refresh", async () => {
+    const { fetchImpl, requests } = scripted(envelope403());
+    const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl, refreshCsrf: async () => null });
+    api.setCsrf(stale);
+    const e = (await api.post("/x", {}).catch((x: unknown) => x)) as ApiError;
+    expect(e.code).toBe("csrf_failed");
+    expect(requests).toHaveLength(1);
+  });
+
+  it("does not refresh for an ordinary permission error", async () => {
+    const { fetchImpl, requests } = scripted(json(403, { error: { code: "forbidden", message: "No." } }));
+    let refreshed = false;
+    const api = createApiClient({
+      apiBase: "/admin/api",
+      fetch: fetchImpl,
+      refreshCsrf: async () => ((refreshed = true), fresh),
+    });
+    api.setCsrf(stale);
+    const e = (await api.post("/x", {}).catch((x: unknown) => x)) as ApiError;
+    expect(e.code).toBe("forbidden");
+    expect(refreshed).toBe(false);
+    expect(requests).toHaveLength(1);
+  });
+
+  it.each([
+    ["a write", (api: ReturnType<typeof createApiClient>) => api.post("/x", {})],
+    ["a read", (api: ReturnType<typeof createApiClient>) => api.get("/nav")],
+  ])("a plain-text 403 on %s is a bad response, never mislabelled as a CSRF problem", async (_name, call) => {
+    // A proxy or firewall answering 403 is not a token problem, so it is neither retried nor renamed.
+    const { fetchImpl, requests } = scripted(plain403());
+    const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl, refreshCsrf: async () => fresh });
+    api.setCsrf(stale);
+    const e = (await call(api).catch((x: unknown) => x)) as ApiError;
+    expect(e.code).toBe("bad_response");
+    expect(requests).toHaveLength(1);
+  });
+});

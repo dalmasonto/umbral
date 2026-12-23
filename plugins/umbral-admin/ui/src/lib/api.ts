@@ -25,6 +25,7 @@ export interface ApiErrorInit {
   nonField?: string[];
   loginUrl?: string | undefined;
   csrf?: Csrf | undefined;
+  retryAfter?: number | undefined;
   cause?: unknown;
 }
 
@@ -41,6 +42,8 @@ export class ApiError extends Error {
   readonly loginUrl: string | undefined;
   /** A CSRF token the server handed out with the error, so a login can follow a 401 (`unauthenticated`). */
   readonly csrf: Csrf | undefined;
+  /** Seconds to wait before trying again (`rate_limited`, from the `Retry-After` header), when it was given. */
+  readonly retryAfter: number | undefined;
 
   constructor(init: ApiErrorInit) {
     super(init.message, init.cause === undefined ? undefined : { cause: init.cause });
@@ -51,6 +54,7 @@ export class ApiError extends Error {
     this.nonField = init.nonField ?? [];
     this.loginUrl = init.loginUrl;
     this.csrf = init.csrf;
+    this.retryAfter = init.retryAfter;
   }
 
   get isUnauthenticated(): boolean {
@@ -77,6 +81,11 @@ export interface ApiClientOptions {
   apiBase: string;
   /** Injected in tests; defaults to the global `fetch`. */
   fetch?: typeof fetch;
+  /**
+   * Fetches a fresh CSRF token (the session layer re-reads `/bootstrap`), or `null` when there is none.
+   * When set, a write rejected with `csrf_failed` is retried once with the new token.
+   */
+  refreshCsrf?: () => Promise<Csrf | null>;
 }
 
 type Verb = "POST" | "PUT" | "PATCH" | "DELETE";
@@ -95,8 +104,13 @@ function parseCsrf(value: unknown): Csrf | undefined {
   return typeof token === "string" && typeof header === "string" ? { token, header } : undefined;
 }
 
+/** `Retry-After: 17` → 17. The HTTP-date form is not supported (the admin API sends seconds). */
+function parseRetryAfter(header: string | null): number | undefined {
+  return header !== null && /^\d+$/.test(header.trim()) ? Number(header.trim()) : undefined;
+}
+
 /** The envelope's `error` object, or `undefined` when the body is not one. */
-function envelopeError(status: number, body: unknown): ApiError | undefined {
+function envelopeError(status: number, body: unknown, retryAfter?: number): ApiError | undefined {
   if (!isRecord(body) || !isRecord(body.error)) return undefined;
   const { code, message, fields, non_field, login_url, csrf } = body.error;
   if (typeof code !== "string" || typeof message !== "string") return undefined;
@@ -112,6 +126,7 @@ function envelopeError(status: number, body: unknown): ApiError | undefined {
     nonField: stringArray(non_field),
     loginUrl: typeof login_url === "string" ? login_url : undefined,
     csrf: parseCsrf(csrf),
+    retryAfter,
   });
 }
 
@@ -130,7 +145,28 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   // Resolved per call, not captured: lets tests stub the global and avoids an unbound `window.fetch`.
   const doFetch: typeof fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
 
+  /**
+   * One attempt. A write whose token the server rejected (`csrf_failed`) is retried ONCE with a fresh token
+   * when the caller can supply one: the token is rejected before any handler runs, so repeating the write is
+   * safe, and a stale token (rotated session, expired cookie) is the commonest reason for it. Only that code
+   * triggers it: a proxy's plain-text 403 is not a token problem and is reported as it is.
+   */
   async function request<T>(method: "GET" | Verb, url: string, body?: unknown): Promise<T> {
+    try {
+      return await attempt<T>(method, url, body);
+    } catch (error) {
+      if (method !== "GET" && isApiError(error) && error.code === "csrf_failed" && options.refreshCsrf) {
+        const fresh = await options.refreshCsrf();
+        if (fresh) {
+          csrf = fresh;
+          return attempt<T>(method, url, body);
+        }
+      }
+      throw error;
+    }
+  }
+
+  async function attempt<T>(method: "GET" | Verb, url: string, body?: unknown): Promise<T> {
     const headers = new Headers({ Accept: "application/json" });
     if (method !== "GET") {
       if (!csrf) {
@@ -173,7 +209,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 
     if (!response.ok) {
       throw (
-        envelopeError(response.status, parsed) ??
+        envelopeError(response.status, parsed, parseRetryAfter(response.headers.get("Retry-After"))) ??
         new ApiError({
           status: response.status,
           code: "bad_response",
