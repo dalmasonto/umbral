@@ -19,6 +19,7 @@ import type {
   BarPayload,
   CardPayload,
   FeedPayload,
+  FileDescriptor,
   LinePayload,
   RadialPayload,
   TablePayload,
@@ -106,7 +107,7 @@ export const bootstrap: Check = obj<BootstrapPayload>({
   perms: obj<Perms>({ enforced: bool, all: bool, codenames: arr(str) }),
   capabilities: obj<Capabilities>({ audit_log: bool, system: bool }),
   csrf: obj<Csrf>({ token: str, header: str }),
-  prefs: obj<Prefs>({ theme: lit("light", "dark", "system"), density: lit("comfortable", "compact"), sidebar_collapsed: bool }),
+  prefs: obj<Prefs>({ theme: lit("light", "dark", "system"), density: lit("comfortable", "compact"), sidebar_collapsed: bool, hidden_columns: dict(arr(str)) }),
   branding: obj<Branding>({ site_title: str, site_description: str, brand_color: str, version_label: nullable(str) }),
 });
 
@@ -172,8 +173,10 @@ const schemaField = obj<SchemaField>(
     primary_key: bool,
     unique: bool,
     write_only: bool,
+    max_size: nullable(num),
+    accept: nullable(arr(str)),
   },
-  ["write_only"],
+  ["write_only", "max_size", "accept"],
 );
 
 const inline = obj<InlineSpec>(
@@ -254,6 +257,17 @@ export const listResponse: Check = obj<ListResponse>({
 
 const recordRef: Check = obj<RecordRef>({ id: recordId, table: str, label: nullable(str), target }, ["target"]);
 
+const descriptorShape = { key: str, filename: str, size: nullable(num), mime: str, preview_kind: str, url: str, thumbnail_url: nullable(str), language: nullable(str), width: nullable(num), height: nullable(num) };
+
+/**
+ * A file or image as a READ sends it, in a record's values: the size is null for a file with no `media_file` row (stored before the storage
+ * plugin was installed), and a read does not carry the pixel size.
+ */
+export const fileDescriptor: Check = obj<FileDescriptor>(descriptorShape);
+
+/** A file or image as an UPLOAD answers it (`uploaded`, the editor's upload endpoint): it was just stored, so its size is always known. */
+export const uploadedFile: Check = obj<FileDescriptor>({ ...descriptorShape, size: num });
+
 const passwordOutcome = obj<PasswordOutcome>({ changed: bool, sessions_revoked: nullable(num), tokens_revoked: nullable(num) }, ["sessions_revoked", "tokens_revoked"]);
 
 export const recordDoc: Check = obj<RecordDoc>(
@@ -270,9 +284,24 @@ export const recordDoc: Check = obj<RecordDoc>(
     row_actions: arr(str),
     inlines: arr(inline),
     password: passwordOutcome,
+    uploaded: dict(uploadedFile),
   },
-  ["inlines", "password"],
+  ["inlines", "password", "uploaded"],
 );
+
+/**
+ * A record document whose named columns are files or images: `record` is `dict(any)` (its columns are the model's own), so the
+ * descriptors a read sends are held to `fileDescriptor` here, by name, or a wrong shape in them would pass unseen.
+ */
+export const recordDocWithFiles =
+  (...columns: string[]): Check =>
+  (value, path, out) => {
+    recordDoc(value, path, out);
+    const record = (value as { record?: Record<string, unknown> } | null)?.record;
+    for (const column of columns) fileDescriptor(record?.[column], `${path}.record.${column}`, out);
+  };
+
+export const prefs: Check = obj<Prefs>({ theme: lit("light", "dark", "system"), density: lit("comfortable", "compact"), sidebar_collapsed: bool, hidden_columns: dict(arr(str)) });
 
 export const recordWriteBare: Check = obj<RecordWriteBare>({ table: str, pk: str, id: recordId, perms: modelPerms, password: passwordOutcome }, ["password"]);
 

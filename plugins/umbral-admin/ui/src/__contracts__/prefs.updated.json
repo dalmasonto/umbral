@@ -1,0 +1,14 @@
+{
+  "body": {
+    "density": "compact",
+    "hidden_columns": {
+      "cpost": [
+        "views"
+      ]
+    },
+    "sidebar_collapsed": true,
+    "theme": "light"
+  },
+  "request": "PATCH /admin/api/prefs",
+  "status": 200
+}

@@ -1,0 +1,22 @@
+{
+  "body": {
+    "error": {
+      "code": "validation_failed",
+      "fields": {
+        "hidden_columns.cpost": [
+          "Unknown column `no_such_column`."
+        ],
+        "hidden_columns.no_such_table": [
+          "Unknown model."
+        ],
+        "theme": [
+          "Must be one of: light, dark, system."
+        ]
+      },
+      "message": "Some fields need attention.",
+      "non_field": []
+    }
+  },
+  "request": "PATCH /admin/api/prefs (bad entries)",
+  "status": 422
+}

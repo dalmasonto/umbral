@@ -260,14 +260,18 @@ describe("the model screens on the server's real schema, list and record", () =>
   it("opens a record from the server's real document: its values, related rows, child rows and history", async () => {
     renderApp({ api: models(), entries: ["/staff/app/models/cpost?record=1"] });
     const sheet = await screen.findByRole("dialog");
-    const record = body<{ record: { title: string; body: string; author: { label: string } }; reverse: Array<{ label: string; count: number }>; inlines: Array<{ rows: Array<{ text: string }> }> }>("record.detail");
+    const record = body<{ record: { title: string; body: string; author: { label: string } }; reverse: Array<{ label: string; count: number; table: string; field: string }>; inlines: Array<{ label: string; model: string; fk_field: string; rows: Array<{ text: string }> }> }>("record.detail");
 
     // Each is read back from the fixture, so the test cannot drift from what the server sends.
     expect(await within(sheet).findByText(record.record.body)).toBeInTheDocument();
     expect(within(sheet).getAllByText(record.record.title).length).toBeGreaterThan(0);
     expect(within(sheet).getByText(record.record.author.label)).toBeInTheDocument();
     for (const row of record.inlines[0]!.rows) expect(within(sheet).getByText(row.text)).toBeInTheDocument();
-    expect(within(sheet).getAllByText(record.reverse[0]!.label, { exact: false }).length).toBeGreaterThan(0);
+    // A reverse relation that is also an inline is drawn as that inline's table, under the inline's own label: the
+    // reverse list does not carry it a second time. (The fixture's one reverse relation is such an inline.)
+    const reverse = record.reverse[0]!;
+    const inline = record.inlines.find((spec) => spec.model === reverse.table && spec.fk_field === reverse.field)!;
+    expect(within(sheet).getByRole("table", { name: inline.label })).toBeInTheDocument();
     const trail = body<{ entries: Array<{ summary: string }> }>("history").entries;
     for (const entry of trail) expect(await within(sheet).findByText(entry.summary)).toBeInTheDocument();
     expect(within(sheet).queryByRole("alert")).not.toBeInTheDocument();
@@ -383,8 +387,17 @@ describe("the System screens on the server's real answers", () => {
 
   it("Schema draws the nodes and relations the server reports", async () => {
     renderApp({ api: system(), entries: ["/staff/app/system/schema"] });
-    const graph = body<{ nodes: Array<{ label: string }>; edges: unknown[] }>("schema.graph");
-    expect((await screen.findAllByText(graph.nodes[0]!.label, { exact: false })).length).toBeGreaterThan(0);
+    const graph = body<{ nodes: Array<{ table: string; label: string }>; edges: Array<{ from: string; to: string }> }>("schema.graph");
+    // The screen opens on the model with the most relations (the first one on a tie), counted here from the fixture
+    // and not through the screen's own helper, so a screen that opened on the first node by name would fail this.
+    const relationsOf = (table: string) => graph.edges.filter((edge) => edge.from === table || edge.to === table);
+    const centre = graph.nodes.reduce((best, node) => (relationsOf(node.table).length > relationsOf(best.table).length ? node : best));
+    expect(await screen.findByRole("heading", { level: 2, name: centre.label })).toBeInTheDocument();
+    const labelOf = new Map(graph.nodes.map((node) => [node.table, node.label]));
+    for (const edge of relationsOf(centre.table)) {
+      const other = labelOf.get(edge.from === centre.table ? edge.to : edge.from)!;
+      expect(screen.getAllByText(other, { exact: false }).length).toBeGreaterThan(0);
+    }
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
