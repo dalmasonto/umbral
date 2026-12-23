@@ -65,11 +65,17 @@ mod engine;
 mod error;
 mod handlers;
 mod inlines;
+// TODO(gaps8 #92): written and tested, mounted by the admin flip step that deletes the template
+// handlers (one `.layer(...)` line in `AdminPlugin::routes`, see the module docs). Until then
+// nothing calls it, so the dead-code lint is silenced here and only here.
+#[allow(dead_code)]
+mod legacy_redirect;
 mod pagination;
 mod permcheck;
 mod rows;
 mod spa;
 mod static_assets;
+mod urls;
 mod util;
 mod view;
 mod write_scope;
@@ -101,10 +107,13 @@ pub use permcheck::SUPERUSER_ONLY_PERMISSION;
 pub use views::AdminView;
 
 /// The configured admin base path (default `"/admin"`), without trailing slash.
-/// Plugin widgets/views can use this to build links into `{base}/custom-views/...`.
+///
+/// To link INTO the admin use [`admin_model_url`] and [`admin_view_url`], which also know
+/// where the single-page admin is mounted under it.
 pub fn admin_base_path() -> String {
     branding::current().base_path
 }
+pub use urls::{admin_model_url, admin_view_url};
 pub use widgets::{
     BarPayload, CardPayload, CatalogEntry, ChartPoint, DonutPayload, DonutSlice, FeedItem,
     FeedPayload, FilterOption, FilterSpec, HeatmapCell, HeatmapPayload, HeatmapRow, KpiPayload,

@@ -699,8 +699,8 @@ impl TablePayload {
     }
 
     /// Auto-resolve the "View all" link from a `Model` type — the
-    /// admin's changelist URL for that table. Mirrors the pattern
-    /// used by `models![T, U, V]`: rename the struct's
+    /// admin's list URL for that table ([`crate::admin_model_url`]). Mirrors the
+    /// pattern used by `models![T, U, V]`: rename the struct's
     /// `#[umbral(table = "...")]` and the link follows automatically.
     ///
     /// ```rust,ignore
@@ -708,14 +708,10 @@ impl TablePayload {
     ///     TablePayload::new(columns, rows)
     ///         .view_all_for::<Order>()
     /// )
-    /// // → "View all →" links to {admin_base}/order/
+    /// // → "View all →" links to the Order list in the admin
     /// ```
     pub fn view_all_for<T: umbral::orm::Model>(mut self) -> Self {
-        self.view_all_url = Some(format!(
-            "{}/{}/",
-            crate::branding::current().base_path,
-            T::TABLE,
-        ));
+        self.view_all_url = Some(crate::urls::admin_model_url(T::TABLE, None));
         self
     }
 
@@ -764,14 +760,10 @@ impl FeedPayload {
     /// WidgetPayload::Feed(
     ///     FeedPayload::new(items).view_all_for::<AuthUser>()
     /// )
-    /// // → "View all →" links to {admin_base}/auth_user/
+    /// // → "View all →" links to the AuthUser list in the admin
     /// ```
     pub fn view_all_for<T: umbral::orm::Model>(mut self) -> Self {
-        self.view_all_url = Some(format!(
-            "{}/{}/",
-            crate::branding::current().base_path,
-            T::TABLE,
-        ));
+        self.view_all_url = Some(crate::urls::admin_model_url(T::TABLE, None));
         self
     }
 
