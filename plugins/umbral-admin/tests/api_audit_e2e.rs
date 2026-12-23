@@ -284,7 +284,7 @@ async fn an_update_is_recorded_against_the_person_who_made_it_not_the_creator() 
     let detail = event_detail(&events[1]).await;
     assert_eq!(
         detail["changes"],
-        json!([{ "field": "title", "before": "before", "after": "after" }]),
+        json!([{ "field": "title", "label": "Title", "before": "before", "after": "after" }]),
         "{detail}"
     );
 }
@@ -484,7 +484,7 @@ async fn a_password_change_is_recorded_as_changed_and_the_hash_is_never_shown() 
     let detail = event_detail(&events[0]).await;
     assert_eq!(
         detail["changes"],
-        json!([{ "field": "pw", "redacted": true }]),
+        json!([{ "field": "pw", "label": "Pw", "redacted": true }]),
         "a secret column is changed, with no value: {detail}"
     );
     // Neither the new password nor its hash reaches the Audit log.

@@ -13,15 +13,18 @@
       {
         "after": 1,
         "before": null,
-        "field": "id"
+        "field": "id",
+        "label": "ID"
       },
       {
         "after": "Launch",
         "before": null,
-        "field": "title"
+        "field": "title",
+        "label": "Title"
       },
       {
         "field": "token",
+        "label": "Token",
         "redacted": true
       }
     ],

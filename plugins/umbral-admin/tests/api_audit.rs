@@ -486,7 +486,7 @@ async fn the_detail_shows_before_and_after_for_an_ordinary_field() {
     // Only the field that changed is recorded, with what it was and what it became.
     assert_eq!(
         r.body["changes"],
-        json!([{ "field": "title", "before": "First", "after": "Renamed" }]),
+        json!([{ "field": "title", "label": "Title", "before": "First", "after": "Renamed" }]),
     );
     assert_eq!(r.body["fields"], json!(["title"]));
     assert_eq!(r.body["action"], "update");
@@ -524,14 +524,17 @@ async fn a_secret_is_reported_as_changed_and_never_shown() {
         .iter()
         .find(|c| c["field"] == "api_key")
         .expect("the create event records the api_key column");
-    assert_eq!(key, &json!({ "field": "api_key", "redacted": true }));
+    assert_eq!(
+        key,
+        &json!({ "field": "api_key", "label": "API key", "redacted": true })
+    );
     let title = changes
         .iter()
         .find(|c| c["field"] == "title")
         .expect("title");
     assert_eq!(
         title,
-        &json!({ "field": "title", "before": null, "after": "First" })
+        &json!({ "field": "title", "label": "Title", "before": null, "after": "First" })
     );
 }
 
@@ -556,8 +559,8 @@ async fn history_written_before_secrets_were_redacted_is_still_withheld() {
     assert_eq!(
         changes,
         vec![
-            json!({ "field": "api_key", "redacted": true }),
-            json!({ "field": "title", "before": "Old", "after": "New" }),
+            json!({ "field": "api_key", "label": "API key", "redacted": true }),
+            json!({ "field": "title", "label": "Title", "before": "Old", "after": "New" }),
         ],
     );
 }
@@ -1271,13 +1274,13 @@ async fn an_event_with_no_after_image_says_so_and_never_claims_a_new_value() {
     let label = change_of(&detail, "label");
     assert_eq!(
         label,
-        &json!({ "field": "label", "before": "Old" }),
+        &json!({ "field": "label", "label": "Label", "before": "Old" }),
         "{detail}"
     );
     assert!(label.get("after").is_none(), "{label}");
     assert_eq!(
         change_of(&detail, "code"),
-        &json!({ "field": "code", "redacted": true })
+        &json!({ "field": "code", "label": "Code", "redacted": true })
     );
     assert!(
         !detail["changes"].to_string().contains("unavailable"),
@@ -1290,7 +1293,7 @@ async fn an_event_with_no_after_image_says_so_and_never_claims_a_new_value() {
     assert_eq!(detail["after_unavailable"], false);
     assert_eq!(
         change_of(&detail, "label"),
-        &json!({ "field": "label", "before": "Old", "after": "New" })
+        &json!({ "field": "label", "label": "Label", "before": "Old", "after": "New" })
     );
 }
 

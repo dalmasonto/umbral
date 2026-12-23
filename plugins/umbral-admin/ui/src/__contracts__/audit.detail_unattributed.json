@@ -8,15 +8,18 @@
       {
         "after": 2,
         "before": null,
-        "field": "id"
+        "field": "id",
+        "label": "ID"
       },
       {
         "after": "Background",
         "before": null,
-        "field": "title"
+        "field": "title",
+        "label": "Title"
       },
       {
         "field": "token",
+        "label": "Token",
         "redacted": true
       }
     ],

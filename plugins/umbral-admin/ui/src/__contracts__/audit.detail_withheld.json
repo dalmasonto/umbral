@@ -8,10 +8,12 @@
       {
         "after": "New",
         "before": "Old",
-        "field": "title"
+        "field": "title",
+        "label": "Title"
       },
       {
         "field": "token",
+        "label": "Token",
         "redacted": true
       }
     ],

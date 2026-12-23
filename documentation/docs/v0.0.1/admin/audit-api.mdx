@@ -54,9 +54,11 @@ Filters are exact matches on the query string: `model` (the table), `row` (its p
 `GET /admin/api/audit/{id}` adds `changes`, one entry per field:
 
 ```json
-{ "field": "title", "before": "Draft", "after": "Hello" }
-{ "field": "api_key", "redacted": true }
+{ "field": "title", "label": "Title", "before": "Draft", "after": "Hello" }
+{ "field": "api_key", "label": "API key", "redacted": true }
 ```
+
+`field` is the column name and `label` is what to show a person: the same sentence-case label the model's schema gives that column (`external_id` is "External ID"), so a client heads its rows without a second fetch. A column the model no longer has, or a model that no longer exists, has no label to give, so its `label` is the column name as the event recorded it.
 
 A field marked `#[umbral(secret)]` or `#[umbral(private)]`, or declared `audit = "redact"` or `audit = "skip"`, comes back as `redacted: true` with no values. This is decided from the model as it is **now**, not from what was stored, so history written by an older version that recorded a secret in plaintext still never reaches the response. It fails closed: a field the model no longer has, or a model that no longer exists, is withheld too. An event whose values were erased for privacy (`erase_record_values`) has `erased: true` and no fields.
 
