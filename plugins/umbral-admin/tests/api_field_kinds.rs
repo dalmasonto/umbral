@@ -1,12 +1,13 @@
 //! The editor kind a field reports (`kind` in the schema's `fields` and in a
-//! list's `columns`), from the declared type and never from the name.
+//! list's `columns`).
 //!
-//! Django's rule, which umbral already mirrors: an explicit `widget` wins; a
-//! `String` with a `max_length` is one line (`text`), or `textarea` past 255
-//! characters; an unbounded `String` is `textarea` (the `TextField`
-//! equivalent). The shop's `sku`, `slug` and `name` were drawn as text areas
-//! because they declared no `max_length`; the fix is the declaration
-//! (`#[umbral(widget = "text")]`), not a guess from the word `sku`.
+//! An explicit `widget` wins. A `String` with a `max_length` is one line
+//! (`text`), or `textarea` past 255 characters. An unbounded `String` is ONE
+//! LINE too, because SQL `TEXT` has no cap and "no `max_length`" says nothing
+//! about length: a `username`, a `barcode` and a `keywords` column were drawn as
+//! resizable boxes on the shop. It is a `textarea` only when the model declares
+//! it (`#[umbral(widget = "textarea")]`) or its column is named one of
+//! `description`, `body`, `content`, `notes`, `message`, `bio` or `summary`.
 //!
 //! `decimal` is its own kind (a decimal column holds a string and never a
 //! JavaScript number); its rule is pinned where a decimal column can be built, in
@@ -38,8 +39,16 @@ struct KindRow {
     /// Capped past it: prose.
     #[umbral(max_length = 400)]
     blurb: String,
-    /// No cap and no widget: long text, whatever the word `sku` sounds like.
+    /// No cap, no widget, and not a prose name: one line.
     sku: String,
+    /// No cap, no widget, an ordinary field: one line (it was a resizable box).
+    username: String,
+    /// No cap, no widget, but named like prose: a text area.
+    description: String,
+    /// Close to a prose name is not a prose name: one line.
+    short_description: String,
+    /// On the prose-name list: a text area.
+    body: String,
     /// No cap, but declared a one-line input.
     #[umbral(widget = "text")]
     name: String,
@@ -68,7 +77,18 @@ async fn boot() -> &'static Fixture {
             .plugin(SessionsPlugin::default().without_auto_layer())
             .plugin(
                 AdminPlugin::default().register(AdminModel::new("kindrow").list_display(&[
-                    "code", "headline", "blurb", "sku", "name", "note", "count", "active",
+                    "code",
+                    "headline",
+                    "blurb",
+                    "sku",
+                    "username",
+                    "description",
+                    "short_description",
+                    "body",
+                    "name",
+                    "note",
+                    "count",
+                    "active",
                 ])),
             )
             .model::<KindRow>()
@@ -122,8 +142,28 @@ fn assert_declared_kinds(kinds: &[(String, String)]) {
     );
     assert_eq!(
         kind(kinds, "sku"),
+        "text",
+        "an unbounded String is one line unless declared or named long: {kinds:?}"
+    );
+    assert_eq!(
+        kind(kinds, "username"),
+        "text",
+        "a username is an input, not a resizable box: {kinds:?}"
+    );
+    assert_eq!(
+        kind(kinds, "description"),
         "textarea",
-        "an unbounded String is long text; the name decides nothing: {kinds:?}"
+        "`description` is on the prose-name list: {kinds:?}"
+    );
+    assert_eq!(
+        kind(kinds, "short_description"),
+        "text",
+        "the list is exact names, not a substring match: {kinds:?}"
+    );
+    assert_eq!(
+        kind(kinds, "body"),
+        "textarea",
+        "`body` is on the prose-name list: {kinds:?}"
     );
     assert_eq!(
         kind(kinds, "name"),

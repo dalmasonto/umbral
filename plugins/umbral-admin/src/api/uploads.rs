@@ -623,7 +623,7 @@ pub(crate) async fn current_keys(
 // ---------------------------------------------------------------------------
 
 /// The MIME type an extension implies, for a file with no `media_file` row.
-fn guess_mime(filename: &str) -> &'static str {
+pub(super) fn guess_mime(filename: &str) -> &'static str {
     match filename
         .rsplit('.')
         .next()
@@ -679,20 +679,24 @@ pub(crate) fn descriptor(
 }
 
 /// The descriptor of a file just stored.
-pub(crate) fn stored_descriptor(file: &Stored) -> Value {
+pub(crate) fn stored_descriptor(file: &Stored, viewer: i64) -> Value {
     descriptor(
         &file.key,
         &file.filename,
         &file.mime,
         Some(file.size),
-        &file.url,
+        &super::file_url::browser_url(&file.key, &file.url, viewer),
         file.dimensions,
     )
 }
 
 /// Replace every file column's stored key in `rows` with its descriptor (or
 /// `null` for no file). One lookup of `media_file` serves the whole page.
-pub(crate) async fn describe_in_place(meta: &ModelMeta, rows: &mut [Map<String, Value>]) {
+pub(crate) async fn describe_in_place(
+    meta: &ModelMeta,
+    rows: &mut [Map<String, Value>],
+    viewer: i64,
+) {
     let columns: Vec<&str> = meta
         .fields
         .iter()
@@ -722,7 +726,10 @@ pub(crate) async fn describe_in_place(meta: &ModelMeta, rows: &mut [Map<String, 
             };
             *value = match value {
                 Value::String(key) if !key.is_empty() => {
-                    let url = storage.as_ref().map(|s| s.url(key)).unwrap_or_default();
+                    let url = storage
+                        .as_ref()
+                        .map(|s| super::file_url::browser_url(key, &s.url(key), viewer))
+                        .unwrap_or_default();
                     match known.get(key.as_str()) {
                         Some((filename, mime, size)) => {
                             descriptor(key, filename, mime, *size, &url, None)
@@ -822,7 +829,7 @@ pub(crate) async fn upload(headers: HeaderMap, body: Bytes) -> Result<Response, 
     }];
     let stored = store(checked, &user.id.to_string()).await?;
     let file = stored.first().ok_or(ApiError::Internal)?;
-    Ok((StatusCode::CREATED, Json(stored_descriptor(file))).into_response())
+    Ok((StatusCode::CREATED, Json(stored_descriptor(file, user.id))).into_response())
 }
 
 fn invalid_file(message: &str) -> ApiError {

@@ -60,12 +60,6 @@ function solidPng(width, height, [r, g, b]) {
 }
 const PICK_WIDTH = 24;
 const PICK_HEIGHT = 16;
-/**
- * The contract fixtures keep stored files on `https://cdn.test`, a foreign origin that `default-src 'self'` blocks: a stored image draws as a
- * broken thumbnail (found by the file-row screen; reported to Builder, room 194, as a question of policy, not of this SPA). The file-row screen
- * serves those files from this origin, so that it measures what it is for: the chosen-file canvas.
- */
-const sameOriginMedia = (body) => JSON.parse(JSON.stringify(body).replaceAll("https://cdn.test/", "/media/"));
 const entry = (key, title, kind, cols = 6) => ({ key, title, kind, default_span: { cols, rows: 1 }, span: { cols, rows: 1 }, filters: [] });
 const CATALOG = [
   entry("card", "Revenue", "card", 4),
@@ -354,7 +348,7 @@ function serve(dist) {
       if (api === "/models/cpost/1/history") return json(res, 200, fixture("history"));
       if (api === "/models/cprofile/schema") return json(res, 200, fixture("schema.file_field"));
       if (api === "/models/cprofile") return json(res, 200, { ...fixture("list.page_1"), rows: [], row_actions: {}, facets: [], searchable: false, page: { page: 1, page_size: 10, total: 0, total_pages: 1 } });
-      if (api === "/models/cprofile/1") return json(res, 200, sameOriginMedia(fixture("record.file_descriptor")));
+      if (api === "/models/cprofile/1") return json(res, 200, fixture("record.file_descriptor"));
       if (api === "/models/cprofile/1/history") return json(res, 200, { ...fixture("history"), entries: [] });
       return json(res, 404, { error: { code: "not_found", message: `mock API has no ${api}` } });
     }
