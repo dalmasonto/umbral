@@ -81,6 +81,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
   const actions = useRecordActions({
     schema,
     id: doc ? String(doc.record[doc.pk]) : "",
+    subject: doc?.label,
     onDeleted: () => {
       guard.allow();
       nav.close();

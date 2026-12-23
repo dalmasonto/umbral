@@ -106,15 +106,23 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
   const openRecord = (row: Row, mode: "preview" | "edit") =>
     setSearch((current) => withSheet(current, { mode, record: String(row[schema.pk]) }));
 
+  // What a row is called: its first shown column's value, else its key. Used for links' names and for the confirm question.
+  const rowLabelOf = (row: Row) => {
+    const shown = (list.data?.columns ?? []).filter((column) => !prefs.hidden.includes(column.key));
+    const first = (shown.length > 0 ? shown : (list.data?.columns ?? []))[0];
+    const value = first ? row[first.key] : undefined;
+    return typeof value === "string" || typeof value === "number" ? String(value) : `#${String(row[schema.pk])}`;
+  };
+
   // Actions: ask first when the action says so (and always for a destructive one), then run and refresh.
-  const actions = useConfirmedAction({ table, noun, onSuccess: () => setSelection(EMPTY_SELECTION) });
+  const actions = useConfirmedAction({ table, noun, softDelete: schema.soft_delete, onSuccess: () => setSelection(EMPTY_SELECTION) });
   const matchQuery = { search: params.search, filters: params.filters, trash: params.trash };
   const requestAction = actions.request;
   const runRowAction = (action: ModelAction, row: Row) => {
     // View and edit are navigation: they open the Sheet. Everything else runs on the server.
     if (action.key === "view") openRecord(row, "preview");
     else if (action.key === "edit") openRecord(row, "edit");
-    else requestAction(action, { ids: [String(row[schema.pk])] }, 1);
+    else requestAction(action, { ids: [String(row[schema.pk])] }, 1, rowLabelOf(row));
   };
   const bulkActions = bulkActionsFor(schema.actions);
   const selectedCount = selectionCount(selection, total ?? 0);
@@ -249,11 +257,6 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
             const shown = data.columns.filter((column) => !prefs.hidden.includes(column.key));
             // Stale column choices (a column that was renamed or removed) must not leave an empty table.
             const columns = shown.length > 0 ? shown : data.columns;
-            const first = columns[0];
-            const rowLabelOf = (row: Row) => {
-              const value = first ? row[first.key] : undefined;
-              return typeof value === "string" || typeof value === "number" ? String(value) : `#${String(row[schema.pk])}`;
-            };
             return (
               <>
                 <SelectionBanner

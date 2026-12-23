@@ -314,7 +314,7 @@ describe("deleting from the form", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));
     const ask = await screen.findByRole("alertdialog");
-    expect(within(ask).getByText("Delete?")).toBeInTheDocument();
+    expect(within(ask).getByText("Delete Hello world?")).toBeInTheDocument();
     expect(within(ask).getByText("This can't be undone.")).toBeInTheDocument();
     await userEvent.click(within(ask).getByRole("button", { name: "Delete" }));
 

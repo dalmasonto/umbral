@@ -11,15 +11,16 @@ import type { ModelAction } from "@/lib/api-types";
  * the database will not allow, say), leaving the records untouched; an action that needs no question reports a
  * failure as a toast instead. The list's row menu and bulk bar and the record Sheet all go through this one path.
  */
-export function useConfirmedAction({ table, noun, onSuccess }: { table: string; noun: string; onSuccess?: (action: ModelAction) => void }) {
+export function useConfirmedAction({ table, noun, softDelete, onSuccess }: { table: string; noun: string; softDelete: boolean; onSuccess?: (action: ModelAction) => void }) {
   const runner = useActionRunner({ table, noun, ...(onSuccess ? { onSuccess } : {}) });
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const request = (action: ModelAction, target: BulkTarget, count: number) => {
+  /** `subject` is what a single record is called, for the question about it. */
+  const request = (action: ModelAction, target: BulkTarget, count: number, subject?: string) => {
     if (needsConfirm(action)) {
       setError(null);
-      setPending({ action, target, count });
+      setPending({ action, target, count, subject, softDelete });
     } else {
       runner.mutate({ action, target });
     }

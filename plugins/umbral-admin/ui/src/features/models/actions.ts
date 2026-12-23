@@ -34,12 +34,33 @@ export function countOf(count: number, noun: string): string {
   return count === 1 ? "1 record" : `${formatNumber(count)} ${noun}`;
 }
 
+/** What an action will touch, in words: "MBR-01042" for one record, "8 memberships", or "all 2,814 memberships that match". */
+export function scopeOf(count: number, noun: string, subject: string | undefined, everything: boolean): string {
+  if (everything) return `all ${formatNumber(count)} ${noun} that match`;
+  return count === 1 ? (subject ?? "this record") : countOf(count, noun);
+}
+
 /**
- * The question the confirm dialog asks when the action brought none of its own: "Delete?" for one record, "Delete for
- * 8 memberships?" for a selection. The button names the action, so the question stays short.
+ * What the confirm dialog says when the action brought no wording of its own. Two cases:
+ * - the built-in Delete, the one action the UI knows about: it says what Delete does to THIS model, which depends on
+ *   whether deleted records go to the Trash;
+ * - any other `danger` action: the action alone as the question ("Suspend?") and the scope in the body, which reads
+ *   right for any label. It never claims the action cannot be undone: `danger` is a tone, and "Suspend" may be
+ *   perfectly reversible. An irreversible action says so in its own `confirm` text.
  */
-export function defaultQuestion(action: ModelAction, count: number, noun: string): string {
-  return count === 1 ? `${action.label}?` : `${action.label} for ${countOf(count, noun)}?`;
+export function defaultWording(
+  action: ModelAction,
+  scope: { count: number; noun: string; subject: string | undefined; everything: boolean; softDelete: boolean },
+): { title: string; body: string } {
+  const what = scopeOf(scope.count, scope.noun, scope.subject, scope.everything);
+  if (action.builtin && action.key === "delete") {
+    const one = scope.count === 1 && !scope.everything;
+    return {
+      title: scope.count === 1 && !scope.everything && !scope.subject ? "Delete?" : `Delete ${what}?`,
+      body: scope.softDelete ? (one ? "It moves to Trash and can be restored." : "They move to Trash and can be restored.") : "This can't be undone.",
+    };
+  }
+  return { title: `${action.label}?`, body: `This applies to ${what}.` };
 }
 
 /**

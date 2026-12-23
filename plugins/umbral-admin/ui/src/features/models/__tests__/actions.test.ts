@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ActionResult, ModelAction, RunActionResponse } from "@/lib/api-types";
 import type { JsonOrFile } from "@/lib/api";
-import { applyActionOutcome, bulkActionsFor, countOf, defaultQuestion, needsConfirm, rowActionsFor, safeRedirect, type ResultEffects } from "../actions";
+import { applyActionOutcome, bulkActionsFor, countOf, defaultWording, scopeOf, needsConfirm, rowActionsFor, safeRedirect, type ResultEffects } from "../actions";
 
 const action = (key: string, over: Partial<ModelAction> = {}): ModelAction => ({
   key,
@@ -51,9 +51,34 @@ describe("asking first", () => {
     expect(needsConfirm(action("purge", { variant: "danger", confirm: null, requires_confirm: false }))).toBe(true);
   });
 
-  it("when the action brought no question, asks one short question: the label, and how many for a selection", () => {
-    expect(defaultQuestion(action("delete", { label: "Delete" }), 1, "memberships")).toBe("Delete?");
-    expect(defaultQuestion(action("delete", { label: "Delete" }), 2814, "memberships")).toBe("Delete for 2,814 memberships?");
+  const scope = (over: Partial<Parameters<typeof defaultWording>[1]> = {}) => ({ count: 1, noun: "memberships", subject: "MBR-01042", everything: false, softDelete: false, ...over });
+
+  it("a danger action with no wording of its own asks with the action alone, and the scope in the body", () => {
+    const suspend = action("suspend", { label: "Suspend", variant: "danger" });
+    expect(defaultWording(suspend, scope())).toEqual({ title: "Suspend?", body: "This applies to MBR-01042." });
+    expect(defaultWording(suspend, scope({ count: 8, subject: undefined }))).toEqual({ title: "Suspend?", body: "This applies to 8 memberships." });
+    expect(defaultWording(suspend, scope({ count: 2814, everything: true }))).toEqual({ title: "Suspend?", body: "This applies to all 2,814 memberships that match." });
+  });
+
+  it("never claims a danger action cannot be undone: that is for the action's own wording, or the built-in Delete", () => {
+    expect(defaultWording(action("suspend", { label: "Suspend", variant: "danger" }), scope()).body).not.toMatch(/undone|restored|Trash/);
+  });
+
+  it("the built-in Delete says what it does to this model: gone for good, or moved to the Trash", () => {
+    const del = action("delete", { label: "Delete", variant: "danger", builtin: true });
+    expect(defaultWording(del, scope({ count: 8, subject: undefined }))).toEqual({ title: "Delete 8 memberships?", body: "This can't be undone." });
+    expect(defaultWording(del, scope({ count: 8, subject: undefined, softDelete: true }))).toEqual({ title: "Delete 8 memberships?", body: "They move to Trash and can be restored." });
+    expect(defaultWording(del, scope({ softDelete: true }))).toEqual({ title: "Delete MBR-01042?", body: "It moves to Trash and can be restored." });
+    expect(defaultWording(del, scope({ count: 2814, everything: true }))).toEqual({ title: "Delete all 2,814 memberships that match?", body: "This can't be undone." });
+    // With no name for the one record, the question is just the action.
+    expect(defaultWording(del, scope({ subject: undefined })).title).toBe("Delete?");
+  });
+
+  it("names the scope: one record by its name, several by a count, everything that matches as such", () => {
+    expect(scopeOf(1, "posts", "Hello", false)).toBe("Hello");
+    expect(scopeOf(1, "posts", undefined, false)).toBe("this record");
+    expect(scopeOf(8, "posts", undefined, false)).toBe("8 posts");
+    expect(scopeOf(2814, "posts", undefined, true)).toBe("all 2,814 posts that match");
   });
 
   it("never writes '1 posts': one row is a record, since English is not singularized here", () => {

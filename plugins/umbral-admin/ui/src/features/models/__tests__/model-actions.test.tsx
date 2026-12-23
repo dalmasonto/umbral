@@ -106,8 +106,8 @@ describe("asking first", () => {
     await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
 
     const dialog = await screen.findByRole("alertdialog");
-    // A danger action with no wording of its own: the short default question, and the one fact that matters.
-    expect(within(dialog).getByText("Delete?")).toBeInTheDocument();
+    // The built-in Delete names the record and says what Delete does to this model (here: gone for good).
+    expect(within(dialog).getByText("Delete Hello world?")).toBeInTheDocument();
     expect(within(dialog).getByText("This can't be undone.")).toBeInTheDocument();
     // The button names the action, in the destructive tone; never "OK" or "Yes".
     expect(within(dialog).getByRole("button", { name: "Delete" })).toHaveClass("bg-destructive");
@@ -129,7 +129,10 @@ describe("asking first", () => {
     await openMenu("Hello world");
     await userEvent.click(await screen.findByRole("menuitem", { name: "Purge" }));
     const dialog = await screen.findByRole("alertdialog");
+    // The action alone is the question, the scope is the body, and nothing claims it cannot be undone.
     expect(within(dialog).getByText("Purge?")).toBeInTheDocument();
+    expect(within(dialog).getByText("This applies to Hello world.")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/undone/)).not.toBeInTheDocument();
     expect(posts(api, "purge")).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole("button", { name: "Purge" }));
     expect(await screen.findByText("Purged.")).toBeInTheDocument();
@@ -145,6 +148,21 @@ describe("asking first", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText("Archive this post for everyone?")).toBeInTheDocument();
     expect(within(dialog).getByText(/This affects 1 record/)).toBeInTheDocument();
+  });
+
+  it("on a model whose deletes go to the Trash, the built-in Delete says so instead of 'can't be undone'", async () => {
+    const api = postServer(
+      () => json(200, listPayload({ row_actions: { "1": ["view", "edit", "delete"], "2": ["view"] }, soft_delete: true })),
+      modelSchema({ actions: ACTIONS, soft_delete: true }),
+    );
+    renderApp({ api, entries: ["/staff/app/models/post"] });
+    await screen.findByRole("table", { name: "Posts" });
+    await openMenu("Hello world");
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Delete Hello world?")).toBeInTheDocument();
+    expect(within(dialog).getByText("It moves to Trash and can be restored.")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/undone/)).not.toBeInTheDocument();
   });
 
   it("confirming runs it", async () => {
@@ -230,8 +248,8 @@ describe("the bulk bar", () => {
     await userEvent.click(within(await screen.findByRole("toolbar")).getByRole("button", { name: "Delete" }));
 
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("Delete for 2,814 posts?")).toBeInTheDocument();
-    expect(within(dialog).getByText("This can't be undone. This applies to all 2,814 posts that match.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Delete all 2,814 posts that match?")).toBeInTheDocument();
+    expect(within(dialog).getByText("This can't be undone.")).toBeInTheDocument();
   });
 });
 

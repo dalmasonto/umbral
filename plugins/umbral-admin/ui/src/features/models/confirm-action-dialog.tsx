@@ -11,8 +11,7 @@ import {
 import { buttonVariants } from "@/components/ui/button";
 import type { ModelAction } from "@/lib/api-types";
 import { cn } from "@/lib/utils";
-import { countOf, defaultQuestion } from "@/features/models/actions";
-import { formatNumber } from "@/lib/format";
+import { countOf, defaultWording } from "@/features/models/actions";
 import type { BulkTarget } from "@/features/models/selection";
 
 export interface PendingAction {
@@ -20,6 +19,10 @@ export interface PendingAction {
   target: BulkTarget;
   /** How many rows it will run against (for "all matching", the size of the whole result set). */
   count: number;
+  /** What the one record is called, for a question about a single record. */
+  subject?: string | undefined;
+  /** Deleted records go to the Trash and can be restored, which the built-in Delete says. */
+  softDelete: boolean;
 }
 
 /**
@@ -50,7 +53,7 @@ export function ConfirmActionDialog({
         {pending && (
           <>
             <AlertDialogHeader>
-              {pending.action.confirm !== null ? (
+              {pending.action.confirm !== null && !(pending.action.builtin && pending.action.key === "delete") ? (
                 <>
                   {/* The developer's own question, with how many rows it will touch. */}
                   <AlertDialogTitle>{pending.action.label}</AlertDialogTitle>
@@ -64,12 +67,21 @@ export function ConfirmActionDialog({
                 </>
               ) : (
                 <>
-                  {/* No wording of its own (a `danger` action): the default, the same for every action. */}
-                  <AlertDialogTitle>{defaultQuestion(pending.action, pending.count, noun)}</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This can&apos;t be undone.
-                    {"all_matching" in pending.target ? ` This applies to all ${formatNumber(pending.count)} ${noun} that match.` : ""}
-                  </AlertDialogDescription>
+                  {(() => {
+                    const words = defaultWording(pending.action, {
+                      count: pending.count,
+                      noun,
+                      subject: pending.subject,
+                      everything: "all_matching" in pending.target,
+                      softDelete: pending.softDelete,
+                    });
+                    return (
+                      <>
+                        <AlertDialogTitle>{words.title}</AlertDialogTitle>
+                        <AlertDialogDescription>{words.body}</AlertDialogDescription>
+                      </>
+                    );
+                  })()}
                 </>
               )}
             </AlertDialogHeader>
