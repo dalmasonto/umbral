@@ -168,6 +168,7 @@ pub(crate) async fn plugins(
 
             json!({
                 "name": info.name,
+                "title": info.title,
                 "order": index + 1,
                 "depends_on": info.dependencies,
                 "models": owned,

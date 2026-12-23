@@ -26,45 +26,6 @@ pub(crate) fn humanize(name: &str) -> String {
         .join(" ")
 }
 
-/// Plugin keys that are written some other way than "first letter capital":
-/// acronyms and house spellings. An explicit table, not a guess from the
-/// letters: nothing in a key says `oauth` is `OAuth` and `auth` is not `AUTH`.
-const PLUGIN_TITLES: &[(&str, &str)] = &[
-    ("api", "API"),
-    ("cdn", "CDN"),
-    ("csp", "CSP"),
-    ("graphql", "GraphQL"),
-    ("json", "JSON"),
-    ("oauth", "OAuth"),
-    ("openapi", "OpenAPI"),
-    ("rest", "REST"),
-    ("rls", "RLS"),
-    ("sql", "SQL"),
-    ("ui", "UI"),
-];
-
-/// How a plugin's name is written for a person: the title of its group in the
-/// sidebar and of its row on the System plugins page, so the two cannot name
-/// the same plugin differently.
-///
-/// A plugin has a key (`Plugin::name()`), not a title, so the title is the key
-/// in title case (`"plugin_directory"` is `"Plugin Directory"`), with the
-/// spellings in [`PLUGIN_TITLES`] for the keys that are acronyms (`"rest"` is
-/// `"REST"`, `"oauth"` is `"OAuth"`). A plugin whose key is not in the table
-/// and reads badly in title case is a row to add to it.
-pub(crate) fn plugin_title(key: &str) -> String {
-    key.split(['_', '-', ' '])
-        .filter(|word| !word.is_empty())
-        .map(|word| {
-            PLUGIN_TITLES
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(word))
-                .map_or_else(|| capitalize(word), |(_, title)| (*title).to_string())
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// A model's display name as words: `"OrderLine"` becomes `"Order Line"`,
 /// `"order_line"` becomes `"Order Line"`. The display name defaults to the Rust
 /// struct name, which is already singular, so this is how the API names ONE
@@ -181,7 +142,7 @@ pub(crate) fn label_for_row(model: &ModelMeta, row: &Map<String, Value>) -> Opti
 
 #[cfg(test)]
 mod tests {
-    use super::{display_words, humanize, model_label, plugin_title};
+    use super::{display_words, humanize, model_label};
 
     #[test]
     fn humanize_title_cases_snake_case() {
@@ -197,26 +158,6 @@ mod tests {
         assert_eq!(humanize("USD"), "USD");
         assert_eq!(humanize("sku_code"), "Sku Code");
         assert_eq!(humanize("SKU_code"), "SKU Code");
-    }
-
-    #[test]
-    fn a_plugin_title_is_the_key_in_title_case_with_the_acronyms_spelled_out() {
-        assert_eq!(plugin_title("ecommerce"), "Ecommerce");
-        assert_eq!(plugin_title("auth"), "Auth");
-        assert_eq!(plugin_title("app"), "App");
-        assert_eq!(plugin_title("plugin_directory"), "Plugin Directory");
-        assert_eq!(plugin_title("umbral-oauth"), "Umbral OAuth");
-        for (key, title) in [
-            ("rest", "REST"),
-            ("rls", "RLS"),
-            ("oauth", "OAuth"),
-            ("openapi", "OpenAPI"),
-            ("graphql", "GraphQL"),
-            ("REST", "REST"),
-        ] {
-            assert_eq!(plugin_title(key), title, "{key}");
-        }
-        assert_eq!(plugin_title(""), "");
     }
 
     #[test]
