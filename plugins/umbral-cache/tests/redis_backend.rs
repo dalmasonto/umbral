@@ -15,7 +15,7 @@ mod tests {
     use std::time::Duration;
 
     use serde::{Deserialize, Serialize};
-    use umbral_cache::Cache;
+    use umbral_cache::{Cache, RedisBackend};
 
     /// Return the Redis URL from the env, or skip the test gracefully.
     fn redis_url() -> Option<String> {
@@ -217,7 +217,14 @@ mod tests {
             return;
         }
 
-        let cache = Cache::redis(&url).await.unwrap();
+        // `clear()` deletes everything under the cache's key prefix. Every other
+        // test in this file uses the default prefix, so clearing under it would
+        // wipe their live keys mid-run (cargo runs tests in parallel) and fail
+        // them at random. Own namespace = the clear is scoped to this test.
+        let backend = RedisBackend::connect_with_prefix(&url, "umbral:cache-clear-test:")
+            .await
+            .unwrap();
+        let cache = Cache::with_backend(std::sync::Arc::new(backend));
 
         cache.set(&key("clear_a"), "1", None).await.unwrap();
         cache.set(&key("clear_b"), "2", None).await.unwrap();
