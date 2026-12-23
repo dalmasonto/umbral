@@ -11,9 +11,15 @@ export type FormValues = Record<string, FormValue>;
  */
 const isHashColumn = (schema: ModelSchema, field: SchemaField) => field.name === schema.password_field && !field.write_only;
 
-/** The fields a person fills in: in the form, not read-only, not the primary key, and not the stored password hash. */
-export function editableFields(schema: ModelSchema): SchemaField[] {
-  return schema.fields.filter((field) => field.in_form && !field.readonly && !field.primary_key && !isHashColumn(schema, field));
+/** Whether the form is making a record or changing one that exists: a `noedit` column is an input in the first and read-only in the second. */
+export type FormMode = "create" | "edit";
+
+/** Whether a field is read-only in this mode. A server that does not say (`readonly_on_create` absent) means the same as `readonly`. */
+export const isReadonlyIn = (field: SchemaField, mode: FormMode): boolean => (mode === "create" ? (field.readonly_on_create ?? field.readonly) : field.readonly);
+
+/** The fields a person fills in: in the form, not read-only in this mode, not the primary key, and not the stored password hash. */
+export function editableFields(schema: ModelSchema, mode: FormMode = "edit"): SchemaField[] {
+  return schema.fields.filter((field) => field.in_form && !isReadonlyIn(field, mode) && !field.primary_key && !isHashColumn(schema, field));
 }
 
 /**
@@ -34,7 +40,7 @@ export function readOnlyFields(schema: ModelSchema, doc: RecordDoc): SchemaField
 /** What each editable field holds when the form opens: the saved record's values, or the schema's defaults for a new one. */
 export function initialValues(schema: ModelSchema, doc: RecordDoc | null): FormValues {
   const values: FormValues = {};
-  for (const field of editableFields(schema)) {
+  for (const field of editableFields(schema, doc ? "edit" : "create")) {
     values[field.name] = doc ? toFormValue(field, doc.record[field.name], doc.m2m[field.name]) : emptyFormValue(field);
   }
   return values;
@@ -56,7 +62,7 @@ export interface Payload {
  * default (empty, required, no value to send) is left out rather than sent as a made-up empty.
  */
 export function buildPayload(schema: ModelSchema, initial: FormValues, values: FormValues, creating: boolean): Payload {
-  const fields = creating ? editableFields(schema) : changedFields(editableFields(schema), initial, values);
+  const fields = creating ? editableFields(schema, "create") : changedFields(editableFields(schema, "edit"), initial, values);
   const body: Record<string, unknown> = {};
   const errors: Record<string, string[]> = {};
   for (const field of fields) {

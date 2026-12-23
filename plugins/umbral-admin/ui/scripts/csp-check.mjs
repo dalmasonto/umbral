@@ -29,7 +29,24 @@ const CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-a
 
 const fixture = (name) => JSON.parse(readFileSync(join(CONTRACTS, `${name}.json`), "utf8")).body;
 const entry = (key, title, kind, cols = 6) => ({ key, title, kind, default_span: { cols, rows: 1 }, span: { cols, rows: 1 }, filters: [] });
-const CATALOG = [entry("card", "Revenue", "card", 4), entry("line", "Signups", "line"), entry("bar", "Orders", "bar"), entry("donut", "Status", "donut", 4), entry("radial", "Goal", "radial", 4), entry("heat", "Traffic", "heatmap", 4), entry("table", "Recent", "table", 12)];
+const CATALOG = [
+  entry("card", "Revenue", "card", 4),
+  entry("line", "Signups", "line"),
+  entry("bar", "Orders", "bar"),
+  entry("donut", "Status", "donut", 4),
+  entry("radial", "Goal", "radial", 4),
+  entry("heat", "Traffic", "heatmap", 4),
+  entry("table", "Recent", "table", 12),
+  // The "At a glance" variants: a card whose title is its link, two cards that could not be read or counted, a line as an area, a bar
+  // running sideways, a gauge with a status line, and a feed with one change nobody made.
+  entry("linked", "Users", "card", 3),
+  entry("unread", "Staff", "card", 3),
+  entry("uncount", "Signed in now", "card", 3),
+  entry("area", "Signups area", "line"),
+  entry("hbar", "Models by plugin", "bar", 3),
+  entry("gauge", "Migrations", "radial", 3),
+  entry("feed", "Recent changes", "feed", 6),
+];
 const DAYS = Array.from({ length: 14 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`);
 const PAYLOADS = {
   card: { kind: "card", value: "811.22", unit: "USD", icon: "users", subtitle: "Last 30 days", delta_percent: 4.2, delta_label: "vs previous", sparkline: [1, 3, 2, 5, 4, 6] },
@@ -39,6 +56,13 @@ const PAYLOADS = {
   radial: { kind: "radial", tracks: [{ label: "Goal", value: 73 }] },
   heat: { kind: "heatmap", rows: [{ name: "Mon", cells: [{ x: "00", y: 1 }, { x: "06", y: 5 }, { x: "12", y: 3 }] }, { name: "Tue", cells: [{ x: "00", y: 2 }, { x: "06", y: 4 }, { x: "12", y: 6 }] }] },
   table: { kind: "table", columns: [{ key: "a", label: "Name" }, { key: "b", label: "Total" }], rows: [{ a: "Alpha", b: "12" }, { a: "Beta", b: "7" }], view_all_url: null },
+  linked: { kind: "card", value: "1,204", subtitle: "Last 30 days", delta_percent: 8.4, delta_label: "vs previous 30 days", sparkline: [1, 3, 2, 5, 4, 6], href: "/admin/app/models/cpost" },
+  unread: { kind: "card", value: "—", state: "unreadable" },
+  uncount: { kind: "card", value: "—", state: "uncountable" },
+  area: { kind: "line", x_type: "date", area: true, series: [{ name: "Signups", points: DAYS.map((x, i) => ({ x, y: ((i * 3) % 7) + 2 })) }] },
+  hbar: { kind: "bar", x_type: "category", horizontal: true, series: [{ name: "Models", points: [{ x: "auth", y: 5 }, { x: "blog", y: 3 }, { x: "shop", y: 8 }, { x: "admin", y: 2 }] }], view_all_url: "/admin/app/system/plugins", view_all_label: "Open plugins" },
+  gauge: { kind: "radial", tracks: [{ label: "Applied", value: 92 }], status: { tone: "warning", text: "2 waiting" }, view_all_url: "/admin/app/system/databases", view_all_label: "Open databases" },
+  feed: { kind: "feed", items: [{ actor: "", verb: "updated", object: "Post 1", object_link: "/admin/app/models/cpost?record=1", at: "2026-12-23T10:00:00Z" }, { actor: "Mary Nyaboga", verb: "created", object: "Post 2", at: "2026-12-22T09:00:00Z" }], view_all_url: "/admin/app/system/audit", view_all_label: "Open audit log" },
 };
 
 /**
@@ -104,6 +128,9 @@ const AUDIT_PANEL_FITS = `(() => {
 const wait = (ms) => ({ wait: ms });
 const press = (key) => ({ keydown: key });
 const click = (selector) => ({ click: selector });
+/** No chart label reads "NaN", "undefined" or "Infinity": a formatter given the wrong kind of value (a number formatter on category names) prints that. */
+const NO_BROKEN_LABELS = `(() => [...document.querySelectorAll("svg text")].map((t) => t.textContent.trim()).filter((text) => /^(NaN|undefined|Infinity|-Infinity|null)$/.test(text)).slice(0, 3).map((text) => "a chart label reads " + JSON.stringify(text)))()`;
+
 /** The search box, Filter and View are one height: a 36px box beside 32px buttons reads as a mistake. */
 const TOOLBAR_CONTROLS_ALIGNED = `(() => {
   const heights = [
@@ -132,7 +159,8 @@ const MENU_LABELS_QUIET = `(() => {
 })()`;
 
 const SCREENS = [
-  { name: "dashboard (every widget kind)", path: "/admin/app/", steps: [wait(3500)] },
+  // Tall, so every tile is on screen (and in the screenshot) at once.
+  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS] },
   { name: "search dialog open", path: "/admin/app/", steps: [wait(1500), press("k"), wait(1200)] },
   { name: "account menu open", path: "/admin/app/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
   { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED] },
