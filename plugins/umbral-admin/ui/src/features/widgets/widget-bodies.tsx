@@ -67,7 +67,7 @@ function Spark({ points }: { points: number[] }) {
   const theme = useChartTheme();
   if (points.length < 2) return null;
   return (
-    <div className="hidden h-8 w-24 shrink-0 @[15rem]:block" aria-hidden="true">
+    <div className="hidden h-8 w-24 shrink-0 @[20rem]:block" aria-hidden="true">
       <Suspense fallback={null}>
         <ApexChart config={sparkline(points, theme)} height={32} />
       </Suspense>

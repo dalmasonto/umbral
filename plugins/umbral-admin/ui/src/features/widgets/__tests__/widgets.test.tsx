@@ -103,6 +103,16 @@ describe("a card", () => {
     expect(screen.getByLabelText("No change 0%")).toBeInTheDocument();
   });
 
+  it("shows the sparkline only on a tile wide enough to hold it beside the figure, instead of spilling past the card", async () => {
+    show(<WidgetTile spec={spec()} status="ready" payload={card} />);
+    await chart();
+    // The tile is a container (`@container`): the sparkline is `hidden` until it is 320px wide. At 15rem it overflowed a 3-column
+    // tile, whose inner width is about 223px against a figure, a unit and a 96px sparkline.
+    const spark = screen.getByTestId("apex").parentElement!;
+    expect(spark).toHaveClass("hidden", "@[20rem]:block", "w-24", "shrink-0");
+    expect(spark.className).not.toContain("@[15rem]");
+  });
+
   it("hands the trend to the sparkline chart", async () => {
     show(<WidgetTile spec={spec()} status="ready" payload={card} />);
     const c = await chart();
