@@ -3402,6 +3402,21 @@ impl<'a> DynQuerySet<'a> {
                 None => body,
             };
 
+        // Phase -0.5 (gaps8 #104) — a `noedit` column is read-only once the row exists; the same
+        // keyed read as the pool path, through the open tx.
+        let body_settled: serde_json::Map<String, serde_json::Value>;
+        let body: &serde_json::Map<String, serde_json::Value> = {
+            let named = noedit_named(self.meta, body);
+            if named.is_empty() {
+                body
+            } else {
+                let before =
+                    audit_snapshot_in_tx(self.meta, &self.live_where_clauses(), tx).await?;
+                body_settled = settle_noedit(&named, body, &before)?;
+                &body_settled
+            }
+        };
+
         // gaps8 #73: an audited update reads the rows it is about to change, through the
         // open tx (the same pre-image `update_json` reads on the pool).
         let audit_before = if self.meta.audited {
@@ -3691,6 +3706,20 @@ impl<'a> DynQuerySet<'a> {
                 }
                 None => body,
             };
+
+        // Phase -0.5 (gaps8 #104) — a `noedit` column is read-only once the row exists. One keyed
+        // read of the rows this update will change, and only when the body names such a column.
+        let body_settled: serde_json::Map<String, serde_json::Value>;
+        let body: &serde_json::Map<String, serde_json::Value> = {
+            let named = noedit_named(self.meta, body);
+            if named.is_empty() {
+                body
+            } else {
+                let before = audit_snapshot(self.meta, &self.live_where_clauses()).await?;
+                body_settled = settle_noedit(&named, body, &before)?;
+                &body_settled
+            }
+        };
 
         // Phase 0 — pre-DB validation. Update-shape: required-
         // field check only complains about EXPLICIT blanks
@@ -5823,6 +5852,90 @@ fn normalise_insert_body(
     crate::orm::write::apply_slug_from(&meta.fields, &mut owned, false);
     crate::orm::write::apply_auto_uuid(&meta.fields, &mut owned, false);
     Some(owned)
+}
+
+/// What an update that CHANGES a `noedit` column is told (gaps8 #104). The admin API words its
+/// own refusal the same way, so a client sees one sentence on every surface.
+const NOEDIT_UPDATE_REFUSED: &str = "This field cannot be changed after it is created.";
+
+/// The value a write of `json` to `col` would store, in a form two of them can be compared in:
+/// trimmed / lowercased as the column declares, then coerced to the column's type. `None` when it
+/// cannot be coerced (the write path reports that error itself).
+fn comparable_value(col: &Column, json: &serde_json::Value) -> Option<SeaValue> {
+    let normalized = normalize_json_for_col(col, json);
+    let json = normalized.as_ref().unwrap_or(json);
+    crate::orm::write::json_to_sea_value(
+        col.ty,
+        json,
+        col.nullable,
+        &col.name,
+        fk_target_pk_sql_type(col),
+    )
+    .ok()
+}
+
+/// True when writing `supplied` to `col` would leave it holding what `stored` already is, judged
+/// after the same normalisation the write applies (`trim`, `lowercase`) and the same coercion to
+/// the column's type, so `"  ADA "` is the stored `"ada"` and `5` is the stored `"5"`. This is
+/// how an update tells "echoing the record back" from "changing a `noedit` column" (gaps8 #104).
+/// A value that cannot be coerced is never "unchanged".
+pub fn stored_value_unchanged(
+    col: &Column,
+    supplied: &serde_json::Value,
+    stored: &serde_json::Value,
+) -> bool {
+    match (
+        comparable_value(col, supplied),
+        comparable_value(col, stored),
+    ) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// The `noedit` columns `body` names: the ones an update may only leave as they are.
+fn noedit_named<'m>(
+    meta: &'m crate::migrate::ModelMeta,
+    body: &serde_json::Map<String, serde_json::Value>,
+) -> Vec<&'m Column> {
+    meta.fields
+        .iter()
+        .filter(|c| c.refuses_update() && body.contains_key(&c.name))
+        .collect()
+}
+
+/// Settle the `noedit` columns of an update (gaps8 #104). `before` is the rows the update will
+/// change. A named column whose value equals the stored one in every row is an echo and is
+/// dropped from the body (a no-op); one that differs in any row is a refusal, by name, and the
+/// whole write is refused with it. No rows to compare means nothing to protect: the update
+/// changes nothing either, so the echoes are simply dropped.
+fn settle_noedit(
+    named: &[&Column],
+    body: &serde_json::Map<String, serde_json::Value>,
+    before: &[serde_json::Map<String, serde_json::Value>],
+) -> Result<serde_json::Map<String, serde_json::Value>, crate::orm::write::WriteError> {
+    let mut settled = body.clone();
+    let mut refused: Vec<crate::orm::write::WriteError> = Vec::new();
+    for col in named {
+        let supplied = &body[&col.name];
+        let changed = before.iter().any(|row| {
+            let stored = row.get(&col.name).unwrap_or(&serde_json::Value::Null);
+            !stored_value_unchanged(col, supplied, stored)
+        });
+        if changed {
+            refused.push(crate::orm::write::WriteError::Validator {
+                field: col.name.clone(),
+                message: NOEDIT_UPDATE_REFUSED.to_string(),
+            });
+        } else {
+            settled.remove(&col.name);
+        }
+    }
+    match refused.len() {
+        0 => Ok(settled),
+        1 => Err(refused.remove(0)),
+        _ => Err(crate::orm::write::WriteError::Multiple { errors: refused }),
+    }
 }
 
 /// Update-path twin of [`normalise_insert_body`]: strip `noform` and
