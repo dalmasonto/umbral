@@ -220,7 +220,7 @@ function FeedBody({ payload }: { payload: FeedPayload }) {
         const when = parseTemporal(item.at, "datetime");
         return (
           <li key={index} className="flex items-start gap-3">
-            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-xs font-medium text-muted-foreground" aria-hidden="true">
+            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-xs font-medium text-foreground" aria-hidden="true">
               {initials(item.actor)}
             </span>
             <p className="min-w-0 flex-1">
