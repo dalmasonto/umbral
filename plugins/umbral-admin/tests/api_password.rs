@@ -282,14 +282,32 @@ async fn a_create_without_a_password_is_refused_when_the_column_requires_one() {
     assert_eq!(made, 0, "nothing was created");
 }
 
+/// Nothing a refused password does may touch the account.
+async fn assert_account_untouched(username: &str, before: &str) {
+    assert_eq!(hash_of(username).await, before, "the hash changed");
+    assert!(
+        can_sign_in(username, api_support::PASSWORD).await,
+        "the old password no longer works"
+    );
+}
+
 #[tokio::test]
-async fn a_blank_mismatched_or_weak_password_is_refused_on_its_own_field() {
+async fn a_blank_password_is_refused_on_its_own_field() {
     let f = boot().await;
-    let (id, _) = user_with_sessions("pw_refused", 0).await;
-    let before = hash_of("pw_refused").await;
+    let (id, _) = user_with_sessions("pw_blank", 0).await;
+    let before = hash_of("pw_blank").await;
 
     let blank = patch_user(&f.root, id, json!({ "password": "" })).await;
+
     assert!(fields(&blank)["password"].is_array(), "{}", blank.raw);
+    assert_account_untouched("pw_blank", &before).await;
+}
+
+#[tokio::test]
+async fn a_password_that_does_not_match_its_confirmation_is_refused_on_the_confirmation() {
+    let f = boot().await;
+    let (id, _) = user_with_sessions("pw_mismatch", 0).await;
+    let before = hash_of("pw_mismatch").await;
 
     let mismatch = patch_user(
         &f.root,
@@ -297,25 +315,33 @@ async fn a_blank_mismatched_or_weak_password_is_refused_on_its_own_field() {
         json!({ "password": STRONG, "password_confirm": "something else" }),
     )
     .await;
+
+    let refused = fields(&mismatch);
+    assert!(refused["password_confirm"].is_array(), "{}", mismatch.raw);
     assert!(
-        fields(&mismatch)["password_confirm"].is_array(),
-        "{}",
+        refused.get("password").is_none(),
+        "the password itself is fine: {}",
         mismatch.raw
     );
+    assert_account_untouched("pw_mismatch", &before).await;
+}
+
+#[tokio::test]
+async fn a_weak_password_is_refused_with_the_policys_reasons() {
+    let f = boot().await;
+    let (id, _) = user_with_sessions("pw_weak", 0).await;
+    let before = hash_of("pw_weak").await;
 
     let weak = patch_user(&f.root, id, json!({ "password": "123" })).await;
-    let weak_fields = fields(&weak);
+
     assert!(
-        weak_fields["password"]
+        fields(&weak)["password"]
             .as_array()
             .is_some_and(|reasons| !reasons.is_empty()),
         "the policy's reasons are listed: {}",
         weak.raw
     );
-
-    // None of that changed anything.
-    assert_eq!(hash_of("pw_refused").await, before);
-    assert!(can_sign_in("pw_refused", api_support::PASSWORD).await);
+    assert_account_untouched("pw_weak", &before).await;
 }
 
 #[tokio::test]
