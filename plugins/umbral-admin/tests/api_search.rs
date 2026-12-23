@@ -375,9 +375,7 @@ async fn a_model_with_nothing_searchable_is_skipped_not_searched_on_every_column
 #[tokio::test]
 async fn a_string_key_is_a_string_and_a_missing_label_falls_back_to_the_key() {
     let f = boot().await;
-    let body = search("alpha-1", &f.superuser).await;
-    // The slug is a primary key, not a text column the model searches by default
-    // (its title is); the title is the label.
+    // The record is found by its title, and its String key comes back as a string.
     let by_title = search("first%20slug", &f.superuser).await;
     assert_eq!(
         by_title,
@@ -398,8 +396,14 @@ async fn a_string_key_is_a_string_and_a_missing_label_falls_back_to_the_key() {
             .is_some_and(|l| !l.is_empty()),
         "{by_title}"
     );
-    // The key itself is not a text column the model searches, so it finds nothing.
-    assert!(results(&body).is_empty(), "{body}");
+    // A String primary key is a text column, so with no search fields declared it
+    // is searched like any other: a key finds its record, and the answer is the
+    // same record.
+    let by_key = search("alpha-1", &f.superuser).await;
+    assert_eq!(
+        by_key, by_title,
+        "the key and the title find the same record"
+    );
 
     // A model with no text column has no label; the key stands in for it.
     let coded = search("424242", &f.superuser).await;
