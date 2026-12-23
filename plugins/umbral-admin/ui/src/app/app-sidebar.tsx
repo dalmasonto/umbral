@@ -195,13 +195,19 @@ function NavBody({ pathname, term }: { pathname: string; term: string }) {
     );
   }
   const anyMatch = apps.some((app) => app.models.some((model) => matches(model, term)));
+  // The first plugin opens as a starting point, so it only does when the page you are on is not already in some group: on a
+  // Views or System page, or in a later plugin, it would stay open on every page for no reason.
+  const pageHasAGroup =
+    apps.some((app) => app.models.some((model) => onModel(pathname, model.table))) ||
+    views.some((group) => group.views.some((view) => pathname === paths.view(view.path))) ||
+    SYSTEM_SCREENS.some((screen) => capabilities[screen.needs] && pathname === screen.to);
   return (
     <>
       {dashboard}
       {apps.length > 0 && (
         <div className="mt-2 space-y-0.5 border-t border-sidebar-border pt-2">
           {apps.map((app, index) => (
-            <ModelGroup key={app.plugin} app={app} pathname={pathname} term={term} firstGroup={index === 0} />
+            <ModelGroup key={app.plugin} app={app} pathname={pathname} term={term} firstGroup={index === 0 && !pageHasAGroup} />
           ))}
           {term && !anyMatch && <p className="px-2 py-1.5 text-xs text-muted-foreground">No model matches.</p>}
         </div>

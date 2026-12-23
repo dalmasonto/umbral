@@ -107,6 +107,22 @@ describe("which groups are open", () => {
     expect(within(sidebar).queryByRole("link", { name: "Accounts" })).not.toBeInTheDocument();
   });
 
+  it("opens the first plugin as a starting point only: not when the page you are on belongs to another group", async () => {
+    const first = renderApp({ api: asSuperuser(), entries: ["/staff/app/"] });
+    let sidebar = await sidebarOf();
+    expect(within(sidebar).getByRole("button", { name: group("Club", 3) })).toHaveAttribute("aria-expanded", "true");
+    first.unmount();
+    window.localStorage.clear();
+
+    // A Views page: the Reports group holds it, so Club stays shut instead of staying open on every page.
+    renderApp({ api: asSuperuser(), entries: ["/staff/app/views/reports/sales"] });
+    await waitFor(() => expect(document.querySelector('[data-slot="sidebar"]')).not.toBeNull());
+    sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar"]')!;
+    await within(sidebar).findByRole("link", { name: "Sales report" });
+    expect(within(sidebar).getByRole("button", { name: group("Reports", 1) })).toHaveAttribute("aria-expanded", "true");
+    expect(within(sidebar).getByRole("button", { name: group("Club", 3) })).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("always opens the group that holds the page you are on, whatever was remembered", async () => {
     window.localStorage.setItem("umbral.admin.sidebar.v1", JSON.stringify({ "plugin:auth": false }));
     renderApp({ api: asSuperuser(), entries: ["/staff/app/models/user"] });
