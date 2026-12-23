@@ -45,6 +45,29 @@ describe("a tile's four states", () => {
   });
 });
 
+describe("a tile's header buttons", () => {
+  const arrange = { position: 1, total: 3, onMove: () => {}, ring: false, onDismissRefusal: () => {}, buttonRef: () => {} };
+  const period = { key: "period", kind: "period" as const, label: "Period", presets: [{ label: "7d", value: "7d" }], default: "30d" };
+  const card: WidgetPayload = { kind: "card", value: "9" };
+
+  it("with no filters, Export and Options both sit on the title's line, the same size", () => {
+    show(<WidgetTile spec={spec()} status="ready" payload={card} exportHref="/x.csv" arrange={arrange} />);
+    const exportLink = screen.getByRole("link", { name: "Export Members as CSV" });
+    const options = screen.getByRole("button", { name: "Options for Members" });
+    // Pulled up into the title's line, not centred below it: the old 32px export button left it about 6px low.
+    expect(exportLink).toHaveClass("-my-2", "sm:-my-1", "sm:size-7");
+    expect(options).toHaveClass("sm:size-7");
+  });
+
+  it("beside filters they take the filters' height and line instead", () => {
+    show(<WidgetTile spec={spec({ filters: [period] })} status="ready" payload={card} exportHref="/x.csv" arrange={arrange} />);
+    const exportLink = screen.getByRole("link", { name: "Export Members as CSV" });
+    expect(exportLink).toHaveClass("size-8");
+    expect(exportLink.className).not.toContain("-my-");
+    expect(screen.getByRole("button", { name: "Options for Members" })).toHaveClass("sm:size-8");
+  });
+});
+
 describe("a card", () => {
   const card: WidgetPayload = { kind: "card", value: "6,706", unit: "KES", icon: "users", subtitle: "Active members", delta_percent: 4.2, delta_label: "vs previous 30 days", sparkline: [1, 3, 2, 4] };
 
