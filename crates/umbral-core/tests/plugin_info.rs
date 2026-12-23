@@ -141,8 +141,9 @@ async fn plugin_order_is_unchanged() {
 }
 
 /// Every plugin reports exactly what it declared: its title (its own, or the key in
-/// title case when it states none), dependencies in declaration order, commands with their `about` text (empty when the command has none),
-/// and the implicit `app` plugin carries the project's own commands.
+/// title case when it states none), dependencies in declaration order, commands with
+/// their `about` text (empty when the command has none), and the implicit `app` plugin
+/// carries the project's own commands.
 #[tokio::test]
 async fn plugin_info_carries_dependencies_and_commands() {
     boot().await;
