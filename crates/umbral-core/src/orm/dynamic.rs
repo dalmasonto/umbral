@@ -1614,7 +1614,10 @@ impl<'a> DynQuerySet<'a> {
 
         let mut q = Query::update();
         q.table(crate::db::router::schema_qualified_table(&self.meta.table));
-        q.value(Alias::new(col), sea_value);
+        q.value(
+            Alias::new(col),
+            crate::orm::write::bound_value_expr(col_meta.ty, sea_value),
+        );
         let where_clauses = self.effective_where_clauses();
         for cond in &where_clauses {
             q.cond_where(cond.clone());
@@ -1745,7 +1748,10 @@ impl<'a> DynQuerySet<'a> {
                     }));
                 }
             };
-            q.value(Alias::new(&col.name), sea_value);
+            q.value(
+                Alias::new(&col.name),
+                crate::orm::write::bound_value_expr(col.ty, sea_value),
+            );
             any = true;
         }
         if !any {
@@ -1864,7 +1870,7 @@ impl<'a> DynQuerySet<'a> {
         skip: &[String],
     ) -> Result<Option<sea_query::InsertStatement>, DynError> {
         let mut cols: Vec<&str> = Vec::new();
-        let mut values: Vec<SeaValue> = Vec::new();
+        let mut values: Vec<sea_query::SimpleExpr> = Vec::new();
         for col in &self.meta.fields {
             if skip.iter().any(|s| s == &col.name) {
                 continue;
@@ -1898,14 +1904,14 @@ impl<'a> DynQuerySet<'a> {
             // form carried — you cannot create a row authored by someone else.
             if col.auto_user_add || col.auto_user {
                 cols.push(&col.name);
-                values.push(crate::orm::write::user_for_column(col.ty));
+                values.push(crate::orm::write::user_for_column(col.ty).into());
                 continue;
             }
             if (col.auto_now_add || col.auto_now)
                 && form.get(&col.name).is_none_or(|v| v.is_empty())
             {
                 cols.push(&col.name);
-                values.push(crate::orm::write::now_for_column(col.ty));
+                values.push(crate::orm::write::now_for_column(col.ty).into());
                 continue;
             }
             let raw = form.get(&col.name).map(|s| s.as_str()).unwrap_or("");
@@ -1921,7 +1927,7 @@ impl<'a> DynQuerySet<'a> {
                 }
             };
             cols.push(&col.name);
-            values.push(sea_value);
+            values.push(crate::orm::write::bound_value_expr(col.ty, sea_value));
         }
         if cols.is_empty() {
             return Ok(None);
@@ -1930,8 +1936,7 @@ impl<'a> DynQuerySet<'a> {
         let mut q = Query::insert();
         q.into_table(crate::db::router::schema_qualified_table(&self.meta.table));
         q.columns(cols.iter().map(|c| Alias::new(*c)).collect::<Vec<_>>());
-        let exprs: Vec<sea_query::SimpleExpr> = values.into_iter().map(Into::into).collect();
-        q.values_panic(exprs);
+        q.values_panic(values);
         Ok(Some(q))
     }
 
@@ -2975,7 +2980,7 @@ impl<'a> DynQuerySet<'a> {
                 let mut sel = Query::select();
                 sel.from(crate::db::router::schema_qualified_table(&self.meta.table));
                 for c in &self.meta.fields {
-                    sel.column(Alias::new(&c.name));
+                    push_dyn_column(&mut sel, &self.meta.fields, &c.name);
                 }
                 sel.cond_where(Condition::all().add(pk_pred));
                 let (sel_sql, sel_vals) = sel.build_sqlx(SqliteQueryBuilder);
@@ -2996,7 +3001,16 @@ impl<'a> DynQuerySet<'a> {
                 // row in one round trip. sea-query's chained
                 // `returning_col` calls don't accumulate, so we use the
                 // explicit "all columns" variant.
-                q.returning_all();
+                match crate::orm::write::returning_with_text_casts(
+                    self.meta.fields.iter().map(|c| (c.name.as_str(), c.ty)),
+                ) {
+                    Some(clause) => {
+                        q.returning(clause);
+                    }
+                    None => {
+                        q.returning_all();
+                    }
+                }
                 let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
                 let mut out = serde_json::Map::new();
                 {
@@ -3167,7 +3181,7 @@ impl<'a> DynQuerySet<'a> {
                 let mut sel = Query::select();
                 sel.from(crate::db::router::schema_qualified_table(&self.meta.table));
                 for c in &self.meta.fields {
-                    sel.column(Alias::new(&c.name));
+                    push_dyn_column(&mut sel, &self.meta.fields, &c.name);
                 }
                 sel.cond_where(Condition::all().add(pk_pred));
                 let (sel_sql, sel_vals) = sel.build_sqlx(SqliteQueryBuilder);
@@ -3188,7 +3202,16 @@ impl<'a> DynQuerySet<'a> {
                 Ok(out)
             }
             _ => {
-                q.returning_all();
+                match crate::orm::write::returning_with_text_casts(
+                    self.meta.fields.iter().map(|c| (c.name.as_str(), c.ty)),
+                ) {
+                    Some(clause) => {
+                        q.returning(clause);
+                    }
+                    None => {
+                        q.returning_all();
+                    }
+                }
                 let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
                 let mut out = serde_json::Map::new();
                 {
@@ -3331,7 +3354,10 @@ impl<'a> DynQuerySet<'a> {
                     continue;
                 }
             };
-            q.value(Alias::new(&col.name), sea_value);
+            q.value(
+                Alias::new(&col.name),
+                crate::orm::write::bound_value_expr(col.ty, sea_value),
+            );
             any = true;
         }
         // TaskFlow #436: return every field error together, before any SQL runs.
@@ -3599,7 +3625,10 @@ impl<'a> DynQuerySet<'a> {
                     continue;
                 }
             };
-            q.value(Alias::new(&col.name), sea_value);
+            q.value(
+                Alias::new(&col.name),
+                crate::orm::write::bound_value_expr(col.ty, sea_value),
+            );
             any = true;
         }
         // TaskFlow #436: return every field error together, before any SQL runs.
@@ -5424,7 +5453,7 @@ fn build_insert_plan(
     use crate::orm::write::{WriteError, is_default_pk};
 
     let mut cols: Vec<&str> = Vec::new();
-    let mut values: Vec<SeaValue> = Vec::new();
+    let mut values: Vec<sea_query::SimpleExpr> = Vec::new();
     let mut errors: Vec<WriteError> = Vec::new();
     for col in &meta.fields {
         if col.primary_key {
@@ -5446,14 +5475,14 @@ fn build_insert_plan(
         // putting their id in the payload.
         if col.auto_user_add || col.auto_user {
             cols.push(&col.name);
-            values.push(crate::orm::write::user_for_column(col.ty));
+            values.push(crate::orm::write::user_for_column(col.ty).into());
             continue;
         }
         let Some(json) = body.get(&col.name) else {
             if col.auto_now_add || col.auto_now {
                 let now_value = crate::orm::write::now_for_column(col.ty);
                 cols.push(&col.name);
-                values.push(now_value);
+                values.push(now_value.into());
                 continue;
             }
             continue;
@@ -5513,7 +5542,7 @@ fn build_insert_plan(
             }
         };
         cols.push(&col.name);
-        values.push(sea_value);
+        values.push(crate::orm::write::bound_value_expr(col.ty, sea_value));
     }
 
     let pk_col = meta.fields.iter().find(|c| c.primary_key).ok_or_else(|| {
@@ -5527,8 +5556,7 @@ fn build_insert_plan(
     let mut q = Query::insert();
     q.into_table(crate::db::router::schema_qualified_table(&meta.table));
     q.columns(cols.iter().map(|c| Alias::new(*c)).collect::<Vec<_>>());
-    let exprs: Vec<sea_query::SimpleExpr> = values.into_iter().map(Into::into).collect();
-    q.values_panic(exprs);
+    q.values_panic(values);
 
     Ok((InsertPlan { q, pk_name, pk_ty }, errors))
 }

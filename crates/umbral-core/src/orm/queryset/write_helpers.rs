@@ -182,7 +182,8 @@ pub(super) fn build_insert_one_for<T: Model>(
             fk_pk_hint(field),
         )?;
         columns.push(Alias::new(field.name));
-        values.push(sea_value.into());
+        // gaps8 #45: xml / ltree / bit varying are bound through `CAST(.. AS <type>)`.
+        values.push(crate::orm::write::bound_value_expr(field.ty, sea_value));
     }
 
     let mut stmt = Query::insert();
@@ -195,7 +196,15 @@ pub(super) fn build_insert_one_for<T: Model>(
     })?;
     // RETURNING * so the caller can read the populated row back. Works
     // on Postgres natively; sqlx-sqlite 0.8 supports it via SQLite >= 3.35.
-    stmt.returning_all();
+    // gaps8 #45: a model with an xml / ltree / bit varying column returns those as text.
+    match crate::orm::write::typed_returning::<T>() {
+        Some(clause) => {
+            stmt.returning(clause);
+        }
+        None => {
+            stmt.returning_all();
+        }
+    }
     Ok(stmt)
 }
 
@@ -307,7 +316,7 @@ pub(super) fn build_insert_many_for<T: Model>(
                     field.name,
                     fk_pk_hint(field),
                 )
-                .map(sea_query::SimpleExpr::from)
+                .map(|v| crate::orm::write::bound_value_expr(field.ty, v))
             })
             .collect();
         stmt.values(row_values?).map_err(|e| {

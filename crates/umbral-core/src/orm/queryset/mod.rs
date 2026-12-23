@@ -1937,16 +1937,16 @@ fn prepare_update_field_value(
     field: &crate::orm::FieldSpec,
     val: &serde_json::Value,
     seal_masked: bool,
-) -> Result<Option<sea_query::Value>, crate::orm::write::WriteError> {
+) -> Result<Option<sea_query::SimpleExpr>, crate::orm::write::WriteError> {
     use crate::orm::write::{WriteError, json_to_sea_value, now_for_column, user_for_column};
     if field.primary_key || field.auto_now_add || field.auto_user_add {
         return Ok(None);
     }
     if field.auto_now {
-        return Ok(Some(now_for_column(field.ty)));
+        return Ok(Some(now_for_column(field.ty).into()));
     }
     if field.auto_user {
-        return Ok(Some(user_for_column(field.ty)));
+        return Ok(Some(user_for_column(field.ty).into()));
     }
     let normalized = crate::orm::write::normalize_json(field.trim, field.lowercase, val);
     let val = normalized.as_ref().unwrap_or(val);
@@ -1993,7 +1993,10 @@ fn prepare_update_field_value(
     let val = sealed.as_ref().unwrap_or(val);
     let sea_value =
         json_to_sea_value(field.ty, val, field.nullable, field.name, fk_pk_hint(field))?;
-    Ok(Some(sea_value))
+    // gaps8 #45: xml / ltree / bit varying are bound through `CAST(.. AS <type>)`.
+    Ok(Some(crate::orm::write::bound_value_expr(
+        field.ty, sea_value,
+    )))
 }
 
 impl<T: Model> QuerySet<T> {
@@ -4242,7 +4245,14 @@ impl<T: Model> QuerySet<T> {
         let has_sub =
             pk.is_some() && crate::signals::has_subscribers(&format!("post_delete:{}", T::TABLE));
         if has_sub {
-            stmt.returning_all();
+            match crate::orm::write::typed_returning::<T>() {
+                Some(clause) => {
+                    stmt.returning(clause);
+                }
+                None => {
+                    stmt.returning_all();
+                }
+            }
         } else if let Some(field) = pk {
             stmt.returning_col(Alias::new(field.name));
         }
@@ -4541,7 +4551,14 @@ impl<T: Model> QuerySet<T> {
         let audit_before = self.audit_pre(backend).await;
         let mut stmt = self.build_update_for(backend, &values, true)?;
         let input_values = values;
-        stmt.returning_all();
+        match crate::orm::write::typed_returning::<T>() {
+            Some(clause) => {
+                stmt.returning(clause);
+            }
+            None => {
+                stmt.returning_all();
+            }
+        }
 
         let rows: Vec<T> = match pool {
             DbPool::Sqlite(pool) => {
@@ -6309,7 +6326,7 @@ impl<T: Model> Manager<T> {
                 let mut sel = sea_query::Query::select();
                 sel.from(crate::db::router::schema_qualified_table(T::TABLE));
                 for f in T::FIELDS {
-                    sel.column(Alias::new(f.name));
+                    push_typed_column(&mut sel, f.name, f.ty);
                 }
                 if let Ok(pk_sea) =
                     crate::orm::write::json_to_sea_value(pkf.ty, &pk_val, false, pkf.name, None)
@@ -6913,7 +6930,7 @@ impl<T: Model> Manager<T> {
                 let mut sel = Query::select();
                 sel.from(crate::db::router::schema_qualified_table(T::TABLE));
                 for field in T::FIELDS {
-                    sel.column(Alias::new(field.name));
+                    push_typed_column(&mut sel, field.name, field.ty);
                 }
                 let pk_sea_sel = crate::orm::write::json_to_sea_value(
                     pk_field.ty,
@@ -6979,7 +6996,14 @@ impl<T: Model> Manager<T> {
             .map_err(SaveError::Write)?;
             stmt.and_where(Expr::col(Alias::new(pk_field.name)).eq(pk_sea));
             // RETURNING * so we can return the updated row.
-            stmt.returning_all();
+            match crate::orm::write::typed_returning::<T>() {
+                Some(clause) => {
+                    stmt.returning(clause);
+                }
+                None => {
+                    stmt.returning_all();
+                }
+            }
 
             let mut row = match pool {
                 DbPool::Sqlite(pool) => {

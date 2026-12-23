@@ -354,7 +354,14 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         let has_sub =
             pk.is_some() && crate::signals::has_subscribers(&format!("post_delete:{}", T::TABLE));
         if has_sub {
-            stmt.returning_all();
+            match crate::orm::write::typed_returning::<T>() {
+                Some(clause) => {
+                    stmt.returning(clause);
+                }
+                None => {
+                    stmt.returning_all();
+                }
+            }
         } else if let Some(field) = pk {
             stmt.returning_col(sea_query::Alias::new(field.name));
         }
@@ -644,7 +651,14 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         let audit_before = self.audit_pre_in_tx(backend).await;
         let mut stmt = self.qs.build_update_for(backend, &values, true)?;
         let input_values = values;
-        stmt.returning_all();
+        match crate::orm::write::typed_returning::<T>() {
+            Some(clause) => {
+                stmt.returning(clause);
+            }
+            None => {
+                stmt.returning_all();
+            }
+        }
 
         let rows: Vec<T> = match self.tx.backend_name() {
             "sqlite" => {
