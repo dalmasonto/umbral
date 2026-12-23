@@ -19,18 +19,47 @@ The API uses the same session cookie as the rest of the admin, and only staff us
 | Status | `code` | When |
 |---|---|---|
 | 401 | `unauthenticated` | No valid session. Carries `login_url` so a client can send the user to the right place before it knows anything else about the admin. |
+| 401 | `invalid_credentials` | `POST /api/login` with a wrong password, an unknown user, or an account that is not staff. One message for all three. |
 | 403 | `forbidden` | Signed in, but not staff or missing the permission for that model or action. |
 | 403 | `csrf_failed` | A mutation without a valid CSRF token. |
 | 404 | `not_found` | Unknown model, row or path. |
 | 400 | `bad_request` | A malformed body or query parameter. |
 | 422 | `validation_failed` | The data was rejected. Adds `fields` (`{ "<column>": ["message"] }`) and `non_field` (`["message"]`). |
+| 429 | `rate_limited` | Too many sign-in attempts. Carries a `Retry-After` header with the seconds to wait. |
 | 500 | `internal` | Something failed on the server. The message never contains SQL. |
 
 Permissions are enforced on the server for every request, and responses are filtered before they are sent, so a client only ever learns about models and actions the signed-in user may use.
 
 ## CSRF
 
-Reads need no token. Every `POST`, `PUT`, `PATCH` and `DELETE` must send the token from `bootstrap` in the `X-CSRF-Token` header. When `SecurityPlugin` is mounted, its middleware verifies the token. Without it, the API checks the header against the `umbral_csrf_token` cookie itself, and `bootstrap` sets that cookie if the browser does not have one yet.
+Reads need no token. Every `POST`, `PUT`, `PATCH` and `DELETE` must send a CSRF token in the `X-CSRF-Token` header, and the matching `umbral_csrf_token` cookie must come with it.
+
+A client gets its token from the very first response it receives. An unauthenticated request's `401` carries `error.csrf: { "token": "…", "header": "X-CSRF-Token" }` and sets the cookie, so the sign-in form can already send a valid token; `bootstrap` returns the same `csrf` object once signed in.
+
+When `SecurityPlugin` is mounted, its middleware verifies the token (and owns the cookie). A rejected request is answered with the same JSON envelope, code `csrf_failed`, so a client can refetch a token and retry once. Without `SecurityPlugin`, the API checks the header against the cookie itself.
+
+## Signing in
+
+The single-page admin signs in through JSON, with the same session cookie as the classic form.
+
+```bash
+# 1. a fresh browser asks for anything; the 401 hands it a CSRF token
+curl -i -c jar.txt http://localhost:8000/admin/api/bootstrap
+
+# 2. sign in with that token (header + the cookie from step 1)
+curl -i -b jar.txt -c jar.txt -X POST http://localhost:8000/admin/api/login \
+  -H 'Content-Type: application/json' -H 'X-CSRF-Token: <token from step 1>' \
+  -d '{"username":"alice","password":"…"}'
+```
+
+`POST /api/login` takes `{ "username", "password" }` and answers `200` with the same body as `bootstrap`, with the new session cookie set. It uses the classic form's code path:
+
+- **One generic failure.** A wrong password, an unknown user and a valid account that is *not staff* all answer the same `401 invalid_credentials`, so the response never reveals which accounts exist or who is staff.
+- **Rate limited.** Attempts are counted per IP and username before the password is checked, and past the limit the answer is `429 rate_limited` with `Retry-After`, even for the correct password. Tune it with `AuthPlugin::login_throttle(max, window)`.
+- **Session fixation.** Any anonymous session the request carried is destroyed and a new session id is issued.
+- A missing or blank field is `422 validation_failed` with `fields`, and a body that is not JSON is `400 bad_request`.
+
+`POST /api/logout` destroys the session on the server (not just the cookie) and answers `204`. It is safe to call when already signed out, and it needs a CSRF token like any mutation.
 
 ## `GET /api/bootstrap`
 

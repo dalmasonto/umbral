@@ -14,19 +14,41 @@
 //! single-page admin, which is why the API has its own error type instead of
 //! reusing [`crate::AdminError`].
 
+use std::collections::BTreeMap;
+
+use axum::http::HeaderValue;
+use axum::http::header::RETRY_AFTER;
 use umbral::web::{IntoResponse, Json, Response, StatusCode};
+
+use super::csrf::Grant;
 
 /// A failure the Admin Data API reports to its client.
 #[derive(Debug)]
 pub(crate) enum ApiError {
     /// No valid session (401). The body carries `login_url`, derived from the
-    /// configured admin base, so a client that knows nothing else yet can
-    /// still send the user to the right page.
-    Unauthenticated,
+    /// configured admin base, and a CSRF grant (`csrf: { token, header }`, with
+    /// the cookie set), so a client that knows nothing else yet can send the
+    /// user to sign in and can already make that sign-in request.
+    Unauthenticated { csrf: Grant },
     /// Signed in, but not allowed to do this (403).
     Forbidden(&'static str),
+    /// A mutation without a valid CSRF token (403 `csrf_failed`).
+    CsrfFailed,
     /// The model, row or path does not exist (404).
     NotFound(String),
+    /// The request itself is malformed, e.g. a body that is not JSON (400).
+    BadRequest(String),
+    /// Wrong password, unknown user, or an account that is not staff (401
+    /// `invalid_credentials`). Deliberately one error for all three, so the
+    /// response never reveals which accounts exist.
+    InvalidCredentials,
+    /// Too many sign-in attempts (429), with the seconds to wait if known.
+    RateLimited { retry_after: Option<u64> },
+    /// The data was rejected (422): per-field messages plus form-level ones.
+    Validation {
+        fields: BTreeMap<String, Vec<String>>,
+        non_field: Vec<String>,
+    },
     /// The server failed (500). The cause is logged where it happened; the
     /// body never carries it, so a response cannot leak SQL or paths.
     Internal,
@@ -35,27 +57,46 @@ pub(crate) enum ApiError {
 impl ApiError {
     fn status(&self) -> StatusCode {
         match self {
-            ApiError::Unauthenticated => StatusCode::UNAUTHORIZED,
-            ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
+            ApiError::Unauthenticated { .. } | ApiError::InvalidCredentials => {
+                StatusCode::UNAUTHORIZED
+            }
+            ApiError::Forbidden(_) | ApiError::CsrfFailed => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
+            ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            ApiError::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
+            ApiError::Validation { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 
     fn code(&self) -> &'static str {
         match self {
-            ApiError::Unauthenticated => "unauthenticated",
+            ApiError::Unauthenticated { .. } => "unauthenticated",
             ApiError::Forbidden(_) => "forbidden",
+            ApiError::CsrfFailed => "csrf_failed",
             ApiError::NotFound(_) => "not_found",
+            ApiError::BadRequest(_) => "bad_request",
+            ApiError::InvalidCredentials => "invalid_credentials",
+            ApiError::RateLimited { .. } => "rate_limited",
+            ApiError::Validation { .. } => "validation_failed",
             ApiError::Internal => "internal",
         }
     }
 
     fn message(&self) -> String {
         match self {
-            ApiError::Unauthenticated => "Sign in required.".to_string(),
+            ApiError::Unauthenticated { .. } => "Sign in required.".to_string(),
             ApiError::Forbidden(why) => (*why).to_string(),
+            ApiError::CsrfFailed => {
+                "The CSRF token is missing or invalid. Reload and try again.".to_string()
+            }
             ApiError::NotFound(what) => what.clone(),
+            ApiError::BadRequest(why) => why.clone(),
+            ApiError::InvalidCredentials => "The username or password is incorrect.".to_string(),
+            ApiError::RateLimited { .. } => {
+                "Too many sign-in attempts. Try again later.".to_string()
+            }
+            ApiError::Validation { .. } => "Some fields need attention.".to_string(),
             ApiError::Internal => "Something went wrong on the server.".to_string(),
         }
     }
@@ -67,12 +108,33 @@ impl IntoResponse for ApiError {
             "code": self.code(),
             "message": self.message(),
         });
-        if matches!(self, ApiError::Unauthenticated) {
-            error["login_url"] = serde_json::Value::String(format!(
-                "{}/login",
-                crate::branding::current().base_path
-            ));
+        match &self {
+            ApiError::Unauthenticated { csrf } => {
+                error["login_url"] = serde_json::Value::String(format!(
+                    "{}/login",
+                    crate::branding::current().base_path
+                ));
+                error["csrf"] = csrf.json();
+            }
+            ApiError::Validation { fields, non_field } => {
+                error["fields"] = serde_json::json!(fields);
+                error["non_field"] = serde_json::json!(non_field);
+            }
+            _ => {}
         }
-        (self.status(), Json(serde_json::json!({ "error": error }))).into_response()
+        let mut response =
+            (self.status(), Json(serde_json::json!({ "error": error }))).into_response();
+        match &self {
+            ApiError::Unauthenticated { csrf } => csrf.attach(&mut response),
+            ApiError::RateLimited {
+                retry_after: Some(seconds),
+            } => {
+                response
+                    .headers_mut()
+                    .insert(RETRY_AFTER, HeaderValue::from(*seconds));
+            }
+            _ => {}
+        }
+        response
     }
 }

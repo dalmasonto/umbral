@@ -6,19 +6,35 @@
 //! preferences, and the branding the developer configured. Nothing here is
 //! invented: each value comes from the session, the `AdminPlugin`
 //! configuration, or the viewer's stored preference row.
+//!
+//! The same document is what `POST /api/login` answers with, so the client
+//! lands straight in the app after signing in; [`payload`] builds it for both.
 
-use serde_json::json;
+use serde_json::{Value, json};
 use umbral::web::{HeaderMap, IntoResponse, Json, Response};
 
+use super::csrf::{self, Grant};
 use super::error::ApiError;
 use super::gate;
 
-/// The header the SPA sends the CSRF token in. Matches `umbral-security`'s
-/// `X-CSRF-Token` so the same token satisfies its middleware when mounted.
-const CSRF_HEADER: &str = "X-CSRF-Token";
-
 pub(crate) async fn bootstrap(headers: HeaderMap) -> Result<Response, ApiError> {
     let user = gate::staff(&headers).await?;
+    // One owner for the CSRF token: with SecurityPlugin mounted the ambient
+    // token is its middleware's (and the middleware already set the cookie, so
+    // there is nothing to attach); without it, this mints the token and the
+    // response sets the cookie so the API's own header-vs-cookie check works.
+    let grant = csrf::grant(&headers);
+    let body = payload(&user, &grant).await?;
+    let mut response = Json(body).into_response();
+    grant.attach(&mut response);
+    Ok(response)
+}
+
+/// The bootstrap document for `user`, with `grant` as its CSRF token.
+pub(crate) async fn payload(
+    user: &umbral_auth::AuthUser,
+    grant: &Grant,
+) -> Result<Value, ApiError> {
     let brand = crate::branding::current();
 
     let user_id = user.id.to_string();
@@ -35,20 +51,14 @@ pub(crate) async fn bootstrap(headers: HeaderMap) -> Result<Response, ApiError> 
 
     // `None` = every codename is allowed (no PermissionsPlugin, or a
     // superuser): the client gets `all: true` and no list to enumerate.
-    let codenames = crate::permcheck::viewer_codenames(&user).await;
+    let codenames = crate::permcheck::viewer_codenames(user).await;
     let all = codenames.is_none();
     let mut held: Vec<String> = codenames
         .map(|s| s.into_iter().collect())
         .unwrap_or_default();
     held.sort();
 
-    // One owner for the CSRF token: with SecurityPlugin mounted the ambient
-    // token is its middleware's (and the middleware already set the cookie,
-    // so `new_cookie` is `None`); without it, this mints the token and hands
-    // back the cookie to set so the API's own header-vs-cookie check works.
-    let (csrf_token, new_cookie) = crate::auth::ensure_csrf_token(&headers);
-
-    let body = json!({
+    Ok(json!({
         "admin_base": brand.base_path,
         "api_base": format!("{}/api", brand.base_path),
         "user": {
@@ -67,7 +77,7 @@ pub(crate) async fn bootstrap(headers: HeaderMap) -> Result<Response, ApiError> 
             "all": all,
             "codenames": held,
         },
-        "csrf": { "token": csrf_token, "header": CSRF_HEADER },
+        "csrf": grant.json(),
         "prefs": {
             "theme": prefs.theme,
             "density": prefs.density,
@@ -79,21 +89,5 @@ pub(crate) async fn bootstrap(headers: HeaderMap) -> Result<Response, ApiError> 
             "brand_color": brand.brand_color,
             "version_label": brand.version_label,
         },
-    });
-
-    let mut response = Json(body).into_response();
-    if let Some(cookie) = new_cookie {
-        // The token is hex and the attributes are fixed, so this cannot fail
-        // for a well-formed cookie. If it ever did, answering 200 without the
-        // cookie would hand the client a token its mutations can never
-        // satisfy, so fail loudly instead.
-        let value = cookie.parse::<axum::http::HeaderValue>().map_err(|e| {
-            tracing::error!(error = %e, "umbral-admin: api bootstrap: csrf cookie is not a valid header value");
-            ApiError::Internal
-        })?;
-        response
-            .headers_mut()
-            .append(umbral::web::header::SET_COOKIE, value);
-    }
-    Ok(response)
+    }))
 }

@@ -16,6 +16,7 @@
 
 mod actions;
 mod bootstrap;
+mod csrf;
 mod error;
 mod gate;
 mod labels;
@@ -23,9 +24,10 @@ mod list;
 mod model;
 mod nav;
 mod schema;
+mod session;
 
 use axum::Router;
-use axum::routing::get;
+use axum::routing::{get, post};
 
 use crate::AdminState;
 
@@ -37,6 +39,8 @@ use crate::AdminState;
 pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState> {
     router
         .route(&format!("{base}/api/bootstrap"), get(bootstrap::bootstrap))
+        .route(&format!("{base}/api/login"), post(session::login))
+        .route(&format!("{base}/api/logout"), post(session::logout))
         .route(&format!("{base}/api/nav"), get(nav::nav))
         .route(&format!("{base}/api/models/{{table}}"), get(list::list))
         .route(

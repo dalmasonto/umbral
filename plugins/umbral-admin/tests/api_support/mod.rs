@@ -142,6 +142,25 @@ pub async fn session_for(username: &str, is_staff: bool, is_superuser: bool) -> 
     (user.id, format!("umbral_session={token}"))
 }
 
+/// The password every harness-created user has.
+pub const PASSWORD: &str = "pass123";
+
+/// Create `username` (email `<username>@example.com`, password [`PASSWORD`])
+/// with the given flags and return its id. No session is created, so the user
+/// is signed out until a test logs them in.
+pub async fn make_user(username: &str, is_staff: bool, is_superuser: bool) -> i64 {
+    create_user_with_flags(
+        username,
+        &format!("{username}@example.com"),
+        PASSWORD,
+        is_staff,
+        is_superuser,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("create user {username}: {e}"))
+    .id
+}
+
 /// [`session_for`] when the test only needs the cookie.
 pub async fn session_cookie(username: &str, is_staff: bool, is_superuser: bool) -> String {
     session_for(username, is_staff, is_superuser).await.1
