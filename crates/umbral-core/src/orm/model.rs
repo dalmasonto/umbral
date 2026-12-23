@@ -769,6 +769,16 @@ pub struct FieldSpec {
     /// Has no effect when `noform` is also set.
     pub noedit: bool,
 
+    /// A `FileField` / `ImageField` that takes an upload only: a link written to it is
+    /// refused, wherever the write comes from (REST, the admin, GraphQL, code). Set via
+    /// `#[umbral(nolink)]`; the macro refuses it on any other column.
+    ///
+    /// A file or image column takes an `https://` link as well as an upload by default
+    /// (the value is stored as given and never fetched); this is the per-field opt-out.
+    /// A link already stored in the column stays readable and can be cleared, and a write
+    /// that sends the stored link back unchanged is not a new link.
+    pub nolink: bool,
+
     /// When `true`, this field is the display string for the
     /// model — the admin uses it as the default label in
     /// `list_display` when the developer hasn't specified one
@@ -1073,6 +1083,7 @@ impl FieldSpec {
         secret: false,
         db_constraint: true,
         noedit: false,
+        nolink: false,
         is_string_repr: false,
         max_length: 0,
         choices: &[],
@@ -1124,6 +1135,7 @@ const fn copy_field_spec(f: &FieldSpec) -> FieldSpec {
         secret: f.secret,
         db_constraint: f.db_constraint,
         noedit: f.noedit,
+        nolink: f.nolink,
         is_string_repr: f.is_string_repr,
         max_length: f.max_length,
         choices: f.choices,

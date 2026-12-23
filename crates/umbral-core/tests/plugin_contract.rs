@@ -130,6 +130,7 @@ impl Plugin for TestPlugin {
                 secret: false,
                 db_constraint: true,
                 noedit: false,
+                nolink: false,
                 auto_user_add: false,
                 auto_user: false,
                 is_string_repr: false,

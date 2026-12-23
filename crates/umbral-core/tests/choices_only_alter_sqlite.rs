@@ -22,6 +22,7 @@ fn text_col(name: &str, choices: &[&str]) -> Column {
         secret: false,
         db_constraint: true,
         noedit: false,
+        nolink: false,
         auto_user_add: false,
         auto_user: false,
         is_string_repr: false,
