@@ -300,13 +300,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
 104. [x] **[MEDIUM] umbral-core / umbral-admin / umbral-rest — an update that changed a `noedit` column was accepted over REST and `DynQuerySet::update_json`, so "set once" meant one thing in the admin and another everywhere else (2026-12-23)** — archived in `planning/archive/gaps8-done.md`
 
-105. [ ] **[LOW] umbral-core (transfer) — `reset_sequence` builds its Postgres SQL from the table and column names without quoting them as identifiers**
-    - Where: `crates/umbral-core/src/transfer.rs:984` (`reset_sequence`), called from `:638` and `:734`.
-    - Why: the SQL puts `{t}` and `{c}` inside `"…"` in `MAX("{c}") FROM "{t}"` without doubling a `"`, and hands the bare table name to `pg_get_serial_sequence('{t}', '{c}')`, whose first argument the Postgres documentation says is parsed as a (possibly schema-qualified) identifier and lower-cased unless it is quoted. So a table named `ta"ble` ends the quote early, and a mixed-case table name would be looked up lower-cased and not found, which the function propagates as an error (the comment cites gaps7 #97) and so fails the transfer. The names come from the app's own `ModelMeta`, not from a request, so this is a correctness bug first and an injection surface only for a hostile schema. Postgres behaviour taken from the documentation; not run here.
-    - Close when: identifiers go through the one existing escaper, `backup.rs::quoted_ident` (made `pub(crate)`, not a second escaper), including the table text handed to `pg_get_serial_sequence`; the SQL is built by a pure function so a no-DB test can pin the text for `ta"ble` and for a mixed-case name; plus a Postgres test (`#[ignore]`, `UMBRAL_TEST_POSTGRES_URL`, as in `pk_uuid_postgres.rs`) that transfers such a table and then inserts one more row.
-    - Test: none yet.
-
-    *(src: Fixer, sqlx 0.9 work, 2026-12-23)*
+105. [x] **[LOW] umbral-core (transfer) — `reset_sequence` builds its Postgres SQL from the table and column names without quoting them as identifiers** — archived in `planning/archive/gaps8-done.md`
 
 109. [ ] **[LOW] umbral-graphql — `noedit` columns are left out of every input type, so a model whose required column is `noedit` cannot be created over GraphQL (the admin and REST were fixed in #91 and #104)**
     - Where: `plugins/umbral-graphql/src/mutation.rs:40` (`is_writable`: `!(col.primary_key || col.privileged || col.noedit || …)`), used by `input_types` (`:126`, which builds both `{T}Input` and `{T}Patch`) and `body_from_input_object` (`:311`).
