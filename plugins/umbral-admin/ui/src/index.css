@@ -56,4 +56,26 @@
   body {
     @apply bg-background text-foreground font-sans antialiased;
   }
+  /*
+   * Tailwind v4's preflight resets every button to `cursor: default`, so a control that is not an <a> feels dead. Every
+   * control a person can press gets the pointer, whatever element it is drawn with, and a disabled one keeps the arrow.
+   * (A component that sets its own `cursor-*` utility still wins: utilities sit above this layer.)
+   */
+  button:not(:disabled),
+  select:not(:disabled),
+  summary,
+  label[for],
+  :is(
+      [role="button"],
+      [role="checkbox"],
+      [role="switch"],
+      [role="radio"],
+      [role="tab"],
+      [role="menuitem"],
+      [role="menuitemcheckbox"],
+      [role="menuitemradio"],
+      [role="option"]
+    ):not(:disabled, [aria-disabled="true"], [data-disabled]) {
+    cursor: pointer;
+  }
 }
