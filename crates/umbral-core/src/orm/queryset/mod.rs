@@ -6551,6 +6551,27 @@ impl<T: Model> Manager<T> {
             .collect::<Result<_, _>>()?;
         stmt.and_where(sea_query::Expr::col(Alias::new(pk_name)).is_in(pk_seas));
 
+        // gaps8 #73: an audited model reads the rows it is about to change (by primary key, the
+        // same set the UPDATE targets) so the UPDATE can be recorded with a before-image.
+        let audit_meta = if T::AUDITED {
+            Some(crate::migrate::ModelMeta::for_::<T>())
+        } else {
+            None
+        };
+        let audit_before = match &audit_meta {
+            Some(meta) => {
+                let pks: Vec<serde_json::Value> = serialized
+                    .iter()
+                    .map(|(pk_val, _)| pk_val.clone())
+                    .collect();
+                match crate::orm::audit::pk_in_condition(meta, &pks) {
+                    Some(cond) => crate::orm::dynamic::audit_snapshot(meta, &[cond]).await,
+                    None => Vec::new(),
+                }
+            }
+            None => Vec::new(),
+        };
+
         let pool = resolve_pool::<T>(None, crate::db::RouteOp::Write);
         let affected = match pool {
             DbPool::Sqlite(pool) => {
@@ -6570,6 +6591,14 @@ impl<T: Model> Manager<T> {
                     .rows_affected()
             }
         };
+        // gaps8 #73: every non-PK column is SET by a bulk update, so a secret column is recorded
+        // as "changed" (never by value, gaps8 #31), even where the new value equals the old.
+        if let Some(meta) = &audit_meta
+            && !audit_before.is_empty()
+        {
+            let written: Vec<String> = update_cols.iter().map(|f| f.name.to_string()).collect();
+            crate::orm::dynamic::audit_record_update(meta, audit_before, &written).await;
+        }
         Ok(affected)
     }
 
