@@ -50,6 +50,11 @@
 //!    (HTML-form path). A mismatch returns 403. On success the token stays in
 //!    scope so a validation-error re-render still carries it into the form.
 //!
+//! A rejected check is answered in the client's own format: a JSON client
+//! (`Accept: application/json`, or a JSON request body) gets
+//! `403 {"error":{"code":"csrf_failed","message":"CSRF verification failed"}}`,
+//! and an HTML form post keeps the plain-text body it has always had.
+//!
 //! The token is a 32-byte CSPRNG value, hex-encoded. The CSRF cookie gains
 //! `Secure` automatically under `Environment::Prod` (or force it with
 //! [`SecurityConfig::csrf_cookie_secure`]).
@@ -899,6 +904,11 @@ async fn csrf_middleware(
     // Write methods: cookie and (header OR form field) must validate.
     // On success the token is scoped around the handler so a
     // validation-error re-render still carries it into the form.
+    //
+    // Decided up front, while the request is still whole: the form-body path
+    // below consumes `req`, and a rejection must answer in the client's own
+    // format (JSON for a JSON client, plain text for an HTML form).
+    let json_client = prefers_json(req.headers());
     let header_token = req.headers().get(CSRF_HEADER).and_then(|h| h.to_str().ok());
 
     if let Some(c) = cookie_token {
@@ -922,7 +932,7 @@ async fn csrf_middleware(
             let (parts, body) = req.into_parts();
             let bytes = match axum::body::to_bytes(body, MAX_FORM_BODY).await {
                 Ok(b) => b,
-                Err(_) => return Ok(forbidden()),
+                Err(_) => return Ok(forbidden(json_client)),
             };
             if let Some(s) = form_field_token(&bytes) {
                 if csrf_valid(&state, &cookie_owned, &s, session_owned.as_deref()) {
@@ -937,7 +947,7 @@ async fn csrf_middleware(
         }
     }
 
-    Ok(forbidden())
+    Ok(forbidden(json_client))
 }
 
 /// Strip the `Server` response header (used when `hide_server_header` is set
@@ -948,12 +958,51 @@ async fn strip_server_header(req: Request, next: Next) -> Result<Response, Infal
     Ok(response)
 }
 
-fn forbidden() -> Response {
+/// The body a JSON client gets for a rejected CSRF check. The shape matches
+/// `umbral-rest` and the admin JSON API (`{ "error": { "code", "message" } }`)
+/// so one client branch handles all of them. A fixed string: nothing in it
+/// depends on the request, so there is nothing to serialize.
+const CSRF_FAILED_JSON: &str =
+    r#"{"error":{"code":"csrf_failed","message":"CSRF verification failed"}}"#;
+
+fn forbidden(json: bool) -> Response {
+    if json {
+        return Response::builder()
+            .status(StatusCode::FORBIDDEN)
+            .header(http::header::CONTENT_TYPE, "application/json")
+            .body(Body::from(CSRF_FAILED_JSON))
+            .expect("static response");
+    }
     let body = Body::from("CSRF verification failed");
     Response::builder()
         .status(StatusCode::FORBIDDEN)
         .body(body)
         .expect("static response")
+}
+
+/// Whether the client speaks JSON: it accepts `application/json`, or it sent a
+/// JSON body (`application/json` or a `+json` media type such as
+/// `application/vnd.api+json`). A browser's HTML form post does neither (its
+/// `Accept` is `text/html,…` and its body is urlencoded), so forms keep the
+/// plain-text rejection they have always had.
+fn prefers_json(headers: &http::HeaderMap) -> bool {
+    let accepts_json = headers
+        .get(http::header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|accept| accept.to_ascii_lowercase().contains("application/json"));
+    let sent_json = headers
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|content_type| {
+            let media = content_type
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            media == "application/json" || media.ends_with("+json")
+        });
+    accepts_json || sent_json
 }
 
 /// Scan a urlencoded form body for any of the accepted CSRF field names.
