@@ -5,10 +5,12 @@ import { QueryBoundary } from "@/components/query-boundary";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useNav } from "@/app/nav";
+import { useBootstrapData } from "@/app/session";
 import { useSchemaGraph } from "@/features/system/api";
 import { humanize } from "@/features/system/plugins-page";
 import { incomingKind, incomingOf, modelsInScope, mostRelated, onDeleteWords, outgoingKind, outgoingOf, pluginsOf, relationsInScope } from "@/features/system/schema-relations";
 import type { ModelTarget, SchemaGraph } from "@/lib/api-types";
+import { paths } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { inProse } from "@/lib/text";
 
@@ -22,6 +24,7 @@ const ALL = "__all__";
 function SchemaBody({ graph }: { graph: SchemaGraph }) {
   const [search, setSearch] = useSearchParams();
   const nav = useNav();
+  const { capabilities } = useBootstrapData();
   const labels = new Map((nav.data?.apps ?? []).map((app) => [app.plugin, app.label]));
   const pluginLabel = (name: string) => labels.get(name) ?? humanize(name);
 
@@ -105,7 +108,15 @@ function SchemaBody({ graph }: { graph: SchemaGraph }) {
           <div className="border-b border-border p-4">
             <h2 className="text-base font-semibold">{centre.label}</h2>
             <p className="mt-0.5 text-sm text-muted-foreground">
-              Model <span className="font-mono text-xs">{centre.table}</span> in <span className="font-medium text-foreground">{pluginLabel(centre.plugin)}</span>
+              Model <span className="font-mono text-xs">{centre.table}</span> in{" "}
+              {/* The plugin's own page is a System screen: a link for someone who may open it, never a dead end. */}
+              {capabilities.system ? (
+                <TextLink to={paths.plugin(centre.plugin)} className="font-medium text-foreground">
+                  {pluginLabel(centre.plugin)}
+                </TextLink>
+              ) : (
+                <span className="font-medium text-foreground">{pluginLabel(centre.plugin)}</span>
+              )}
               {centre.view && <>, backed by a database view</>}
             </p>
           </div>

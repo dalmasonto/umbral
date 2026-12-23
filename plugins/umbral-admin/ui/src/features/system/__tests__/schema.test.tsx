@@ -85,6 +85,16 @@ describe("the Schema screen", () => {
     expect(screen.getByText(/models,/).textContent).toMatch(/5\s*models,\s*4\s*relations/);
   });
 
+  it("names the model's plugin as a link to that plugin's page, as the model's list does", async () => {
+    const { router } = renderApp({ api: api(), entries: ["/staff/app/system/schema?model=membership"] });
+    await screen.findByRole("table", { name: "Relations of Memberships" });
+    const link = screen.getByRole("link", { name: "Club" });
+    expect(link).toHaveAttribute("href", "/staff/app/system/plugins?plugin=club");
+    await userEvent.click(link);
+    expect(router.state.location.pathname).toBe("/staff/app/system/plugins");
+    expect(router.state.location.search).toBe("?plugin=club");
+  });
+
   it("opens on the model with the most relations when the address names none, not the first by name", async () => {
     // The first model by name has no relations at all: it used to be the one shown, and its first sentence was "no relations".
     const bare: SchemaGraph = { ...graph, nodes: [node("aaa_note", "Aaa notes", "club"), ...graph.nodes] };
