@@ -301,3 +301,13 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     *(src: Antigravity, room 194 — the D5 work on `feat/admin-ui`)*
 
 103. [x] **[MEDIUM] umbral-core (db) — `pool.max_lifetime_secs = 0` and `idle_timeout_secs = 0` never disabled connection recycling** — archived in `planning/archive/gaps8-done.md`
+
+111. [ ] **[LOW] umbral-admin (API + SPA) — a file or image column in an inline (child) row cannot be uploaded from the admin: the multipart write names a file part by the parent record's own field, so a child row has no way to carry one**
+    - Where: SPA `plugins/umbral-admin/ui/src/features/records/inlines/inline-state.ts` (`editableInlineColumns` leaves out `kind: "file"` and `"image"`, comment marked `gaps8 #111`). The wire is Codex's record write (multipart: the record's JSON as a `body` part, one part per file, each named by a field of the PARENT record).
+    - What happens: such a column is drawn read-only in the child row, its stored file shown as a chip. Nothing is lost or wrong; to change that file a person opens the child's own record.
+    - Why it is not fixed in the SPA alone: a client cannot invent a part name the server does not read. A contract for per-row file parts (a name scheme that says which row and which field) is the server's to define; the SPA then follows with a fixture and a consumer.
+    - Not verified: what the server does today with a part whose name matches no parent field (read from the contract and the fixtures `record.file_*`, `record.upload_*`, not run).
+    - Close when: the Data API accepts a file part per inline row; `editableInlineColumns` drops the file/image exclusion; one fixture and one consumer for a child row's upload and its refusal.
+    - Test: `plugins/umbral-admin/ui/src/features/records/__tests__/inline-state.test.ts` ("not a file or an image: the multipart write names a file by the record's own field…", marked `gaps8 #111`).
+
+    *(src: Antigravity, task #1693, room 194 — the file input on the parked branch `wip/admin-ui-e2`; the number was #106 in that branch's comments and is renumbered because #106 is Nova's)*
