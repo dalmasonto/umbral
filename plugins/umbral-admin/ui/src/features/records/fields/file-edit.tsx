@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/ui/button";
+import { StoredPicture } from "@/components/stored-picture";
 import { chosenFacts, emptyHint, fileProblem, storedFacts } from "@/features/records/fields/file-facts";
 import type { EditProps } from "@/features/records/fields/types";
 import { isPickedFile, isRemovedFile, isStoredFile } from "@/features/records/field-codecs";
@@ -58,7 +59,7 @@ function StoredTile({ file, image }: { file: FileDescriptor; image: boolean }) {
   return (
     <Tile image={image}>
       {image && file.preview_kind === "image" ? (
-        <img src={file.thumbnail_url ?? file.url} alt="" className="size-full object-cover" />
+        <StoredPicture src={file.thumbnail_url ?? file.url} alt="" className="size-full object-cover" fallback={<Icon name="image" className="size-5 text-muted-foreground" />} />
       ) : (
         <Icon name={image ? "image" : "file-text"} className={cn("text-muted-foreground", image ? "size-5" : "size-4")} />
       )}

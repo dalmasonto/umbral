@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Cell } from "@/features/models/cells";
 import type { DisplayProps } from "@/features/records/fields/types";
 import { isStoredFile } from "@/features/records/field-codecs";
+import { StoredPicture } from "@/components/stored-picture";
 import { storedFacts } from "@/features/records/fields/file-facts";
 import { cn } from "@/lib/utils";
 import { isRecordRef } from "@/lib/record-ref";
@@ -90,8 +91,8 @@ export function FileDisplay({ field, value, badges, locked }: DisplayProps) {
   return (
     <span className={cn("flex items-center gap-3 rounded-lg border p-3", locked ? "border-border bg-muted/40" : "border-input bg-card")}>
       {picture ? (
-        <a href={value.url} target="_blank" rel="noreferrer" aria-label={`Open ${value.filename}`} className="size-14 shrink-0 overflow-hidden rounded-md border border-border bg-muted">
-          <img src={value.thumbnail_url ?? value.url} alt="" className="size-full object-cover" />
+        <a href={value.url} target="_blank" rel="noreferrer" aria-label={`Open ${value.filename}`} className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-md border border-border bg-muted">
+          <StoredPicture src={value.thumbnail_url ?? value.url} alt="" className="size-full object-cover" fallback={<Icon name="image" className="size-5 text-muted-foreground" />} />
         </a>
       ) : (
         <span className={cn("grid shrink-0 place-items-center rounded-md bg-muted text-muted-foreground", image ? "size-14 border border-border" : "size-10")}>

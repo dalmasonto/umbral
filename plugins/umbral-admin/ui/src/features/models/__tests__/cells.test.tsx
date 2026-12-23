@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import type { ListColumn } from "@/lib/api-types";
@@ -177,6 +177,23 @@ describe("files", () => {
     const link = screen.getByRole("link", { name: "invoice.pdf" });
     expect(link).toHaveTextContent(/^invoice\.pdf$/);
     expect(link).toHaveAttribute("title", "invoice.pdf");
+  });
+
+  it("a thumbnail that cannot be loaded is the image mark in the same 24px tile, and the link keeps its name and address", () => {
+    cell({
+      value: { ...descriptor, filename: "logo.png", mime: "image/png", preview_kind: "image", thumbnail_url: "/media/logo.thumb.png" },
+      column: col("image"),
+    });
+    // Still on its way: the picture is there, the mark is not.
+    const picture = screen.getByRole("img", { name: "logo.png" });
+    expect(picture.closest("a")!.querySelector("svg")).toBeNull();
+
+    fireEvent.error(picture);
+    const link = screen.getByRole("link", { name: "logo.png" });
+    expect(link).toHaveAttribute("href", "/media/invoice.pdf");
+    expect(link).toHaveClass("size-6");
+    expect(link.querySelector("svg.lucide-image")).not.toBeNull();
+    expect(screen.queryByRole("img", { name: "logo.png" })).not.toBeInTheDocument();
   });
 
   it("an image is its 24px thumbnail, and it links to the full picture", () => {
