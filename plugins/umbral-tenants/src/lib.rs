@@ -83,7 +83,9 @@ pub enum TenantStrategy {
 /// `#[derive(Model)]` snake-cases the struct to the table name `tenant`; the
 /// generated column-constant module is therefore [`tenant`].
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
-#[umbral(table = "tenant")]
+// gaps8 #31 `internal`: the tenant registry (slugs, schema names, plans) is
+// infrastructure state, closed to REST by default.
+#[umbral(table = "tenant", internal)]
 pub struct Tenant {
     pub id: i64,
     /// The Postgres schema this tenant's tables live in. Unique; validated as a

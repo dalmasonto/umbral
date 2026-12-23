@@ -88,6 +88,9 @@ use umbral::orm::{ForeignKey, M2M};
     table = "permissions_contenttype",
     display = "Content types",
     icon = "list",
+    // gaps8 #31: the authorization model is framework state, closed to REST by
+    // default (all six `permissions_*` tables carry this).
+    internal,
     // (app_label, model) globally identifies a content type — two
     // rows with the same pair would let two Permission rows with the
     // same `<app>.<codename>` point at different `content_type_id`,
@@ -126,7 +129,8 @@ pub struct ContentType {
 #[umbral(
     table = "permissions_permission",
     display = "Permissions",
-    icon = "key"
+    icon = "key",
+    internal
 )]
 pub struct Permission {
     /// Composite codename — `"<app_label>.<codename>"`. Globally
@@ -156,7 +160,12 @@ pub struct Permission {
 /// the migration engine auto-generates from the `M2M<Permission>`
 /// type. Closes the BUG-16 phase 3 follow-up.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
-#[umbral(table = "permissions_group", display = "Groups", icon = "users")]
+#[umbral(
+    table = "permissions_group",
+    display = "Groups",
+    icon = "users",
+    internal
+)]
 pub struct Group {
     pub id: i64,
     /// A unique, human-readable name (e.g. `"editors"`, `"moderators"`).
@@ -210,6 +219,7 @@ pub struct Group {
     table = "permissions_usergroup",
     display = "User groups",
     icon = "user-check",
+    internal,
     // Membership is a set, not a multiset: a user is either in a
     // group or not, never "in twice." Without this constraint the
     // admin's "+ Add" could create duplicate membership rows that
@@ -243,6 +253,7 @@ pub struct UserGroup {
     table = "permissions_userpermission",
     display = "User permissions",
     icon = "user-cog",
+    internal,
     // Same set-not-multiset reasoning as `UserGroup`: a user holds a
     // permission directly or not, never "twice."
     unique_together = [["user_id", "permission_id"]]
@@ -290,6 +301,7 @@ pub struct UserPermission {
     table = "permissions_objectpermission",
     display = "Object permissions",
     icon = "shield-check",
+    internal,
     unique_together = [["user_id", "permission_id", "object_pk"]]
 )]
 pub struct ObjectPermission {

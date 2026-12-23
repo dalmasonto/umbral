@@ -109,8 +109,8 @@ use umbral_casing::to_snake_case;
 ///   `ReverseSet<T>`).
 /// - Struct-level `#[umbral(...)]` attributes include `table`, `plugin`,
 ///   `display`, `str`, `icon`, `database`, `singleton`, `soft_delete`,
-///   `audited`, `view`, `materialized_view`, `unique_together`, `indexes`,
-///   and `ordering`. Field-level attributes cover `primary_key`, `max_length`,
+///   `audited`, `internal`, `view`, `materialized_view`, `unique_together`,
+///   `indexes`, and `ordering`. Field-level attributes cover `primary_key`, `max_length`,
 ///   `index`, `unique`, `default`, `choices`, `on_delete`, `on_update`,
 ///   `noform`, `noedit`, `privileged`, `private`, `secret`, `signal_skip`,
 ///   `auto_now`, `auto_now_add`, `auto_uuid`, `auto_user`, `auto_user_add`,
@@ -578,6 +578,10 @@ struct UmbralStructAttr {
     /// gaps3 #54 — `#[umbral(audited)]`. Every write to this model records an
     /// `umbral_audit` row: who, when, which row, and which fields changed.
     audited: bool,
+    /// gaps8 #31 — `#[umbral(internal)]`. Framework / infrastructure state that
+    /// a generic data API (REST) must not serve unless the operator opts in.
+    /// Emitted as `Model::INTERNAL = true`.
+    internal: bool,
     /// gaps8 #18 — `#[umbral(audited(scope = "club_id"))]`. Optional column
     /// name copied into `umbral_audit.scope` on every audited write.
     audit_scope_field: Option<String>,
@@ -1420,6 +1424,7 @@ fn parse_umbral_struct_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralStruc
         singleton: false,
         soft_delete: false,
         audited: false,
+        internal: false,
         audit_scope_field: None,
         unique_together: Vec::new(),
         indexes: Vec::new(),
@@ -1506,6 +1511,12 @@ fn parse_umbral_struct_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralStruc
                 let lit: syn::LitStr = value.parse()?;
                 parsed.view = Some(lit.value());
                 Ok(())
+            } else if meta.path.is_ident("internal") {
+                // gaps8 #31 — default-exposure marker for framework tables. A
+                // bare flag, like `singleton`: a value (`internal = false`) would
+                // only invite the question "why write it at all".
+                parsed.internal = true;
+                Ok(())
             } else if meta.path.is_ident("materialized_view") {
                 let value = meta.value()?;
                 let lit: syn::LitStr = value.parse()?;
@@ -1561,7 +1572,7 @@ fn parse_umbral_struct_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralStruc
             } else {
                 Err(meta.error(
                     "umbral::Model derive accepts struct-level `table = \"...\"`, `plugin = \"...\"`, \
-                     `display = \"...\"`, `str = \"{field} …\"`, `icon = \"...\"`, `database = \"...\"`, `singleton`, `soft_delete`, `audited`, \
+                     `display = \"...\"`, `str = \"{field} …\"`, `icon = \"...\"`, `database = \"...\"`, `singleton`, `soft_delete`, `audited`, `internal`, \
                      `view = \"SELECT ...\"`, `materialized_view = \"SELECT ...\"`, \
                      `unique_together = [[...]]`, `indexes = [[...]]`, `ordering = [\"-col\", \"col\"]` \
                      (field-level attributes such as `max_length`, `index`, `default`, `choices`, `on_delete`, `noform`, `noedit` belong on individual fields)",
@@ -1754,6 +1765,7 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
         None => quote! { ::core::option::Option::None },
     };
     let audited_lit = struct_attr.audited;
+    let internal_lit = struct_attr.internal;
     let view_tokens = match &struct_attr.view {
         Some(sql) => quote! { ::core::option::Option::Some(#sql) },
         None => quote! { ::core::option::Option::None },
@@ -3995,6 +4007,7 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
             const SINGLETON: bool = #singleton_lit;
             const SOFT_DELETE: bool = #soft_delete_lit;
             const AUDITED: bool = #audited_lit;
+            const INTERNAL: bool = #internal_lit;
             const AUDIT_SCOPE_FIELD: ::core::option::Option<&'static str> = #audit_scope_tokens;
             const AUDIT_SKIP_FIELDS: &'static [&'static str] = #audit_skip_tokens;
             const AUDIT_REDACT_FIELDS: &'static [&'static str] = #audit_redact_tokens;

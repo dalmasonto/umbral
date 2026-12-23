@@ -149,3 +149,55 @@ async fn live_round_trip() {
         .await
         .expect("second destroy is no-op");
 }
+
+// =========================================================================
+// gaps8 #43: an unreachable Redis fails promptly (no running Redis needed)
+// =========================================================================
+
+/// `RedisStore::connect` against a closed port must return an error within a few
+/// seconds. redis-rs 0.27's default `ConnectionManagerConfig` retries with
+/// `factor = 100` and no timeouts, so it used to take five to ten minutes and
+/// the boot looked hung. The call is wrapped in a timeout so a regression is a
+/// fast, clear failure instead of a stalled test queue.
+#[tokio::test]
+async fn connect_to_an_unreachable_server_fails_promptly() {
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    // A password in the URL, to prove it never reaches the error text.
+    let url = format!("redis://user:s3cret@127.0.0.1:{port}/0");
+
+    let started = std::time::Instant::now();
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        RedisStore::connect(&url),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "RedisStore::connect did not return within 20 s against a closed port: the \
+             connect is unbounded again (gaps8 #43)"
+        )
+    });
+    let elapsed = started.elapsed();
+
+    let err = result.expect_err("connecting to a closed port must be an error");
+    let text = err.to_string();
+    assert!(
+        text.contains("Redis unreachable"),
+        "the error should say Redis is unreachable: {text}"
+    );
+    assert!(
+        text.contains(&format!("127.0.0.1:{port}")),
+        "the error should name the server it could not reach: {text}"
+    );
+    assert!(
+        !text.contains("s3cret"),
+        "the password in the URL leaked into the error: {text}"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(15),
+        "an unreachable Redis took {elapsed:?} to fail; it should take a few seconds"
+    );
+}
