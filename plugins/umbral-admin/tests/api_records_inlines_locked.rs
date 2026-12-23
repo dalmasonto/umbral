@@ -161,7 +161,11 @@ async fn a_forged_delete_is_refused_and_rolls_the_whole_write_back() {
         "the refusal is on the row: {}",
         r.raw
     );
-    assert_eq!(sku_of(line).await.as_deref(), Some("KEEP"), "the row survived");
+    assert_eq!(
+        sku_of(line).await.as_deref(),
+        Some("KEEP"),
+        "the row survived"
+    );
     assert_eq!(
         name_of(id).await,
         "locked-forged",
