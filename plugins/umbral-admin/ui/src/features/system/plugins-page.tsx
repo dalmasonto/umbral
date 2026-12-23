@@ -36,6 +36,14 @@ function StatusMark({ status }: { status: MigrationStatus }) {
 function MigrationSummary({ plugin }: { plugin: PluginInfo }) {
   if (!plugin.migrations) return <span className="text-muted-foreground">Unavailable</span>;
   const { counts } = plugin.migrations;
+  // A plugin with no migrations at all says nothing, as an em dash: "0 applied" reads as a problem it does not have.
+  if (counts.applied + counts.pending + counts.out_of_order + counts.applied_but_missing === 0) {
+    return (
+      <span className="text-muted-foreground" aria-label="No migrations" title="No migrations">
+        —
+      </span>
+    );
+  }
   const unusual = (["pending", "out_of_order", "applied_but_missing"] as const).filter((status) => counts[status] > 0);
   return (
     <span className="tabular-nums">
@@ -176,7 +184,8 @@ export function PluginsPage() {
       <QueryBoundary query={query} isEmpty={(data) => data.plugins.length === 0} empty={<p className="text-sm text-muted-foreground">No plugins are loaded.</p>}>
         {(data) => {
           const shown = data.plugins.filter((plugin) => !term || plugin.name.toLowerCase().includes(term) || labelOf(plugin.name).toLowerCase().includes(term));
-          const selected = data.plugins.find((plugin) => plugin.name === search.get("plugin")) ?? null;
+          // The one the address names, else the first: the detail pane is never an empty box with an instruction in it.
+          const selected = data.plugins.find((plugin) => plugin.name === search.get("plugin")) ?? data.plugins[0];
           const select = (name: string) => setSearch((current) => { const next = new URLSearchParams(current); next.set("plugin", name); return next; });
           return (
             <div className="grid grid-cols-12 items-start gap-4">
@@ -233,11 +242,7 @@ export function PluginsPage() {
                 {!data.migrations_available && <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">Migration status could not be read, so it is not shown.</p>}
               </div>
               <div className="col-span-12 lg:sticky lg:top-20 lg:col-span-5">
-                {selected ? (
-                  <PluginDetail plugin={selected} label={labelOf(selected.name)} labelOf={labelOf} onSelect={select} />
-                ) : (
-                  <p className="rounded-lg border border-dashed border-border p-6 text-sm text-muted-foreground">Choose a plugin to see its models, migrations and commands.</p>
-                )}
+                {selected && <PluginDetail plugin={selected} label={labelOf(selected.name)} labelOf={labelOf} onSelect={select} />}
               </div>
             </div>
           );
