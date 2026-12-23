@@ -1483,11 +1483,19 @@ impl AppBuilder {
         // "app" first made app-model migrations fail there with
         // `relation "auth_user" does not exist` (SQLite silently allowed
         // the dangling FK, hiding the bug in local dev).
-        let mut order: Vec<String> = Vec::with_capacity(sorted_plugins.len() + 1);
+        //
+        // The same cell also records each plugin's declared dependencies and
+        // commands (`migrate::plugin_info()`): the `Box<dyn Plugin>` list is
+        // consumed by this build, so this is the only moment they can be read.
+        let mut order: Vec<crate::plugin::PluginInfo> =
+            Vec::with_capacity(sorted_plugins.len() + 1);
         for plugin in &sorted_plugins {
-            order.push(plugin.name().to_string());
+            order.push(crate::plugin::PluginInfo::of_plugin(plugin.as_ref()));
         }
-        order.push(crate::migrate::APP_PLUGIN_NAME.to_string());
+        order.push(crate::plugin::PluginInfo::of_app(
+            crate::migrate::APP_PLUGIN_NAME,
+            &self.commands,
+        ));
         crate::migrate::init_plugin_order(order);
 
         // Collect every plugin's advertised API endpoints into a global

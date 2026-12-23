@@ -85,6 +85,20 @@ cargo run -- typegen --out web/src/api/models.ts --check
   Commit the generated file. Your frontend build shouldn't need a Rust toolchain to typecheck, and a reviewer should see the shape change in the diff next to the migration that caused it.
 </Callout>
 
+## From code
+
+`umbral::typegen::typescript_for(&models)` is the pure function behind the command: no database, no registry. It resolves each foreign key against the models you pass it, so a slice holding only some of your models types a key to a `String` or `Uuid` primary key as `number`. To emit one model's interface and still type its keys correctly, pass the whole registry as the context:
+
+```rust
+let ts = umbral::typegen::typescript_resolving(
+    std::slice::from_ref(&post_meta),   // emit only this model
+    &umbral::migrate::registered_models(), // resolve keys against all of them
+    |_, _| false,                       // no field is optional
+);
+```
+
+The admin's [Schema API](/docs/v0.0.1/admin/schema-api) serves a model's type this way.
+
 ## Scope
 
 Types, not a client. This is the ORM's half: it's true for every umbral app whether or not it mounts `umbral-rest`. Request functions, URL builders and the auth plumbing need to know your *routes*, which is `umbral-openapi`'s job — and these types are what such a client would import.

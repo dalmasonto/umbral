@@ -237,11 +237,18 @@ pub fn registered_plugins() -> Vec<String> {
     names
 }
 
-/// The topological plugin order published by `App::build()` after its
-/// phase 1.5 sort. `None` until that runs; the CLI subcommands
-/// (`makemigrations`, `migrate`, `showmigrations`) call `App::build()`
-/// via `boot_for_management` before reaching the migration engine.
-static PLUGIN_ORDER: OnceLock<Vec<String>> = OnceLock::new();
+/// The installed plugins, in the topological order published by
+/// `App::build()` after its phase 1.5 sort. `None` until that runs; the CLI
+/// subcommands (`makemigrations`, `migrate`, `showmigrations`) call
+/// `App::build()` via `boot_for_management` before reaching the migration
+/// engine.
+///
+/// One cell serves two readers: [`plugin_order`] / [`plugin_order_opt`] map it
+/// to names (the migration engine's walk order), and [`plugin_info`] returns
+/// each plugin's declared dependencies and commands. They share a cell so
+/// the order and the facts about each plugin can never disagree, and so
+/// describing plugins adds no ambient global.
+static PLUGIN_ORDER: OnceLock<Vec<crate::plugin::PluginInfo>> = OnceLock::new();
 
 /// Per-model database alias (`Model::NAME -> alias`) published by
 /// `App::build()` after walking each registered plugin's
@@ -253,7 +260,7 @@ static MODEL_ALIASES: OnceLock<std::collections::HashMap<String, String>> = Once
 /// Publish the topological plugin order. Called by `App::build()` once
 /// the phase 1.5 sort has produced the order. Must include the
 /// implicit `"app"` plugin even when no real plugins are registered.
-pub(crate) fn init_plugin_order(order: Vec<String>) {
+pub(crate) fn init_plugin_order(order: Vec<crate::plugin::PluginInfo>) {
     PLUGIN_ORDER
         .set(order)
         .expect("umbral::migrate::init_plugin_order called more than once");
@@ -264,24 +271,40 @@ pub(crate) fn init_plugin_order(order: Vec<String>) {
 /// name). The fallback keeps existing M5 / M6 tests working without
 /// requiring them to wire a full plugin sort.
 pub fn plugin_order() -> Vec<String> {
-    PLUGIN_ORDER
-        .get()
-        .cloned()
-        .unwrap_or_else(registered_plugins)
+    match PLUGIN_ORDER.get() {
+        Some(plugins) => plugins.iter().map(|p| p.name.clone()).collect(),
+        None => registered_plugins(),
+    }
 }
 
 /// Non-panicking variant of [`plugin_order`]: returns `None` when neither
 /// `App::build()` has published a plugin order nor the model registry has
 /// been initialised.
 pub fn plugin_order_opt() -> Option<Vec<String>> {
-    if let Some(order) = PLUGIN_ORDER.get() {
-        return Some(order.clone());
+    if let Some(plugins) = PLUGIN_ORDER.get() {
+        return Some(plugins.iter().map(|p| p.name.clone()).collect());
     }
     let reg = REGISTRY.get()?;
     let mut names: Vec<String> = reg.iter().map(|(p, _)| p.clone()).collect();
     names.sort();
     names.dedup();
     Some(names)
+}
+
+/// Every installed plugin with its declared dependencies and the commands it
+/// contributes, in the order [`plugin_order`] walks them (dependencies first,
+/// the implicit `"app"` plugin last).
+///
+/// Unlike [`registered_plugins`], which lists only plugins that contributed at
+/// least one model, this lists every plugin `App::build()` installed, including
+/// pure-route and pure-middleware ones. Empty until `App::build()` has run:
+/// there is deliberately no fallback, because without a build nothing knows
+/// what was installed.
+///
+/// Read-only introspection for tooling (an admin "Plugins" screen, a doctor
+/// command). The plugin contract is unchanged.
+pub fn plugin_info() -> Vec<crate::plugin::PluginInfo> {
+    PLUGIN_ORDER.get().cloned().unwrap_or_default()
 }
 
 /// The client-facing API endpoints every registered plugin advertised
@@ -4154,8 +4177,70 @@ pub async fn check_pending_safety() -> Result<Vec<ClassifiedOp>, MigrateError> {
     check_pending_safety_in(Path::new(MIGRATIONS_DIR)).await
 }
 
+/// The tables the pending migrations of ONE run have created so far, in apply order
+/// (gaps8 #84).
+///
+/// [`classify_operation`] judges an operation alone, and a drop is destructive: it
+/// destroys the rows of a table that exists. But on a database where an EARLIER pending
+/// migration creates the table, nothing exists yet to destroy. That is every fresh
+/// database (a new deploy, a CI database, a new developer's checkout), where every
+/// migration is pending, so a historical, intended drop of a table an earlier migration of
+/// the same history creates must not read as `DESTROY DATA`. Without this the gate refuses
+/// `migrate` and `serve` on every fresh database for any app with a pre-gate drop.
+///
+/// Only a table created (or renamed to) by an operation of this very run counts. A table
+/// that existed before the run, an out-of-band one, and anything created by raw SQL stay
+/// as classified, so the gate remains fully on for existing data.
+#[derive(Default)]
+struct CreatedInRun {
+    tables: std::collections::HashSet<String>,
+}
+
+impl CreatedInRun {
+    /// Classify `op` as [`classify_operation`] does, except that a drop of a table this run
+    /// has already created is `Safe`; then record what `op` itself creates, renames or drops.
+    fn classify(&mut self, op: &Operation) -> OpSafety {
+        let mut safety = classify_operation(op);
+        let drops_a_table_this_run_created = match op {
+            Operation::DropTable { table } | Operation::DropColumn { table, .. } => {
+                self.tables.contains(table)
+            }
+            Operation::DropM2MTable { junction_table } => self.tables.contains(junction_table),
+            _ => false,
+        };
+        if safety.is_unsafe() && drops_a_table_this_run_created {
+            safety = OpSafety::Safe;
+        }
+        match op {
+            Operation::CreateTable { table, .. } => {
+                self.tables.insert(table.clone());
+            }
+            Operation::CreateM2MTable { junction_table, .. } => {
+                self.tables.insert(junction_table.clone());
+            }
+            Operation::RenameTable { from, to } => {
+                if self.tables.remove(from) {
+                    self.tables.insert(to.clone());
+                }
+            }
+            Operation::DropTable { table } => {
+                self.tables.remove(table);
+            }
+            Operation::DropM2MTable { junction_table } => {
+                self.tables.remove(junction_table);
+            }
+            _ => {}
+        }
+        safety
+    }
+}
+
 /// [`check_pending_safety`] against an explicit migrations directory.
 /// The seam tests use to point at a fixture tree.
+///
+/// A drop of a table that an earlier pending migration of this same run creates is `Safe`
+/// (gaps8 #84): on a fresh database there is nothing to destroy. A drop of anything that
+/// existed before the run is still `Unsafe`.
 pub async fn check_pending_safety_in(dir: &Path) -> Result<Vec<ClassifiedOp>, MigrateError> {
     let applied = match crate::db::pool_dispatched() {
         crate::db::DbPool::Sqlite(pool) => {
@@ -4172,6 +4257,7 @@ pub async fn check_pending_safety_in(dir: &Path) -> Result<Vec<ClassifiedOp>, Mi
     let env_raw = std::env::var(ALLOW_DESTRUCTIVE_ENV).ok();
 
     let mut out: Vec<ClassifiedOp> = Vec::new();
+    let mut created_in_run = CreatedInRun::default();
     for entry in &report.entries {
         if entry.status != MigrationStatus::Pending {
             continue;
@@ -4185,7 +4271,7 @@ pub async fn check_pending_safety_in(dir: &Path) -> Result<Vec<ClassifiedOp>, Mi
                 plugin: entry.plugin.clone(),
                 migration: entry.name.clone(),
                 op: op.clone(),
-                safety: classify_operation(op),
+                safety: created_in_run.classify(op),
                 preapproved,
             });
         }

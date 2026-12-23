@@ -285,9 +285,10 @@ pub(crate) fn build_to_one_select<Leaf: Model>(
 
     // Project the leaf's own columns, aliased to their bare names so `Leaf`'s
     // `FromRow` reads them by field name regardless of the JOIN aliasing.
+    // gaps8 #45: an xml / ltree / bit varying column is read as `CAST(.. AS text)`.
     for f in Leaf::FIELDS {
         q.expr_as(
-            Expr::col((near_alias.clone(), Alias::new(f.name))),
+            super::typed_column_expr(Expr::col((near_alias.clone(), Alias::new(f.name))), f.ty),
             Alias::new(f.name),
         );
     }
@@ -495,9 +496,13 @@ fn build_leaf_select<Leaf: Model>(path: &RelPath) -> Result<(SelectStatement, St
     q.from(crate::db::router::schema_qualified_table(leaf_table));
     // Project the leaf's own columns (bare names) so `Leaf`'s `FromRow` reads
     // them; never pull a junction's id columns into the row.
+    // gaps8 #45: an xml / ltree / bit varying column is read as `CAST(.. AS text)`.
     for f in Leaf::FIELDS {
         q.expr_as(
-            Expr::col((Alias::new(leaf_table), Alias::new(f.name))),
+            super::typed_column_expr(
+                Expr::col((Alias::new(leaf_table), Alias::new(f.name))),
+                f.ty,
+            ),
             Alias::new(f.name),
         );
     }

@@ -295,6 +295,17 @@ pub(crate) async fn dispatch_action(
                 .body(axum::body::Body::empty())
                 .unwrap_or_else(|_| StatusCode::OK.into_response())
         }
+        Ok(ActionResult::OpenRecord { table: t, id }) => {
+            let trigger = serde_json::json!({ "openSheet": { "table": t, "id": id } });
+            axum::response::Response::builder()
+                .status(StatusCode::OK)
+                .header("HX-Trigger", trigger.to_string())
+                .body(axum::body::Body::empty())
+                .unwrap_or_else(|_| StatusCode::OK.into_response())
+        }
+        // Deprecated in favour of `OpenRecord`, but still answered exactly as
+        // before (the id stays a JSON number) so an existing action keeps working.
+        #[allow(deprecated)]
         Ok(ActionResult::OpenSheet { table: t, id }) => {
             let trigger = serde_json::json!({ "openSheet": { "table": t, "id": id } });
             axum::response::Response::builder()

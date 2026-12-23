@@ -393,6 +393,44 @@ pub fn typed_cmp_condition(
     predicate.map(|p| Condition::all().add(p))
 }
 
+/// A half-open time window on a `Timestamptz` column: `col >= start AND col < end`,
+/// with either bound optional (`None` leaves that side open).
+///
+/// The bounds are bound as typed instants (`DateTime<Utc>`), the same value the
+/// write path binds when it stores a timestamp (`json_to_sea_value`), never as
+/// text. That is what makes the comparison right on both backends: Postgres
+/// compares `timestamptz` to `timestamptz`, and SQLite compares two strings
+/// produced by the same encoder, so the order is the chronological one whatever
+/// sub-second precision either side carries. ([`typed_cmp_condition`] compares a
+/// timestamp as the string it was given, which is only correct when that string
+/// happens to be in the stored format.)
+///
+/// Returns `None` when `col` is not a `Timestamptz` column of `meta` (unknown, or
+/// of another type). As with [`typed_eq_condition`], a `None` obliges the caller
+/// to produce NO ROWS or an error, never to drop the predicate (gaps3 #56). With
+/// both bounds `None` the condition is empty and matches every row.
+pub fn typed_timestamp_window(
+    meta: &ModelMeta,
+    col: &str,
+    start: Option<chrono::DateTime<chrono::Utc>>,
+    end: Option<chrono::DateTime<chrono::Utc>>,
+) -> Option<Condition> {
+    let meta_col = meta.fields.iter().find(|c| c.name == col)?;
+    if !matches!(meta_col.ty, SqlType::Timestamptz) {
+        return None;
+    }
+    let instant =
+        |at: chrono::DateTime<chrono::Utc>| SeaValue::ChronoDateTimeUtc(Some(Box::new(at)));
+    let mut window = Condition::all();
+    if let Some(start) = start {
+        window = window.add(Expr::col(Alias::new(col)).gte(instant(start)));
+    }
+    if let Some(end) = end {
+        window = window.add(Expr::col(Alias::new(col)).lt(instant(end)));
+    }
+    Some(window)
+}
+
 impl<'a> DynQuerySet<'a> {
     /// Start a `SELECT` against the model's table. The column list
     /// defaults to every field in declaration order; restrict it with
@@ -1070,6 +1108,23 @@ impl<'a> DynQuerySet<'a> {
         match typed_eq_condition(self.meta, col, value) {
             Some(cond) => self.where_clauses.push(cond),
             None => self.where_clauses.push(never_matches()),
+        }
+        self
+    }
+
+    /// Add `WHERE <col> IS NULL`.
+    ///
+    /// Fails closed like [`Self::filter_eq_string`] (gaps3 #56): a column the
+    /// model does not have adds a predicate that matches NOTHING, never one that
+    /// is dropped, because a dropped predicate widens the query to the whole table
+    /// (and a `delete()` after it to every row). A column that can never be null
+    /// matches nothing too, which is just what `IS NULL` means there.
+    pub fn filter_is_null(mut self, col: &str) -> Self {
+        if self.meta.fields.iter().any(|c| c.name == col) {
+            self.where_clauses
+                .push(Condition::all().add(Expr::col(Alias::new(col)).is_null()));
+        } else {
+            self.where_clauses.push(never_matches());
         }
         self
     }

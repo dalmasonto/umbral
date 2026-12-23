@@ -1764,11 +1764,11 @@ pub async fn create_superuser(
 ) -> Result<AuthUser, AuthError> {
     // Low-level, like every other creation helper: it inserts a row and
     // does NOT run the password-strength policy. By design, the low-level
-    // create_superuser doesn't validate; only the
-    // registration boundary (the `register` route) and any custom signup
-    // form do. A trusted operator path (the `createsuperuser` command, a
-    // seed script, a test) chooses the password deliberately, so there's
-    // nothing to gate here.
+    // create_superuser doesn't validate; the boundaries that take a password
+    // from a person do: the `register` route, any custom signup form and
+    // (gaps8 #86) the `createsuperuser` command, which checks the policy
+    // before it calls this. A seed script or a test that calls this directly
+    // chooses its password deliberately, so there's nothing to gate here.
     insert_user(username, email, plaintext, true, true).await
 }
 
@@ -2010,6 +2010,14 @@ where
 /// - `--noinput` - fail if any required value is missing instead of
 ///   prompting. Useful in CI / containers / declarative seed paths.
 ///   Reads password from `UMBRAL_SUPERUSER_PASSWORD` when set.
+///
+/// The password is checked against the configured password policy
+/// ([`validate_password`], gaps8 #86), exactly as a signup is. A password that was
+/// SUPPLIED (`--noinput`, or `UMBRAL_SUPERUSER_PASSWORD`) and fails the policy is an
+/// error: nobody is there to confirm anything. A password TYPED at the prompt that
+/// fails shows its reasons and asks `Bypass password validation and create user
+/// anyway? [y/N]`, the same escape hatch Django gives; anything but `y` / `yes`
+/// refuses.
 #[derive(Debug, Default)]
 pub struct CreateSuperuserCommand;
 
@@ -2060,7 +2068,16 @@ impl umbral::cli::PluginCommand for CreateSuperuserCommand {
             None,
             Some(validate_email_input),
         )?;
-        let password = resolve_password(noinput)?;
+        let (password, source) = resolve_password(noinput)?;
+        // gaps8 #86: every other password path validates; this one used to hand
+        // the raw value straight to the hasher.
+        check_superuser_password(
+            &password,
+            &username,
+            &email,
+            source,
+            &mut confirm_bypass_on_terminal,
+        )?;
 
         let user = create_superuser(&username, &email, &password)
             .await
@@ -2192,13 +2209,82 @@ fn resolve_or_prompt(
     }
 }
 
+/// How a `createsuperuser` password reached the command, which decides what a
+/// policy failure means (gaps8 #86).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PasswordSource {
+    /// From `UMBRAL_SUPERUSER_PASSWORD`: nobody is typing, so a policy failure is
+    /// an error and there is nothing to confirm.
+    Supplied,
+    /// Typed at the no-echo prompt: a person is there, so a policy failure shows
+    /// its reasons and offers the confirmed bypass.
+    Prompted,
+}
+
+/// Check `password` against the password policy before a superuser is created
+/// (gaps8 #86), with the username and email as context so the similarity
+/// validator can see them.
+///
+/// A [`PasswordSource::Supplied`] password that fails is an error. A
+/// [`PasswordSource::Prompted`] one calls `confirm_bypass` with the reasons and is
+/// accepted only if it returns `true`. `confirm_bypass` is never called for a
+/// password that passes, nor for a supplied one.
+fn check_superuser_password(
+    password: &str,
+    username: &str,
+    email: &str,
+    source: PasswordSource,
+    confirm_bypass: &mut dyn FnMut(&[String]) -> bool,
+) -> Result<(), umbral::cli::CliError> {
+    let Err(reasons) =
+        validate_password(password, &PasswordContext::new(Some(username), Some(email)))
+    else {
+        return Ok(());
+    };
+    match source {
+        PasswordSource::Prompted if confirm_bypass(&reasons) => Ok(()),
+        PasswordSource::Prompted => Err(format!(
+            "umbral createsuperuser: password rejected by the password policy: {} \
+             (no superuser was created)",
+            reasons.join(" ")
+        )
+        .into()),
+        PasswordSource::Supplied => Err(format!(
+            "umbral createsuperuser: the supplied password was rejected by the password \
+             policy: {} Pick a stronger UMBRAL_SUPERUSER_PASSWORD, or run without \
+             --noinput to be asked whether to bypass the policy.",
+            reasons.join(" ")
+        )
+        .into()),
+    }
+}
+
+/// Show the policy failures and ask on the terminal whether to create the user
+/// anyway. Only `y` / `yes` (any case) confirms; anything else, an empty line or
+/// end of input included, refuses.
+fn confirm_bypass_on_terminal(reasons: &[String]) -> bool {
+    use std::io::{BufRead, Write};
+    eprintln!("This password does not pass the password policy:");
+    for reason in reasons {
+        eprintln!("  - {reason}");
+    }
+    eprint!("Bypass password validation and create user anyway? [y/N]: ");
+    let _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    if std::io::stdin().lock().read_line(&mut answer).is_err() {
+        return false;
+    }
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
 /// Get the password - env var -> confirm-prompt with no-echo. Refuses
-/// to proceed when the two confirmation entries don't match.
-fn resolve_password(noinput: bool) -> Result<String, umbral::cli::CliError> {
+/// to proceed when the two confirmation entries don't match. Reports where the
+/// password came from so the caller can apply the right policy behaviour.
+fn resolve_password(noinput: bool) -> Result<(String, PasswordSource), umbral::cli::CliError> {
     if let Ok(v) = std::env::var("UMBRAL_SUPERUSER_PASSWORD")
         && !v.is_empty()
     {
-        return Ok(v);
+        return Ok((v, PasswordSource::Supplied));
     }
     if noinput {
         return Err(
@@ -2215,7 +2301,95 @@ fn resolve_password(noinput: bool) -> Result<String, umbral::cli::CliError> {
     if first != second {
         return Err("umbral createsuperuser: passwords do not match".into());
     }
-    Ok(first)
+    Ok((first, PasswordSource::Prompted))
+}
+
+#[cfg(test)]
+mod superuser_password_tests {
+    use super::*;
+
+    const WEAK: &str = "password1";
+    const STRONG: &str = "correct-horse-battery-9";
+
+    /// gaps8 #86: a password that passes the policy is accepted and nobody is asked.
+    #[test]
+    fn a_strong_password_is_accepted_without_asking_anyone() {
+        for source in [PasswordSource::Supplied, PasswordSource::Prompted] {
+            let mut asked = false;
+            let mut confirm = |_: &[String]| {
+                asked = true;
+                true
+            };
+            check_superuser_password(STRONG, "admin", "admin@example.com", source, &mut confirm)
+                .expect("a strong password is accepted");
+            assert!(
+                !asked,
+                "a passing password must not trigger the bypass prompt"
+            );
+        }
+    }
+
+    /// `--noinput` / `UMBRAL_SUPERUSER_PASSWORD`: a policy failure is an error, with the
+    /// reasons in it, and the bypass is never offered (nobody is there to answer).
+    #[test]
+    fn a_supplied_weak_password_is_an_error_and_never_offers_the_bypass() {
+        let mut asked = false;
+        let mut confirm = |_: &[String]| {
+            asked = true;
+            true
+        };
+        let err = check_superuser_password(
+            WEAK,
+            "admin",
+            "admin@example.com",
+            PasswordSource::Supplied,
+            &mut confirm,
+        )
+        .expect_err("a supplied weak password must be refused");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("too common"),
+            "the error must carry the policy's reason; got: {msg}"
+        );
+        assert!(!asked, "a supplied password must never be offered a bypass");
+    }
+
+    /// Interactive: the reasons are shown to the confirmation, and only a yes lets the
+    /// weak password through.
+    #[test]
+    fn a_prompted_weak_password_needs_the_operators_confirmation() {
+        let mut shown: Vec<String> = Vec::new();
+        let mut decline = |reasons: &[String]| {
+            shown = reasons.to_vec();
+            false
+        };
+        let err = check_superuser_password(
+            WEAK,
+            "admin",
+            "admin@example.com",
+            PasswordSource::Prompted,
+            &mut decline,
+        )
+        .expect_err("declining the bypass must refuse the password");
+        assert!(
+            shown.iter().any(|r| r.contains("too common")),
+            "the confirmation must be shown the reasons; got: {shown:?}"
+        );
+        assert!(
+            err.to_string().contains("no superuser was created"),
+            "the refusal must say nothing was created; got: {err}"
+        );
+
+        let mut accept = |_: &[String]| true;
+        check_superuser_password(
+            WEAK,
+            "admin",
+            "admin@example.com",
+            PasswordSource::Prompted,
+            &mut accept,
+        )
+        .expect("a confirmed bypass lets the weak password through");
+    }
 }
 
 #[cfg(test)]

@@ -224,9 +224,16 @@ pub(crate) async fn accessible_widget_sections_json(
 ///   not permitted to see — is ignored. The layout is a preference, never a
 ///   permission: it must not be able to conjure a widget the permission filter
 ///   already removed.
+/// - A saved span that `PUT /dashboard/layout` would refuse (off the 12-column
+///   grid, or no rows) is not drawn: the widget keeps its own default size, at
+///   its saved position, and a warning names the user and the widget. Old data
+///   must not fail the dashboard, and it must not draw a sliver the developer
+///   never declared; the user's next save replaces it. The read side only hands
+///   out spans the write side accepts ([`crate::widgets::Span::is_valid`]).
 pub(crate) fn apply_saved_layout(
     sections: Vec<serde_json::Value>,
     layout: &[crate::widgets::WidgetInstance],
+    user_id: i64,
 ) -> Vec<serde_json::Value> {
     if layout.is_empty() {
         return sections;
@@ -260,7 +267,15 @@ pub(crate) fn apply_saved_layout(
                     .unwrap_or_default()
                     .to_string();
                 if let Some(span) = spans.get(key.as_str()) {
-                    w["span"] = serde_json::json!({ "cols": span.cols, "rows": span.rows });
+                    if span.is_valid() {
+                        w["span"] = serde_json::json!({ "cols": span.cols, "rows": span.rows });
+                    } else {
+                        tracing::warn!(
+                            user = user_id, widget = %key, cols = span.cols, rows = span.rows,
+                            "umbral-admin: a saved dashboard span is off the grid; the widget \
+                             keeps its default size until the next save replaces it"
+                        );
+                    }
                 }
                 match position.get(key.as_str()) {
                     Some(&at) => placed.push((at, w)),
@@ -281,12 +296,31 @@ pub(crate) fn apply_saved_layout(
 ///
 /// A layout that fails to parse is treated as "no layout" rather than an error:
 /// a mangled preference blob should cost you your custom arrangement, not your
-/// whole dashboard.
+/// whole dashboard. Both that and a failed read are logged as a warning naming
+/// the user, never swallowed.
 pub(crate) async fn saved_layout(user_id: i64) -> Vec<crate::widgets::WidgetInstance> {
-    let Ok(prefs) = crate::models::fetch_or_default(user_id).await else {
-        return Vec::new();
+    let prefs = match crate::models::fetch_or_default(user_id).await {
+        Ok(prefs) => prefs,
+        Err(e) => {
+            tracing::warn!(
+                user = user_id, error = %e,
+                "umbral-admin: the saved dashboard layout could not be read; \
+                 showing the default arrangement"
+            );
+            return Vec::new();
+        }
     };
-    serde_json::from_str(&prefs.dashboard_layout).unwrap_or_default()
+    match serde_json::from_str(&prefs.dashboard_layout) {
+        Ok(layout) => layout,
+        Err(e) => {
+            tracing::warn!(
+                user = user_id, error = %e,
+                "umbral-admin: the saved dashboard layout is not readable; \
+                 showing the default arrangement"
+            );
+            Vec::new()
+        }
+    }
 }
 
 // =========================================================================

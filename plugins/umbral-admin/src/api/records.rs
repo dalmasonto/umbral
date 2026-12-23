@@ -1,0 +1,805 @@
+//! One record through the JSON API: `GET`, `POST`, `PATCH` and `DELETE` on
+//! `<admin base>/api/models/{table}[/{id}]`.
+//!
+//! Reading is typed JSON: numbers stay numbers, booleans stay booleans, and
+//! every related record is a link target `{ id, table, label }` the client can
+//! open without guessing a URL.
+//!
+//! Writing is a second TRANSPORT onto the template admin's one write pipeline,
+//! not a second implementation of it. A JSON body is turned into the same
+//! `(field, value)` pairs the HTML form posts and handed to
+//! `crud::{create,update}_parent_and_inlines_pub`, so the readonly / `noform` /
+//! `noedit` / privileged guards, `validate_form`, the atomic parent + inlines +
+//! many-to-many transaction and the audit log are the template admin's own.
+//! The two transports cannot diverge on what they accept or write.
+//!
+//! What differs, deliberately:
+//!
+//! - **Unknown and secret fields are rejected, not ignored.** A body that names
+//!   a column the schema does not list is a client bug; saying nothing would
+//!   let it believe the write landed. A secret column gets the same answer as a
+//!   column that does not exist, so a response never confirms one is there.
+//!   Fields the client may legitimately echo back (the primary key, readonly,
+//!   `noedit`, framework-stamped columns) are skipped silently instead.
+//! - **PATCH is partial.** A key that is absent keeps its value. The form path
+//!   treats an absent checkbox as "unchecked" and an absent many-to-many field
+//!   as "nothing selected"; neither reading is right for JSON, so only the
+//!   fields and relations the body names are validated and written.
+//! - **References are checked.** A foreign key or many-to-many id that names no
+//!   row is a field error, not a database failure.
+//! - **Inline rows** (a child model's rows edited on the parent) travel in the
+//!   same document and write; see [`super::inline_rows`].
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use serde_json::{Map, Value, json};
+use umbral::migrate::{Column, M2MRelation, ModelMeta};
+use umbral::orm::write::WriteError;
+use umbral::orm::{DynError, DynQuerySet, SqlType};
+use umbral::web::{HeaderMap, IntoResponse, Json, Response, StatusCode};
+
+use super::error::ApiError;
+use super::list::{link_foreign_keys, related_labels};
+use super::model::{self, ModelCx};
+use super::{actions, csrf, inline_rows, labels};
+use crate::AdminState;
+use crate::config::{Action, AdminConfig};
+use crate::discovery::{discover_models, find_model, pk_column};
+use crate::error::AdminError;
+use crate::handlers::crud;
+use crate::permcheck::{Action as Perm, AdminPerms};
+use crate::rows::readonly_set;
+use crate::util::{is_unique_violation, parse_unique_violation_column};
+use crate::view::{input_kind, validate_form};
+
+/// `GET /api/models/{table}/{id}`.
+pub(crate) async fn detail(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Path((table, id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let cx = model::resolve(&headers, &table, Perm::View).await?;
+    let pk = primary_key(&cx.meta)?;
+    Ok(Json(document(&state, &cx, pk, &id).await?))
+}
+
+/// `POST /api/models/{table}`: create a record, answering `201` with it.
+pub(crate) async fn create(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Path(table): Path<String>,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    csrf::verify(&headers)?;
+    let cx = model::resolve(&headers, &table, Perm::Add).await?;
+    let cfg = state.config_for(&table);
+    let pk = primary_key(&cx.meta)?;
+    let mut body = json_object(&body)?;
+    let inline_body = body.remove("inlines");
+    let mut plan = prepare(&cx.meta, cfg, &body, false).await?;
+    if let Some(rows) = &inline_body {
+        inline_rows::prepare(&cx, cfg, rows, None, &mut plan).await?;
+    }
+    let plan = finish(plan)?;
+
+    let id = crud::create_parent_and_inlines_pub(&cx.meta, &plan.form, cfg, &plan.multi, &cx.user)
+        .await
+        .map_err(write_failure)?;
+    audit(&cx, "create", &id, &plan.audit_detail()).await;
+
+    let document = present(&state, &cx, pk, &id).await?;
+    Ok((StatusCode::CREATED, Json(document)).into_response())
+}
+
+/// `PATCH /api/models/{table}/{id}`: change the fields (and relations) the
+/// body names, answering `200` with the record as it now is.
+pub(crate) async fn update(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Path((table, id)): Path<(String, String)>,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    csrf::verify(&headers)?;
+    let cx = model::resolve(&headers, &table, Perm::Change).await?;
+    let cfg = state.config_for(&table);
+    let pk = primary_key(&cx.meta)?;
+    let mut body = json_object(&body)?;
+    let inline_body = body.remove("inlines");
+    // A missing record is a 404 whatever the body says.
+    if !exists(&cx.meta, pk, &id).await? {
+        return Err(not_found(&table, &id));
+    }
+    let mut plan = prepare(&cx.meta, cfg, &body, true).await?;
+    if let Some(rows) = &inline_body {
+        inline_rows::prepare(&cx, cfg, rows, Some(id.as_str()), &mut plan).await?;
+    }
+    let plan = finish(plan)?;
+
+    // A body that names nothing writable changes nothing and is not audited.
+    if !plan.form.is_empty() || !plan.named_m2m.is_empty() || !plan.inline_changes.is_empty() {
+        // The save path replaces EVERY many-to-many relation of the model it is
+        // given (an absent field means "nothing selected" to a form). Giving it
+        // only the relations this body names is what makes PATCH partial.
+        let mut write_meta = cx.meta.clone();
+        write_meta
+            .m2m_relations
+            .retain(|rel| plan.named_m2m.contains(&rel.field_name));
+        crud::update_parent_and_inlines_pub(
+            &write_meta,
+            pk,
+            &id,
+            &plan.form,
+            cfg,
+            &plan.multi,
+            &cx.user,
+        )
+        .await
+        .map_err(write_failure)?;
+        audit(&cx, "update", &id, &plan.audit_detail()).await;
+    }
+    Ok(Json(present(&state, &cx, pk, &id).await?))
+}
+
+/// `DELETE /api/models/{table}/{id}`: `204` when the record is gone.
+///
+/// A soft-delete model moves the record to the trash instead (the same
+/// behaviour as every other delete in the framework).
+pub(crate) async fn delete(
+    headers: HeaderMap,
+    Path((table, id)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    csrf::verify(&headers)?;
+    let cx = model::resolve(&headers, &table, Perm::Delete).await?;
+    let pk = primary_key(&cx.meta)?;
+
+    let removed = DynQuerySet::for_meta(&cx.meta)
+        .filter_eq_string(&pk.name, &id)
+        .delete()
+        .await
+        .map_err(delete_failure)?;
+    if removed == 0 {
+        return Err(not_found(&table, &id));
+    }
+    audit(&cx, "delete", &id, "").await;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+// ---------------------------------------------------------------------------
+// The record document
+// ---------------------------------------------------------------------------
+
+/// What a write answers with: the full record document when the viewer may
+/// view the model, otherwise just enough to say what was written. A user who
+/// may add or change a record but not view it must not be able to read it back
+/// through the response to their own write.
+async fn present(
+    state: &AdminState,
+    cx: &ModelCx,
+    pk: &Column,
+    id: &str,
+) -> Result<Value, ApiError> {
+    if cx.perms.can_view {
+        return document(state, cx, pk, id).await;
+    }
+    Ok(json!({
+        "table": cx.meta.table,
+        "pk": pk.name,
+        "id": typed_id(pk, id),
+        "perms": perms_json(&cx.perms),
+    }))
+}
+
+/// The record `id` of `cx.meta` with everything a screen needs to render it:
+///
+/// - `record`: typed values, every secret and private column absent, every
+///   foreign key a link target;
+/// - `link`, `label`: how the record names itself as a link target;
+/// - `m2m`: each many-to-many relation's selection as link targets;
+/// - `inlines`: the child rows edited on this record, see [`inline_rows`];
+/// - `reverse`: the admin models that point at this record, with a count;
+/// - `perms` and `row_actions`: what the viewer may do with it.
+async fn document(
+    state: &AdminState,
+    cx: &ModelCx,
+    pk: &Column,
+    id: &str,
+) -> Result<Value, ApiError> {
+    let meta = &cx.meta;
+    let visible: Vec<String> = meta
+        .fields
+        .iter()
+        .filter(|c| !labels::is_hidden_column(c))
+        .map(|c| c.name.clone())
+        .collect();
+    let mut row = DynQuerySet::for_meta(meta)
+        .select_cols(&visible)
+        .filter_eq_string(&pk.name, id)
+        .limit(1)
+        .fetch_as_json()
+        .await
+        .map_err(|e| internal("record", &meta.table, e))?
+        .pop()
+        .ok_or_else(|| not_found(&meta.table, id))?;
+
+    // The label is read from the raw row, before its foreign keys become links.
+    let pk_value = row.get(&pk.name).cloned().unwrap_or(Value::Null);
+    let key = labels::value_key(&pk_value).unwrap_or_else(|| id.to_string());
+    let label = labels::label_for_row(meta, &row).unwrap_or_else(|| key.clone());
+
+    for col in &meta.fields {
+        if labels::is_hidden_column(col) {
+            continue;
+        }
+        if let (SqlType::ForeignKey, Some(target)) = (col.ty, col.fk_target.as_deref()) {
+            link_foreign_keys(cx, std::slice::from_mut(&mut row), &col.name, target).await;
+        }
+    }
+
+    let mut m2m = Map::new();
+    for rel in &meta.m2m_relations {
+        m2m.insert(
+            rel.field_name.clone(),
+            Value::Array(m2m_links(cx, pk, &key, rel).await?),
+        );
+    }
+
+    let configured: &[Action] = state
+        .config_for(&meta.table)
+        .map(|c| c.actions.as_slice())
+        .unwrap_or(&[]);
+    let effective = crate::config::effective_actions(configured, meta.soft_delete, false);
+    let catalog = actions::catalog(&cx.user, &cx.perms, &effective, false).await;
+
+    Ok(json!({
+        "table": meta.table,
+        "pk": pk.name,
+        "soft_delete": meta.soft_delete,
+        "label": label,
+        "link": { "id": pk_value, "table": meta.table, "label": label },
+        "record": Value::Object(row),
+        "m2m": m2m,
+        "inlines": inline_rows::section(state, cx, &key).await?,
+        "reverse": reverse_relations(state, cx, &key).await,
+        "perms": perms_json(&cx.perms),
+        "row_actions": catalog.row_keys,
+    }))
+}
+
+fn perms_json(perms: &AdminPerms) -> Value {
+    json!({
+        "view": perms.can_view,
+        "add": perms.can_add,
+        "change": perms.can_change,
+        "delete": perms.can_delete,
+    })
+}
+
+/// The current selection of one many-to-many relation, as link targets.
+///
+/// Labels follow the same rule as foreign keys: only revealed when the viewer
+/// may view the related model.
+async fn m2m_links(
+    cx: &ModelCx,
+    pk: &Column,
+    pk_value: &str,
+    rel: &M2MRelation,
+) -> Result<Vec<Value>, ApiError> {
+    let meta = &cx.meta;
+    let Some((_, target)) = find_model(&rel.target_table) else {
+        tracing::warn!(
+            table = %meta.table,
+            field = %rel.field_name,
+            target = %rel.target_table,
+            "umbral-admin: api record: many-to-many target is not a registered model"
+        );
+        return Ok(Vec::new());
+    };
+    let child_pk = primary_key(&target)?;
+    let parent = umbral::orm::write::json_to_sea_value(
+        pk.ty,
+        &Value::String(pk_value.to_string()),
+        false,
+        &pk.name,
+        None,
+    )
+    .map_err(|e| internal("m2m parent key", &meta.table, e))?;
+    let junction = format!("{}_{}", meta.table, rel.field_name);
+    let mut ids = umbral::orm::load_junction_selection(
+        &junction,
+        parent,
+        child_pk.ty,
+        Some(meta.name.as_str()),
+    )
+    .await
+    .map_err(|e| internal("m2m selection", &meta.table, e))?;
+    ids.sort_by(|a, b| match (a.parse::<i64>(), b.parse::<i64>()) {
+        (Ok(x), Ok(y)) => x.cmp(&y),
+        _ => a.cmp(b),
+    });
+    let by_id = related_labels(cx, &rel.target_table, &ids).await;
+    Ok(ids
+        .iter()
+        .map(|id| {
+            json!({
+                "id": typed_id(child_pk, id),
+                "table": rel.target_table,
+                "label": by_id.get(id),
+            })
+        })
+        .collect())
+}
+
+/// The admin models with a foreign key to this record, each with how many
+/// records of it point here. Only models the viewer could open themselves are
+/// listed, so the section never names a model the sidebar hides. (Every
+/// discovered model is in the admin: the registry holds only the EXPLICIT
+/// registrations that customise one, so it is not a membership test.)
+async fn reverse_relations(state: &AdminState, cx: &ModelCx, pk_value: &str) -> Vec<Value> {
+    let discovered = discover_models();
+    let mut related: Vec<(String, &ModelMeta, &str)> = Vec::new();
+    for (owner, child) in &discovered {
+        if !AdminPerms::for_viewer(cx.codenames.as_ref(), owner, &child.table).can_view {
+            continue;
+        }
+        for col in &child.fields {
+            if matches!(col.ty, SqlType::ForeignKey)
+                && col.fk_target.as_deref() == Some(cx.meta.table.as_str())
+                && !labels::is_hidden_column(col)
+            {
+                related.push((state.registry.label_for(child), child, col.name.as_str()));
+            }
+        }
+    }
+    related.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(b.2)));
+
+    let counted = related.into_iter().map(|(label, child, field)| async move {
+        let count = match DynQuerySet::for_meta(child)
+            .filter_eq_string(field, pk_value)
+            .count()
+            .await
+        {
+            Ok(n) => json!(n),
+            Err(e) => {
+                tracing::warn!(
+                    table = %child.table,
+                    field,
+                    error = %e,
+                    "umbral-admin: api record: reverse-relation count failed"
+                );
+                Value::Null
+            }
+        };
+        json!({ "table": child.table, "label": label, "field": field, "count": count })
+    });
+    futures_util::future::join_all(counted).await
+}
+
+/// A primary-key value in its true JSON shape: a number for an integer key, a
+/// string otherwise.
+pub(super) fn typed_id(pk: &Column, raw: &str) -> Value {
+    if matches!(
+        pk.ty,
+        SqlType::SmallInt | SqlType::Integer | SqlType::BigInt
+    ) && let Ok(n) = raw.parse::<i64>()
+    {
+        return json!(n);
+    }
+    Value::String(raw.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// From a JSON body to the write pipeline
+// ---------------------------------------------------------------------------
+
+/// A request body, translated into what the form pipeline takes.
+#[derive(Default)]
+pub(super) struct WritePlan {
+    /// Scalar and foreign-key columns, as the strings the form pipeline parses.
+    pub(super) form: HashMap<String, String>,
+    /// Every non-column pair the save path reads: `m2m_<field>` (one per
+    /// selected related id) and the `inline-<table>-<i>-<field>` formset pairs.
+    pub(super) multi: Vec<(String, String)>,
+    /// The many-to-many relations the body names, with the ids it selects.
+    pub(super) named_m2m: HashSet<String>,
+    m2m_ids: BTreeMap<String, Vec<String>>,
+    /// What the inline rows do, per inline (`"<table> +1 ~2 -0"`), for the
+    /// audit entry. Empty when the body writes no inline row.
+    pub(super) inline_changes: Vec<String>,
+    /// Everything wrong with the body so far, by field.
+    pub(super) errors: BTreeMap<String, Vec<String>>,
+}
+
+impl WritePlan {
+    pub(super) fn reject(&mut self, field: &str, message: &str) {
+        self.errors
+            .entry(field.to_string())
+            .or_default()
+            .push(message.to_string());
+    }
+
+    /// The audit entry's note about inline rows, or nothing.
+    fn audit_detail(&self) -> String {
+        if self.inline_changes.is_empty() {
+            return String::new();
+        }
+        format!("; inlines {}", self.inline_changes.join(", "))
+    }
+}
+
+/// Translate `body` for `meta`, deciding per key whether it is written,
+/// silently skipped (a client echoing a record back) or refused.
+fn plan(meta: &ModelMeta, cfg: Option<&AdminConfig>, body: &Map<String, Value>) -> WritePlan {
+    let readonly = readonly_set(meta, cfg);
+    let password_field = cfg.and_then(|c| c.password_field.as_deref());
+    let mut plan = WritePlan::default();
+    for (name, value) in body {
+        if let Some(rel) = meta.m2m_relations.iter().find(|r| &r.field_name == name) {
+            match relation_ids(value) {
+                Some(ids) => {
+                    plan.named_m2m.insert(name.clone());
+                    plan.multi
+                        .extend(ids.iter().map(|id| (format!("m2m_{name}"), id.clone())));
+                    plan.m2m_ids.insert(rel.field_name.clone(), ids);
+                }
+                None => plan.reject(name, "Expected a list of ids."),
+            }
+            continue;
+        }
+        let Some(col) = meta.fields.iter().find(|c| &c.name == name) else {
+            plan.reject(name, "Unknown field.");
+            continue;
+        };
+        // The same words as for a column that does not exist: a response must
+        // not confirm that a secret column is there.
+        if labels::is_hidden_column(col) {
+            plan.reject(name, "Unknown field.");
+            continue;
+        }
+        if password_field == Some(name.as_str()) {
+            plan.reject(name, "This field cannot be written through this endpoint.");
+            continue;
+        }
+        if server_managed(col) || readonly.contains(name) {
+            continue;
+        }
+        match form_string(col, value) {
+            Ok(text) => {
+                plan.form.insert(name.clone(), text);
+            }
+            Err(message) => plan.reject(name, &message),
+        }
+    }
+    plan
+}
+
+/// Columns the server owns: a client echoing a record back may send them, and
+/// they are skipped rather than written.
+pub(super) fn server_managed(col: &Column) -> bool {
+    col.primary_key
+        || col.auto_now
+        || col.auto_now_add
+        || col.auto_user
+        || col.auto_user_add
+        || col.auto_uuid
+}
+
+/// One JSON value as the string the form pipeline parses for `col`.
+pub(super) fn form_string(col: &Column, value: &Value) -> Result<String, String> {
+    // A JSON or array column takes any JSON value; the pipeline parses it back.
+    if matches!(col.ty, SqlType::Json | SqlType::Array(_)) {
+        return Ok(match value {
+            Value::Null => String::new(),
+            other => other.to_string(),
+        });
+    }
+    match value {
+        Value::Null => Ok(String::new()),
+        Value::String(text) => Ok(text.clone()),
+        Value::Bool(flag) => Ok(flag.to_string()),
+        Value::Number(number) => Ok(number.to_string()),
+        // A client that echoes a record back sends a foreign key as the link
+        // target it read.
+        Value::Object(link) if matches!(col.ty, SqlType::ForeignKey) => link
+            .get("id")
+            .and_then(scalar_id)
+            .ok_or_else(|| "Expected an id, or a record link with an `id`.".to_string()),
+        _ => Err("Expected a single value.".to_string()),
+    }
+}
+
+/// An id from a string, a number, or a record link `{ id, .. }`.
+pub(super) fn scalar_id(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) if !text.is_empty() => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Object(link) => link.get("id").and_then(|inner| match inner {
+            Value::Object(_) => None,
+            other => scalar_id(other),
+        }),
+        _ => None,
+    }
+}
+
+/// The ids a many-to-many value selects: a list of ids or of record links.
+fn relation_ids(value: &Value) -> Option<Vec<String>> {
+    let Value::Array(items) = value else {
+        return None;
+    };
+    let mut ids: Vec<String> = items.iter().map(scalar_id).collect::<Option<_>>()?;
+    let mut seen = HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    Some(ids)
+}
+
+/// Translate `body`, then validate it exactly like the form does, collecting
+/// every problem into the plan so the client can show them all at once. Only a
+/// server failure is an `Err` here; [`finish`] turns the collected problems
+/// into the 422, after the inline rows have added theirs.
+///
+/// `partial` (PATCH) reports only the fields the body names: the form check
+/// calls an absent required field an error, which is right for a create and
+/// wrong for an update that never mentioned it.
+async fn prepare(
+    meta: &ModelMeta,
+    cfg: Option<&AdminConfig>,
+    body: &Map<String, Value>,
+    partial: bool,
+) -> Result<WritePlan, ApiError> {
+    let mut plan = plan(meta, cfg, body);
+
+    let mut problems = validate_form(meta, &plan.form, cfg);
+    // A JSON client sends an instant as RFC 3339 (`…Z`, `…+03:00`), which the
+    // write path parses correctly; the form check only knows the
+    // `datetime-local` shape a browser input emits.
+    problems.retain(|name, _| !is_rfc3339_instant(meta, name, &plan.form));
+    if partial {
+        problems.retain(|name, _| plan.form.contains_key(name));
+    }
+    for (name, message) in problems {
+        plan.reject(&name, &message);
+    }
+
+    check_references(meta, &mut plan).await?;
+    Ok(plan)
+}
+
+/// The plan if nothing is wrong with it, else the 422 naming everything.
+fn finish(mut plan: WritePlan) -> Result<WritePlan, ApiError> {
+    if plan.errors.is_empty() {
+        return Ok(plan);
+    }
+    Err(ApiError::Validation {
+        fields: std::mem::take(&mut plan.errors),
+        non_field: Vec::new(),
+    })
+}
+
+pub(super) fn is_rfc3339_instant(
+    meta: &ModelMeta,
+    field: &str,
+    form: &HashMap<String, String>,
+) -> bool {
+    let is_datetime_field = meta
+        .fields
+        .iter()
+        .any(|c| c.name == field && input_kind(c) == "datetime-local");
+    is_datetime_field
+        && form
+            .get(field)
+            .is_some_and(|v| chrono::DateTime::parse_from_rfc3339(v.trim()).is_ok())
+}
+
+/// Every foreign key and many-to-many id the body names must be a row that
+/// exists; otherwise it is a field error rather than a failed write.
+async fn check_references(meta: &ModelMeta, plan: &mut WritePlan) -> Result<(), ApiError> {
+    for (field, message) in dangling_foreign_keys(meta, &plan.form, None).await? {
+        plan.reject(&field, &message);
+    }
+    for rel in &meta.m2m_relations {
+        let Some(ids) = plan.m2m_ids.get(&rel.field_name).cloned() else {
+            continue;
+        };
+        for id in missing_ids(&rel.target_table, &ids).await? {
+            plan.reject(
+                &rel.field_name,
+                &format!(
+                    "Referenced {} row with id={id} not found.",
+                    rel.target_table
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// `(field, message)` for every foreign key in `form` that names no row, except
+/// `skip` (an inline's link back to its parent, which the server sets).
+pub(super) async fn dangling_foreign_keys(
+    meta: &ModelMeta,
+    form: &HashMap<String, String>,
+    skip: Option<&str>,
+) -> Result<Vec<(String, String)>, ApiError> {
+    let mut problems = Vec::new();
+    for col in &meta.fields {
+        let Some(target) = col.fk_target.as_deref() else {
+            continue;
+        };
+        if !matches!(col.ty, SqlType::ForeignKey) || skip == Some(col.name.as_str()) {
+            continue;
+        }
+        let Some(raw) = form.get(&col.name).map(|v| v.trim().to_string()) else {
+            continue;
+        };
+        if raw.is_empty() {
+            continue;
+        }
+        for id in missing_ids(target, std::slice::from_ref(&raw)).await? {
+            problems.push((
+                col.name.clone(),
+                format!("Referenced {target} row with id={id} not found."),
+            ));
+        }
+    }
+    Ok(problems)
+}
+
+/// The members of `ids` that are not rows of `target`.
+async fn missing_ids(target: &str, ids: &[String]) -> Result<Vec<String>, ApiError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    // A target the registry does not know cannot be checked here; the database
+    // constraint is the authority for it.
+    let Some((_, related)) = find_model(target) else {
+        return Ok(Vec::new());
+    };
+    let Some(related_pk) = pk_column(&related) else {
+        return Ok(Vec::new());
+    };
+    let found = DynQuerySet::for_meta(&related)
+        .select_cols(std::slice::from_ref(&related_pk.name))
+        .filter_in_strings(&related_pk.name, ids)
+        .fetch_as_strings()
+        .await
+        .map_err(|e| internal("reference check", target, e))?;
+    let have: HashSet<String> = found
+        .into_iter()
+        .filter_map(|mut row| row.remove(&related_pk.name))
+        .collect();
+    Ok(ids
+        .iter()
+        .filter(|id| !have.contains(*id))
+        .cloned()
+        .collect())
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+fn json_object(body: &Bytes) -> Result<Map<String, Value>, ApiError> {
+    match serde_json::from_slice::<Value>(body) {
+        Ok(Value::Object(map)) => Ok(map),
+        Ok(_) => Err(ApiError::BadRequest(
+            "The request body must be a JSON object.".to_string(),
+        )),
+        Err(e) => Err(ApiError::BadRequest(format!(
+            "The request body must be a JSON object: {e}"
+        ))),
+    }
+}
+
+fn primary_key(meta: &ModelMeta) -> Result<&Column, ApiError> {
+    pk_column(meta).ok_or_else(|| {
+        tracing::error!(table = %meta.table, "umbral-admin: api record: model has no primary key");
+        ApiError::Internal
+    })
+}
+
+fn not_found(table: &str, id: &str) -> ApiError {
+    ApiError::NotFound(format!("No `{table}` record with id `{id}`."))
+}
+
+fn internal(what: &str, table: &str, e: impl std::fmt::Display) -> ApiError {
+    tracing::error!(table, error = %e, "umbral-admin: api record: {what} failed");
+    ApiError::Internal
+}
+
+async fn exists(meta: &ModelMeta, pk: &Column, id: &str) -> Result<bool, ApiError> {
+    let n = DynQuerySet::for_meta(meta)
+        .filter_eq_string(&pk.name, id)
+        .count()
+        .await
+        .map_err(|e| internal("existence check", &meta.table, e))?;
+    Ok(n > 0)
+}
+
+/// Write the audit entry for a mutation. Unlike the template admin's create
+/// (which has no id to name), the entry always carries the record's id.
+async fn audit(cx: &ModelCx, verb: &str, id: &str, detail: &str) {
+    crate::models::log(
+        cx.user.id,
+        verb,
+        &cx.meta.table,
+        Some(id.to_string()),
+        &format!("{verb}d {} #{id} (via api{detail})", cx.meta.name),
+    )
+    .await;
+}
+
+/// A failed create or update, as the client should see it: constraint
+/// failures belong to a field (or to the form), everything else is ours.
+fn write_failure(e: AdminError) -> ApiError {
+    match e {
+        AdminError::Write(we) => {
+            let fields = we.field_errors();
+            let non_field = we.non_field_errors();
+            if fields.is_empty() && non_field.is_empty() {
+                tracing::error!(error = %we, "umbral-admin: api record: write failed");
+                return ApiError::Internal;
+            }
+            ApiError::Validation { fields, non_field }
+        }
+        AdminError::Sqlx(err) => {
+            let message = err.to_string();
+            if let Some(column) = parse_unique_violation_column(&message) {
+                let mut fields = BTreeMap::new();
+                fields.insert(
+                    column.clone(),
+                    vec![format!("A record with this `{column}` already exists.")],
+                );
+                return ApiError::Validation {
+                    fields,
+                    non_field: Vec::new(),
+                };
+            }
+            if is_unique_violation(&message) {
+                return ApiError::Validation {
+                    fields: BTreeMap::new(),
+                    non_field: vec![
+                        "A record with one of these values already exists.".to_string(),
+                    ],
+                };
+            }
+            tracing::error!(error = %err, "umbral-admin: api record: database error on write");
+            ApiError::Internal
+        }
+        // The inline-row diagnostic and the password-confirm message.
+        AdminError::BadInput(message) => ApiError::Validation {
+            fields: BTreeMap::new(),
+            non_field: vec![message],
+        },
+        AdminError::NotFound(message) => ApiError::NotFound(message),
+        // The shared save path's own refusal (a child-model permission, or an
+        // inline that cannot delete): the API's pre-checks answer first, this
+        // is the backstop.
+        AdminError::Forbidden(message) => ApiError::Forbidden(message),
+        AdminError::Render(message) => {
+            tracing::error!(error = %message, "umbral-admin: api record: unexpected render error");
+            ApiError::Internal
+        }
+    }
+}
+
+/// A failed delete. A record that other records still reference is a conflict
+/// the client can explain, not a server error.
+pub(super) fn delete_failure(e: DynError) -> ApiError {
+    match e {
+        DynError::Write(WriteError::ForeignKeyViolation { .. }) => referenced(),
+        DynError::Sqlx(err) if is_foreign_key_violation(&err.to_string()) => referenced(),
+        other => write_failure(AdminError::from(other)),
+    }
+}
+
+fn referenced() -> ApiError {
+    ApiError::Conflict(
+        "This record is referenced by other records and cannot be deleted.".to_string(),
+    )
+}
+
+fn is_foreign_key_violation(message: &str) -> bool {
+    message.contains("FOREIGN KEY constraint failed")
+        || message.contains("violates foreign key constraint")
+}

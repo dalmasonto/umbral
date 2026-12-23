@@ -332,7 +332,7 @@ pub(crate) async fn sheet_create(
         &form,
         cfg,
         &multi_form,
-        who.is_superuser,
+        &who,
     )
     .await
     {

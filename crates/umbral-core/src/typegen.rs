@@ -91,7 +91,27 @@ pub fn typescript_for_with_optional(
     models: &[ModelMeta],
     is_optional: impl Fn(&str, &Column) -> bool,
 ) -> String {
-    let resolver = Resolver::new(models);
+    typescript_resolving(models, models, is_optional)
+}
+
+/// Emit TypeScript for `models` ONLY, resolving every foreign-key and
+/// many-to-many target against `context`.
+///
+/// [`typescript_for_with_optional`] resolves against the models it emits, which
+/// is right for a whole registry and wrong for a subset: a slice holding one
+/// model types its foreign keys to a `String` or `Uuid` primary key as the
+/// fallback `number`, because the target is not in the slice. Passing the whole
+/// registry as `context` types them correctly without emitting an interface for
+/// every model, so a caller can serve ONE model's type (an admin schema screen)
+/// without describing the models it points to.
+///
+/// With `context == models` this is exactly [`typescript_for_with_optional`].
+pub fn typescript_resolving(
+    models: &[ModelMeta],
+    context: &[ModelMeta],
+    is_optional: impl Fn(&str, &Column) -> bool,
+) -> String {
+    let resolver = Resolver::new(context);
 
     let mut out = String::new();
     out.push_str(HEADER);

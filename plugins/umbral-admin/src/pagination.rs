@@ -6,13 +6,14 @@
 //! config's static `ordering`; phase 2 layers an interactive
 //! click-to-sort on top.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 use umbral::migrate::Column;
 
 use crate::config::AdminConfig;
 use crate::q;
+use crate::rows::{ColumnFilter, split_comma_list};
 
 /// Parsed query parameters for list views.
 ///
@@ -107,6 +108,98 @@ fn parse_active_filters(params: &HashMap<String, String>) -> Vec<(String, String
     }
     active.sort_by(|a, b| a.0.cmp(&b.0));
     active
+}
+
+/// Every list filter in a query string, as lists of values.
+///
+/// Three spellings, so any one value can always be named exactly:
+///   - `filter_<field>[]=<value>`, once per value: canonical, always taken
+///     verbatim (a comma is part of the value, for one value or many);
+///   - `filter_<field>=<value>` repeated: also verbatim, value by value;
+///   - a single `filter_<field>=a,b`: a comma list ("a or b"), kept for callers
+///     that predate the other two.
+///
+/// Empty values are dropped, a value named twice is one value, and the result is
+/// sorted by field so it is deterministic. The legacy `?filter=field=value` is a
+/// last resort, used only when nothing named was given. Takes ordered pairs
+/// (not a map) because a repeated key is the whole point.
+pub(crate) fn parse_column_filters(pairs: &[(String, String)]) -> Vec<ColumnFilter> {
+    let mut verbatim: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut plain: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (key, value) in pairs {
+        let Some(field) = key.strip_prefix("filter_") else {
+            continue;
+        };
+        if value.is_empty() {
+            continue;
+        }
+        match field.strip_suffix("[]") {
+            Some(name) if !name.is_empty() => {
+                verbatim.entry(name).or_default().push(value.clone());
+            }
+            Some(_) => {}
+            None if !field.is_empty() => plain.entry(field).or_default().push(value),
+            None => {}
+        }
+    }
+
+    let mut fields: BTreeSet<&str> = verbatim.keys().copied().collect();
+    fields.extend(plain.keys().copied());
+    let mut out = Vec::new();
+    for field in fields {
+        let values = combine(
+            verbatim.remove(field).unwrap_or_default(),
+            plain.get(field).map(Vec::as_slice).unwrap_or(&[]),
+        );
+        if !values.is_empty() {
+            out.push(ColumnFilter::new(field, values));
+        }
+    }
+
+    if out.is_empty() {
+        if let Some((_, legacy)) = pairs.iter().find(|(k, v)| k == "filter" && !v.is_empty()) {
+            if let Some((field, value)) = legacy.split_once('=') {
+                let filter = ColumnFilter::from_comma_list(field, value);
+                if !filter.values.is_empty() {
+                    out.push(filter);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The values of ONE multi-value parameter: `name[]` ones first (verbatim), then
+/// the plain `name` ones: verbatim when it appears twice or more, a comma list
+/// when it appears once. A value named twice is one value. One function for every
+/// multi-value parameter, so they all spell the same way.
+fn combine(mut values: Vec<String>, plain: &[&str]) -> Vec<String> {
+    match plain {
+        [] => {}
+        [only] => values.extend(split_comma_list(only)),
+        several => values.extend(several.iter().map(|v| v.to_string())),
+    }
+    let mut seen = HashSet::new();
+    values.retain(|v| seen.insert(v.clone()));
+    values
+}
+
+/// The values of the multi-value parameter `name` in a query string, spelled like
+/// a list filter: `name[]` (verbatim) first, then the plain `name` (verbatim when it
+/// appears twice or more, a comma list when it appears once); see [`combine`].
+pub(crate) fn multi_values(pairs: &[(String, String)], name: &str) -> Vec<String> {
+    let bracketed = format!("{name}[]");
+    let verbatim: Vec<String> = pairs
+        .iter()
+        .filter(|(k, v)| *k == bracketed && !v.is_empty())
+        .map(|(_, v)| v.clone())
+        .collect();
+    let plain: Vec<&str> = pairs
+        .iter()
+        .filter(|(k, v)| k == name && !v.is_empty())
+        .map(|(_, v)| v.as_str())
+        .collect();
+    combine(verbatim, &plain)
 }
 
 /// Phase 1 ORDER BY clause: honour the model's configured `ordering`,
@@ -226,5 +319,88 @@ mod tests {
     #[test]
     fn empty_params_yield_empty_filter_list() {
         assert!(parse_active_filters(&HashMap::new()).is_empty());
+    }
+
+    fn pairs(raw: &[(&str, &str)]) -> Vec<(String, String)> {
+        raw.iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    /// One row of the table: what it checks, the query pairs, the expected filters.
+    type Case<'a> = (&'a str, Vec<(&'a str, &'a str)>, Vec<ColumnFilter>);
+
+    fn filter(field: &str, values: &[&str]) -> ColumnFilter {
+        ColumnFilter::new(field, values.iter().map(|v| v.to_string()).collect())
+    }
+
+    /// The three spellings, and what each does with a comma.
+    #[test]
+    fn column_filters_read_the_three_spellings() {
+        let cases: Vec<Case> = vec![
+            (
+                "one plain value",
+                vec![("filter_status", "live")],
+                vec![filter("status", &["live"])],
+            ),
+            (
+                "a single plain value with commas is a comma list",
+                vec![("filter_status", "live, draft")],
+                vec![filter("status", &["live", "draft"])],
+            ),
+            (
+                "a plain parameter repeated is verbatim, commas and all",
+                vec![("filter_team", "east,01"), ("filter_team", "west")],
+                vec![filter("team", &["east,01", "west"])],
+            ),
+            (
+                "one bracketed value is verbatim, a comma is part of it",
+                vec![("filter_team[]", "east,01")],
+                vec![filter("team", &["east,01"])],
+            ),
+            (
+                "several bracketed values",
+                vec![("filter_team[]", "a"), ("filter_team[]", "b,c")],
+                vec![filter("team", &["a", "b,c"])],
+            ),
+            (
+                "bracketed values come first, then a plain comma list",
+                vec![("filter_team", "b,c"), ("filter_team[]", "a")],
+                vec![filter("team", &["a", "b", "c"])],
+            ),
+            (
+                "a value named twice is one value",
+                vec![("filter_x[]", "a"), ("filter_x[]", "a")],
+                vec![filter("x", &["a"])],
+            ),
+            (
+                "empty values name nothing",
+                vec![("filter_x[]", ""), ("filter_y", "")],
+                vec![],
+            ),
+            (
+                "sorted by field",
+                vec![("filter_z", "1"), ("filter_a[]", "2")],
+                vec![filter("a", &["2"]), filter("z", &["1"])],
+            ),
+            (
+                "other parameters, and a bare prefix, are ignored",
+                vec![("search", "x"), ("filter_", "y"), ("filter_[]", "z")],
+                vec![],
+            ),
+            (
+                "the legacy single filter is the last resort",
+                vec![("filter", "status=archived")],
+                vec![filter("status", &["archived"])],
+            ),
+            (
+                "named filters win over the legacy one",
+                vec![("filter", "status=archived"), ("filter_status[]", "live")],
+                vec![filter("status", &["live"])],
+            ),
+        ];
+        for (what, input, expected) in cases {
+            assert_eq!(parse_column_filters(&pairs(&input)), expected, "{what}");
+        }
     }
 }

@@ -235,7 +235,7 @@ pub(crate) async fn login_post(headers: HeaderMap, body: String) -> Response {
 ///    stays self-protecting — `login_post`'s own comparison is the
 ///    only validator in this mode, so the mint here is what makes the
 ///    login form work at all.
-fn ensure_csrf_token(headers: &HeaderMap) -> (String, Option<String>) {
+pub(crate) fn ensure_csrf_token(headers: &HeaderMap) -> (String, Option<String>) {
     if let Some(tok) = umbral::templates::current_csrf() {
         return (tok, None);
     }
