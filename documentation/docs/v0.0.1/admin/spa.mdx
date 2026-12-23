@@ -1,13 +1,13 @@
 ---
-title: The new admin (preview)
-description: A React + shadcn/ui single-page admin embedded in umbral-admin, served at /admin/app/ next to the classic admin and driven entirely by the admin's JSON API.
+title: The admin app
+description: A React + shadcn/ui single-page admin embedded in umbral-admin, served at /admin/ and driven entirely by the admin's JSON API.
 sidebar_position: 20
 badge: beta
 ---
 
-The new admin is a single-page app (React, shadcn/ui, Tailwind, ApexCharts) that ships **inside** the `umbral-admin` crate. There is nothing to install or configure: add `AdminPlugin` as you always have and the app is served at `<admin base>/app/`, next to the classic admin, which keeps working at `<admin base>/` until the new one reaches parity with it.
+The admin is a single-page app (React, shadcn/ui, Tailwind, ApexCharts) that ships **inside** the `umbral-admin` crate. There is nothing to install or configure: add `AdminPlugin` and the app is served at `<admin base>/`. It replaced the server-rendered admin of earlier releases; the old URLs (`<admin base>/<table>/`, `<admin base>/<table>/<id>`, `<admin base>/custom-views/<path>/`) answer with a permanent redirect to the page that replaced them.
 
-It uses the same session cookie and the same permissions as the classic admin, and every screen reads JSON from `<admin base>/api/`. That API is derived from the code you already wrote (your models, their fields and choices, your admin registrations and widgets), so the app never shows data your code did not declare. Running it needs no Node and no second port: the production build is compiled into your binary.
+It uses your session cookie and your permissions, and every screen reads JSON from `<admin base>/api/`. That API is derived from the code you already wrote (your models, their fields and choices, your admin registrations and widgets), so the app never shows data your code did not declare. Running it needs no Node and no second port: the production build is compiled into your binary.
 
 ## Open it
 
@@ -20,11 +20,11 @@ use umbral_sessions::SessionsPlugin;
 App::builder()
     .plugin(AuthPlugin::<AuthUser>::default())
     .plugin(SessionsPlugin::default())
-    .plugin(AdminPlugin::default()) // the new admin is at /admin/app/
+    .plugin(AdminPlugin::default()) // the admin is at /admin/
     .build()?;
 ```
 
-Everything follows the admin's base path. With `AdminPlugin::default().at("/staff")` the app is at `/staff/app/` and its API at `/staff/api/`.
+Everything follows the admin's base path. With `AdminPlugin::default().at("/staff")` the app is at `/staff/` and its API at `/staff/api/`.
 
 <Callout type="info">
 The page shell and its assets are public, because the sign-in screen has to load before there is a session. They contain no data. Every `/api/*` endpoint checks the session, the staff flag and the per-model permissions itself, and answers with a JSON error envelope (`unauthenticated`, `forbidden`, `csrf_failed`, `validation_failed`, ...).
@@ -85,8 +85,8 @@ The **Plugins** screen in the System group (superusers only) lists everything th
 
 The app is designed for a strict policy such as `SecurityConfig::production_hardened()` (`default-src 'self'`): its page has no inline scripts, it loads nothing from a CDN, and it bundles its own fonts and icons. The page bootstrap is a `<meta>` tag, not a script, and the build fails if an inline `<script>` ever appears in the shell.
 
-<Callout type="warning">
-The first path segment `app` is reserved under the admin base, like `login` and `api`. A registered model whose table is literally named `app` is shadowed in the classic admin.
+<Callout type="info">
+Under the base path the app owns the client routes (`login`, `models`, `views`, `system`) and the server owns `api`. Anything under `api/` that no endpoint answers is the API's JSON `404`, never the page shell. A model is always reachable at `<admin base>/models/<table>`, whatever its table is called.
 </Callout>
 
 ## Working on the admin UI

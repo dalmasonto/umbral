@@ -710,20 +710,6 @@ impl AdminState {
     }
 }
 
-/// Gap 107 — join an admin sub-path with the configured base.
-///
-/// `route("/login", "/admin")` → `"/admin/login"`. Used at routes()
-/// construction so every `.route(...)` call honours the
-/// `AdminPlugin::at()` override without hardcoding `/admin` anywhere.
-/// An empty `sub` (the index page) returns the base path itself, so
-/// `route("", "/admin")` → `"/admin"` and not `"/admin/"`.
-fn route(sub: &str, base: &str) -> String {
-    if sub.is_empty() {
-        return base.to_string();
-    }
-    format!("{base}{sub}")
-}
-
 impl Plugin for AdminPlugin {
     fn name(&self) -> &'static str {
         "admin"
@@ -838,15 +824,20 @@ impl Plugin for AdminPlugin {
         use umbral::routes::RouteSpec;
         // The Admin Data API lists its own routes, next to where it mounts them.
         let mut specs = api::route_specs(&self.base_path);
-        // The embedded SPA (`spa::router`): the redirect, its shell, and the asset/client-route
-        // catch-all.
-        for sub in [
-            spa::SPA_PREFIX.to_string(),
-            format!("{}/", spa::SPA_PREFIX),
-            format!("{}/{{*path}}", spa::SPA_PREFIX),
-        ] {
-            specs.push(RouteSpec::new(route(&sub, &self.base_path), vec!["GET"]));
+        // The embedded SPA (`spa::router`): the redirect to the trailing slash (absent at the
+        // root, where the shell is `/`), the shell, and the asset/client-route catch-all.
+        let app_base = format!("{}{}", self.base_path, spa::SPA_PREFIX);
+        let mut paths = Vec::new();
+        if !app_base.is_empty() {
+            paths.push(app_base.clone());
         }
+        paths.push(format!("{app_base}/"));
+        paths.push(format!("{app_base}/{{*path}}"));
+        specs.extend(
+            paths
+                .into_iter()
+                .map(|path| RouteSpec::new(path, vec!["GET"])),
+        );
         specs
     }
 

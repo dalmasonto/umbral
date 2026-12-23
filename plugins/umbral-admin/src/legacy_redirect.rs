@@ -4,14 +4,14 @@
 //! The template admin served a model's list at `<base>/<table>/`, one record at
 //! `<base>/<table>/<id>` and a custom view at `<base>/custom-views/<path>/`. Bookmarks,
 //! documentation and emails still carry those. The single-page admin keeps the same things at
-//! `<base>[/app]/models/<table>[/<id>]` and `<base>[/app]/views/<path>` (see [`crate::urls`]),
+//! `<base>/models/<table>[/<id>]` and `<base>/views/<path>` (see [`crate::urls`]),
 //! so [`redirect_legacy`], mounted as a layer over the admin routes, answers
 //! `308 Permanent Redirect` to the new place.
 //!
 //! Three rules keep it from ever taking a URL that is not legacy:
 //!
 //! - only a REGISTERED model redirects, so `/admin/nonsense/` is the 404 it always was;
-//! - the single-page admin's own first segments win (`models`, `system`, `views`, `login`, `app`,
+//! - the single-page admin's own first segments win (`models`, `system`, `views`, `login`,
 //!   `api`, `assets`, `csp-probe`), even for a model whose table has that name, so a redirect
 //!   can never loop or shadow a screen;
 //! - only `GET` and `HEAD` are redirected: a write to an old URL is not silently re-aimed.
@@ -28,9 +28,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 
 /// First path segments the single-page admin owns. A request starting with one is never legacy.
-const SPA_SEGMENTS: [&str; 8] = [
+const SPA_SEGMENTS: [&str; 7] = [
     "api",
-    "app",
     "assets",
     "csp-probe",
     "login",
@@ -55,7 +54,7 @@ const TEMPLATE_VERBS: [&str; 8] = [
 /// Where the legacy URL `path` lives now, or `None` when it is not a legacy URL.
 ///
 /// `base` is the admin base path (`"/admin"`, or `""`), `spa_prefix` where the single-page admin
-/// is mounted under it (`"/app"` today, `""` after the move) and `is_model` says whether a table
+/// is mounted under it ([`crate::spa::SPA_PREFIX`], `""`) and `is_model` says whether a table
 /// is a registered admin model.
 pub(crate) fn legacy_target(
     base: &str,
@@ -127,30 +126,27 @@ mod tests {
     fn is_model(table: &str) -> bool {
         // `models` is registered on purpose: a model whose table is a name the single-page admin
         // owns must still not be redirected.
-        matches!(table, "post" | "order" | "models")
+        matches!(table, "post" | "order" | "models" | "app")
     }
 
     fn target(path: &str) -> Option<String> {
-        legacy_target("/admin", "/app", path, is_model)
+        legacy_target("/admin", crate::spa::SPA_PREFIX, path, is_model)
     }
 
     #[test]
     fn a_list_and_a_record_redirect_to_the_models_screens() {
         assert_eq!(
             target("/admin/post/").as_deref(),
-            Some("/admin/app/models/post")
+            Some("/admin/models/post")
         );
-        assert_eq!(
-            target("/admin/post").as_deref(),
-            Some("/admin/app/models/post")
-        );
+        assert_eq!(target("/admin/post").as_deref(), Some("/admin/models/post"));
         assert_eq!(
             target("/admin/post/7").as_deref(),
-            Some("/admin/app/models/post/7")
+            Some("/admin/models/post/7")
         );
         assert_eq!(
             target("/admin/post/7/").as_deref(),
-            Some("/admin/app/models/post/7")
+            Some("/admin/models/post/7")
         );
     }
 
@@ -158,11 +154,11 @@ mod tests {
     fn a_custom_view_redirects_with_its_whole_path() {
         assert_eq!(
             target("/admin/custom-views/security/rls/").as_deref(),
-            Some("/admin/app/views/security/rls")
+            Some("/admin/views/security/rls")
         );
         assert_eq!(
             target("/admin/custom-views/reports").as_deref(),
-            Some("/admin/app/views/reports")
+            Some("/admin/views/reports")
         );
         assert_eq!(target("/admin/custom-views/"), None, "no view named");
     }
@@ -182,6 +178,13 @@ mod tests {
     }
 
     #[test]
+    fn a_model_named_app_is_an_ordinary_legacy_url() {
+        // `app` was reserved while the single-page admin lived under `<base>/app/`. It is not
+        // any more: the old list URL of a model with that table name redirects like any other.
+        assert_eq!(target("/admin/app/").as_deref(), Some("/admin/models/app"));
+    }
+
+    #[test]
     fn only_a_registered_model_redirects() {
         assert_eq!(target("/admin/nonsense/"), None);
         assert_eq!(target("/admin/nonsense/7"), None);
@@ -193,7 +196,6 @@ mod tests {
             "/admin/models/",
             "/admin/models/post",
             "/admin/models/post/7",
-            "/admin/app/models/post",
             "/admin/system/audit",
             "/admin/views/security/rls",
             "/admin/login",
@@ -247,7 +249,7 @@ mod tests {
             )
             .layer(axum::middleware::from_fn(
                 |req: Request, next: Next| async move {
-                    redirect_with(req, next, "/admin", "/app", is_model).await
+                    redirect_with(req, next, "/admin", crate::spa::SPA_PREFIX, is_model).await
                 },
             ))
     }
@@ -276,22 +278,22 @@ mod tests {
     async fn a_get_to_a_legacy_url_is_a_308_to_the_new_place() {
         let list = send(Method::GET, "/admin/post/").await;
         assert_eq!(list.status(), StatusCode::PERMANENT_REDIRECT);
-        assert_eq!(location(&list), "/admin/app/models/post");
+        assert_eq!(location(&list), "/admin/models/post");
 
         let record = send(Method::GET, "/admin/post/7").await;
         assert_eq!(record.status(), StatusCode::PERMANENT_REDIRECT);
-        assert_eq!(location(&record), "/admin/app/models/post/7");
+        assert_eq!(location(&record), "/admin/models/post/7");
 
         let view = send(Method::GET, "/admin/custom-views/security/rls/").await;
         assert_eq!(view.status(), StatusCode::PERMANENT_REDIRECT);
-        assert_eq!(location(&view), "/admin/app/views/security/rls");
+        assert_eq!(location(&view), "/admin/views/security/rls");
     }
 
     #[tokio::test]
     async fn a_head_is_redirected_the_same_way() {
         let resp = send(Method::HEAD, "/admin/post/").await;
         assert_eq!(resp.status(), StatusCode::PERMANENT_REDIRECT);
-        assert_eq!(location(&resp), "/admin/app/models/post");
+        assert_eq!(location(&resp), "/admin/models/post");
     }
 
     #[tokio::test]
@@ -310,7 +312,6 @@ mod tests {
     async fn a_url_that_is_not_legacy_reaches_the_route_table() {
         for path in [
             "/admin/models/post",
-            "/admin/app/models/post",
             "/admin/nonsense/",
             "/admin/post/new",
             "/elsewhere/post/",

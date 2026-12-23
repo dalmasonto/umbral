@@ -28,4 +28,4 @@ Only what the viewer may open is searched. A model they may not view contributes
 
 A request with no session is the usual `401` envelope, and a signed-in user who is not staff is a `403`.
 
-For the design behind this screen see `docs/superpowers/specs/2026-12-23-admin-spa-design.md`. The template admin's own palette route (`/api/palette/search`, an HTML fragment) is separate and stays until the single-page admin replaces it.
+For the design behind this screen see `docs/superpowers/specs/2026-12-23-admin-spa-design.md`. The server-rendered admin's HTML palette route (`/api/palette/search`) is gone; this endpoint is the one search surface.
