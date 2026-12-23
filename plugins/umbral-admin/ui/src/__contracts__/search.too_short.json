@@ -1,0 +1,8 @@
+{
+  "body": {
+    "results": [],
+    "truncated": false
+  },
+  "request": "GET /admin/api/search?q=a",
+  "status": 200
+}
