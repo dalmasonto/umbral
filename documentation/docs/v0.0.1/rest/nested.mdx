@@ -149,6 +149,8 @@ let author = update_nested_tree(&spec, &author_meta, "id", "3", &mut body, &mut 
 tx.commit().await?; // the whole reconciliation is durable only here
 ```
 
+This writer is **ungated**: it applies no permissions, hidden-field stripping or object scope. When a request from a user decides what is written, call the REST-gated helpers instead; see [Nested writes from custom views](/docs/v0.0.1/rest/nested-from-custom-views).
+
 ## Scope
 
 Arbitrary depth, one `.nested(...)` declaration per level. Declare multiple sibling arrays on the same table by calling `.nested(...)` more than once. The flat create/update paths are unchanged and carry zero overhead when no nested resources are declared.
