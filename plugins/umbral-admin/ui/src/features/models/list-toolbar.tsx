@@ -87,6 +87,64 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (value: strin
 /** A facet that carries a related model instead of values: chosen by searching that model, not by ticking. */
 const isRelationFacet = (facet: Facet) => facet.relation !== undefined && facet.values === undefined;
 
+/**
+ * A facet with neither values to tick nor a related model to search has nothing to offer: it is not drawn. One whose values
+ * could not be read (`null`) is drawn and says so: unknown is not the same as none.
+ */
+const isOffered = (facet: Facet) => isRelationFacet(facet) || facet.values === null || (facet.values !== undefined && facet.values.length > 0);
+
+const toggleFilter = (filters: ListParams["filters"], field: string, value: string): ListParams["filters"] => {
+  const current = filters[field] ?? [];
+  const next = current.includes(value) ? current.filter((item) => item !== value) : [...current, value];
+  const { [field]: _removed, ...rest } = filters;
+  return next.length > 0 ? { ...rest, [field]: next } : rest;
+};
+const clearFilter = (filters: ListParams["filters"], field: string): ListParams["filters"] => {
+  const { [field]: _removed, ...rest } = filters;
+  return rest;
+};
+
+/** One field's choices: ticks for values, a search for a related model. The Filter menu and a chip's popover show the same thing. */
+function FacetOptions({
+  table,
+  facet,
+  filters,
+  valueLabel,
+  onChange,
+}: {
+  table: string;
+  facet: Facet;
+  filters: ListParams["filters"];
+  /** How a stored value reads: the model's own label for a choice, else the value itself. */
+  valueLabel: (field: string, value: string) => string;
+  onChange: (filters: ListParams["filters"]) => void;
+}) {
+  if (isRelationFacet(facet)) {
+    return (
+      <RelationFilter
+        table={table}
+        facet={facet}
+        selected={filters[facet.field] ?? []}
+        onToggle={(value) => onChange(toggleFilter(filters, facet.field, value))}
+        onClear={() => onChange(clearFilter(filters, facet.field))}
+      />
+    );
+  }
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-xs font-medium text-muted-foreground">{facet.label}</legend>
+      {facet.values === null && <p className="text-xs text-muted-foreground">The values could not be loaded.</p>}
+      {(facet.values ?? []).map((value) => (
+        <label key={value} className="flex cursor-pointer items-center gap-2 text-sm">
+          <Checkbox checked={(filters[facet.field] ?? []).includes(value)} onCheckedChange={() => onChange(toggleFilter(filters, facet.field, value))} />
+          <span className="flex-1 truncate">{valueLabel(facet.field, value)}</span>
+        </label>
+      ))}
+      {facet.truncated && <p className="text-xs text-muted-foreground">More values exist than are listed here.</p>}
+    </fieldset>
+  );
+}
+
 function FilterMenu({
   table,
   facets,
@@ -97,27 +155,13 @@ function FilterMenu({
   table: string;
   facets: Facet[];
   filters: ListParams["filters"];
-  /** How a stored value reads: the model's own label for a choice, else the value itself. */
   valueLabel: (field: string, value: string) => string;
   onChange: (filters: ListParams["filters"]) => void;
 }) {
-  // A facet with neither values to tick nor a related model to search has nothing to offer: do not draw it. One whose
-  // values could not be read (`null`) is drawn and says so: unknown is not the same as none.
-  const offered = facets.filter((facet) => isRelationFacet(facet) || facet.values === null || (facet.values && facet.values.length > 0));
+  const offered = facets.filter(isOffered);
   if (offered.length === 0) return null;
   // The badge counts the fields that are filtered, which is how many chips there are: a field with two values ticked is one filter.
   const applied = Object.keys(filters).length;
-
-  const toggle = (field: string, value: string) => {
-    const current = filters[field] ?? [];
-    const next = current.includes(value) ? current.filter((item) => item !== value) : [...current, value];
-    const { [field]: _removed, ...rest } = filters;
-    onChange(next.length > 0 ? { ...rest, [field]: next } : rest);
-  };
-  const clear = (field: string) => {
-    const { [field]: _removed, ...rest } = filters;
-    onChange(rest);
-  };
 
   return (
     <Popover>
@@ -129,30 +173,9 @@ function FilterMenu({
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="max-h-96 w-72 space-y-4 overflow-y-auto">
-        {offered.map((facet) =>
-          isRelationFacet(facet) ? (
-            <RelationFilter
-              key={facet.field}
-              table={table}
-              facet={facet}
-              selected={filters[facet.field] ?? []}
-              onToggle={(value) => toggle(facet.field, value)}
-              onClear={() => clear(facet.field)}
-            />
-          ) : (
-            <fieldset key={facet.field} className="space-y-2">
-              <legend className="text-xs font-medium text-muted-foreground">{facet.label}</legend>
-              {facet.values === null && <p className="text-xs text-muted-foreground">The values could not be loaded.</p>}
-              {(facet.values ?? []).map((value) => (
-                <label key={value} className="flex cursor-pointer items-center gap-2 text-sm">
-                  <Checkbox checked={(filters[facet.field] ?? []).includes(value)} onCheckedChange={() => toggle(facet.field, value)} />
-                  <span className="flex-1 truncate">{valueLabel(facet.field, value)}</span>
-                </label>
-              ))}
-              {facet.truncated && <p className="text-xs text-muted-foreground">More values exist than are listed here.</p>}
-            </fieldset>
-          ),
-        )}
+        {offered.map((facet) => (
+          <FacetOptions key={facet.field} table={table} facet={facet} filters={filters} valueLabel={valueLabel} onChange={onChange} />
+        ))}
       </PopoverContent>
     </Popover>
   );
@@ -188,33 +211,49 @@ function FilterChips({
         const own = fieldOf(field);
         const label = facet?.label ?? own?.label ?? field;
         // A filter on a related record holds only ids: say who they are, the way each record names itself.
-        const related = relatedOf(field);
-        const named = related !== undefined;
+        const named = relatedOf(field) !== undefined;
+        const isRefused = field in refused;
+        const text = values.map((value) => valueLabel(field, value)).join(", ");
+        const face = (
+          <>
+            {isRefused && <Icon name="circle-alert" className="size-3.5 shrink-0" />}
+            <span className={cn("shrink-0", !isRefused && "text-muted-foreground")}>{label}</span>
+            <span className="max-w-56 truncate font-medium">{named ? <RelationNames table={table} field={field} ids={values} /> : text}</span>
+          </>
+        );
+        // Changing a chip where it sits needs that field's choices: until the list has answered there are none to offer, and a
+        // button that does nothing is a dead end, so the name is only a button once it can open them.
+        const changeable = facet !== undefined && isOffered(facet);
+        const NAME = "inline-flex h-full min-w-0 items-center gap-1.5 rounded-l-md pl-2 pr-1.5";
         return (
           <span
             key={field}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md border py-1 pl-2.5 pr-1 text-sm",
-              field in refused ? "border-destructive/30 bg-destructive/10 text-destructive" : "border-border bg-card",
+              "inline-flex h-8 max-w-full items-center rounded-md border text-[0.8125rem] sm:h-7",
+              isRefused ? "border-destructive/30 bg-destructive/10 text-destructive" : "border-border bg-muted/60",
             )}
           >
-            {field in refused && <Icon name="circle-alert" className="size-3.5" />}
-            <span className={field in refused ? undefined : "text-muted-foreground"}>{label}</span>
-            <span className="font-medium">
-              {named ? (
-                <RelationNames table={table} field={field} ids={values} />
-              ) : (
-                values.map((value) => valueLabel(field, value)).join(", ")
-              )}
-            </span>
+            {changeable ? (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button type="button" title={named ? undefined : text} className={cn(NAME, "hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none")}>
+                    {face}
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="max-h-96 w-72 space-y-4 overflow-y-auto">
+                  <FacetOptions table={table} facet={facet} filters={filters} valueLabel={valueLabel} onChange={onChange} />
+                </PopoverContent>
+              </Popover>
+            ) : (
+              <span className={NAME} title={named ? undefined : text}>
+                {face}
+              </span>
+            )}
             <button
               type="button"
               aria-label={`Remove the ${label} filter`}
-              className="grid size-5 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
-              onClick={() => {
-                const { [field]: _removed, ...rest } = filters;
-                onChange(rest);
-              }}
+              className="grid h-full w-8 shrink-0 place-items-center rounded-r-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:w-6"
+              onClick={() => onChange(clearFilter(filters, field))}
             >
               <Icon name="x" className="size-3.5" />
             </button>

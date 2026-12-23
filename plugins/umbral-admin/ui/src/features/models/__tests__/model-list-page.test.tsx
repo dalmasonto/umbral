@@ -483,3 +483,52 @@ describe("the toolbar's two lines", () => {
     expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
   });
 });
+
+describe("a filter chip", () => {
+  const DRAFT = "/staff/app/models/post?filter_status%5B%5D=draft";
+
+  it("opens its field's choices where it sits, the same ones Filter shows, and a change reaches the list", async () => {
+    const api = postServer();
+    const { router } = renderApp({ api, entries: [open(DRAFT)] });
+    await findTable();
+
+    // The name is the button; the × beside it is the other.
+    const name = screen.getAllByRole("button").find((button) => button.textContent === "StatusDraft")!;
+    expect(name).toHaveAttribute("aria-haspopup", "dialog");
+    await userEvent.click(name);
+    const published = await screen.findByRole("checkbox", { name: /Published/ });
+    expect(screen.getByRole("checkbox", { name: /Draft/ })).toBeChecked();
+    expect(published).not.toBeChecked();
+
+    await userEvent.click(published);
+    await waitFor(() => expect(listRequests(api).at(-1)!.getAll("filter_status[]").sort()).toEqual(["draft", "published"]));
+    expect(new URLSearchParams(router.state.location.search).getAll("filter_status[]").sort()).toEqual(["draft", "published"]);
+    // Two values in one field are still one chip, and the Filter badge still says one.
+    expect(screen.getAllByRole("button", { name: /^Remove the .* filter$/ })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /^Filter/ })).toHaveTextContent("1");
+  });
+
+  it("is only a button once there are choices to open: before the list answers its name is plain text, never a button that does nothing", async () => {
+    let answer!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => (answer = resolve));
+    const api = postServer(() => pending as unknown as Response);
+    renderApp({ api, entries: [open(DRAFT)] });
+
+    // The chip is drawn from the address, so it is there at once, with the schema's name for the field.
+    const remove = await screen.findByRole("button", { name: "Remove the Status filter" });
+    expect(remove.parentElement).toHaveTextContent("Status");
+    expect(screen.queryByRole("button", { name: /^StatusDraft/ })).not.toBeInTheDocument();
+    answer(json(200, listPayload()));
+    await findTable();
+    expect(screen.getAllByRole("button").some((button) => button.textContent === "StatusDraft")).toBe(true);
+  });
+
+  it("keeps a long list of values to one line, with every value in its tooltip", async () => {
+    renderApp({ api: postServer(), entries: [open("/staff/app/models/post?filter_status%5B%5D=draft&filter_status%5B%5D=published&filter_status%5B%5D=archived")] });
+    await findTable();
+    const name = screen.getAllByRole("button").find((button) => button.textContent?.startsWith("Status"))!;
+    expect(name.querySelector(".truncate")).toHaveClass("max-w-56", "font-medium");
+    // As the chip reads each value: the model's own label where it has one ("archived" has none in this schema).
+    expect(name).toHaveAttribute("title", "Draft, Published, archived");
+  });
+});
