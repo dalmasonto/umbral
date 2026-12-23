@@ -2,10 +2,10 @@
 //! A file or image column in an INLINE row is written under the same rules as one on the
 //! record itself.
 //!
-//! Inline rows are written through the form path, which runs no ORM validator, so the
-//! admin's own plan is the only guard. Before this, a bare string for a file column of an
-//! inline row was stored exactly as it came: a path, an `http://` address, a
-//! `javascript:` URL. What these pin, against real rows:
+//! Inline rows are written through the form path, which refuses a malformed key and a link
+//! that is not a valid `https://` one, but takes any WELL-FORMED storage key: a client could
+//! point a child row at somebody else's stored file by naming its key, which the record's
+//! own file column never allowed. What these pin, against real rows:
 //!
 //! - an `https://` link is stored as given, and is read back as a link;
 //! - anything else that is a string (a key, a path, another scheme) is refused under the

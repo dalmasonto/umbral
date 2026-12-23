@@ -747,8 +747,10 @@ fn take_link(plan: &mut WritePlan, col: &Column, text: &str) {
 /// (the descriptor a read returned), `Err` with the sentence to show when it is refused.
 ///
 /// The same rules as a file column on the record itself ([`plan`]): a client may send a
-/// link or `null`, never name a key, and a value that is neither is refused instead of
-/// being stored as it came. An inline row has no stored value to compare at this point,
+/// link or `null`, never name a key, and a value that is neither is refused. (The form
+/// path the row is written through already refuses a malformed key and a bad link, but
+/// it takes any well-formed key, so a row could be pointed at somebody else's file.)
+/// An inline row has no stored value to compare at this point,
 /// so a column that turned links off takes no new link here, and the link object a read
 /// returned (`kind: "link"`) means "unchanged" on it: it writes nothing, so it cannot
 /// give the column a value.

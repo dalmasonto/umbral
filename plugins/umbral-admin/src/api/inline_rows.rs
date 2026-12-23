@@ -454,8 +454,9 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
             continue;
         }
         // A file column takes the same values here as on the record itself: a link,
-        // `null`, or the descriptor a read returned (unchanged). Never a bare string
-        // that is not a link, which this path used to store as it came, unchecked.
+        // `null`, or the descriptor a read returned (unchanged). Never a bare key: the
+        // form path below refuses a malformed key and a bad link, but it takes any
+        // well-formed key, which would point this row at somebody else's stored file.
         if uploads::is_file_column(col) {
             match file_text(col, value) {
                 Ok(Some(text)) => {
