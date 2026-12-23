@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/app/app-sidebar";
 import { Breadcrumbs } from "@/app/breadcrumbs";
+import { useDocumentTitle } from "@/app/document-title";
 import { cn } from "@/lib/utils";
 import { PaletteProvider, usePalette } from "@/app/palette";
 import { SHELL_HEADER_HEIGHT } from "@/app/shell-metrics";
@@ -38,6 +39,7 @@ function TopBar() {
 /** The signed-in frame: sidebar (from the nav), top bar (breadcrumbs, theme), the ⌘K palette, and the routed screen. */
 export function AppShell() {
   const { prefs } = useBootstrapData();
+  useDocumentTitle();
   return (
     <PaletteProvider>
       {/* Viewport-tall, with only the content pane scrolling: the document itself never scrolls. That keeps

@@ -301,14 +301,37 @@ const STORED_PICTURE_FAILED = `(() => {
   });
 })()`;
 
+/** The tab names the page, in the real browser: `document.title` is what the history and a bookmark show, and no jsdom test can see the tab itself. */
+const TAB_TITLE = (expected) => `(() => document.title === ${JSON.stringify(expected)} ? [] : ["the tab says " + JSON.stringify(document.title) + ", not " + ${JSON.stringify(expected)}])()`;
+
+/**
+ * An address that holds nothing is one screen: a single h1 "Not found", the admin's own sentence and a way back to the dashboard, with
+ * no backtick (the server's sentences quote the name in backticks) and no raw name in the breadcrumb.
+ */
+const NOT_FOUND_SCREEN = `(() => {
+  const problems = [];
+  const h1s = [...document.querySelectorAll("h1")].map((h) => h.textContent.trim());
+  if (h1s.length !== 1 || h1s[0] !== "Not found") problems.push("the h1s are " + JSON.stringify(h1s) + ", not one reading Not found");
+  if (!document.body.textContent.includes("There is nothing at this address.")) problems.push("the admin's own sentence is missing");
+  if (document.body.textContent.includes("\u0060")) problems.push("a backtick is on screen (the server's sentence leaked)");
+  const link = [...document.querySelectorAll("main a")].find((a) => a.textContent.trim() === "Back to the dashboard");
+  if (!link) problems.push("no link back to the dashboard");
+  const trail = document.querySelector("nav[aria-label=breadcrumb]")?.textContent ?? "";
+  if (/nope/.test(trail)) problems.push("the breadcrumb names the raw address: " + JSON.stringify(trail));
+  if (!/Not found/.test(trail)) problems.push("the breadcrumb does not say Not found: " + JSON.stringify(trail));
+  return problems;
+})()`;
+
 const SCREENS = [
   // Tall, so every tile is on screen (and in the screenshot) at once.
-  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT] },
+  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT, TAB_TITLE("Dashboard · umbral admin")] },
   // The same tiles at the widths Designer measured D7 at: the table must not be wider than its card at any of them.
   ...[390, 768, 1024, 1280].map((width) => ({ name: `dashboard table widgets fit their cards at ${width}px`, path: "/admin/app/", viewport: [width, 2600], steps: [wait(3500)], checks: [TABLE_WIDGETS_FIT] })),
   { name: "search dialog open", path: "/admin/app/", steps: [wait(1500), press("k"), wait(1200)] },
   { name: "account menu open", path: "/admin/app/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
-  { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED] },
+  { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED, TAB_TITLE("Posts · umbral admin")] },
+  // The mock answers 404 for a model it does not know, as the server does: the one Not found screen, titled so in the tab.
+  { name: "a model that does not exist", path: "/admin/app/models/nope", steps: [wait(2500)], checks: [NOT_FOUND_SCREEN, TAB_TITLE("Not found · umbral admin")] },
   { name: "record sheet open", path: "/admin/app/models/cpost?record=1", steps: [wait(3000)] },
   { name: "audit log, entry open, at 1280px", path: "/admin/app/system/audit?entry=1", viewport: [1280, 800], steps: [wait(2500)], checks: [AUDIT_PANEL_FITS] },
   { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)], checks: [MENU_LABELS_QUIET] },

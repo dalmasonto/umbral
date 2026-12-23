@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { Icon } from "@/components/icon";
 import { QueryBoundary } from "@/components/query-boundary";
+import { NotFoundPage } from "@/features/not-found/not-found-page";
 import { EmptyState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -34,7 +35,7 @@ export function ModelListPage() {
   const { table = "" } = useParams();
   const schema = useModelSchema(table);
   // Keyed by table, so moving between models starts with fresh selection and column choices.
-  return <QueryBoundary query={schema}>{(data) => <ModelList key={table} table={table} schema={data} />}</QueryBoundary>;
+  return <QueryBoundary query={schema} notFound={<NotFoundPage />}>{(data) => <ModelList key={table} table={table} schema={data} />}</QueryBoundary>;
 }
 
 function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {

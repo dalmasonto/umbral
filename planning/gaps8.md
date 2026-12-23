@@ -377,3 +377,11 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - Test: none; the fenced blocks in the docs are not compiled.
 
     *(src: Fixer, sqlx 0.9 work, 2026-12-23)*
+
+120. [ ] **[LOW] umbral-admin (spa.rs, SPA) — the site's title is unknown before sign-in, so the sign-in tab says only "Sign in" and the sign-in screen's brand says "umbral admin", whatever `branding.site_title` is**
+    - Where: `plugins/umbral-admin/src/spa.rs:70` (the injected `<meta name="umbral-admin">` carries `adminBase`, `appBase` and `apiBase`, nothing else); the 401 of `GET /api/bootstrap` (fixture `bootstrap.anonymous`: `login_url` and `csrf`); `plugins/umbral-admin/ui/src/features/login/login-page.tsx` (`useTabTitle("Sign in")`, and the brand text), which carries the `TODO(gaps8 #120)`.
+    - Why: `branding` (the site title, its description, the brand colour, the version label) arrives only with the signed-in bootstrap, so the screen someone meets first cannot name the site. Designer's target for the tab was "Sign in · Shop" (#18105, T1); the SPA ships "Sign in" because the value it would show is not known, and it does not invent one. The static `<title>Admin</title>` of `index.html` is what a tab reads before the script runs.
+    - Close when: the page's injected meta (or the 401 envelope) carries the site title, the login screen reads it for its brand and for `useTabTitle`, and the tab says "Sign in · Shop". Rendering the `<title>` itself on the server would also fix the tab before the script runs.
+    - Test: a `spa_embed` test that the injected meta carries `siteTitle`, and a vitest that the sign-in tab and brand use it.
+
+    *(src: Designer #18105 T1; Antigravity)*
