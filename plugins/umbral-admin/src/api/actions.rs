@@ -3,7 +3,11 @@
 //! The catalog lists the built-in row actions (`view`, `edit`, `delete`) beside
 //! the developer's custom actions, so the client renders them uniformly. Each
 //! descriptor is
-//! `{ key, label, icon, variant, scope, confirm, permission, builtin }`.
+//! `{ key, label, icon, variant, scope, confirm, requires_confirm, permission, builtin }`.
+//! `requires_confirm` is the server's decision that a client must ask before running
+//! the action: true for every `danger` action and every action with a `confirm` text.
+//! `confirm` stays the developer's own wording (or null); a client supplies its own
+//! words when there are none, so a `danger` action can never run unasked.
 //! Everything is filtered by the viewer's permissions on the server: an action
 //! they could not run is simply absent.
 
@@ -53,6 +57,7 @@ fn builtin(key: &str, label: &str, icon: &str, danger: bool, confirm: Option<&st
         "variant": if danger { "danger" } else { "default" },
         "scope": "row",
         "confirm": confirm,
+        "requires_confirm": danger || confirm.is_some(),
         "permission": null,
         "builtin": true,
     })
@@ -73,6 +78,8 @@ fn descriptor(action: &Action) -> Value {
             ActionScope::Both => "both",
         },
         "confirm": action.confirm,
+        "requires_confirm": matches!(action.variant, ActionVariant::Danger)
+            || action.confirm.is_some(),
         "permission": action.permission,
         "builtin": false,
     })
