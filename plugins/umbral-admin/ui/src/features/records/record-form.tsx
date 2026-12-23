@@ -104,7 +104,7 @@ export function RecordForm({ formId, schema, doc, fields, values, onChange, erro
                   <Icon name="lock" className="size-3" aria-label="Read-only" role="img" />
                 </dt>
                 <dd className="mt-0.5">
-                  <Display field={field} value={field.kind === "m2m" ? doc.m2m[field.name] : doc.record[field.name]} badges={schema.badges[field.name]} />
+                  <Display field={field} value={field.kind === "m2m" ? doc.m2m[field.name] : doc.record[field.name]} badges={schema.badges[field.name]} locked />
                 </dd>
               </div>
             );
