@@ -56,6 +56,7 @@
         "required": false,
         "searchable": false,
         "sortable": true,
+        "takes_link": false,
         "type": "bigint",
         "unique": false,
         "widget": null
@@ -79,6 +80,7 @@
         "required": true,
         "searchable": true,
         "sortable": true,
+        "takes_link": false,
         "type": "text",
         "unique": true,
         "widget": null
@@ -106,6 +108,7 @@
         "required": false,
         "searchable": true,
         "sortable": true,
+        "takes_link": true,
         "type": "text",
         "unique": false,
         "widget": "image"
@@ -137,6 +140,7 @@
         "required": true,
         "searchable": true,
         "sortable": true,
+        "takes_link": true,
         "type": "text",
         "unique": false,
         "widget": "image"

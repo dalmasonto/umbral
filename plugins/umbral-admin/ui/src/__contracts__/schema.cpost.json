@@ -115,6 +115,7 @@
         "required": false,
         "searchable": false,
         "sortable": true,
+        "takes_link": false,
         "type": "bigint",
         "unique": false,
         "widget": null
@@ -138,6 +139,7 @@
         "required": true,
         "searchable": true,
         "sortable": true,
+        "takes_link": false,
         "type": "text",
         "unique": false,
         "widget": null
@@ -161,6 +163,7 @@
         "required": true,
         "searchable": false,
         "sortable": true,
+        "takes_link": false,
         "type": "text",
         "unique": false,
         "widget": null
@@ -184,6 +187,7 @@
         "required": false,
         "searchable": false,
         "sortable": true,
+        "takes_link": false,
         "type": "text",
         "unique": false,
         "widget": null
@@ -207,6 +211,7 @@
         "required": false,
         "searchable": false,
         "sortable": true,
+        "takes_link": false,
         "type": "boolean",
         "unique": false,
         "widget": null
@@ -230,6 +235,7 @@
         "required": true,
         "searchable": false,
         "sortable": true,
+        "takes_link": false,
         "type": "bigint",
         "unique": false,
         "widget": null
@@ -262,6 +268,7 @@
         "required": true,
         "searchable": false,
         "sortable": true,
+        "takes_link": false,
         "type": "text",
         "unique": false,
         "widget": null
@@ -288,6 +295,7 @@
         "required": false,
         "searchable": false,
         "sortable": true,
+        "takes_link": false,
         "type": "fk",
         "unique": false,
         "widget": null
@@ -314,6 +322,7 @@
         "required": false,
         "searchable": false,
         "sortable": false,
+        "takes_link": false,
         "type": "m2m",
         "unique": false,
         "widget": null
@@ -344,6 +353,7 @@
             "required": true,
             "searchable": false,
             "sortable": true,
+            "takes_link": false,
             "type": "text",
             "unique": false,
             "widget": null

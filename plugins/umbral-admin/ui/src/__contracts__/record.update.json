@@ -24,6 +24,7 @@
             "required": true,
             "searchable": false,
             "sortable": true,
+            "takes_link": false,
             "type": "text",
             "unique": false,
             "widget": null
