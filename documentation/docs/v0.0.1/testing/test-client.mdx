@@ -9,7 +9,7 @@ tags: [testing, test-client, integration]
 
 `umbral-testing` gives you ergonomic integration-test helpers: a test database plus an in-process HTTP client. The repeated work in every integration test (spin up a pool, build the router, send a request, read the response) collapses into three types:
 
-- **`TempPool`**: a tempfile-backed SQLite pool, deleted when the guard drops.
+- **`TempPool`**: a tempfile-backed SQLite pool, deleted when the guard drops. It uses the production SQLite settings (WAL, `synchronous = NORMAL`, a 5 s busy timeout and **foreign keys enforced**), so a test that inserts a row pointing at a missing parent now fails the way production would; it used to pass silently.
 - **`TestClient`**: wraps an `axum::Router` with HTTP-verb methods, a per-client cookie jar (a session set on one request rides on the next), and JSON helpers.
 - **`TestResponse`**: owns the body and headers and exposes assertions.
 
