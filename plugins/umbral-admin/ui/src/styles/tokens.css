@@ -1,7 +1,7 @@
 /*
  * Design tokens: the shadcn token set of the TaskFlow design surface (project 8), `/admin/*`.
  *
- * Source of truth: `design_get_tokens` → `tokens_css`, design revision 7. To pick up a design change,
+ * Source of truth: `design_get_tokens` → `tokens_css`, design revision 9. To pick up a design change,
  * re-copy the blocks below from there (the surface owns the values; this file only mirrors them).
  * Only the repeated trailing `--info/--success/--warning` lines of each theme block were dropped,
  * and `--font-*` live in `index.css`'s `@theme` instead of `:root` (Tailwind's `font-sans` reads the
@@ -37,11 +37,11 @@
   --border: oklch(0.892 0.008 260);
   --input: oklch(0.875 0.009 260);
   --ring: oklch(0.49 0.135 162);
-  --chart-1: oklch(0.68 0.16 65);
-  --chart-2: oklch(0.56 0.15 232);
-  --chart-3: oklch(0.54 0.16 290);
-  --chart-4: oklch(0.52 0.14 162);
-  --chart-5: oklch(0.58 0.19 22);
+  --chart-1: oklch(0.575 0.163 256);
+  --chart-2: oklch(0.671 0.175 41);
+  --chart-3: oklch(0.669 0.141 162);
+  --chart-4: oklch(0.764 0.161 75);
+  --chart-5: oklch(0.716 0.141 357);
   --sidebar: oklch(0.962 0.006 260);
   --sidebar-foreground: oklch(0.22 0.015 260);
   --sidebar-primary: oklch(0.49 0.135 162);
@@ -80,11 +80,11 @@
   --border: oklch(0.282 0.018 258);
   --input: oklch(0.282 0.018 258);
   --ring: oklch(0.74 0.15 162);
-  --chart-1: oklch(0.78 0.15 70);
-  --chart-2: oklch(0.74 0.13 228);
-  --chart-3: oklch(0.71 0.14 292);
-  --chart-4: oklch(0.74 0.15 162);
-  --chart-5: oklch(0.68 0.17 20);
+  --chart-1: oklch(0.622 0.161 255);
+  --chart-2: oklch(0.622 0.173 40);
+  --chart-3: oklch(0.621 0.128 163);
+  --chart-4: oklch(0.670 0.143 73);
+  --chart-5: oklch(0.622 0.171 1);
   --sidebar: oklch(0.172 0.015 260);
   --sidebar-foreground: oklch(0.89 0.01 255);
   --sidebar-primary: oklch(0.74 0.15 162);
