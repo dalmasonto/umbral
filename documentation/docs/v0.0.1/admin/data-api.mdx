@@ -134,13 +134,15 @@ Everything a client needs to draw a model's list and its create or edit form, de
   "inlines": [ { "model": "comment", "fk_field": "post", "label": "Comments", "label_singular": "Comment", "kind": "tabular", "extra": 1, "can_delete": true, "readonly_fields": [],
                  "perms": { "add": true, "change": true, "delete": true },
                  "fields": [ { "name": "text", "kind": "text", "required": true, "…": "the same entries as `fields` above" } ] } ],
-  "actions": [ { "key": "view", "label": "View", "icon": "eye", "variant": "default", "scope": "row", "confirm": null, "permission": null, "builtin": true } ]
+  "actions": [ { "key": "view", "label": "View", "icon": "eye", "variant": "default", "scope": "row", "confirm": null, "requires_confirm": false, "permission": null, "builtin": true } ]
 }
 ```
 
 An inline is a child model's rows edited on the parent (see [Inline rows](#inline-rows)). Its `fields` are full entries in the shape of `fields` above, so a client draws a child row with the same renderers as the parent without fetching the child's own schema, which the viewer may not be allowed to read. An inline whose child model the viewer may not view is left out.
 
 `label_singular` is the model's own display name as words (`OrderLine` becomes "Order Line"), for a button such as "New Order Line"; it is never produced by singularizing the plural label.
+
+Each entry of `actions` is `{ key, label, icon, variant, scope, confirm, requires_confirm, permission, builtin }`. `variant` is `"default"` or `"danger"` (the destructive built-ins, `delete` and `delete permanently`, and any action the developer declared dangerous); `scope` is `"row"`, `"bulk"` or `"both"`; `confirm` is the developer's own wording of the question, or `null`. **`requires_confirm`** is the server's decision that a client must ask before running the action: it is `true` for every `danger` action and every action that has a `confirm` text, so a `danger` action with no wording still asks (the client supplies its own words; the server sends none).
 
 `type` is the storage type (`text`, `bigint`, `boolean`, `datetime`, `fk`, `json`, …) and `kind` is the editor to render (`text`, `textarea`, `number`, `bool`, `select`, `markdown`, `json`, `fk`, `m2m`, …); `widget` is the `#[umbral(widget = "...")]` name if you set one. `required` follows the server's own rule (not nullable, no default, not a checkbox or upload), so the form a client draws and the server's verdict on a submit agree. A foreign key carries `relation: { "kind": "fk", "table": "authors" }`, a one-to-one `"o2o"`, and a many-to-many field appears as `kind: "m2m"`.
 
@@ -256,6 +258,24 @@ Send rows under `inlines`, keyed by the child table. A row with an `id` is an up
 - **Errors are per row**, keyed by the row's position in the array you sent: `error.fields["inlines.comment.2.text"]` for a field and `error.fields["inlines.comment.2"]` for the row itself. Any error rolls back the parent and every other row. A database-level failure on a row that passes these checks (a race on a unique column, say) comes back as a `non_field` message that names the inline and the row.
 - **Bounds.** At most 500 rows per inline per request, and `rows` in a document stops at 500 (`truncated: true`). A new row with nothing in it is skipped, an empty list changes nothing, and an inline you do not name is untouched.
 
+## Relation options
+
+`GET /api/models/{table}/{field}/options` and `GET /api/models/{table}/{field}/options/resolve` serve the choices behind a foreign-key or many-to-many field, so a form never loads the related table.
+
+```bash
+curl -b cookies.txt -G 'http://localhost:8000/admin/api/models/post/author/options' --data-urlencode 'search=ad' --data-urlencode 'page=1'
+```
+
+```json
+{ "items": [ { "value": 7, "label": "Ada" } ], "page": 1, "page_size": 20, "has_more": false }
+```
+
+`search`, `page` and `page_size` (1 to 100, default 20) work as in the list; results are newest first, or in the related model's configured ordering. `value` is typed like the related model's key (a number for an integer key, a string otherwise), so a client sends back exactly what it received. `label` is the related model's own label (the one a record link carries), never a secret or private column, and matching only ever runs over searchable columns; a `search` on a model with nothing searchable is a `422`.
+
+`options/resolve?ids[]=7&ids[]=9` returns `{ "items": [...] }` with the labels of ids already chosen (an id that names no row is left out; 1 to 200 ids). `ids` is spelled like a list filter: `ids[]=a` once per value is canonical and verbatim, so a key containing a comma is exact; a repeated `ids=` is verbatim too, and a single `ids=a,b` is a comma list.
+
+The viewer needs `view`, `add` or `change` on the model that has the field (someone who may only add a record still has to fill its selectors) **and** `view` on the related model. Without the second there are no options at all: a `403`, which a client draws as a restricted field. A field that is not a relation, or does not exist, is a `404`.
+
 ## `GET /api/models/{table}/{id}/history`
 
 One record's trail: what the admin did to it, newest first and paged. It reads the admin's own audit table, where every write made through the admin is recorded (`create`, `update`, `delete`, and `action:<key>`).
@@ -306,6 +326,82 @@ The `actions` list in the schema, and `row_actions` in the list, name what the s
 A download is the one answer that is not JSON: the response is the file itself (its `Content-Type`, and `Content-Disposition: attachment; filename=…`), so a client branches on the response `Content-Type`.
 
 Permissions are decided before the body is read and apply to the whole request, never a partial run: any custom action needs `change` on the model, an action's own `permission` codename must be held, the destructive built-ins also need `delete`, and `delete` needs `delete` alone (a `403` otherwise). An action that refuses (its handler returns an error) is a `422` whose `non_field` carries its message. Deleting rows that other records reference is a `409`, and none of the selected rows is deleted. Each run is audit-logged as `action:<key>`.
+
+## Date windows
+
+A time window is `?start=` and `?end=`, and every endpoint that takes one reads it with the same parser, so the rules below hold for the audit trail and for a dashboard widget's `datetime_range` filter alike.
+
+- **A bound is an RFC 3339 instant with an offset**: `2026-12-23T09:00:00Z` or `2026-12-23T12:00:00+03:00`, normalised to UTC. A time with no offset (`2026-12-23T09:00:00`), a bare date, `09:00` or plain text names no instant, so it is refused, never guessed: a guess would show a window shifted by the reader's time zone. Write the `+` of an offset as `%2B` in a URL, or it arrives as a space and is not an offset (the error says so).
+- **The window is half-open.** A row stamped exactly `start` is inside it; a row stamped exactly `end` is not, so two adjacent windows never count a row twice.
+- **A bound is optional where the endpoint allows it.** An absent or empty value is no bound, and `start=&end=` is the deliberate way to clear a window.
+- **`end` must be later than `start`.** An `end` at or before the `start`, including the same instant written in two offsets, is a problem with `end`.
+- **Every problem is reported at once**, keyed by parameter, in the usual `422`: `{ "error": { "code": "validation_failed", "fields": { "start": ["…"], "end": ["…"] } } }`. A refused window is never silently dropped (which would draw every row as if it were the answer) and never remembered.
+
+A widget's `date_range` is the same window with whole days as its bounds: a calendar day written exactly `YYYY-MM-DD` (`2026-02-30`, `2026-1-5`, a time of day and plain text are refused), half-open like the rest, so one whole day is `start=2026-01-31&end=2026-02-01` and `start=2026-01-31&end=2026-01-31` is an empty window and a `422`.
+
+A widget's window is a pair, so one end alone is refused too (a `422` on the missing end). The parsers are `parse_window` (instants) and `parse_day_window` (days) in `plugins/umbral-admin/src/api/window.rs`: the same rules over a different notion of a bound.
+
+## Dashboard
+
+Four endpoints under `/api/dashboard` serve the dashboard widgets. The template admin's HTMX dashboard calls the same four, so a request carrying `HX-Request: true` is still answered with the widget's HTML fragment; everything below is what a client without that header gets. Every failure is the error envelope above (a `401` for no session, a `403` for a widget the viewer may not see, a `404` for an unknown one).
+
+### `GET /api/dashboard/catalog`
+
+The widgets this viewer may see, in the order and at the size they arranged them, each with the filters it declares, so a client can draw the controls and the grid before it has fetched a payload:
+
+```json
+[{
+  "key": "orders_by_status", "title": "Orders", "kind": "bar",
+  "default_span": { "cols": 6, "rows": 2 },
+  "span": { "cols": 12, "rows": 2 },
+  "filters": [
+    { "key": "period", "label": "Period", "kind": "period", "default": "30d",
+      "presets": [{ "value": "7d", "label": "7d" }, { "value": "30d", "label": "30d" }] },
+    { "key": "status", "label": "Status", "kind": "choice", "default": null,
+      "options": [{ "value": "open", "label": "Open" }, { "value": "paid", "label": "Paid" }] }
+  ]
+}]
+```
+
+`default_span` is the size the widget was registered with and never carries a saved size (a client resets an arrangement to it); `span` is the size in force for this viewer: the span they saved for the widget, otherwise `default_span`. Always draw the tile from `span`. The order of the list is the viewer's saved order: widgets they placed come first, in their order and at their size, then every other widget in registration order, so a newly installed plugin's widget appears rather than vanishing. A saved entry for a widget that no longer exists, or that the viewer may not see, is ignored, and a saved size off the 12-column grid is clamped. The template dashboard applies the same saved layout through the same function, so the two admins agree.
+
+| Filter `kind` | Query it writes | Notes |
+|---|---|---|
+| `period` | `?period=7d` | `presets` lists the chips. |
+| `date_range` | `?start=2026-01-01&end=2026-01-31` | Whole days written `YYYY-MM-DD`, read by the same rules as the audit trail's window: see [Date windows](#date-windows). Both ends or neither (both empty clears it); a day that is not a calendar day, an `end` that is not after the `start`, or one end alone is a `422`. |
+| `datetime_range` | `?start=2026-03-01T08:00:00%2B03:00&end=2026-03-01T17:30:00%2B03:00` | The same `start` and `end` as `date_range` (one control, one pair of names), read by the same parser as the audit trail: see [Date windows](#date-windows). Both ends or neither (both empty clears it). A widget declares one range filter, not both: they share the parameters, and declaring two panics when the widget is built. |
+| `choice` | `?<key>=<value>` | `options` lists the values. |
+
+A line chart that declares no filters of its own still advertises the historic period strip.
+
+### `GET /api/dashboard/widgets/{key}/data`
+
+Computes one widget. Each filter is read from the query string, else from what this user last picked (the pick is remembered per user and widget), else its default.
+
+```json
+{
+  "key": "orders_by_status", "kind": "bar", "title": "Orders",
+  "payload": { "series": [], "x_type": "t" },
+  "exportable": true,
+  "filters": [
+    { "key": "period", "label": "Period", "kind": "period", "default": "30d", "presets": [], "active": "7d" },
+    { "key": "window", "label": "Date and time range", "kind": "datetime_range", "default": null,
+      "active_start": "2026-03-01T08:00:00+03:00", "active_end": "2026-03-01T17:30:00+03:00" }
+  ]
+}
+```
+
+`filters` is what is in force for this request, so a client draws the controls from the answer rather than guessing which default won: `active` for a period or a choice, `active_start` / `active_end` for a range (as the client sent them). A field with nothing in force is absent. A `datetime_range` or `date_range` the server cannot honour (see [Date windows](#date-windows)) is a `422` with `fields.start` and/or `fields.end`, on this endpoint and on the export, before anything is computed; the refused value is not saved as the user's pick. `exportable` says whether the widget has rows to export (a KPI, a card and a feed do not). The `payload` shape depends on the widget's `kind`; see [Dashboard widgets](/docs/v0.0.1/admin/widgets).
+
+### `GET /api/dashboard/widgets/{key}/export.csv`
+
+The file itself, computed from the same resolved filters as the data answer, so the download is the chart you are looking at. A widget with no rows to export is a `404`.
+
+### `GET` and `PUT /api/dashboard/layout`
+
+The viewer's saved layout: `GET` returns the stored JSON array (`[]` until they save one) and `PUT` replaces it. `PUT` needs the CSRF token like every mutation.
+
+A layout is an array of `{ "key": "orders_by_status", "span": { "cols": 6, "rows": 2 } }`, in the order the widgets should appear: `cols` is a whole number from 1 to 12 (the grid is 12 columns wide) and `rows` from 1 to 255. A body that is not JSON is a `400`. Anything else wrong is the usual `422`, every problem reported at once, keyed by the entry's position: `{ "error": { "code": "validation_failed", "fields": { "layout[1]": ["`span.cols` must be a whole number from 1 to 12."] } } }`. That covers an entry without a `key` or a `span`, a `span` off the grid, a widget named twice, and a `key` that names no widget **or** a widget the viewer may not see (both are `"Unknown widget."`, so the answer does not reveal which hidden widgets exist). Writing is stricter than reading: a stored entry for a widget that has since gone is ignored when the dashboard is drawn, but is never accepted. Nothing is saved when anything is refused, and what is stored is the validated layout, not the bytes sent. `[]` is valid and resets the viewer to the default arrangement.
 
 ## See also
 

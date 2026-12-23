@@ -184,6 +184,24 @@ fn combine(mut values: Vec<String>, plain: &[&str]) -> Vec<String> {
     values
 }
 
+/// The values of the multi-value parameter `name` in a query string, spelled like
+/// a list filter: `name[]` (verbatim) first, then the plain `name` (verbatim when it
+/// appears twice or more, a comma list when it appears once); see [`combine`].
+pub(crate) fn multi_values(pairs: &[(String, String)], name: &str) -> Vec<String> {
+    let bracketed = format!("{name}[]");
+    let verbatim: Vec<String> = pairs
+        .iter()
+        .filter(|(k, v)| *k == bracketed && !v.is_empty())
+        .map(|(_, v)| v.clone())
+        .collect();
+    let plain: Vec<&str> = pairs
+        .iter()
+        .filter(|(k, v)| k == name && !v.is_empty())
+        .map(|(_, v)| v.as_str())
+        .collect();
+    combine(verbatim, &plain)
+}
+
 /// Phase 1 ORDER BY clause: honour the model's configured `ordering`,
 /// fall back to `pk ASC`. A leading `-` flips a column to `DESC`.
 pub(crate) fn build_order_clause(cfg: Option<&AdminConfig>, pk: &Column) -> String {
@@ -309,6 +327,9 @@ mod tests {
             .collect()
     }
 
+    /// One row of the table: what it checks, the query pairs, the expected filters.
+    type Case<'a> = (&'a str, Vec<(&'a str, &'a str)>, Vec<ColumnFilter>);
+
     fn filter(field: &str, values: &[&str]) -> ColumnFilter {
         ColumnFilter::new(field, values.iter().map(|v| v.to_string()).collect())
     }
@@ -316,7 +337,7 @@ mod tests {
     /// The three spellings, and what each does with a comma.
     #[test]
     fn column_filters_read_the_three_spellings() {
-        let cases: Vec<(&str, Vec<(&str, &str)>, Vec<ColumnFilter>)> = vec![
+        let cases: Vec<Case> = vec![
             (
                 "one plain value",
                 vec![("filter_status", "live")],

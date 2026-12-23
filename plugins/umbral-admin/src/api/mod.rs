@@ -47,6 +47,7 @@ mod audit;
 mod bootstrap;
 mod catalog;
 mod csrf;
+mod dashboard;
 mod error;
 mod gate;
 mod history;
@@ -55,10 +56,12 @@ mod labels;
 mod list;
 mod model;
 mod nav;
+mod options;
 mod records;
 mod schema;
 mod session;
 mod system;
+pub(crate) mod window;
 
 use axum::Router;
 use axum::routing::{get, post};
@@ -78,6 +81,22 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
         .route(&format!("{base}/api/logout"), post(session::logout))
         .route(&format!("{base}/api/nav"), get(nav::nav))
         .route(
+            &format!("{base}/api/dashboard/catalog"),
+            get(dashboard::catalog),
+        )
+        .route(
+            &format!("{base}/api/dashboard/layout"),
+            get(dashboard::layout).put(dashboard::save_layout),
+        )
+        .route(
+            &format!("{base}/api/dashboard/widgets/{{key}}/data"),
+            get(dashboard::data),
+        )
+        .route(
+            &format!("{base}/api/dashboard/widgets/{{key}}/export.csv"),
+            get(dashboard::export),
+        )
+        .route(
             &format!("{base}/api/models/{{table}}"),
             get(list::list).post(records::create),
         )
@@ -92,6 +111,14 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
         .route(
             &format!("{base}/api/models/{{table}}/{{id}}/history"),
             get(history::history),
+        )
+        .route(
+            &format!("{base}/api/models/{{table}}/{{field}}/options"),
+            get(options::options),
+        )
+        .route(
+            &format!("{base}/api/models/{{table}}/{{field}}/options/resolve"),
+            get(options::resolve),
         )
         // A static segment (`schema`, `typescript`, `history`) wins over the
         // `{id}` parameter, so a record whose key is literally one of those is
@@ -118,10 +145,16 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
         RouteSpec::new(at("/login"), vec!["POST"]),
         RouteSpec::new(at("/logout"), vec!["POST"]),
         RouteSpec::new(at("/nav"), vec!["GET"]),
+        RouteSpec::new(at("/dashboard/catalog"), vec!["GET"]),
+        RouteSpec::new(at("/dashboard/layout"), vec!["GET", "PUT"]),
+        RouteSpec::new(at("/dashboard/widgets/{key}/data"), vec!["GET"]),
+        RouteSpec::new(at("/dashboard/widgets/{key}/export.csv"), vec!["GET"]),
         RouteSpec::new(at("/models/{table}"), vec!["GET", "POST"]),
         RouteSpec::new(at("/models/{table}/schema"), vec!["GET"]),
         RouteSpec::new(at("/models/{table}/actions/{key}"), vec!["POST"]),
         RouteSpec::new(at("/models/{table}/{id}/history"), vec!["GET"]),
+        RouteSpec::new(at("/models/{table}/{field}/options"), vec!["GET"]),
+        RouteSpec::new(at("/models/{table}/{field}/options/resolve"), vec!["GET"]),
         RouteSpec::new(at("/models/{table}/{id}"), vec!["GET", "PATCH", "DELETE"]),
     ];
     specs.extend(catalog::route_specs(base));
