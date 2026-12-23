@@ -101,12 +101,18 @@ myblog/
 ├── .env.example        # env-variable cheat sheet
 ├── .gitignore
 ├── README.md           # what's in the project, how to run
+├── static/
+│   ├── css/app.css     # the COMPILED Tailwind bundle, shipped prebuilt
+│   └── favicon.svg
+├── styles/             # Tailwind sources: input.css, tailwind.config.js, package.json
 └── templates/
-    ├── base.html       # Tailwind CDN, nav bar, {% block content %}
+    ├── base.html       # nav bar, links /static/css/app.css, {% block content %}
     ├── home.html       # home page with post count
+    ├── login.html      # sign-in form used by the login-gated dashboard
     ├── dashboard.html  # login-gated view with post list
     ├── 404.html        # rendered on path miss
-    └── 500.html        # rendered on handler panic
+    ├── 500.html        # rendered on handler panic
+    └── auth/email/     # starter verify_code / reset_link emails (.html + .txt)
 ```
 
 <Callout type="info">
@@ -115,15 +121,15 @@ These directories are a **recommended convention, not a requirement**. The runti
 
 ### One workspace, one version of each dependency
 
-The generated `Cargo.toml` is a **Cargo workspace** (a root package plus `members = ["plugins/*"]`). Every shared dependency — `umbral`, each built-in plugin, `sqlx`, `serde`, `chrono`, `tokio` — is pinned once in `[workspace.dependencies]`, and both the app and every plugin you scaffold inherit it by writing `<crate>.workspace = true`:
+The generated `Cargo.toml` is a **Cargo workspace** (a root package plus an explicit `members` list that starts empty). Every shared dependency — `umbral`, each built-in plugin, `sqlx`, `serde`, `chrono`, `tokio` — is pinned once in `[workspace.dependencies]`, and both the app and every plugin you scaffold inherit it by writing `<crate>.workspace = true`:
 
 ```toml
 [workspace]
-members = ["plugins/*"]
+members = []   # `umbral startplugin <name>` appends "plugins/<name>"
 
 [workspace.dependencies]
 umbral = "x.y.z"
-sqlx   = { version = "0.8", features = ["macros", "sqlite", "postgres", "chrono", "runtime-tokio"] }
+sqlx   = { version = "0.9", features = ["macros", "sqlite", "postgres", "chrono", "runtime-tokio"] }
 # …every built-in + third-party dep, single-sourced
 
 [package]
@@ -157,7 +163,8 @@ Why this matters: `#[derive(sqlx::FromRow)]` forces **every** crate that declare
 | `OpenApiPlugin` (Swagger UI at `/openapi/`) | `.plugin(OpenApiPlugin::new())` |
 | `SecurityPlugin` (CSRF + hardening headers, **on by default**) | `.plugin(SecurityPlugin::new().csrf_exempt(["/api"]))` |
 | Custom 404 / 500 templates | `.not_found_template("404.html")` + `.server_error_template("500.html")` |
-| Tailwind classes (CDN) | `templates/base.html` |
+| Compiled Tailwind stylesheet (no npm install to start) | `static/css/app.css`, linked from `templates/base.html`; sources in `styles/` |
+| `mimalloc` global allocator | `#[global_allocator]` in `src/main.rs` (the `mimalloc` crate builds C code, so you need a C toolchain) |
 
 Flags:
 
@@ -197,8 +204,7 @@ An empty home for your local plugins. Run `umbral startplugin <name>` (below) to
 
 ### templates/
 
-`base.html` loads Tailwind via CDN so the generated pages look reasonable without
-a build step. Replace the CDN tag with a compiled stylesheet for production.
+`base.html` links the compiled Tailwind bundle at `/static/css/app.css`, which ships prebuilt, so the generated pages look right with no `npm install`. Rebuild it with `npm run build` inside `styles/` once you edit the templates and use a utility class that isn't already in the bundle.
 `home.html` and `dashboard.html` demonstrate template inheritance (`{% extends
 "base.html" %}`), context variables (`{{ post_count }}`), and Jinja-style loops.
 
@@ -258,7 +264,7 @@ pub async fn hello(Query(params): Query<HelloParams>) -> Json<HelloResponse> {
 }
 ```
 
-**`startplugin` auto-wires the new crate into your project's `Cargo.toml`** — it adds `widgets = { path = "plugins/widgets" }` under `[dependencies]` for you (idempotent: a second run won't duplicate the line, and it preserves your ordering and comments). If the project has no `Cargo.toml`, it still writes the plugin files and skips the dep step. The one edit left to you is registering the plugin in your `App::builder()` chain — the printed next-steps spell out the exact `.plugin(widgets::WidgetsPlugin::default())` line, then `cargo run -- serve` (or `makemigrations` + `migrate`) applies the example model's schema.
+**`startplugin` auto-wires the new crate into your project's `Cargo.toml`** — it appends `"plugins/widgets"` to the workspace `members` list and adds `widgets = { path = "plugins/widgets" }` under `[dependencies]` for you (idempotent: a second run won't duplicate either edit, and it preserves your ordering and comments). If the project has no `Cargo.toml`, it still writes the plugin files and skips the dep step. The one edit left to you is registering the plugin in your `App::builder()` chain — the printed next-steps spell out the exact `.plugin(widgets::WidgetsPlugin::default())` line, then `cargo run -- serve` (or `makemigrations` + `migrate`) applies the example model's schema.
 
 <Callout type="info">
 Plugin names follow Cargo crate-name rules — ASCII alphanumeric, underscore, hyphen, can't start with a digit. The struct name is `pascal_case(name) + "Plugin"`, so `blog-engine` becomes `BlogEnginePlugin`.

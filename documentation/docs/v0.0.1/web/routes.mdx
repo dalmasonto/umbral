@@ -45,7 +45,7 @@ One method per call, with the framework wrapping your handler in the right `axum
 
 ## Per-route middleware: `.layered`
 
-When you need middleware (auth gating, rate-limiting, per-route timeouts) on **one route only**, build a `MethodRouter` with `.layer(...)` and pass it via `.layered(method, path, mr)`:
+When you need middleware (auth gating, rate-limiting) on **one route only**, build a `MethodRouter` with `.layer(...)` and pass it via `.layered(method, path, mr)`. For a per-route request timeout use `.with_timeout(..)` instead; see [Request limits](/docs/v0.0.1/web/request-limits#per-route-timeouts).
 
 ```rust
 use axum::routing::get;

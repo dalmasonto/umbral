@@ -1,9 +1,9 @@
 {
     "$schema": "https://raw.githubusercontent.com/SpecraDocs/specra-sdk/main/config/version.schema.json",
+    "label": "Latest",
     "banner": {
-    "text": "This version is in beta. Some features may change before release.",
+    "text": "These docs track the latest umbral release. The folder is named v0.0.1 for historical reasons and is not a version number. Some features may change before 1.0.",
     "type": "info"
     },
-    "icon": "book",
     "badge": "Beta"
 }

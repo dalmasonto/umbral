@@ -1,0 +1,70 @@
+---
+title: Nested writes from custom views
+description: Call the REST nested-write pipeline - permissions, hidden fields, owner injection, object scope, natural-key lookup_by - from your own axum handlers and actions with umbral_rest::nested_create, nested_update and nested_bulk_create.
+sidebar_position: 16
+icon: git-merge
+tags: [rest, nested, custom-views, transactions]
+---
+
+# Nested writes from custom views
+
+[Nested writes](/docs/v0.0.1/rest/nested) let `POST /api/<table>/` create a parent and its children in one request. Sometimes the request that should do that is not the generated endpoint: a custom axum route, an `@action`, a webhook. If you write that handler against the ORM directly you skip everything the REST layer enforces. The `umbral_rest::nested_*` helpers run the **same pipeline as the generated endpoints** from your own code, so a custom view can't be a way around the rules.
+
+For every call the helpers apply, in order: the table allow-list, the `Create` (or `Update`) permission, hidden-field stripping, server-side `owned_by` injection, the object-level create or update scope (a missing or out-of-scope row on update is a `404`), per-child permission checks for nested children, natural-key `lookup_by` deduplication, and the resource's response overrides. The whole write runs in one transaction.
+
+## The helpers
+
+| Function | Does |
+|---|---|
+| `nested_create(table, body, identity)` | Create one row (and its nested children). Returns the created row as a JSON map. |
+| `nested_create_model::<M>(body, identity)` | Same, taking the table from model `M`. |
+| `nested_create_in_tx(table, &mut body, identity, &mut tx)` | Same, inside a transaction you own. |
+| `nested_update(table, id, body, identity)` | Update row `id` (and reconcile its nested children). |
+| `nested_update_model::<M>(id, body, identity)` | Same, taking the table from model `M`. |
+| `nested_update_in_tx(table, id, &mut body, identity, &mut tx)` | Same, inside a transaction you own. |
+| `nested_bulk_create(table, items, identity)` | Create many rows atomically; the bulk size and node ceilings apply. Returns the created rows. |
+| `nested_bulk_create_model::<M>(items, identity)` | Same, taking the table from model `M`. |
+
+`body` is a `serde_json::Map<String, Value>`, `identity` is the caller as an `Option<&Identity>`, and every function returns `Result<_, ApiError>`. `ApiError` is the same error type the generated endpoints use, and it implements `IntoResponse`, so a handler returning `Result<_, ApiError>` can use `?` and the client gets the same JSON error shape as a REST call. The `RestPlugin` must be installed and the table served by it (not excluded or blocked); otherwise the call returns an error.
+
+## One example
+
+```rust
+use serde_json::{Map, Value};
+use umbral_rest::ApiError;
+
+async fn create_article(
+    headers: http::HeaderMap,
+    axum::Json(body): axum::Json<Map<String, Value>>,
+) -> Result<(http::StatusCode, axum::Json<Map<String, Value>>), ApiError> {
+    // Resolve the caller the same way the REST layer would (session, then bearer).
+    let identity = umbral_auth::resolve_identity(&headers).await;
+    let created = umbral_rest::nested_create_model::<Article>(body, identity.as_ref()).await?;
+    Ok((http::StatusCode::CREATED, axum::Json(created)))
+}
+```
+
+Mount the handler on any route; the `Article` resource's permission class, `owned_by` field, declared nested children and `lookup_by` keys all apply, exactly as for `POST /api/article/`.
+
+## Composing with your own work in one transaction
+
+The `_in_tx` variants take a transaction you opened, so a custom view can combine a nested write with other ORM calls and commit once. Dropping the transaction without committing rolls everything back.
+
+```rust
+let mut tx = umbral::db::begin().await?;
+let created =
+    umbral_rest::nested_create_in_tx("article", &mut body, identity.as_ref(), &mut tx).await?;
+// ... more writes on `tx` ...
+tx.commit().await?;
+```
+
+<Callout type="info">
+`umbral::orm::nested::write_nested_tree` (see [Nested writes](/docs/v0.0.1/rest/nested#calling-the-writer-without-rest)) is the **ungated** core writer: it applies no permissions or scoping. Use it in trusted code such as a seed command. Use `umbral_rest::nested_*` anywhere a request from a user decides what is written.
+</Callout>
+
+## See also
+
+- [Nested writes](/docs/v0.0.1/rest/nested) - declaring children, depth, natural-key `lookup_by`, transactions.
+- [Permissions](/docs/v0.0.1/rest/permissions) - the classes these helpers consult.
+- [Exposure](/docs/v0.0.1/rest/exposure) - which tables the plugin serves.
+- Design rationale: `arch.md` (the REST layer).

@@ -96,6 +96,17 @@ UMBRAL_POSTHOG_HOST=https://eu.i.posthog.com
 
 This is off by default. Enable it only when you want volume metrics without instrumenting individual handlers.
 
+Some paths are never sent. These prefixes are excluded by default, because they are noise (probes, assets, streams) or dev tooling: `/healthz`, `/ready`, `/readyz`, `/favicon.ico`, `/static/`, `/admin/static/`, `/realtime/` and `/__umbral/`. If you relied on `$pageview` events for any of those, they stop arriving. Add your own with `exclude_path_prefix`, and call it for every route whose path can carry a secret or personal data (password-reset and email-verification links, per-user resource paths, signed URLs), because the path is part of the event:
+
+```rust
+AnalyticsPlugin::new("phc_your_key")
+    .capture_requests()
+    .exclude_path_prefix("/api/auth/password-reset")
+    .exclude_path_prefix("/media/")
+```
+
+Identifying path segments are also replaced with placeholders before the path is sent: `/orders/8412` becomes `/orders/:id`, an email becomes `:email`, a UUID `:uuid` and a long token-like segment `:token`, while readable slugs are left alone. Treat that as a second line of defence, not a substitute for excluding the route.
+
 ## No-op without a key
 
 When the API key is absent at boot, `AnalyticsPlugin` logs a one-time warning and registers without installing an ambient client. `capture` and `identify` become silent no-ops for the lifetime of the process. No panics, no errors returned to handlers.

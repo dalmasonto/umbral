@@ -48,7 +48,7 @@ umbral-cache = { version = "0.0.1", features = ["redis"] }
 let cache = Cache::redis("redis://localhost:6379/0").await?;
 ```
 
-URL form: `redis://[user:pass@]host:port/[db]`. Uses `redis::aio::ConnectionManager` which reconnects automatically on dropped connections. `clear()` calls `FLUSHDB` on the selected database, so use a dedicated database (e.g. `/1`) when sharing a Redis instance with other data.
+URL form: `redis://[user:pass@]host:port/[db]`. Uses `redis::aio::ConnectionManager` which reconnects automatically on dropped connections. The first connect is bounded (two retries and 5 second connection and response timeouts), so an unreachable Redis fails within a few seconds with an error that says Redis is unreachable and names the server with any password masked. `clear()` calls `FLUSHDB` on the selected database, so use a dedicated database (e.g. `/1`) when sharing a Redis instance with other data.
 
 ## Registering the ambient cache
 

@@ -66,7 +66,7 @@ To extend rather than replace, call `{{ super() }}` at the top of the child's bl
 {% endblock %}
 ```
 
-This bites hardest with multi-level inheritance (`wrapper.html` → `base.html` → `child.html`). Each child that overrides a block needs `{{ super() }}` for the parent's contents to survive. Forgetting it produces pages with missing fonts, missing scripts, broken layouts - all because one intermediate template silently wiped the chain. The umbral-admin shell hit this exact bug: the changelist's `extra_head` override wiped the font-family and scrollbar styles base.html had set.
+This bites hardest with multi-level inheritance (`wrapper.html` → `base.html` → `child.html`). Each child that overrides a block needs `{{ super() }}` for the parent's contents to survive. Forgetting it produces pages with missing fonts, missing scripts, broken layouts - all because one intermediate template silently wiped the chain. The server-rendered admin of earlier releases hit this exact bug: a page's `extra_head` override wiped the font-family and scrollbar styles `base.html` had set.
 
 If you find yourself wanting `super()` in every override, consider whether the styles belong in `wrapper.html` (the root) instead, where they can't be wiped.
 </Callout>
@@ -75,16 +75,16 @@ If you find yourself wanting `super()` in every override, consider whether the s
 
 A "fragment" template (no `{% extends %}`) is meant to be swapped into an existing page via HTMX (or returned as a partial). Serving a fragment to a direct browser nav (back button, bookmark, copy-paste URL) produces a naked HTML response with no `<head>`, no CSS, no fonts - the browser falls back to OS defaults and the page looks broken.
 
-The pattern in umbral-admin: handlers that return fragments check the `HX-Request` header and redirect to a full page when the request is a direct nav:
+The pattern for a handler that returns fragments: check the `HX-Request` header and redirect to a full page when the request is a direct nav:
 
 ```rust
 async fn rows_fragment(headers: HeaderMap, ...) -> Response {
     if !is_htmx(&headers) {
         // Direct nav - redirect to the full page that wraps these rows.
-        return Redirect::to("/admin/post/?...").into_response();
+        return Redirect::to("/posts/?...").into_response();
     }
     // HTMX swap - return just the tbody.
-    render("admin/rows_fragment.html", ...).into_response()
+    render("posts/rows_fragment.html", ...).into_response()
 }
 ```
 
@@ -139,10 +139,10 @@ Plugins can contribute their own `templates/` directories by overriding `Plugin:
 use umbral::prelude::*;
 use std::path::PathBuf;
 
-pub struct AdminPlugin;
+pub struct BlogPlugin;
 
-impl Plugin for AdminPlugin {
-    fn name(&self) -> &'static str { "admin" }
+impl Plugin for BlogPlugin {
+    fn name(&self) -> &'static str { "blog" }
 
     fn templates_dirs(&self) -> Vec<PathBuf> {
         // Bundled templates ship alongside the plugin's source.
@@ -180,7 +180,7 @@ When two directories ship a template with the same name, the first directory in 
 WARN umbral templates: template `base.html` is provided by multiple directories; the first-registered copy wins
 ```
 
-Plugin template directories are searched in registration order, with the app-level `templates/` directory first. To override a plugin's template intentionally, place a same-named file in the app-level `templates/` directory - it is always searched first. Namespace-prefixed paths (`admin/base.html`) are the conventional way to avoid accidental collisions between unrelated plugins.
+Plugin template directories are searched in registration order, with the app-level `templates/` directory first. To override a plugin's template intentionally, place a same-named file in the app-level `templates/` directory - it is always searched first. Namespace-prefixed paths (`blog/base.html`) are the conventional way to avoid accidental collisions between unrelated plugins.
 
 ## What ships at v1
 
@@ -209,4 +209,4 @@ Without `select_related`, `{{ post.author }}` renders the bare integer. See [Rel
 
 `examples/derive-demo` exercises this end-to-end: five templates under `templates/` (base + home + articles list + article detail + 404), four routes serving HTML, one keeping the JSON shape, plus the XSS guard verified by injecting `<script>` into a row body and watching it render as `&lt;script&gt;`.
 
-The substrate spec promotes from the outline at `docs/specs/outlines/templates.md` when the admin plugin lands.
+The design rationale is in the outline at `docs/specs/outlines/templates.md`.

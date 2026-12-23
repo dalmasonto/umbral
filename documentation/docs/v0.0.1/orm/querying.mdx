@@ -296,6 +296,25 @@ Doc::objects()
 
 `path_text` returns a chainable supporting `.eq` / `.ne` / `.is_null` / `.is_not_null`. Both helpers compose with the rest of `QuerySet::filter`.
 
+## Unbounded fetches in development
+
+`Post::objects().fetch()` with no `.filter(...)` and no `.limit(...)` loads the whole table into memory, which is fine on a seed database and a slow outage in production. In the `Dev` environment umbral logs a warning when exactly that call returns more than 1,000 rows. The warning names the model, the table and the **call site** (the file and line that wrote the `fetch()`), so you can find it:
+
+```text
+WARN umbral::orm: unbounded QuerySet::fetch() on `Post` (table `post`) returned 5400 rows
+with no WHERE and no LIMIT (threshold: 1000, called at src/views/public.rs:42:14). Use
+Paginator, .limit(), .count()/.aggregate(), try_for_each(), or ID.in_(ids) batch hydration instead.
+```
+
+Only a fetch with no predicates and no limit or offset warns; a filtered query that happens to match a lot of rows is silent. Change the threshold, or turn the warning off with `0`, from your startup code:
+
+```rust
+umbral::orm::set_unbounded_fetch_warn_threshold(5_000);
+umbral::orm::set_unbounded_fetch_warn_threshold(0); // off
+```
+
+The usual fixes are a paginator or `.limit(n).offset(m)` for lists, `.count()` or `.aggregate(..)` when you only need totals, and `.try_for_each(..)` for batch work in bounded memory.
+
 ## See also
 
 - [Declaring models](/docs/v0.0.1/orm/models): the QuerySet API (`filter`, `update_values`, `fetch`, `get`, etc.) that F and Q plug into.
