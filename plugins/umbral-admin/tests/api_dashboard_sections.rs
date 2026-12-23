@@ -81,6 +81,10 @@ async fn boot() -> &'static axum::Router {
             .plugin(SessionsPlugin::default().without_auto_layer())
             .plugin(
                 AdminPlugin::default()
+                    // This test pins the exact sections it declares (index 0 is "Key figures"), so the
+                    // default "At a glance" section stays out of it (it has its own tests in
+                    // `default_widgets*.rs`).
+                    .no_default_widgets()
                     .dashboard_section(
                         WidgetSection::new("Key figures")
                             .subtitle("What happened this month")
