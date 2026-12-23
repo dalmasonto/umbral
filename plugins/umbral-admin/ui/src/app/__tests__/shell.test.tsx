@@ -314,3 +314,17 @@ describe("leaving", () => {
     expect(screen.getByRole("heading", { name: "Dashboard", hidden: true })).toBeInTheDocument();
   });
 });
+
+describe("the page's landmarks", () => {
+  it("has one main region around the page, with the top bar as the page's banner outside it", async () => {
+    renderApp({ api: signedInServer() });
+    await screen.findByRole("heading", { name: "Dashboard" });
+    // Two nested <main>s (the sidebar's inset and the page's own) was one too many, and put the top bar inside the main.
+    const mains = screen.getAllByRole("main");
+    expect(mains).toHaveLength(1);
+    const banner = screen.getByRole("banner");
+    expect(mains[0]).not.toContainElement(banner);
+    expect(within(banner).getByRole("button", { name: "Search" })).toBeInTheDocument();
+    expect(within(mains[0]!).getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+  });
+});
