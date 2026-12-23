@@ -467,6 +467,15 @@ async fn a_link_or_a_traversal_is_not_a_file_even_when_signed() {
         "uploads/../../etc/passwd",
         "/etc/passwd",
     ] {
+        // The backend HOLDS these exact keys, so only the route's own key check stands
+        // between a request and their bytes: without it each would be a 200.
+        BACKEND
+            .get()
+            .expect("backend")
+            .files
+            .lock()
+            .unwrap()
+            .insert(key.to_string(), b"must never be served".to_vec());
         let sig = sign(key, f.ada_id, exp);
         // Percent-encode the characters that would change the path's meaning.
         let encoded = key.replace("../", "%2e%2e/");
@@ -478,6 +487,7 @@ async fn a_link_or_a_traversal_is_not_a_file_even_when_signed() {
             )
             .await;
         assert_eq!(r.status.as_u16(), 404, "{key}: {}", r.raw);
+        assert!(!r.raw.contains("must never be served"), "{key}");
     }
 }
 
