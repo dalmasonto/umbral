@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ApiError, createApiClient } from "../api";
 
 /** A scripted `fetch`: records every request and answers with the next canned response. */
@@ -253,16 +253,50 @@ describe("a rejected CSRF token is refreshed and the write retried once", () => 
     expect(requests).toHaveLength(1);
   });
 
-  it.each([
-    ["a write", (api: ReturnType<typeof createApiClient>) => api.post("/x", {})],
-    ["a read", (api: ReturnType<typeof createApiClient>) => api.get("/nav")],
-  ])("a plain-text 403 on %s is a bad response, never mislabelled as a CSRF problem", async (_name, call) => {
-    // A proxy or firewall answering 403 is not a token problem, so it is neither retried nor renamed.
-    const { fetchImpl, requests } = scripted(plain403());
-    const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl, refreshCsrf: async () => fresh });
+  describe("safety net: a 403 with no envelope (a CSRF rejection before umbral-security answers JSON)", () => {
+    it("is retried once with a fresh token on a write, and succeeds if that was the problem", async () => {
+      const { fetchImpl, requests } = scripted(plain403(), json(200, { ok: true }));
+      const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl, refreshCsrf: async () => fresh });
+      api.setCsrf(stale);
+      await expect(api.post("/x", {})).resolves.toEqual({ ok: true });
+      expect(requests.map((r) => r.headers.get("X-CSRF-Token"))).toEqual(["stale", "fresh"]);
+    });
+
+    it("is NOT renamed csrf_failed when the retry fails too: a proxy's 403 stays an accurate bad_response", async () => {
+      const { fetchImpl, requests } = scripted(plain403(), plain403());
+      const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl, refreshCsrf: async () => fresh });
+      api.setCsrf(stale);
+      const e = (await api.post("/x", {}).catch((x: unknown) => x)) as ApiError;
+      expect(e.code).toBe("bad_response");
+      expect(e.status).toBe(403);
+      expect(requests).toHaveLength(2);
+    });
+
+    it("is never retried on a read", async () => {
+      const { fetchImpl, requests } = scripted(plain403());
+      const api = createApiClient({ apiBase: "/admin/api", fetch: fetchImpl, refreshCsrf: async () => fresh });
+      const e = (await api.get("/nav").catch((x: unknown) => x)) as ApiError;
+      expect(e.code).toBe("bad_response");
+      expect(requests).toHaveLength(1);
+    });
+  });
+
+  it("surfaces the original error, and reports the refresh failure, when the token cannot be refreshed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { fetchImpl, requests } = scripted(envelope403());
+    const refreshFailure = new Error("bootstrap is down");
+    const api = createApiClient({
+      apiBase: "/admin/api",
+      fetch: fetchImpl,
+      refreshCsrf: async () => {
+        throw refreshFailure;
+      },
+    });
     api.setCsrf(stale);
-    const e = (await call(api).catch((x: unknown) => x)) as ApiError;
-    expect(e.code).toBe("bad_response");
+    const e = (await api.post("/x", {}).catch((x: unknown) => x)) as ApiError;
+    expect(e.code).toBe("csrf_failed"); // the write's own failure, not the refresh's
     expect(requests).toHaveLength(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("CSRF"), refreshFailure);
+    warn.mockRestore();
   });
 });

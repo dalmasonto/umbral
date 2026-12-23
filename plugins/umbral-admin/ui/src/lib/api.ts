@@ -130,6 +130,11 @@ function envelopeError(status: number, body: unknown, retryAfter?: number): ApiE
   });
 }
 
+/** `csrf_failed`, or a 403 that carries no envelope (see `request`). */
+function isRejectedToken(error: unknown): boolean {
+  return isApiError(error) && (error.code === "csrf_failed" || (error.code === "bad_response" && error.status === 403));
+}
+
 function buildUrl(apiBase: string, path: string, query: Query | undefined): string {
   if (!path.startsWith("/")) throw new Error(`API paths start with "/": got ${JSON.stringify(path)}`);
   const params = new URLSearchParams();
@@ -146,23 +151,30 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   const doFetch: typeof fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
 
   /**
-   * One attempt. A write whose token the server rejected (`csrf_failed`) is retried ONCE with a fresh token
-   * when the caller can supply one: the token is rejected before any handler runs, so repeating the write is
-   * safe, and a stale token (rotated session, expired cookie) is the commonest reason for it. Only that code
-   * triggers it: a proxy's plain-text 403 is not a token problem and is reported as it is.
+   * One attempt. A write whose token the server rejected is retried ONCE with a fresh token when the caller
+   * can supply one: the token is rejected before any handler runs, so repeating the write is safe, and a
+   * stale token (rotated session, expired cookie) is the commonest reason for it.
+   *
+   * The primary signal is the `csrf_failed` envelope. The safety net is a 403 with no envelope at all,
+   * which is what `SecurityPlugin` sent before it answered JSON requests in JSON; if that retry fails too,
+   * the error stays the accurate `bad_response`, never renamed, so a proxy's 403 is not blamed on CSRF.
    */
   async function request<T>(method: "GET" | Verb, url: string, body?: unknown): Promise<T> {
     try {
       return await attempt<T>(method, url, body);
     } catch (error) {
-      if (method !== "GET" && isApiError(error) && error.code === "csrf_failed" && options.refreshCsrf) {
-        const fresh = await options.refreshCsrf();
-        if (fresh) {
-          csrf = fresh;
-          return attempt<T>(method, url, body);
-        }
+      if (method === "GET" || !options.refreshCsrf || !isRejectedToken(error)) throw error;
+      let fresh: Csrf | null;
+      try {
+        fresh = await options.refreshCsrf();
+      } catch (refreshError) {
+        // The write's own failure is what the user needs to see; do not lose why the refresh failed.
+        console.warn("umbral admin: could not refresh the CSRF token", refreshError);
+        throw error;
       }
-      throw error;
+      if (!fresh) throw error;
+      csrf = fresh;
+      return attempt<T>(method, url, body);
     }
   }
 
