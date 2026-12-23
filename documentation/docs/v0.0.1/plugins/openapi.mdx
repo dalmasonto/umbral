@@ -183,7 +183,7 @@ If you want the docs available in production (behind a firewall, VPN, or auth pr
 OpenApiPlugin::new().allow_in_prod()
 ```
 
-The Swagger UI assets are also loaded from the `unpkg.com` CDN (unpinned, no SRI), so a prod mount needs outbound network and a CSP that allows it — another reason to keep `/openapi/*` internal.
+By default the Swagger UI assets load from `unpkg.com`, pinned to an exact `swagger-ui-dist` version with Subresource-Integrity hashes, so a prod mount needs outbound network and a CSP that allows that origin — another reason to keep `/openapi/*` internal. To avoid the third-party CDN entirely (air-gapped or CSP-strict deployments), serve a copy of `swagger-ui-dist` yourself and point the plugin at it with `OpenApiPlugin::new().swagger_asset_base("/static/swagger-ui")`; the page then loads `<base>/swagger-ui.css` and `<base>/swagger-ui-bundle.js`, and the integrity hashes are omitted because the plugin cannot know your copy's bytes.
 </Callout>
 
 ## What's not in v1

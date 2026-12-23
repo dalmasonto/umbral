@@ -204,7 +204,9 @@ How it works:
 - **Idempotent destroy.** `DEL` on a non-existent key is a no-op in Redis, so `destroy` is always safe to call regardless of session state.
 
 <Callout type="warning">
-Server-side revocation currently works only with `DbStore`. The built-in `logout()` and `revoke_user_sessions()` helpers (the latter is what a password reset calls to "log out everywhere") delete from the SQL `session` table directly rather than through the active store, so under `RedisStore` they do **not** remove the Redis key and under `CookieStore` there is nothing to remove. With `RedisStore`, a logged-out or password-reset session's cookie keeps authenticating until its TTL fires. Until this is routed through the store, treat `RedisStore`/`CookieStore` as **not** supporting instant server-side revocation via the built-in helpers.
+Server-side revocation goes through the active store. The built-in `logout()` and `revoke_user_sessions()` helpers (the latter is what a password reset calls to "log out everywhere") delete from wherever the sessions live, so under `RedisStore` they remove the Redis keys immediately. Under the stateless `CookieStore` there is nothing server-side to remove and `revoke_user_sessions()` returns `SessionError::RevocationUnsupported`.
+
+One variant is not implemented for Redis yet: `revoke_user_sessions_except`, which `change-password` uses to log out every other device while keeping the caller signed in, is only implemented by `DbStore`. Under `RedisStore` it returns `RevocationUnsupported`, so a password change does not end the user's other sessions there; use `revoke_user_sessions()` yourself if you need that today (it ends the caller's session too).
 </Callout>
 
 **When to choose `RedisStore` over `DbStore` / `CookieStore`:**
