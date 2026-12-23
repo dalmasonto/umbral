@@ -49,6 +49,8 @@ If an application model would generate the same snake-case table name (for examp
 
 Every table in this list is marked `#[umbral(internal)]`, so `RestPlugin` does not serve it unless you name it with `.expose([...])`; see [Model exposure](/docs/v0.0.1/rest/exposure) and [Internal models](/docs/v0.0.1/orm/internal-models).
 
+The two digest columns, `auth_token.key_hash` and `auth_challenge.secret_hash`, are also marked `#[umbral(secret)]`: they never appear in a REST, GraphQL, OpenAPI or admin response, and a filter, search or ordering on them is refused (a REST filter answers 400 `unknown field`). That matters most for `auth_challenge`, because an email-verification code is a six-digit value whose digest could be recovered offline; a password-reset token is 256 bits and was never at risk.
+
 ## The AuthUser model
 
 ```rust

@@ -8,7 +8,7 @@ tags: [auth, bearer, tokens, security]
 
 # Bearer tokens
 
-`AuthToken` is the opaque, database-backed credential behind `BearerAuthentication`: a user holds any number of named tokens, each stored as `sha256(plaintext)` so a database leak does not surrender live tokens. This page is about their **lifecycle** - how long they live, how they are cleaned up, and when they are revoked. For wiring the authentication class into REST see [Authentication](/docs/v0.0.1/rest/authentication).
+`AuthToken` is the opaque, database-backed credential behind `BearerAuthentication`: a user holds any number of named tokens, each stored as `sha256(plaintext)` so a database leak does not surrender live tokens. The `key_hash` column is marked `#[umbral(secret)]`, so it never appears in an API or admin response and cannot be filtered on. This page is about their **lifecycle** - how long they live, how they are cleaned up, and when they are revoked. For wiring the authentication class into REST see [Authentication](/docs/v0.0.1/rest/authentication).
 
 ## Minting
 
