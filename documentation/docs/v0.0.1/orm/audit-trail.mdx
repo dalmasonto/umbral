@@ -61,6 +61,71 @@ An audit log that quietly misses writes is worse than no log, because it's the o
 - **A soft delete records as `delete`.** On the wire it's an `UPDATE` of `deleted_at`, but that's not what a human means by "deleted", and the log should say what happened.
 - **`actor` is NULL when nobody was authenticated** — a background job, the CLI, a data migration, an anonymous request. We record that there was no caller rather than inventing one. The actor comes from the same request context that powers [`auto_user`](./auto-user).
 
+## Scope: which tenant, club or organisation
+
+A multi-tenant app needs to ask "show me everything that changed for club 77", in SQL, and to put row-level security on the audit table. The audit table has an indexed, nullable `scope` column for that. Name the model column that carries the scope:
+
+```rust
+#[derive(Model)]
+#[umbral(table = "member", audited(scope = "club_id"))]
+struct Member {
+    id: i64,
+    club_id: i64,
+    display_name: String,
+}
+```
+
+Every audit row for a `Member` then records its `club_id` as `scope`. When the model has no scope column, or its value is empty, the scope is resolved from the first of these that is set:
+
+1. the explicit scope of the surrounding call: `umbral::orm::audit::with_audit_scope("explicit-org", async { ... }).await`;
+2. a request session variable you nominate once at startup with `umbral::orm::audit::set_audit_scope_session_var(Some("app.club_id"))`, read from the request's `RouteContext`, the same per-request session variables that feed Postgres [row-level security](/docs/v0.0.1/plugins/rls);
+3. the ambient tenant of the request, when [`umbral-tenants`](/docs/v0.0.1/plugins/tenancy) resolved one.
+
+`with_audit_scope` is an async wrapper that takes the future to run, not a builder method.
+
+## Source: where a change came from
+
+`umbral_audit.source` is a free tag for the origin of a write (`"web"`, `"api"`, `"job"`, `"cli"`, `"bot"`), so you can tell a person's edit from a nightly import. **umbral does not fill it in for you**: it stays `NULL` unless you wrap the write.
+
+```rust
+use umbral::orm::audit::with_audit_source;
+
+with_audit_source("job", async {
+    Member::objects().save(member).await
+})
+.await?;
+```
+
+## Keeping sensitive values out of the log
+
+An audit row stores old and new values, which is exactly what you do not want for a national id or a token. Mark a field with a per-field policy:
+
+```rust
+#[umbral(audit = "redact")]
+pub national_id: String,       // recorded as "changed", never the value
+
+#[umbral(audit = "skip")]
+pub ephemeral_token: String,   // omitted from the log entirely
+```
+
+A `redact` field still shows that it changed (`"national_id": "changed"`), so the timeline stays honest. A `skip` field leaves no trace, and an update that touches **only** skipped fields writes no audit row at all.
+
+## Erasing a person's history
+
+The right to erasure collides with an append-only log. `erase_record_values` keeps the timeline (what happened, when, by whom, the scope and the source) and wipes the recorded **values** for one record:
+
+```rust
+use umbral::orm::audit::erase_record_values;
+
+let scrubbed = erase_record_values("member", &member.id.to_string()).await?;
+```
+
+Every audit row for that `(table, row pk)` gets `changes` replaced with `{"_erased":true}`, and the function returns how many rows it scrubbed. `erase_record_values_in_tx` does the same inside a transaction, so you can erase a person's history atomically with deleting their account. It rewrites the `changes` column only: the actor, the primary key, the scope and the timestamps remain, so decide separately whether those are personal data in your jurisdiction.
+
+## Upgrading an app that already audits
+
+The scope and source columns and three indexes (on `(table_name, row_pk)`, on `at`, and on `scope`) are new to `umbral_audit`. The table is registered into your app's own migrations, so after upgrading run `umbral makemigrations` and `umbral migrate`. The indexes are ordinary `CREATE INDEX` statements; on a large audit table on Postgres, plan the migration for a quiet window because the build blocks writes to the table.
+
 ## What it costs
 
 The ORM keeps no pre-image, so an audited **update or delete reads the affected rows first** — one extra `SELECT`. A model without `#[umbral(audited)]` pays nothing at all: the flag is checked before any work happens.
