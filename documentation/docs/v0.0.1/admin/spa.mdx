@@ -30,6 +30,14 @@ Everything follows the admin's base path. With `AdminPlugin::default().at("/staf
 The page shell and its assets are public, because the sign-in screen has to load before there is a session. They contain no data. Every `/api/*` endpoint checks the session, the staff flag and the per-model permissions itself, and answers with a JSON error envelope (`unauthenticated`, `forbidden`, `csrf_failed`, `validation_failed`, ...).
 </Callout>
 
+## Finding your way around
+
+The sidebar lists the **Dashboard**, then one group per plugin with its models underneath, then your own **Views** and the **System** screens you may open. Each group shows how many entries it holds even when it is closed, the group that holds the page you are on is always open, and the groups you opened or closed last are remembered in your browser. **Filter models** opens whatever matches. The sidebar button hides the whole sidebar rather than shrinking it to icons.
+
+Press `Ctrl+K` / `Cmd+K` (or click the search button in the top bar) to open the search. Before you type it shows what you opened recently and a few places to go, the ones you use most first. As you type it matches the start of a word, so `ord` finds Orders and `sales rep` finds Sales report, and it can open any model, page or System screen.
+
+Scrollbars follow the theme, and anything you can press shows a pointer.
+
 ## Working with records
 
 Click a row (or press Enter on it) and the record opens in a wide panel beside the list. The address bar follows it (`?record=7`, `&mode=edit`), so Back, refresh and a pasted link all land on the same record, and the list behind keeps its search, filters, sort and page. **Open full page** in the panel's header leads to the same record on a page of its own, at `<admin base>/app/models/<table>/<id>`.
