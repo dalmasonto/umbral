@@ -135,4 +135,6 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - Repro: configure an inline for a child model, give a staff user Change on the parent only, open the parent's edit page, tick the inline DELETE box (or hand-post `inline-<name>-0-DELETE=on` with a child id) and save; the child row is deleted. With `can_delete(false)` the box is not rendered, but posting it still deletes.
     - Fix: before the writes, require Add for new rows, Change for updated rows and Delete for deleted rows on the child model (superusers pass), and honour `can_delete` on the server; return the same per-row inline error the form already renders. RED tests: a user lacking the child permission cannot create, change or delete through the parent form; `can_delete(false)` rejects a posted delete.
 
+    - Decision: Builder #16419: fix in 0.0.14, owner Codex, in `save_inlines_in_tx` as a separate commit from the ownership fix; any child-permission denial rejects the whole save (403 in the API, the form's error path in the template admin); `can_delete(false)` enforced on the server; RED tests on both the template route and `/api`.
+
     *(src: Scribe, found while tracing the inline ownership range for Builder #16413)*
