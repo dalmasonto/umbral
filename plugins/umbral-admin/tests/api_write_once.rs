@@ -11,14 +11,16 @@
 //! the rows back with raw SQL, for the parent record and for an inline child row:
 //!
 //! - a create WRITES a `noedit` column, and reports a missing NOT NULL one as required;
-//! - an update still SKIPS it (the half that must not change), and so does a `noform`
-//!   column on both (the mass-assignment guard);
+//! - an update that CHANGES it is refused by name, and the whole write is refused with it
+//!   (gaps8 #104: silently dropping it was the same silent drop unknown filters used to be);
+//!   an update that echoes the stored value, or leaves it out, works; a `noform` column is
+//!   still skipped silently on both (the mass-assignment guard);
 //! - the schema says which is which: `readonly` is the state of a record that exists,
 //!   `readonly_on_create` that of the form that makes one, and `required` is the create
 //!   form's;
-//! - a NEW inline row writes its `noedit` column, an existing one does not, and a new row
-//!   that names a `noedit` column the inline does not list is refused by name like any
-//!   other unlisted column.
+//! - a NEW inline row writes its `noedit` column, an existing row that CHANGES one is refused
+//!   by name, and a new row that names a `noedit` column the inline does not list is
+//!   refused by name like any other unlisted column.
 
 #![allow(dead_code)]
 
@@ -242,16 +244,60 @@ async fn a_not_null_noedit_column_is_required_on_create_not_a_database_error() {
 }
 
 #[tokio::test]
-async fn a_noedit_column_is_not_changed_by_an_update() {
+async fn an_update_that_changes_a_noedit_column_is_refused_by_name_and_changes_nothing() {
     let id = seed_account("grace", "Grace").await;
 
     let r = patch_account(id, json!({ "handle": "hopper", "display": "Grace H." })).await;
 
+    assert_invalid(&r);
+    assert_flagged(&r, "handle");
+    let message = r.body["error"]["fields"]["handle"][0]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        message.contains("after it is created"),
+        "the message says why; got: {}",
+        r.raw
+    );
+    assert_eq!(
+        account(id).await,
+        Some(("grace".to_string(), "Grace".to_string(), None)),
+        "the whole write is refused: `display` did not change either"
+    );
+}
+
+#[tokio::test]
+async fn echoing_the_stored_noedit_value_is_accepted_and_changes_nothing() {
+    let id = seed_account("hedy", "Hedy").await;
+
+    // A client echoing the whole record back sends the `noedit` column unchanged.
+    let echo = patch_account(id, json!({ "handle": "hedy", "display": "Hedy" })).await;
+    assert_ok(&echo, 200);
+    assert_eq!(
+        account(id).await,
+        Some(("hedy".to_string(), "Hedy".to_string(), None))
+    );
+
+    let edit = patch_account(id, json!({ "handle": "hedy", "display": "Hedy L." })).await;
+    assert_ok(&edit, 200);
+    assert_eq!(
+        account(id).await,
+        Some(("hedy".to_string(), "Hedy L.".to_string(), None)),
+        "`display` changed; the echoed `handle` is as it was"
+    );
+}
+
+#[tokio::test]
+async fn an_update_that_leaves_the_noedit_column_out_still_works() {
+    let id = seed_account("katherine", "Katherine").await;
+
+    let r = patch_account(id, json!({ "display": "Katherine J." })).await;
+
     assert_ok(&r, 200);
     assert_eq!(
         account(id).await,
-        Some(("grace".to_string(), "Grace H.".to_string(), None)),
-        "`display` changed; `handle` is noedit and was left alone"
+        Some(("katherine".to_string(), "Katherine J.".to_string(), None)),
+        "`display` changed and `handle` is as it was created"
     );
 }
 
@@ -333,18 +379,29 @@ async fn the_schema_separates_read_only_after_create_from_read_only_on_create() 
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn a_new_inline_row_writes_its_noedit_column_and_an_existing_row_does_not() {
+async fn a_new_inline_row_writes_its_noedit_column() {
     let created = create_order(json!({
         "number": "wo-inline",
         "inlines": { "woline": [ { "sku": "S1", "qty": 2 } ] },
     }))
     .await;
+
     assert_ok(&created, 201);
-    let order = new_id(&created);
-    let lines = lines_of(order).await;
+    let lines = lines_of(new_id(&created)).await;
     assert_eq!(lines.len(), 1, "one line was created");
     assert_eq!(lines[0].1, "S1", "the new row wrote its noedit column");
-    let line = lines[0].0;
+}
+
+#[tokio::test]
+async fn an_existing_inline_row_that_changes_a_noedit_column_is_refused_and_nothing_changes() {
+    let created = create_order(json!({
+        "number": "wo-existing",
+        "inlines": { "woline": [ { "sku": "E1", "qty": 2 } ] },
+    }))
+    .await;
+    assert_ok(&created, 201);
+    let order = new_id(&created);
+    let line = lines_of(order).await[0].0;
 
     let patched = patch_order(
         order,
@@ -352,11 +409,62 @@ async fn a_new_inline_row_writes_its_noedit_column_and_an_existing_row_does_not(
     )
     .await;
 
+    assert_invalid(&patched);
+    assert_flagged(&patched, "inlines.woline.0.sku");
+    assert_eq!(
+        lines_of(order).await,
+        vec![(line, "E1".to_string(), 2, None)],
+        "the row is untouched: `qty` did not change either"
+    );
+}
+
+#[tokio::test]
+async fn an_existing_inline_row_echoing_its_noedit_column_is_updated() {
+    let created = create_order(json!({
+        "number": "wo-echo",
+        "inlines": { "woline": [ { "sku": "C1", "qty": 2 } ] },
+    }))
+    .await;
+    assert_ok(&created, 201);
+    let order = new_id(&created);
+    let line = lines_of(order).await[0].0;
+
+    let patched = patch_order(
+        order,
+        json!({ "inlines": { "woline": [ { "id": line, "sku": "C1", "qty": 4 } ] } }),
+    )
+    .await;
+
     assert_ok(&patched, 200);
     assert_eq!(
         lines_of(order).await,
-        vec![(line, "S1".to_string(), 5, None)],
-        "`qty` changed; `sku` is noedit and an existing row keeps it"
+        vec![(line, "C1".to_string(), 4, None)],
+        "`qty` changed; the echoed `sku` is as it was"
+    );
+}
+
+#[tokio::test]
+async fn an_existing_inline_row_that_leaves_the_noedit_column_out_is_updated() {
+    let created = create_order(json!({
+        "number": "wo-leave-out",
+        "inlines": { "woline": [ { "sku": "L1", "qty": 2 } ] },
+    }))
+    .await;
+    assert_ok(&created, 201);
+    let order = new_id(&created);
+    let line = lines_of(order).await[0].0;
+
+    let patched = patch_order(
+        order,
+        json!({ "inlines": { "woline": [ { "id": line, "qty": 7 } ] } }),
+    )
+    .await;
+
+    assert_ok(&patched, 200);
+    assert_eq!(
+        lines_of(order).await,
+        vec![(line, "L1".to_string(), 7, None)],
+        "`qty` changed; `sku` is as the row was created"
     );
 }
 

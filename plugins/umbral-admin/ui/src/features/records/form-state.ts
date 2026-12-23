@@ -1,6 +1,6 @@
 import { ApiError } from "@/lib/api";
 import type { ModelSchema, RecordDoc, SchemaField } from "@/lib/api-types";
-import { emptyFormValue, sameFormValue, toApiValue, toFormValue, type FormValue } from "@/features/records/field-codecs";
+import { emptyFormValue, isPickedFile, sameFormValue, toApiValue, toFormValue, type FormValue } from "@/features/records/field-codecs";
 
 export type FormValues = Record<string, FormValue>;
 
@@ -52,6 +52,8 @@ export function changedFields(fields: SchemaField[], initial: FormValues, values
 
 export interface Payload {
   body: Record<string, unknown>;
+  /** Files chosen in the form, by the field they belong to. They are sent as parts of the request, not in `body`. */
+  files: Record<string, File>;
   /** Fields whose text could not be turned into a value (invalid JSON, a date that is not one): nothing is sent. */
   errors: Record<string, string[]>;
 }
@@ -64,13 +66,23 @@ export interface Payload {
 export function buildPayload(schema: ModelSchema, initial: FormValues, values: FormValues, creating: boolean): Payload {
   const fields = creating ? editableFields(schema, "create") : changedFields(editableFields(schema, "edit"), initial, values);
   const body: Record<string, unknown> = {};
+  const files: Record<string, File> = {};
   const errors: Record<string, string[]> = {};
   for (const field of fields) {
     const converted = toApiValue(field, values[field.name]);
     if (!converted.ok) errors[field.name] = [converted.message];
+    else if (converted.file) files[field.name] = converted.file;
     else if (converted.value !== undefined) body[field.name] = converted.value;
   }
-  return { body, errors };
+  return { body, files, errors };
+}
+
+/** Whether a chosen file was refused the moment it was chosen (too large, the wrong type): Save waits until it is replaced or removed. */
+export function hasRefusedFile(fields: SchemaField[], values: FormValues): boolean {
+  return fields.some((field) => {
+    const value = values[field.name];
+    return (field.kind === "file" || field.kind === "image") && isPickedFile(value) && value.problem !== null;
+  });
 }
 
 export interface ServerErrors {

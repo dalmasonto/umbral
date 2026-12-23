@@ -1140,7 +1140,7 @@ async fn the_pre_fix_plaintext_reaches_no_response_by_any_path() {
     let legacy = event_id(f, &format!("actor={}", f.superuser_id)).await;
 
     // Every read the admin offers that could plausibly touch the audit data:
-    // the JSON API (generic, schema, system and audit), and the template admin.
+    // the JSON API (generic, schema, system and audit), and the shell page.
     let mut urls: Vec<String> = [
         "/admin/api/bootstrap",
         "/admin/api/nav",
@@ -1155,9 +1155,6 @@ async fn the_pre_fix_plaintext_reaches_no_response_by_any_path() {
         "/admin/api/models/umbral_audit/typescript",
         "/admin/api/models/admin_audit_log",
         "/admin/",
-        "/admin/umbral_audit/",
-        "/admin/umbral_audit/rows",
-        "/admin/admin_audit_log/",
     ]
     .into_iter()
     .map(str::to_string)
@@ -1165,13 +1162,9 @@ async fn the_pre_fix_plaintext_reaches_no_response_by_any_path() {
     for table in ["umbral_audit", "admin_audit_log"] {
         urls.push(format!("/admin/api/models/{table}/{legacy}"));
         urls.push(format!("/admin/api/models/{table}/{legacy}/history"));
-        urls.push(format!("/admin/{table}/{legacy}"));
-        urls.push(format!("/admin/{table}/{legacy}/sheet"));
-        urls.push(format!("/admin/{table}/{legacy}/history"));
     }
     urls.push(format!("/admin/api/models/auditnote/{}", f.note));
     urls.push(format!("/admin/api/models/auditnote/{}/history", f.note));
-    urls.push(format!("/admin/auditnote/{}/history", f.note));
     // The detail of EVERY audit event, not just the legacy one.
     let all = get(
         &f.router,

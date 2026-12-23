@@ -3,8 +3,10 @@ import { RecordLink } from "@/components/entity-link";
 import { Button } from "@/components/ui/button";
 import { Cell } from "@/features/models/cells";
 import type { DisplayProps } from "@/features/records/fields/types";
-import type { FileDescriptor } from "@/lib/api-types";
-import { formatBytes } from "@/lib/format";
+import { isStoredFile } from "@/features/records/field-codecs";
+import { StoredPicture } from "@/components/stored-picture";
+import { storedFacts } from "@/features/records/fields/file-facts";
+import { cn } from "@/lib/utils";
 import { isRecordRef } from "@/lib/record-ref";
 
 const column = (field: DisplayProps["field"]) => ({ kind: field.kind, type: field.type });
@@ -77,37 +79,40 @@ export function ManyToManyDisplay({ value }: DisplayProps) {
   );
 }
 
-function isFile(value: unknown): value is FileDescriptor {
-  return typeof value === "object" && value !== null && typeof (value as FileDescriptor).filename === "string" && typeof (value as FileDescriptor).url === "string";
-}
-
-/** A stored file or image as a card: what it is, how big, and a way to open and to download it. */
-export function FileDisplay({ field, value, badges }: DisplayProps) {
-  if (!isFile(value)) return <CellDisplay field={field} value={value} badges={badges} />;
-  const image = value.preview_kind === "image";
+/**
+ * A stored file or image as the same row the edit sheet shows: a tile (an image's is 56px and opens the full picture in a
+ * new tab), the name as a link, what it is and how big, and Download. A row the viewer may not change has no Download:
+ * it is a record of what is stored, not an action.
+ */
+export function FileDisplay({ field, value, badges, locked }: DisplayProps) {
+  if (!isStoredFile(value)) return <CellDisplay field={field} value={value} badges={badges} />;
+  const image = field.kind === "image";
+  const picture = image && value.preview_kind === "image";
   return (
-    <span className="flex items-center gap-3 rounded-md border border-border bg-card p-2.5">
-      {image ? (
-        <img src={value.thumbnail_url ?? value.url} alt="" className="size-9 shrink-0 rounded-md object-cover" />
+    <span className={cn("flex items-center gap-3 rounded-lg border p-3", locked ? "border-border bg-muted/40" : "border-input bg-card")}>
+      {picture ? (
+        <a href={value.url} target="_blank" rel="noreferrer" aria-label={`Open ${value.filename}`} className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-md border border-border bg-muted">
+          <StoredPicture src={value.thumbnail_url ?? value.url} alt="" className="size-full object-cover" fallback={<Icon name="image" className="size-5 text-muted-foreground" />} />
+        </a>
       ) : (
-        <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
-          <Icon name="file-text" className="size-4" />
+        <span className={cn("grid shrink-0 place-items-center rounded-md bg-muted text-muted-foreground", image ? "size-14 border border-border" : "size-10")}>
+          <Icon name={image ? "image" : "file-text"} className={image ? "size-5" : "size-4"} />
         </span>
       )}
       <span className="min-w-0 flex-1">
-        <a href={value.url} target="_blank" rel="noreferrer" className="block truncate font-medium underline-offset-4 hover:underline">
+        <a href={value.url} target="_blank" rel="noreferrer" className="block truncate text-sm font-medium underline-offset-4 hover:underline">
           {value.filename}
         </a>
-        <span className="block text-xs tabular-nums text-muted-foreground">
-          {value.size === null ? value.mime : `${value.mime}, ${formatBytes(value.size)}`}
-        </span>
+        <span className="block text-xs tabular-nums text-muted-foreground">{storedFacts(value)}</span>
       </span>
-      <Button asChild variant="outline" size="sm">
-        <a href={value.url} download={value.filename}>
-          <Icon name="download" className="size-3.5" />
-          Download
-        </a>
-      </Button>
+      {!locked && (
+        <Button asChild variant="outline" size="sm">
+          <a href={value.url} download={value.filename}>
+            <Icon name="download" className="size-3.5" />
+            Download
+          </a>
+        </Button>
+      )}
     </span>
   );
 }

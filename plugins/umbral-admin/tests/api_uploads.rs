@@ -790,3 +790,81 @@ async fn a_noedit_file_takes_its_file_on_create_and_refuses_a_new_one_on_update(
     );
     assert!(storage().has("uploads/noedit-first.txt"));
 }
+
+/// gaps8 #104, the other side of the descriptor echo above. Sending the descriptor back means
+/// "unchanged" and is accepted, but that is the ONLY value a `noedit` file column lets through
+/// unjudged: `null` would remove the file, which is a change like any other, so it is refused by
+/// name, the file stays stored, and the record is as it was. A column that already holds no file
+/// has nothing to remove, so `null` there is an echo and is accepted.
+#[tokio::test]
+async fn a_noedit_file_cannot_be_removed_with_null_on_update() {
+    let f = boot().await;
+    let table = "/admin/api/models/updoc";
+    let body = json!({ "name": "noedit-null" }).to_string();
+
+    let created = f
+        .root
+        .send_multipart(
+            &f.router,
+            Method::POST,
+            table,
+            &[
+                Part::json(&body),
+                Part::file("contract", "noedit-keep.txt", "text/plain", b"keep me"),
+            ],
+        )
+        .await;
+    assert_eq!(created.status.as_u16(), 201, "body: {}", created.raw);
+    let id = created.body["link"]["id"].as_i64().expect("id");
+
+    let removed = f
+        .root
+        .send(
+            &f.router,
+            Method::PATCH,
+            &format!("{table}/{id}"),
+            Some(json!({ "name": "noedit-null renamed", "contract": null })),
+        )
+        .await;
+    assert_eq!(
+        fields(&removed)["contract"][0],
+        "This field cannot be changed after it is created."
+    );
+    assert!(
+        storage().has("uploads/noedit-keep.txt"),
+        "a refused request deletes nothing"
+    );
+    let read = f.root.get(&f.router, &format!("{table}/{id}")).await;
+    assert_eq!(
+        read.body["record"]["name"], "noedit-null",
+        "nothing changed"
+    );
+    assert_eq!(
+        read.body["record"]["contract"]["key"],
+        "uploads/noedit-keep.txt"
+    );
+
+    // A record that never had a file: `null` removes nothing, so it is accepted.
+    let bare = f
+        .root
+        .send(
+            &f.router,
+            Method::POST,
+            table,
+            Some(json!({ "name": "noedit-bare" })),
+        )
+        .await;
+    assert_eq!(bare.status.as_u16(), 201, "body: {}", bare.raw);
+    let bare_id = bare.body["link"]["id"].as_i64().expect("id");
+    let nulled = f
+        .root
+        .send(
+            &f.router,
+            Method::PATCH,
+            &format!("{table}/{bare_id}"),
+            Some(json!({ "name": "noedit-bare renamed", "contract": null })),
+        )
+        .await;
+    assert_eq!(nulled.status.as_u16(), 200, "body: {}", nulled.raw);
+    assert_eq!(nulled.body["record"]["name"], "noedit-bare renamed");
+}

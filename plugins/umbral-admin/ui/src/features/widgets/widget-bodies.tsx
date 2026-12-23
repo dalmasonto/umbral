@@ -205,10 +205,21 @@ const isNumeric = (value: unknown) => typeof value === "number";
 
 function TableBody({ payload }: { payload: TablePayload }) {
   const right = new Set(payload.columns.filter((column) => payload.rows.length > 0 && payload.rows.every((row) => row[column.key] == null || isNumeric(row[column.key]))).map((column) => column.key));
-  const cell = (value: unknown) => {
+  // The first column that is not numeric is the text column. It takes what the card leaves and is cut to it: its cell is `w-full max-w-0`
+  // (a table cell ignores `overflow` until it has a width to be cut to) with `block truncate` content and the full value in `title`. Every
+  // other column keeps its content's width, so a status or a number is never cut. There is no width in characters or pixels, so the table
+  // is never wider than its card, at any width (D7: a 32-character cap could not shrink, and pushed the Total column out of a 304px card).
+  const textColumn = payload.columns.find((column) => !right.has(column.key))?.key;
+  const cell = (value: unknown, flexes: boolean) => {
     if (value === null || value === undefined) return <span className="text-muted-foreground">—</span>;
-    if (typeof value === "number") return formatNumber(value);
-    return typeof value === "object" ? JSON.stringify(value) : String(value);
+    const text = typeof value === "number" ? formatNumber(value) : typeof value === "object" ? JSON.stringify(value) : String(value);
+    return flexes ? (
+      <span className="block truncate" title={text}>
+        {text}
+      </span>
+    ) : (
+      text
+    );
   };
   return (
     <div className="overflow-x-auto">
@@ -226,8 +237,8 @@ function TableBody({ payload }: { payload: TablePayload }) {
           {payload.rows.map((row, index) => (
             <tr key={index} className="border-b border-border last:border-0">
               {payload.columns.map((column) => (
-                <td key={column.key} className={cn("px-4 py-2", right.has(column.key) && "text-right tabular-nums")}>
-                  {cell(row[column.key])}
+                <td key={column.key} className={cn("px-4 py-2", right.has(column.key) && "text-right tabular-nums", column.key === textColumn ? "w-full max-w-0" : "whitespace-nowrap")}>
+                  {cell(row[column.key], column.key === textColumn)}
                 </td>
               ))}
             </tr>

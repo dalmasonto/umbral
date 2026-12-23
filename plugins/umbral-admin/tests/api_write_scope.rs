@@ -190,28 +190,6 @@ async fn each_request_is_its_own_user_not_the_previous_ones() {
 }
 
 #[tokio::test]
-async fn a_template_admin_write_runs_as_the_signed_in_user_through_the_admin() {
-    let _turn = TURN.lock().await;
-    let f = boot().await;
-
-    let r = api_support::call(
-        &f.router,
-        Method::POST,
-        "/admin/scopenote/actions/who",
-        Some(&f.ada_html),
-        &[],
-        Some(json!({ "ids": [f.note] })),
-    )
-    .await;
-
-    assert_eq!(r.status.as_u16(), 200, "template dispatch: {}", r.raw);
-    assert_eq!(
-        seen(),
-        (Some(f.ada_html_id.to_string()), Some("admin".to_string()))
-    );
-}
-
-#[tokio::test]
 async fn an_audited_write_made_by_an_admin_action_names_who_and_where() {
     let _turn = TURN.lock().await;
     let f = boot().await;

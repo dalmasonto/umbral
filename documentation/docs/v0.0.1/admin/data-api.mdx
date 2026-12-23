@@ -42,7 +42,7 @@ When `SecurityPlugin` is mounted, its middleware verifies the token (and owns th
 
 ## Signing in
 
-The single-page admin signs in through JSON, with the same session cookie as the classic form.
+The single-page admin signs in through JSON, with the framework's ordinary session cookie.
 
 ```bash
 # 1. a fresh browser asks for anything; the 401 hands it a CSRF token
@@ -54,7 +54,7 @@ curl -i -b jar.txt -c jar.txt -X POST http://localhost:8000/admin/api/login \
   -d '{"username":"alice","password":"…"}'
 ```
 
-`POST /api/login` takes `{ "username", "password" }` and answers `200` with the same body as `bootstrap`, with the new session cookie set. It uses the classic form's code path:
+`POST /api/login` takes `{ "username", "password" }` and answers `200` with the same body as `bootstrap`, with the new session cookie set. It verifies credentials with `umbral_auth::authenticate`, then creates the session:
 
 - **One generic failure.** A wrong password, an unknown user and a valid account that is *not staff* all answer the same `401 invalid_credentials`, so the response never reveals which accounts exist or who is staff.
 - **Rate limited.** Attempts are counted per IP and username before the password is checked, and past the limit the answer is `429 rate_limited` with `Retry-After`, even for the correct password. Tune it with `AuthPlugin::login_throttle(max, window)`.
@@ -334,7 +334,7 @@ PATCH /admin/api/models/auth_user/7
 ```
 
 - `password` is a string. `password_confirm` is optional and, when sent, must match. An empty `password` is a `422` on `password`; an absent one leaves the password alone; one the account's password policy refuses (the same `validate_password` the register and reset paths use, checked against the account's own username and email) is a `422` on `password` listing the policy's reasons. A `password_confirm` that does not match is a `422` on `password_confirm`.
-- It needs `change` on the model (`add` for a create), like any other field. It is hashed with the same argon2 path as the template admin's change-password.
+- It needs `change` on the model (`add` for a create), like any other field. It is hashed with argon2 (`umbral_auth::hash_password_async`), the same call that hashes a password on a create.
 - **It is never in any answer, never in the audit entry** (which says only that the password changed, `updated User #7 (via api; password changed)`), and never in a log.
 - On a model without a password field, `password` is an unknown field like any other.
 
@@ -433,7 +433,7 @@ A widget's window is a pair, so one end alone is refused too (a `422` on the mis
 
 ## Dashboard
 
-Four endpoints under `/api/dashboard` serve the dashboard widgets. The template admin's HTMX dashboard calls the same four, so a request carrying `HX-Request: true` is still answered with the widget's HTML fragment; everything below is what a client without that header gets. Every failure is the error envelope above (a `401` for no session, a `403` for a widget the viewer may not see, a `404` for an unknown one).
+Four endpoints under `/api/dashboard` serve the dashboard widgets. They answer in JSON only. Every failure is the error envelope above (a `401` for no session, a `403` for a widget the viewer may not see, a `404` for an unknown one).
 
 ### `GET /api/dashboard/catalog`
 

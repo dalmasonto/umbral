@@ -384,7 +384,10 @@ async fn an_absent_password_leaves_the_hash_alone_and_the_answer_says_nothing_of
     let (id, _) = user_with_sessions("pw_absent", 0).await;
     let before = hash_of("pw_absent").await;
 
-    let r = patch_user(&f.root, id, json!({ "email": "pw_absent_new@example.com" })).await;
+    // Any editable field will do: the point is that a body without `password` leaves the hash
+    // alone. It used to be `email`, but `email` is `noedit` (a login identifier is not changed
+    // through the admin), so an update that changes it is refused (gaps8 #104).
+    let r = patch_user(&f.root, id, json!({ "is_active": true })).await;
 
     assert_eq!(r.status.as_u16(), 200, "body: {}", r.raw);
     assert!(r.body.get("password").is_none(), "{}", r.raw);

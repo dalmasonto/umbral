@@ -3,11 +3,11 @@
 //!
 //! One answer, `{ "results": [...], "truncated": bool }`, where each result is
 //! `{ table, id, label, model_label }`: enough to draw a row and to open the
-//! record (`<base>/<table>/<id>`). At most [`MAX_RESULTS`] are returned, and
+//! record (`<base>/models/<table>/<id>`). At most [`MAX_RESULTS`] are returned, and
 //! `truncated` says there were more, so the palette can offer "see all results".
 //!
 //! What may be searched, and shown, is decided exactly as it is for a list's
-//! `search` box and the template admin's palette: only a model the viewer may
+//! `search` box: only a model the viewer may
 //! view contributes (a model they may not view is not named, not even as an
 //! empty group), only the model's declared `search_fields` are searched, only
 //! queryable columns are read (a secret, private or masked column is never
@@ -19,9 +19,6 @@
 //! that matches many rows of the first model alphabetically must not push every
 //! other model out of an eight-result list.
 //!
-//! The template admin's own palette route (`<base>/api/palette/search`, an HTML
-//! fragment) stays until the flip; this is the JSON the single-page admin calls
-//! instead, on its own path so the two can coexist.
 
 use std::collections::HashMap;
 
@@ -53,8 +50,6 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
 }
 
 /// This module's routes for the dev-mode route list (the companion of [`mount`]).
-/// The path is `/api/search`, not `/api/palette/search`: that one is the template
-/// admin's HTML fragment and both are mounted until the flip.
 pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
     vec![RouteSpec::new(format!("{base}/api/search"), vec!["GET"])]
 }

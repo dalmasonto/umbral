@@ -21,6 +21,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { deflateSync } from "node:zlib";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CONTRACTS = join(ROOT, "src", "__contracts__");
@@ -28,6 +29,43 @@ const BASE = "/admin";
 const CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 const fixture = (name) => JSON.parse(readFileSync(join(CONTRACTS, `${name}.json`), "utf8")).body;
+
+/** A solid, opaque PNG of the given size and colour: a real file for the file input to be given, with a width and height a test can name. */
+function solidPng(width, height, [r, g, b]) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (bytes) => {
+    let c = 0xffffffff;
+    for (const byte of bytes) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(body));
+    return Buffer.concat([length, body, sum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8); // 8 bits, RGB, no interlace
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: width }, () => [r, g, b]).flat())]); // filter 0, then the pixels
+  const pixels = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0))]);
+}
+const PICK_WIDTH = 24;
+const PICK_HEIGHT = 16;
+/**
+ * The contract fixtures keep stored files on `https://cdn.test`, a foreign origin that `default-src 'self'` blocks: a stored image draws as a
+ * broken thumbnail (found by the file-row screen; reported to Builder, room 194, as a question of policy, not of this SPA). The file-row screen
+ * serves those files from this origin, so that it measures what it is for: the chosen-file canvas.
+ */
+const sameOriginMedia = (body) => JSON.parse(JSON.stringify(body).replaceAll("https://cdn.test/", "/media/"));
 const entry = (key, title, kind, cols = 6) => ({ key, title, kind, default_span: { cols, rows: 1 }, span: { cols, rows: 1 }, filters: [] });
 const CATALOG = [
   entry("card", "Revenue", "card", 4),
@@ -37,6 +75,11 @@ const CATALOG = [
   entry("radial", "Goal", "radial", 4),
   entry("heat", "Traffic", "heatmap", 4),
   entry("table", "Recent", "table", 12),
+  // A narrow table (4 of 12 columns, about the 304px card Designer measured): a long title, a short status and a number. D7: a column that
+  // could not shrink made the table wider than this card.
+  entry("posts", "Recent posts", "table", 4),
+  // Half width, shaped like Designer's "Recent orders": a long order and a Total (87px of the Total column was hidden at 1024px).
+  entry("orders", "Recent orders", "table", 6),
   // The "At a glance" variants: a card whose title is its link, two cards that could not be read or counted, a line as an area, a bar
   // running sideways, a gauge with a status line, and a feed with one change nobody made.
   entry("linked", "Users", "card", 3),
@@ -55,7 +98,10 @@ const PAYLOADS = {
   donut: { kind: "donut", slices: [{ label: "Paid", value: 60 }, { label: "Open", value: 30 }, { label: "Void", value: 10 }] },
   radial: { kind: "radial", tracks: [{ label: "Goal", value: 73 }] },
   heat: { kind: "heatmap", rows: [{ name: "Mon", cells: [{ x: "00", y: 1 }, { x: "06", y: 5 }, { x: "12", y: 3 }] }, { name: "Tue", cells: [{ x: "00", y: 2 }, { x: "06", y: 4 }, { x: "12", y: 6 }] }] },
-  table: { kind: "table", columns: [{ key: "a", label: "Name" }, { key: "b", label: "Total" }], rows: [{ a: "Alpha", b: "12" }, { a: "Beta", b: "7" }], view_all_url: null },
+  // Two long values: an order number that breaks at its hyphen, and a title that is longer than the tile (both wrapped, and made their row taller than the rest).
+  table: { kind: "table", columns: [{ key: "a", label: "Name" }, { key: "b", label: "Total" }], rows: [{ a: "Alpha", b: "12" }, { a: "CANCEL-005", b: "7" }, { a: "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest of them, then keep going well past the end of any card this dashboard can draw so that it has to be cut", b: "3" }, { a: "Beta", b: "7" }], view_all_url: null },
+  posts: { kind: "table", columns: [{ key: "title", label: "Title" }, { key: "status", label: "Status" }, { key: "views", label: "Views" }], rows: [{ title: "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest of them, then keep going well past the end of any card this dashboard can draw so that it has to be cut", status: "Published", views: 1204 }, { title: "Launch day", status: "Draft", views: 12 }, { title: "CANCEL-005", status: "Scheduled", views: 87 }, { title: "Hello", status: "Published", views: 3 }], view_all_url: null },
+  orders: { kind: "table", columns: [{ key: "order", label: "Order" }, { key: "total", label: "Total" }], rows: [{ order: "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest of them, then keep going well past the end of any card this dashboard can draw so that it has to be cut", total: 326.84 }, { order: "CANCEL-005", total: 12 }, { order: "INV-2026-0412", total: 1204.5 }, { order: "Hello", total: 3 }], view_all_url: null },
   linked: { kind: "card", value: "1,204", subtitle: "Last 30 days", delta_percent: 8.4, delta_label: "vs previous 30 days", sparkline: [1, 3, 2, 5, 4, 6], href: "/admin/app/models/cpost" },
   unread: { kind: "card", value: "—", state: "unreadable" },
   uncount: { kind: "card", value: "—", state: "uncountable" },
@@ -128,6 +174,15 @@ const AUDIT_PANEL_FITS = `(() => {
 const wait = (ms) => ({ wait: ms });
 const press = (key) => ({ keydown: key });
 const click = (selector) => ({ click: selector });
+/** Click the button (or radio) in the open sheet whose text is exactly this: the sheet's Edit toggle has no selector of its own. */
+const clickText = (text) => ({ clickText: text });
+/** Give the first file input the generated PNG, the way a person choosing a file does (Chrome fires the input and change events). */
+const chooseFile = (selector) => ({ choose: selector });
+/** A real mouse click at the element's centre (the browser focuses what is clicked, which a synthetic `click` event does not). */
+const realClick = (selector) => ({ realClick: selector });
+/** A real key press, sent to whatever has focus (only Escape is mapped: the protocol wants its virtual key code). */
+const realKey = (key) => ({ realKey: key });
+const KEY_CODES = { Escape: 27 };
 /** No chart label reads "NaN", "undefined" or "Infinity": a formatter given the wrong kind of value (a number formatter on category names) prints that. */
 const NO_BROKEN_LABELS = `(() => [...document.querySelectorAll("svg text")].map((t) => t.textContent.trim()).filter((text) => /^(NaN|undefined|Infinity|-Infinity|null)$/.test(text)).slice(0, 3).map((text) => "a chart label reads " + JSON.stringify(text)))()`;
 
@@ -158,15 +213,114 @@ const MENU_LABELS_QUIET = `(() => {
   });
 })()`;
 
+/**
+ * A chosen image is drawn into a canvas, because the strict policy (`default-src 'self'`) forbids an image from a `blob:` or `data:`
+ * address. After a file is chosen: the facts line gives the width and height the browser read from the file, the canvas is on screen,
+ * the pixel at its centre is the picture's colour (so it is the chosen file and not a placeholder), and no image points at a blob: or data: address.
+ */
+const FILE_PICK_DRAWN = `(() => {
+  const problems = [];
+  const canvas = document.querySelector("[role=group] canvas");
+  const group = canvas?.closest("[role=group]");
+  if (!canvas || !group) return ["no chosen-image row with a canvas was found: the file was not taken, or the row did not draw it"];
+  if (!group.textContent.includes("PNG, ${PICK_WIDTH} by ${PICK_HEIGHT}")) problems.push("the facts line does not give the picture's size: " + JSON.stringify(group.textContent));
+  const box = canvas.getBoundingClientRect();
+  if (box.width < 8 || box.height < 8) problems.push("the canvas is not on screen (" + Math.round(box.width) + " by " + Math.round(box.height) + ")");
+  const { width, height } = canvas;
+  const centre = canvas.getContext("2d").getImageData(Math.floor(width / 2), Math.floor(height / 2), 1, 1).data;
+  if (!(centre[3] > 0 && centre[0] > 150 && centre[1] < 100)) problems.push("the canvas centre is not the chosen picture's colour: rgba(" + [...centre].join(",") + ")");
+  for (const img of group.querySelectorAll("img")) if (/^(blob|data):/.test(img.getAttribute("src") ?? "")) problems.push("an image points at " + img.getAttribute("src").slice(0, 24));
+  return problems;
+})()`;
+
+/**
+ * Closing the record sheet puts focus back on the row link that opened it (it fell to <body>: the sheet has no trigger, and a modal Dialog
+ * returns focus to its trigger only). The sheet is closed, and the active element is that very link.
+ */
+const FOCUS_BACK_ON_ROW = `(() => {
+  const row = document.querySelector("a[href$='?record=1']");
+  if (!row) return ["the row link was not found"];
+  const problems = [];
+  if (document.querySelector("[role=dialog]")) problems.push("the sheet is still open");
+  const now = document.activeElement;
+  if (now !== row) problems.push("focus is on " + (now ? now.tagName.toLowerCase() + (now.getAttribute("href") ? " " + now.getAttribute("href") : "") : "nothing") + ", not on the row link that opened the sheet");
+  return problems;
+})()`;
+
+/**
+ * Every table widget fits its card, keeps every row on one line, and cuts a long value to its column (D6 and D7). D6 capped a cell at 32
+ * characters, a width the column could not shrink below, so the table grew wider than its card and scrolled sideways (87px of the Total
+ * column hidden at 1024px). One column, the text column, now takes what the card leaves and is cut to it; the others (a status, a number)
+ * keep their content's width and are never cut. So the guarantee is: when the card has room for the columns that are never cut, the table
+ * fits it. A card narrower than those columns scrolls inside its own `overflow-x-auto` wrapper, which is that wrapper's job, so it is not
+ * a failure here; a table with NO column that can shrink is (the flexible cell is found by its computed zero max-width, not by a class
+ * name, so taking `max-w-0` out turns this red). Also measured: every row is 37px, and a value too long for its column is really cut
+ * (its span overflows) and carries its full text in a title.
+ */
+const TABLE_WIDGETS_FIT = `(() => {
+  const problems = [];
+  const wrappers = [...document.querySelectorAll("main div.overflow-x-auto")].filter((wrapper) => wrapper.querySelector(":scope > table"));
+  if (wrappers.length < 3) return ["expected the three table tiles (Recent, Recent posts, Recent orders), found " + wrappers.length];
+  for (const wrapper of wrappers) {
+    const name = (wrapper.closest("[role=region]")?.getAttribute("aria-label") ?? "a table tile").trim();
+    const table = wrapper.querySelector(":scope > table");
+    const rows = [...table.querySelectorAll("tbody tr")];
+    const cells = [...rows[0].querySelectorAll("td")];
+    const flexible = cells.find((td) => getComputedStyle(td).maxWidth === "0px");
+    if (!flexible) {
+      problems.push(name + ": no column can shrink to the card (none has a zero max-width), so the table cannot be narrower than its widest value");
+    } else {
+      const style = getComputedStyle(flexible);
+      // The text column cannot go below its padding and its own header word (a table column is never narrower than its header's longest word).
+      const header = table.querySelectorAll("thead th")[cells.indexOf(flexible)];
+      const range = document.createRange();
+      range.selectNodeContents(header);
+      const cannotBeCut = cells.filter((td) => td !== flexible).reduce((sum, td) => sum + td.getBoundingClientRect().width, 0) + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + range.getBoundingClientRect().width;
+      const room = wrapper.clientWidth;
+      if (room >= cannotBeCut + 0.5 && wrapper.scrollWidth > room) problems.push(name + ": there is room for the columns that are never cut (" + Math.round(cannotBeCut) + "px of " + room + "px) but the table is " + (wrapper.scrollWidth - room) + "px wider than its card");
+    }
+    const heights = rows.map((row) => Math.round(row.getBoundingClientRect().height));
+    if (heights.some((height) => height !== 37)) problems.push(name + ": rows are not all 37px: " + heights.join("px, ") + "px");
+    const long = [...table.querySelectorAll("td [title]")].find((el) => el.getAttribute("title").length > 150);
+    if (!long) problems.push(name + ": no value carries its full text in a title");
+    else if (long.scrollWidth <= long.clientWidth) problems.push(name + ": the long value was not cut: it fits its cell");
+  }
+  return problems;
+})()`;
+
+/**
+ * A stored picture the browser cannot load (here: missing from storage, because the mock answers 404 for /media) is the image mark in its
+ * own tile, never the browser's broken-image icon, and the row keeps its name and its action. Checked on the stored (not chosen) row.
+ */
+const STORED_PICTURE_FAILED = `(() => {
+  const stored = [...document.querySelectorAll("[role=group]")].filter((group) => !group.querySelector("canvas"));
+  if (stored.length === 0) return ["no stored file row was found"];
+  return stored.flatMap((group) => {
+    const name = group.getAttribute("aria-label") ?? "(row)";
+    const problems = [];
+    const pictures = [...group.querySelectorAll("img")].filter((img) => img.complete && img.naturalWidth === 0);
+    if (pictures.length > 0) problems.push(name + ": a picture that failed to load is still an <img> (the browser's broken-image icon)");
+    if (!group.querySelector("svg.lucide-image")) problems.push(name + ": no image mark in the tile of a picture that failed to load");
+    if (!group.querySelector("a[href]")) problems.push(name + ": the row lost its name link");
+    if (![...group.querySelectorAll("button")].some((b) => b.textContent.trim() === "Replace")) problems.push(name + ": the row lost its Replace action");
+    return problems;
+  });
+})()`;
+
 const SCREENS = [
   // Tall, so every tile is on screen (and in the screenshot) at once.
-  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS] },
+  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT] },
+  // The same tiles at the widths Designer measured D7 at: the table must not be wider than its card at any of them.
+  ...[390, 768, 1024, 1280].map((width) => ({ name: `dashboard table widgets fit their cards at ${width}px`, path: "/admin/app/", viewport: [width, 2600], steps: [wait(3500)], checks: [TABLE_WIDGETS_FIT] })),
   { name: "search dialog open", path: "/admin/app/", steps: [wait(1500), press("k"), wait(1200)] },
   { name: "account menu open", path: "/admin/app/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
   { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED] },
   { name: "record sheet open", path: "/admin/app/models/cpost?record=1", steps: [wait(3000)] },
   { name: "audit log, entry open, at 1280px", path: "/admin/app/system/audit?entry=1", viewport: [1280, 800], steps: [wait(2500)], checks: [AUDIT_PANEL_FITS] },
   { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)], checks: [MENU_LABELS_QUIET] },
+  { name: "record sheet closed with Esc, focus back on its row", path: "/admin/app/models/cpost", steps: [wait(2500), realClick("a[href$='?record=1']"), wait(2500), realKey("Escape"), wait(1500)], checks: [FOCUS_BACK_ON_ROW] },
+  // `cprofile` is the contract fixtures' model with image columns (`schema.file_field`, `record.file_descriptor`).
+  { name: "file row, an image chosen", path: "/admin/app/models/cprofile?record=1", steps: [wait(3000), clickText("Edit"), wait(1500), chooseFile("input[type=file]"), wait(2000)], checks: [FILE_PICK_DRAWN, STORED_PICTURE_FAILED] },
 ];
 
 // -- the mock server ----------------------------------------------------------------------------------------------
@@ -198,6 +352,10 @@ function serve(dist) {
       if (api === "/models/cpost") return json(res, 200, fixture("list.page_1"));
       if (api === "/models/cpost/1") return json(res, 200, fixture("record.detail"));
       if (api === "/models/cpost/1/history") return json(res, 200, fixture("history"));
+      if (api === "/models/cprofile/schema") return json(res, 200, fixture("schema.file_field"));
+      if (api === "/models/cprofile") return json(res, 200, { ...fixture("list.page_1"), rows: [], row_actions: {}, facets: [], searchable: false, page: { page: 1, page_size: 10, total: 0, total_pages: 1 } });
+      if (api === "/models/cprofile/1") return json(res, 200, sameOriginMedia(fixture("record.file_descriptor")));
+      if (api === "/models/cprofile/1/history") return json(res, 200, { ...fixture("history"), entries: [] });
       return json(res, 404, { error: { code: "not_found", message: `mock API has no ${api}` } });
     }
     const rel = path.startsWith(`${BASE}/app/`) ? path.slice(`${BASE}/app/`.length) : null;
@@ -271,6 +429,9 @@ const snippet = (dist, v) => {
 // -- main ---------------------------------------------------------------------------------------------------------
 const work = mkdtempSync(join(tmpdir(), "umbral-csp-"));
 const dist = join(work, "dist");
+// The file a person "chooses" in the file-row screen: a solid red PNG, so the canvas can be checked against its colour.
+const PICK = join(work, "pick.png");
+writeFileSync(PICK, solidPng(PICK_WIDTH, PICK_HEIGHT, [200, 40, 40]));
 let chrome;
 let server;
 let failed = false;
@@ -286,6 +447,7 @@ try {
   const cdp = await client(await connect(debugPort));
   await cdp.call("Page.enable");
   await cdp.call("Runtime.enable");
+  await cdp.call("DOM.enable");
   await cdp.call("Page.addScriptToEvaluateOnNewDocument", { source: COLLECT });
   if (process.env.SHOTS) mkdirSync(process.env.SHOTS, { recursive: true });
 
@@ -298,6 +460,27 @@ try {
       if (step.wait) await new Promise((r) => setTimeout(r, step.wait));
       if (step.keydown) await cdp.call("Runtime.evaluate", { expression: `document.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(step.keydown)}, ctrlKey: true, bubbles: true }))` });
       // A Radix menu opens on pointerdown, not on click: a bare .click() leaves it shut and the screen measured would be the closed one.
+      if (step.clickText) await cdp.call("Runtime.evaluate", { expression: `(() => { const el = [...document.querySelectorAll("[role=dialog] button, [role=dialog] [role=radio]")].find((b) => b.textContent.trim() === ${JSON.stringify(step.clickText)}); if (!el) return; for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" })); })()` });
+      if (step.realClick) {
+        const at = (await cdp.call("Runtime.evaluate", { expression: `(() => { const el = document.querySelector(${JSON.stringify(step.realClick)}); if (!el) return null; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`, returnByValue: true })).result.result.value;
+        if (!at) throw new Error(`${screen.name}: no element matches ${step.realClick}, so there is nothing to click`);
+        const { x, y } = JSON.parse(at);
+        await cdp.call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none" });
+        await cdp.call("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+        await cdp.call("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+      }
+      if (step.realKey) {
+        const code = KEY_CODES[step.realKey];
+        if (!code) throw new Error(`${screen.name}: no virtual key code for ${step.realKey}`);
+        await cdp.call("Input.dispatchKeyEvent", { type: "keyDown", key: step.realKey, code: step.realKey, windowsVirtualKeyCode: code });
+        await cdp.call("Input.dispatchKeyEvent", { type: "keyUp", key: step.realKey, code: step.realKey, windowsVirtualKeyCode: code });
+      }
+      if (step.choose) {
+        const { root } = (await cdp.call("DOM.getDocument")).result;
+        const { nodeId } = (await cdp.call("DOM.querySelector", { nodeId: root.nodeId, selector: step.choose })).result;
+        if (!nodeId) throw new Error(`${screen.name}: no element matches ${step.choose}, so there is nowhere to choose a file`);
+        await cdp.call("DOM.setFileInputFiles", { files: [PICK], nodeId });
+      }
       if (step.click) await cdp.call("Runtime.evaluate", { expression: `(() => { const el = document.querySelector(${JSON.stringify(step.click)}); if (!el) return; for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" })); })()` });
     }
     const found = JSON.parse((await cdp.call("Runtime.evaluate", { expression: "JSON.stringify(window.__csp)", returnByValue: true })).result.result.value);

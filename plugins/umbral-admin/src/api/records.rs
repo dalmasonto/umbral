@@ -8,7 +8,7 @@
 //! Writing is a second TRANSPORT onto the template admin's one write pipeline,
 //! not a second implementation of it. A JSON body is turned into the same
 //! `(field, value)` pairs the HTML form posts and handed to
-//! `crud::{create,update}_parent_and_inlines_pub`, so the readonly / `noform` /
+//! `write::{create,update}_parent_and_inlines_pub`, so the readonly / `noform` /
 //! `noedit` / privileged guards, `validate_form`, the atomic parent + inlines +
 //! many-to-many transaction and the audit log are the template admin's own.
 //! The two transports cannot diverge on what they accept or write.
@@ -20,9 +20,11 @@
 //!   let it believe the write landed. A secret column gets the same answer as a
 //!   column that does not exist, so a response never confirms one is there.
 //!   Fields the client may legitimately echo back (the primary key, readonly,
-//!   framework-stamped columns, and a `noedit` column when changing a record)
-//!   are skipped silently instead. A `noedit` column is the value a record is
-//!   created with, so a create writes it.
+//!   framework-stamped columns) are skipped silently instead. A `noedit` column
+//!   is the value a record is created with, so a create writes it, and an update
+//!   that CHANGES one is refused by name (gaps8 #104): dropping it quietly would
+//!   be the same silent drop an unknown field is refused for. Naming it with the
+//!   value it already holds is an echo and is accepted.
 //! - **PATCH is partial.** A key that is absent keeps its value. The form path
 //!   treats an absent checkbox as "unchecked" and an absent many-to-many field
 //!   as "nothing selected"; neither reading is right for JSON, so only the
@@ -50,11 +52,11 @@ use crate::AdminState;
 use crate::config::{Action, AdminConfig};
 use crate::discovery::{discover_models, find_model, pk_column};
 use crate::error::AdminError;
-use crate::handlers::crud;
 use crate::permcheck::{Action as Perm, AdminPerms};
 use crate::rows::{WriteMode, readonly_set};
 use crate::util::{is_unique_violation, parse_unique_violation_column};
 use crate::view::{input_kind, validate_form_in};
+use crate::write;
 
 /// `GET /api/models/{table}/{id}`.
 pub(crate) async fn detail(
@@ -105,16 +107,21 @@ pub(crate) async fn create(
     let stored = uploads::store(checked, &cx.user.id.to_string()).await?;
     plan.attach_files(&stored);
 
-    let id =
-        match crud::create_parent_and_inlines_pub(&cx.meta, &plan.form, cfg, &plan.multi, &cx.user)
-            .await
-        {
-            Ok(id) => id,
-            Err(e) => {
-                uploads::discard(&stored).await;
-                return Err(write_failure(e));
-            }
-        };
+    let id = match write::create_parent_and_inlines_pub(
+        &cx.meta,
+        &plan.form,
+        cfg,
+        &plan.multi,
+        &cx.user,
+    )
+    .await
+    {
+        Ok(id) => id,
+        Err(e) => {
+            uploads::discard(&stored).await;
+            return Err(write_failure(e));
+        }
+    };
     audit(&cx, "create", &id, &plan.audit_detail()).await;
 
     let mut document = present(&state, &cx, pk, &id).await?;
@@ -153,6 +160,7 @@ pub(crate) async fn update(
     }
     let cleared = cleared_files(&cx.meta, &body);
     let mut plan = prepare(&cx.meta, cfg, &body, true, said.as_ref(), Some(id.as_str())).await?;
+    refuse_changed_noedit(&cx.meta, pk, &id, &body, &mut plan).await?;
     let checked = uploads::attach(
         &cx.meta,
         cfg,
@@ -191,7 +199,7 @@ pub(crate) async fn update(
         write_meta
             .m2m_relations
             .retain(|rel| plan.named_m2m.contains(&rel.field_name));
-        if let Err(e) = crud::update_parent_and_inlines_pub(
+        if let Err(e) = write::update_parent_and_inlines_pub(
             &write_meta,
             pk,
             &id,
@@ -537,6 +545,8 @@ pub(super) struct WritePlan {
     /// What the inline rows do, per inline (`"<table> +1 ~2 -0"`), for the
     /// audit entry. Empty when the body writes no inline row.
     pub(super) inline_changes: Vec<String>,
+    /// The `noedit` columns an UPDATE body names, to be compared with the stored record.
+    noedit: Vec<String>,
     /// Everything wrong with the body so far, by field.
     pub(super) errors: BTreeMap<String, Vec<String>>,
     /// The password the body sets, checked and not yet hashed. Never logged and
@@ -582,7 +592,8 @@ impl WritePlan {
 /// Translate `body` for `meta`, deciding per key whether it is written,
 /// silently skipped (a client echoing a record back) or refused. `mode` is
 /// whether the body creates a record or changes one: a `noedit` column is
-/// written by the first and skipped by the second.
+/// written by the first and, in the second, set aside in `plan.noedit` until
+/// the stored value can be read ([`refuse_changed_noedit`]).
 fn plan(
     meta: &ModelMeta,
     cfg: Option<&AdminConfig>,
@@ -619,7 +630,25 @@ fn plan(
             plan.reject(name, "This field cannot be written through this endpoint.");
             continue;
         }
-        if server_managed(col) || readonly.contains(name) {
+        if server_managed(col) {
+            continue;
+        }
+        // gaps8 #104: supplied once, read-only afterwards. Whether this is a change is
+        // decided against the stored record, which `plan` does not have.
+        if matches!(mode, WriteMode::Update) && col.refuses_update() {
+            // A file column keeps its own contract (below): the descriptor a read returned is
+            // not a value to write, it means "unchanged" and the write path ignores it, so
+            // there is nothing to judge, and comparing that object with the stored key would
+            // call every echoed record a change. `null` (removes the file) and a bare key
+            // are values, so they are judged against the stored record like any other column.
+            let echoed_descriptor = uploads::is_file_column(col)
+                && value.as_object().is_some_and(|d| d.contains_key("key"));
+            if !echoed_descriptor {
+                plan.noedit.push(name.clone());
+            }
+            continue;
+        }
+        if readonly.contains(name) {
             continue;
         }
         // A file reaches a column only by being uploaded in this request, never
@@ -650,12 +679,67 @@ fn plan(
 /// Columns the server owns: a client echoing a record back may send them, and
 /// they are skipped rather than written.
 pub(super) fn server_managed(col: &Column) -> bool {
-    col.primary_key
-        || col.auto_now
-        || col.auto_now_add
-        || col.auto_user
-        || col.auto_user_add
-        || col.auto_uuid
+    col.is_server_managed()
+}
+
+/// What a `noedit` column that an update tries to change is told (gaps8 #104).
+pub(super) const NOEDIT_CHANGED: &str = "This field cannot be changed after it is created.";
+
+/// The names of the `noedit` columns in `named` whose supplied value differs from what record
+/// `id` of `meta` stores (gaps8 #104). One keyed read, for those columns only. A record that is
+/// not there has nothing to protect; the caller's own existence check answers for it.
+pub(super) async fn changed_noedit(
+    meta: &ModelMeta,
+    pk: &Column,
+    id: &str,
+    named: &[(&Column, &Value)],
+) -> Result<Vec<String>, ApiError> {
+    if named.is_empty() {
+        return Ok(Vec::new());
+    }
+    let cols: Vec<String> = named.iter().map(|(c, _)| c.name.clone()).collect();
+    let stored = DynQuerySet::for_meta(meta)
+        .select_cols(&cols)
+        .filter_eq_string(&pk.name, id)
+        .limit(1)
+        .fetch_as_json()
+        .await
+        .map_err(|e| internal("noedit check", &meta.table, e))?
+        .pop();
+    let Some(stored) = stored else {
+        return Ok(Vec::new());
+    };
+    Ok(named
+        .iter()
+        .filter(|(col, supplied)| {
+            let held = stored.get(&col.name).unwrap_or(&Value::Null);
+            !umbral::orm::stored_value_unchanged(col, supplied, held)
+        })
+        .map(|(col, _)| col.name.clone())
+        .collect())
+}
+
+/// Refuse, by name, each `noedit` column of an update that really changes the record
+/// (gaps8 #104). An echo of the stored value is accepted and written nowhere.
+async fn refuse_changed_noedit(
+    meta: &ModelMeta,
+    pk: &Column,
+    id: &str,
+    body: &Map<String, Value>,
+    plan: &mut WritePlan,
+) -> Result<(), ApiError> {
+    let named: Vec<(&Column, &Value)> = plan
+        .noedit
+        .iter()
+        .filter_map(|name| {
+            let col = meta.fields.iter().find(|c| &c.name == name)?;
+            Some((col, body.get(name)?))
+        })
+        .collect();
+    for name in changed_noedit(meta, pk, id, &named).await? {
+        plan.reject(&name, NOEDIT_CHANGED);
+    }
+    Ok(())
 }
 
 /// One JSON value as the string the form pipeline parses for `col`.
@@ -954,15 +1038,10 @@ fn write_failure(e: AdminError) -> ApiError {
             fields: BTreeMap::new(),
             non_field: vec![message],
         },
-        AdminError::NotFound(message) => ApiError::NotFound(message),
         // The shared save path's own refusal (a child-model permission, or an
         // inline that cannot delete): the API's pre-checks answer first, this
         // is the backstop.
         AdminError::Forbidden(message) => ApiError::Forbidden(message),
-        AdminError::Render(message) => {
-            tracing::error!(error = %message, "umbral-admin: api record: unexpected render error");
-            ApiError::Internal
-        }
     }
 }
 

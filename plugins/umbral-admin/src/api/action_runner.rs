@@ -41,9 +41,8 @@ use super::model::{self, ModelCx};
 use super::records::{delete_failure, scalar_id};
 use super::{actions, csrf};
 use crate::AdminState;
-use crate::config::{Action, ActionInvocation, ActionResult};
+use crate::config::{Action, ActionInvocation, ActionResult, resolve_actions};
 use crate::discovery::pk_column;
-use crate::handlers::actions::resolve_actions;
 use crate::permcheck::Action as Perm;
 use crate::rows::{ColumnFilter, list_queryset};
 

@@ -50,7 +50,7 @@ cargo run -- migrate
 
 ## Exclusions and sampling
 
-By default the logger skips its own/asset traffic - the static mounts (`/static`, `/admin/static`), `/health`, and `/favicon.ico` - and logs every other request. Tune it with the builder:
+By default the logger skips its own/asset traffic - the static mounts (`/static`) and the admin bundle (`/admin/assets`), `/health`, and `/favicon.ico` - and logs every other request. Tune it with the builder:
 
 ```rust
 LogsPlugin::default()

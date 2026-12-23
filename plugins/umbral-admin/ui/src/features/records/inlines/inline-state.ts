@@ -26,8 +26,12 @@ export function inlineColumns(spec: InlineSpec): SchemaField[] {
 /** The columns a person can edit; the rest are shown read-only. */
 export function editableInlineColumns(spec: InlineSpec, mode: FormMode = "edit"): SchemaField[] {
   // A write-only field (a password) is written through the record's own body; the inline payload has no contract for
-  // one, so it is not offered here (gaps8 #57).
-  return inlineColumns(spec).filter((field) => field.in_form && !isReadonlyIn(field, mode) && !field.write_only && !spec.readonly_fields.includes(field.name));
+  // one, so it is not offered here (gaps8 #57). A file is the same: the multipart write names a file part by the record's own
+  // field, so a child row has no way to carry one, and its stored file is shown read-only instead (gaps8 #111).
+  return inlineColumns(spec).filter(
+    (field) =>
+      field.in_form && !isReadonlyIn(field, mode) && !field.write_only && field.kind !== "file" && field.kind !== "image" && !spec.readonly_fields.includes(field.name),
+  );
 }
 
 export const isEditableInline = (spec: InlineSpec) => spec.perms.change || spec.perms.add;
