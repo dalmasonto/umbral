@@ -441,6 +441,24 @@ export interface RelationResolved {
   items: Array<{ value: RecordId; label: string }>;
 }
 
+/** One record the search found. `id` is always a string (also for an integer key); `model_label` is the sidebar's name for its model. */
+export interface SearchHit {
+  table: string;
+  id: string;
+  label: string;
+  model_label: string;
+}
+
+/**
+ * `GET /search?q=`: records matching a typed query, across the models the viewer may view (at most 8, one model cannot use
+ * them all up). A query under 2 characters answers `{ results: [], truncated: false }`, never an error. `truncated` says there
+ * were more; the palette's "Search in" rows are how a person narrows to one model, so it draws nothing for it.
+ */
+export interface SearchResponse {
+  results: SearchHit[];
+  truncated: boolean;
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // Widgets: a tile is a spec plus a payload typed by its kind. Mirrors `plugins/umbral-admin/src/widgets.rs`
 // (`WidgetPayload` is tagged by `kind`). `GET /dashboard/catalog` and `GET /dashboard/widgets/{key}/data` serve them.
@@ -541,15 +559,52 @@ export type WidgetFilterSpec = {
 );
 
 /** `GET /dashboard/catalog`: the widgets this viewer may see, with the filters each declares. */
+/** The heading a dashboard tile sits under. `index` is the section's declared position (two sections may share a title). */
+export interface DashboardSection {
+  index: number;
+  title: string;
+  subtitle: string | null;
+}
+
 export interface WidgetCatalogEntry {
   key: string;
   title: string;
   kind: WidgetPayload["kind"];
+  /**
+   * The section this tile is in, or null for one in none (a custom view's tiles). The catalog lists tiles section by section, in the
+   * order the developer declared them, then within a section in the order this person arranged them. A tile never leaves its
+   * section: the server refuses a layout that moves one. A server that does not send the key at all is read as "in none": the
+   * tiles are one group with no heading.
+   */
+  section?: DashboardSection | null;
   /** The size the widget was registered with. Never a saved one: Reset (not built yet) goes back to it. */
   default_span: { cols: number; rows: number };
   /** The size in force for this viewer: the span they saved, else `default_span`. Tiles are drawn from this one. */
   span: { cols: number; rows: number };
   filters: WidgetFilterSpec[];
+}
+
+/** A group of a custom view's tiles, under its own heading. `index` is the section's declared position: the same for every viewer, with a gap where a section is left out for this one. */
+export interface ViewSection {
+  index: number;
+  title: string;
+  subtitle: string | null;
+  widgets: WidgetCatalogEntry[];
+}
+
+/**
+ * `GET /views/{path}`: an app's own page made of widgets (`AdminPlugin::view`). The tiles are the dashboard's, with the same
+ * data endpoint; a widget this viewer may not see is absent, and a view they may not open is a 403. A view has no saved
+ * layout, so it is never rearranged.
+ */
+export interface CustomView {
+  path: string;
+  title: string;
+  subtitle: string | null;
+  icon: string | null;
+  /** The sidebar group it is listed under. */
+  group: string;
+  sections: ViewSection[];
 }
 
 /**

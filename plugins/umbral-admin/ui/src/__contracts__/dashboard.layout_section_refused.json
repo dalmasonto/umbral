@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "validation_failed",
+      "fields": {
+        "layout[1]": [
+          "A widget stays in its section."
+        ]
+      },
+      "message": "Some fields need attention.",
+      "non_field": []
+    }
+  },
+  "request": "PUT /admin/api/dashboard/layout (a widget out of its section)",
+  "status": 422
+}

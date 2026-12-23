@@ -107,11 +107,15 @@ export function navPayload(overrides: Partial<NavPayload> = {}): NavPayload {
   };
 }
 
-/** A signed-in server: bootstrap and nav answer, plus whatever the test adds. */
+/**
+ * A signed-in server: bootstrap and nav answer, and so does the record search (it finds nothing: the palette asks for any
+ * query of two characters, so a test about models and pages is not about records), plus whatever the test adds.
+ */
 export function signedInServer(extra: Record<string, Handler> = {}, nav: NavPayload = navPayload()) {
   return mockApi({
     "GET /staff/api/bootstrap": () => json(200, bootstrapPayload()),
     "GET /staff/api/nav": () => json(200, nav),
+    "GET /staff/api/search": () => json(200, { results: [], truncated: false }),
     ...extra,
   });
 }

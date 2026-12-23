@@ -10,7 +10,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ActorName, AuditDetail } from "@/features/audit/audit-detail";
 import { parseAuditParams, withAuditChange, AUDIT_FILTERS, type AuditFilterKey } from "@/features/audit/audit-params";
-import { ActionBadge } from "@/features/audit/audit-view";
+import { ActionBadge, changeSummary } from "@/features/audit/audit-view";
 import { useAuditList } from "@/features/audit/api";
 import { Pager } from "@/features/models/pager";
 import { WidgetFilter } from "@/features/widgets/widget-filter";
@@ -56,7 +56,6 @@ export function AuditPage() {
   const params = useMemo(() => parseAuditParams(search), [search]);
   const list = useAuditList(params);
   const wide = useMediaQuery(LG_UP);
-  const showChanges = useMediaQuery("(min-width: 1536px)");
   const change = (next: Parameters<typeof withAuditChange>[1], replace = false) => setSearch((current) => withAuditChange(current, next), { replace });
   const active = AUDIT_FILTERS.filter((key) => params.filters[key]);
   const ranged = !!params.range.start && !!params.range.end;
@@ -203,7 +202,7 @@ export function AuditPage() {
                         <TableHead>Action</TableHead>
                         <TableHead>Model</TableHead>
                         <TableHead>Record</TableHead>
-                        {showChanges && <TableHead>Changes</TableHead>}
+                        <TableHead>Changes</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -242,11 +241,9 @@ export function AuditPage() {
                             <TableCell>
                               <RecordCell row={row} />
                             </TableCell>
-                            {showChanges && (
-                              <TableCell className="max-w-48 truncate text-muted-foreground" title={row.fields.join(", ")}>
-                                {row.erased ? "Values erased" : row.fields.length > 0 ? row.fields.join(", ") : "—"}
-                              </TableCell>
-                            )}
+                            <TableCell className="max-w-56 truncate text-muted-foreground" title={row.fields.join(", ")}>
+                              {changeSummary(row)}
+                            </TableCell>
                           </TableRow>
                         );
                       })}
@@ -273,7 +270,7 @@ export function AuditPage() {
 
       {params.entry && !wide && (
         <Sheet open onOpenChange={(next) => !next && change({ entry: null })}>
-          <SheetContent side="right" className="w-full gap-0 overflow-y-auto p-0 sm:max-w-md">
+          <SheetContent side="right" className="scrollbar-themed w-full gap-0 overflow-y-auto p-0 sm:max-w-md">
             <SheetTitle className="sr-only">Audit entry</SheetTitle>
             <SheetDescription className="sr-only">What changed in this entry, and who changed it.</SheetDescription>
             <AuditDetail id={params.entry} />

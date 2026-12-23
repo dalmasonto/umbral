@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Icon } from "@/components/icon";
 import { TEXT_LINK } from "@/components/entity-link";
@@ -8,6 +8,7 @@ import type { ListColumn } from "@/lib/api-types";
 import { MD_UP, useMediaQuery } from "@/lib/use-media-query";
 import { cn } from "@/lib/utils";
 import { isSelected, type Selection } from "@/features/models/selection";
+import { useScrollEdges } from "@/features/models/use-scroll-edges";
 import type { Density } from "@/features/models/table-prefs";
 
 export type SortState = { key: string | null; order: "asc" | "desc" };
@@ -123,12 +124,29 @@ function CardList(props: DataTableProps & { pageSelected: boolean; someSelected:
   );
 }
 
+/**
+ * What a pinned cell wears. It is opaque (the card colour) so the columns that scroll under it do not show through, and it
+ * takes on its row's tint (hover, selected, open) by mixing that tint into the card colour, since the row's own tint is
+ * translucent and a cell's background would otherwise hide it.
+ */
+const PINNED =
+  "sticky z-10 bg-card group-hover/row:bg-[color-mix(in_oklab,var(--card),var(--muted)_50%)] group-data-[state=selected]/row:bg-muted group-aria-[current=true]/row:bg-[color-mix(in_oklab,var(--card),var(--accent)_60%)]";
+/** The checkbox column is this wide, and the first column is pinned right after it. */
+const CHECKBOX_WIDTH = "w-10 min-w-10 max-w-10";
+/**
+ * The actions column holds two 28px buttons (the pencil and the "⋯", `ROW_ACTION_BUTTON`) between two 8px paddings: 72px, in 80.
+ * Any narrower and the last button hangs out of the pinned cell, past the table's edge, where a click lands on the page behind.
+ */
+export const ACTIONS_WIDTH = "w-20 min-w-20 max-w-20";
+
 export function DataTable(props: DataTableProps) {
   const { columns, rows, pk, selection, sort, density, stale, activeId, caption } = props;
   const wide = useMediaQuery(MD_UP);
   const pageSelected = props.pageIds.length > 0 && props.pageIds.every((id) => isSelected(selection, id));
   const someSelected = !pageSelected && props.pageIds.some((id) => isSelected(selection, id));
   const cellPad = density === "compact" ? "py-1.5" : "py-3";
+  const tableRef = useRef<HTMLTableElement>(null);
+  const edges = useScrollEdges(tableRef, '[data-slot="table-container"]');
 
   const openFromClick = (row: Row) => (event: MouseEvent) => {
     if ((event.target as HTMLElement).closest(INTERACTIVE)) return;
@@ -152,23 +170,23 @@ export function DataTable(props: DataTableProps) {
 
   return (
     <div className={cn("overflow-x-auto transition-opacity", stale && "opacity-60")} aria-busy={stale || undefined}>
-      <Table>
+      <Table ref={tableRef}>
         <caption className="sr-only">{caption}</caption>
         <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            <TableHead className="w-10">
+          <TableRow className="group/row hover:bg-transparent">
+            <TableHead className={cn(CHECKBOX_WIDTH, "sticky left-0 z-10 bg-card")}>
               <Checkbox
                 aria-label="Select all rows on this page"
                 checked={pageSelected ? true : someSelected ? "indeterminate" : false}
                 onCheckedChange={() => props.onTogglePage()}
               />
             </TableHead>
-            {columns.map((column) => {
+            {columns.map((column, index) => {
               const active = sort.key === column.key;
               return (
                 <TableHead
                   key={column.key}
-                  className={cn("whitespace-nowrap", ALIGN[column.align])}
+                  className={cn("whitespace-nowrap", ALIGN[column.align], index === 0 && cn("sticky left-10 z-10 bg-card", edges.start && "border-r border-border"))}
                   aria-sort={active ? (sort.order === "asc" ? "ascending" : "descending") : column.sortable ? "none" : undefined}
                 >
                   {column.sortable ? (
@@ -190,7 +208,7 @@ export function DataTable(props: DataTableProps) {
               );
             })}
             {props.renderRowActions && (
-              <TableHead className="w-10">
+              <TableHead className={cn(ACTIONS_WIDTH, "sticky right-0 z-10 bg-card", edges.end && "border-l border-border")}>
                 <span className="sr-only">Actions</span>
               </TableHead>
             )}
@@ -207,11 +225,11 @@ export function DataTable(props: DataTableProps) {
                 data-state={selected ? "selected" : undefined}
                 aria-current={activeId === id ? "true" : undefined}
                 aria-label={props.rowLabel(row)}
-                className={cn("cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", activeId === id && "bg-accent/60")}
+                className={cn("group/row cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", activeId === id && "bg-accent/60")}
                 onClick={openFromClick(row)}
                 onKeyDown={openFromKey(row)}
               >
-                <TableCell className={cellPad}>
+                <TableCell className={cn(cellPad, CHECKBOX_WIDTH, PINNED, "left-0")}>
                   <Checkbox
                     aria-label={`Select ${props.rowLabel(row)}`}
                     checked={selected}
@@ -223,7 +241,7 @@ export function DataTable(props: DataTableProps) {
                   const href = props.rowHref?.(row);
                   const wrap = index === 0 && href !== undefined && LINKABLE_KINDS.has(column.kind) && row[column.key] != null;
                   return (
-                    <TableCell key={column.key} className={cn(cellPad, ALIGN[column.align])}>
+                    <TableCell key={column.key} className={cn(cellPad, ALIGN[column.align], index === 0 && cn(PINNED, "left-10", edges.start && "border-r border-border"))}>
                       {wrap ? (
                         <Link to={href} className={cn(TEXT_LINK, "font-medium")}>
                           {content}
@@ -234,7 +252,9 @@ export function DataTable(props: DataTableProps) {
                     </TableCell>
                   );
                 })}
-                {props.renderRowActions && <TableCell className={cn(cellPad, "text-right")}>{props.renderRowActions(row)}</TableCell>}
+                {props.renderRowActions && (
+                  <TableCell className={cn(cellPad, "text-right", ACTIONS_WIDTH, PINNED, "right-0", edges.end && "border-l border-border")}>{props.renderRowActions(row)}</TableCell>
+                )}
               </TableRow>
             );
           })}

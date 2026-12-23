@@ -37,10 +37,14 @@ export const paths = {
   audit: "/system/audit",
   /** The plugins this app loads and what each adds. */
   plugins: "/system/plugins",
+  /** The Plugins screen with one plugin selected. */
+  plugin: (name: string) => `/system/plugins?plugin=${encodeURIComponent(name)}`,
   /** The databases the app uses, their pools, extensions and migration status. */
   databases: "/system/databases",
   /** How the registered models link to each other. */
   schema: "/system/schema",
+  /** The Schema screen with one model in focus. */
+  schemaOf: (table: string) => `/system/schema?model=${encodeURIComponent(table)}`,
   /** The models backed by a SQL view. */
   databaseViews: "/system/views",
   view: (path: string) => `/views/${path.split("/").map(enc).join("/")}`,

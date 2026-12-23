@@ -141,7 +141,9 @@ describe("markdown", () => {
 
   it("is rendered in the preview, with scripts and javascript: links stripped", async () => {
     const { container } = renderApp({ api: serverWith(schema, doc), entries: preview });
-    expect(await screen.findByRole("heading", { name: "Plan" })).toBeInTheDocument();
+    // The renderer is a code-split chunk (markdown-edit.tsx lazy-imports it): its first load in a cold test process is
+    // slow on a busy machine, and one second was not always enough (it failed once with a build running alongside).
+    expect(await screen.findByRole("heading", { name: "Plan" }, { timeout: 8000 })).toBeInTheDocument();
     expect(screen.getByText("bold").tagName).toBe("STRONG");
     expect(screen.getByRole("link", { name: "link" })).toHaveAttribute("href", "https://example.com");
     expect(document.querySelector("script[src], dialog script")).toBeNull();

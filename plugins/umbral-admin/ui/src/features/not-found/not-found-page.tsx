@@ -8,7 +8,7 @@ export function NotFoundPage() {
       <NotFoundState message="There is nothing at this address." />
       <p className="text-center text-sm">
         <TextLink to={paths.home}>
-          Back to the overview
+          Back to the dashboard
         </TextLink>
       </p>
     </div>

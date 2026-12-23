@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from "react";
+import { useEffect, type ComponentType, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Icon } from "@/components/icon";
 import { EmptyState, ErrorState, ForbiddenState, LoadingState } from "@/components/states";
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { rowActionsFor } from "@/features/models/actions";
 import { RowActions } from "@/features/models/row-actions";
+import { remember } from "@/app/palette-store";
 import { useBootstrapData } from "@/app/session";
 import { auditForRecord } from "@/features/audit/audit-params";
 import { useRecord } from "@/features/records/api";
@@ -18,6 +19,7 @@ import { RecordPreview } from "@/features/records/record-preview";
 import { useRecordActions } from "@/features/records/use-record-actions";
 import type { ModelSchema, RecordDoc } from "@/lib/api-types";
 import { paths, type SheetMode } from "@/lib/links";
+import { inProse } from "@/lib/text";
 
 export interface SurfaceProps {
   schema: ModelSchema;
@@ -47,7 +49,21 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
   const singular = schema.label_singular ?? "record";
   const doc = query.data;
 
-  const title = creating ? `New ${singular.toLowerCase()}` : (doc?.label ?? (query.isError ? "Record" : "Loading…"));
+  // What was opened last is what the search dialog offers first, so a record that loaded is remembered by this browser.
+  const opened = doc && "record" in doc ? { label: doc.label, id: String(doc.record[doc.pk]) } : null;
+  useEffect(() => {
+    if (!opened || creating) return;
+    remember({
+      key: `record:${schema.table}:${opened.id}`,
+      kind: "record",
+      title: opened.label,
+      detail: schema.label_singular ?? schema.label,
+      to: paths.record(schema.table, opened.id),
+      icon: schema.icon,
+    });
+  }, [creating, opened?.id, opened?.label, schema.table, schema.label, schema.label_singular, schema.icon]);
+
+  const title = creating ? `New ${inProse(singular)}` : (doc?.label ?? (query.isError ? "Record" : "Loading…"));
   const canChange = doc?.perms.change ?? false;
 
   return (
@@ -111,7 +127,7 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
           <RecordEditor schema={schema} doc={null} nav={nav} />
         ) : (
           <Body>
-            <ForbiddenState message={`You may not add ${schema.label.toLowerCase()}.`} />
+            <ForbiddenState message={`You may not add ${inProse(schema.label)}.`} />
           </Body>
         )
       ) : query.isPending ? (
@@ -124,12 +140,12 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
             // A record that is gone (deleted, or the link is wrong): say which record, and offer the two places to go.
             <EmptyState
               icon="circle-help"
-              title={`This ${singular.toLowerCase()} doesn't exist`}
+              title={`This ${inProse(singular)} doesn't exist`}
               description="It may have been deleted, or the link is wrong."
               action={
                 <div className="flex flex-wrap justify-center gap-2">
                   <Button asChild variant="outline">
-                    <Link to={paths.model(schema.table)}>Back to {schema.label.toLowerCase()}</Link>
+                    <Link to={paths.model(schema.table)}>Back to {inProse(schema.label)}</Link>
                   </Button>
                   {/* A deleted record's history is the usual next question; only offered to someone who may read the log. */}
                   {capabilities.audit_log && id && (
@@ -157,7 +173,7 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
           <RecordEditor key={String(doc.record[doc.pk])} schema={schema} doc={doc} nav={nav} />
         ) : (
           <Body>
-            <ForbiddenState message={`You can view this ${singular.toLowerCase()} but not change it.`} />
+            <ForbiddenState message={`You can view this ${inProse(singular)} but not change it.`} />
           </Body>
         )
       ) : (
@@ -168,7 +184,7 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
 }
 
 function Body({ children }: { children: ReactNode }) {
-  return <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>;
+  return <div className="scrollbar-themed min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>;
 }
 
 /** Every change to the record, paged, inside the same sheet: the way back is the record. */

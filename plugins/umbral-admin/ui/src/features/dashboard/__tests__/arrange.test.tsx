@@ -12,13 +12,14 @@ const LAYOUT = "PUT /staff/api/dashboard/layout";
 const DATA = (key: string) => `GET /staff/api/dashboard/widgets/${key}/data`;
 
 type Span = { cols: number; rows: number };
-const tile = (key: string, title: string, span: Span = { cols: 4, rows: 1 }, defaultSpan: Span = { cols: 4, rows: 1 }): WidgetCatalogEntry => ({
+const tile = (key: string, title: string, span: Span = { cols: 4, rows: 1 }, defaultSpan: Span = { cols: 4, rows: 1 }, section: WidgetCatalogEntry["section"] = null): WidgetCatalogEntry => ({
   key,
   title,
   kind: "card",
   default_span: defaultSpan,
   span,
   filters: [],
+  section,
 });
 const data = (key: string, title: string): WidgetData => ({ key, kind: "card", title, payload: { kind: "card", value: title.toUpperCase() }, exportable: false, filters: [] });
 

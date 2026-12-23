@@ -280,4 +280,12 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - Remove when: that hook exists and both plugins read it; then delete the literals.
     - *(src: the admin flip, steps 2/3)*
 
+97. [ ] **[LOW] umbral-admin SPA — the contract checker lets a custom view's tiles come without the `section` key, because the committed `views.*` fixtures predate it**
+    - Where: `plugins/umbral-admin/ui/src/__tests__/contract-schemas.ts` (`viewEntry`, marked `TODO(gaps8 #97)`). A dashboard tile is `{…, section: {index,title,subtitle} | null}` (Codex's `CatalogEntry::for_widget`), strict in `dashboardCatalog`; but `views.sales.json` (Atlas, `5fd931d3`) was generated before that field existed, so a view's entries are checked with `section` optional.
+    - Why it is a workaround and not the contract: nothing in the SPA reads `section` on a view's tile (`ViewPage` groups by the view's own sections), so the tolerance hides nothing today; but a server that stopped sending `section: null` on view entries would pass.
+    - Close when: the `views.*` fixtures are regenerated on top of Codex's batch (they will carry `section: null`); then delete the `["section"]` argument of `viewEntry` and use `catalogEntry` for both.
+    - Test: `contracts.test.ts` consumers `views.sales` / `views.forbidden` / `views.not_found`.
+
+    *(src: Antigravity, room 194 — the D5 work on `feat/admin-ui`)*
+
 103. [x] **[MEDIUM] umbral-core (db) — `pool.max_lifetime_secs = 0` and `idle_timeout_secs = 0` never disabled connection recycling** — archived in `planning/archive/gaps8-done.md`

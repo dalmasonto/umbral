@@ -55,6 +55,36 @@ describe("the plugins screen", () => {
     expect(within(blog).getByText("2 pending")).toBeInTheDocument();
   });
 
+  it("arrives with a plugin already open: the first, or the one the address names, never an empty box with an instruction", async () => {
+    const first = renderApp({ api: server(payload([plugin(), CLUB])), entries: open });
+    // No plugin in the address: the first in load order is shown, and its row says so.
+    expect(await screen.findByRole("heading", { name: "Auth" })).toBeInTheDocument();
+    expect(await screen.findByRole("row", { name: "Auth" })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("row", { name: "Blog" })).not.toHaveAttribute("aria-current");
+    expect(screen.queryByText(/Choose a plugin/)).not.toBeInTheDocument();
+    first.unmount();
+
+    renderApp({ api: server(payload([plugin(), CLUB])), entries: ["/staff/app/system/plugins?plugin=blog"] });
+    expect(await screen.findByRole("heading", { name: "Blog" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Auth" })).not.toBeInTheDocument();
+  });
+
+  it("a plugin the address names that does not exist falls back to the first, not to nothing", async () => {
+    renderApp({ api: server(payload([plugin(), CLUB])), entries: ["/staff/app/system/plugins?plugin=nonesuch"] });
+    expect(await screen.findByRole("heading", { name: "Auth" })).toBeInTheDocument();
+  });
+
+  it("a plugin with no migrations shows a dash, not '0 applied'", async () => {
+    const bare = plugin({ name: "sessions", order: 3, models: [], migrations: { counts: counts(), entries: [] } });
+    renderApp({ api: server(payload([plugin(), bare])), entries: open });
+    const table = await screen.findByRole("table", { name: "Plugins in load order" });
+    const row = within(table).getByRole("row", { name: "Sessions" });
+    expect(within(row).getByLabelText("No migrations")).toHaveTextContent("—");
+    expect(within(row).queryByText(/applied/)).not.toBeInTheDocument();
+    // A plugin that has migrations is still counted.
+    expect(within(within(table).getByRole("row", { name: "Auth" })).getByText("2 applied")).toBeInTheDocument();
+  });
+
   it("a plugin opens its models as links, its newest migrations with their status, and its commands", async () => {
     renderApp({ api: server(payload([plugin(), CLUB])), entries: open });
     await userEvent.click(await screen.findByRole("row", { name: "Blog" }));

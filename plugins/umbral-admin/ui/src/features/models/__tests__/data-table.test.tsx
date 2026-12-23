@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { MemoryRouter } from "react-router";
@@ -166,5 +166,74 @@ describe("structure", () => {
   it("is marked busy while the next page loads", () => {
     const { container } = render(<Harness stale />);
     expect(container.querySelector("[aria-busy='true']")).toBeInTheDocument();
+  });
+});
+
+describe("pinned columns", () => {
+  const cellsOf = (name: string) => within(screen.getByRole("row", { name })).getAllByRole("cell");
+  const headerCells = () => screen.getAllByRole("columnheader");
+  /** A scroller that fits nothing, then scrolled: jsdom has no layout, so the geometry is stated. */
+  function scrollTo(scroller: HTMLElement, { scrollLeft, clientWidth, scrollWidth }: { scrollLeft: number; clientWidth: number; scrollWidth: number }) {
+    Object.defineProperty(scroller, "scrollLeft", { configurable: true, value: scrollLeft });
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: clientWidth });
+    Object.defineProperty(scroller, "scrollWidth", { configurable: true, value: scrollWidth });
+    act(() => void scroller.dispatchEvent(new Event("scroll")));
+  }
+
+  it("pins the checkbox and the first column left and the actions right, in the header and in every row", () => {
+    render(<Harness withActions />);
+    const body = cellsOf("Alpha");
+    // checkbox, Title, Seats, Notes, actions
+    expect(body[0]).toHaveClass("sticky", "left-0");
+    expect(body[1]).toHaveClass("sticky", "left-10");
+    expect(body[2]).not.toHaveClass("sticky");
+    expect(body[3]).not.toHaveClass("sticky");
+    expect(body[4]).toHaveClass("sticky", "right-0");
+    const head = headerCells();
+    expect(head[0]).toHaveClass("sticky", "left-0");
+    expect(head[1]).toHaveClass("sticky", "left-10");
+    expect(head[4]).toHaveClass("sticky", "right-0");
+    // Opaque, so what scrolls under a pinned cell does not show through it.
+    for (const cell of [body[0]!, body[1]!, body[4]!, head[0]!, head[1]!, head[4]!]) expect(cell).toHaveClass("bg-card");
+  });
+
+  it("without row actions there is nothing to pin on the right", () => {
+    render(<Harness />);
+    expect(cellsOf("Alpha").some((cell) => cell.classList.contains("right-0"))).toBe(false);
+  });
+
+  it("draws a divider only where content is tucked under a pinned column, and not on a table that fits", () => {
+    render(<Harness withActions />);
+    const scroller = screen.getByRole("table").closest<HTMLElement>('[data-slot="table-container"]')!;
+    const left = () => cellsOf("Alpha")[1]!;
+    const right = () => cellsOf("Alpha")[4]!;
+
+    // Fits: no divider on either side.
+    scrollTo(scroller, { scrollLeft: 0, clientWidth: 900, scrollWidth: 900 });
+    expect(left()).not.toHaveClass("border-r");
+    expect(right()).not.toHaveClass("border-l");
+
+    // Wider than the card, at the start: more to the right, so a divider before the actions; nothing hidden on the left yet.
+    scrollTo(scroller, { scrollLeft: 0, clientWidth: 900, scrollWidth: 1700 });
+    expect(left()).not.toHaveClass("border-r");
+    expect(right()).toHaveClass("border-l", "border-border");
+
+    // Scrolled into the middle: both.
+    scrollTo(scroller, { scrollLeft: 300, clientWidth: 900, scrollWidth: 1700 });
+    expect(left()).toHaveClass("border-r", "border-border");
+    expect(right()).toHaveClass("border-l");
+
+    // At the far end: content hides under the first column, nothing more on the right.
+    scrollTo(scroller, { scrollLeft: 800, clientWidth: 900, scrollWidth: 1700 });
+    expect(left()).toHaveClass("border-r");
+    expect(right()).not.toHaveClass("border-l");
+  });
+
+  it("a pinned cell takes on its row's tint, so a hovered or selected row is not striped by its pinned cells", () => {
+    render(<Harness withActions />);
+    const first = cellsOf("Alpha")[1]!;
+    expect(first.className).toContain("group-hover/row:bg-");
+    expect(first.className).toContain("group-data-[state=selected]/row:bg-muted");
+    expect(screen.getByRole("row", { name: "Alpha" })).toHaveClass("group/row");
   });
 });

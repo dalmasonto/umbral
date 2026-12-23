@@ -9,8 +9,15 @@ function storage(initial?: Record<string, string>) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("table preferences", () => {
-  it("default to every column shown, comfortable rows", () => {
+  it("default to every column shown, compact rows", () => {
     expect(readTablePrefs(storage(), "post")).toEqual(DEFAULT_PREFS);
+    expect(DEFAULT_PREFS).toEqual({ hidden: [], density: "compact" });
+  });
+
+  it("keep a table's comfortable rows once someone chose them", () => {
+    const s = storage();
+    writeTablePrefs(s, "post", { hidden: [], density: "comfortable" });
+    expect(readTablePrefs(s, "post").density).toBe("comfortable");
   });
 
   it("round trip, kept apart per table", () => {
@@ -26,7 +33,7 @@ describe("table preferences", () => {
     expect(warn).toHaveBeenCalledTimes(1);
     expect(readTablePrefs(storage({ "umbral-admin:table:post": '{"hidden":["a",3],"density":"huge"}' }), "post")).toEqual({
       hidden: ["a"],
-      density: "comfortable",
+      density: "compact",
     });
   });
 });

@@ -45,6 +45,29 @@ describe("a tile's four states", () => {
   });
 });
 
+describe("a tile's header buttons", () => {
+  const arrange = { position: 1, total: 3, onMove: () => {}, ring: false, onDismissRefusal: () => {}, buttonRef: () => {} };
+  const period = { key: "period", kind: "period" as const, label: "Period", presets: [{ label: "7d", value: "7d" }], default: "30d" };
+  const card: WidgetPayload = { kind: "card", value: "9" };
+
+  it("with no filters, Export and Options both sit on the title's line, the same size", () => {
+    show(<WidgetTile spec={spec()} status="ready" payload={card} exportHref="/x.csv" arrange={arrange} />);
+    const exportLink = screen.getByRole("link", { name: "Export Members as CSV" });
+    const options = screen.getByRole("button", { name: "Options for Members" });
+    // Pulled up into the title's line, not centred below it: the old 32px export button left it about 6px low.
+    expect(exportLink).toHaveClass("-my-2", "sm:-my-1", "sm:size-7");
+    expect(options).toHaveClass("sm:size-7");
+  });
+
+  it("beside filters they take the filters' height and line instead", () => {
+    show(<WidgetTile spec={spec({ filters: [period] })} status="ready" payload={card} exportHref="/x.csv" arrange={arrange} />);
+    const exportLink = screen.getByRole("link", { name: "Export Members as CSV" });
+    expect(exportLink).toHaveClass("size-8");
+    expect(exportLink.className).not.toContain("-my-");
+    expect(screen.getByRole("button", { name: "Options for Members" })).toHaveClass("sm:size-8");
+  });
+});
+
 describe("a card", () => {
   const card: WidgetPayload = { kind: "card", value: "6,706", unit: "KES", icon: "users", subtitle: "Active members", delta_percent: 4.2, delta_label: "vs previous 30 days", sparkline: [1, 3, 2, 4] };
 
@@ -59,6 +82,15 @@ describe("a card", () => {
     expect(delta.querySelector(".text-success, .text-destructive")).toBeNull();
   });
 
+  it("reads the figure first and its unit after it, as '6,706 KES', with the unit quieter than the figure", () => {
+    show(<WidgetTile spec={spec()} status="ready" payload={card} />);
+    const value = screen.getByText("6,706");
+    const unit = screen.getByText("KES");
+    expect(value.compareDocumentPosition(unit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(unit).toHaveClass("text-sm", "font-medium", "text-muted-foreground");
+    expect(value).toHaveClass("text-3xl", "font-semibold");
+  });
+
   it("the value and its unit sit on one line, never wrapped apart", () => {
     show(<WidgetTile spec={spec()} status="ready" payload={card} />);
     expect(screen.getByText("6,706").parentElement).toHaveClass("whitespace-nowrap");
@@ -69,6 +101,16 @@ describe("a card", () => {
     expect(screen.getByLabelText("Down 12.5%")).toHaveTextContent("-12.5%");
     rerender(<MemoryRouter><WidgetTile spec={spec()} status="ready" payload={{ kind: "card", value: "9", delta_percent: 0 }} /></MemoryRouter>);
     expect(screen.getByLabelText("No change 0%")).toBeInTheDocument();
+  });
+
+  it("shows the sparkline only on a tile wide enough to hold it beside the figure, instead of spilling past the card", async () => {
+    show(<WidgetTile spec={spec()} status="ready" payload={card} />);
+    await chart();
+    // The tile is a container (`@container`): the sparkline is `hidden` until it is 320px wide. At 15rem it overflowed a 3-column
+    // tile, whose inner width is about 223px against a figure, a unit and a 96px sparkline.
+    const spark = screen.getByTestId("apex").parentElement!;
+    expect(spark).toHaveClass("hidden", "@[20rem]:block", "w-24", "shrink-0");
+    expect(spark.className).not.toContain("@[15rem]");
   });
 
   it("hands the trend to the sparkline chart", async () => {
