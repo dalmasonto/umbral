@@ -52,6 +52,10 @@ A column marked `#[umbral(secret)]` is recorded as changed without its values, a
 
 The **Plugins** screen in the System group (superusers only) lists everything the app loads, in load order: how many models each plugin owns, and where its migrations stand. Pick a plugin to see its models (each opens its list), the plugins it depends on, its newest migrations with their status (pending, out of order, or applied but missing from disk are named, never folded into "applied") and the commands it adds. If the migration report cannot be built the screen says so instead of showing zeros.
 
+## Databases
+
+**Databases** (System group, superusers only) shows each connection the app uses: its backend and version, how many connections are in use out of the most it may open, and how many models live on it. A database that does not answer says "Could not reach this database." and shows no figures, never zeros. Below, the migrations by plugin: what is applied, what is pending (with the command that applies it, `umbral migrate`), and a separate alert when a migration is recorded as applied but its file is missing or it was applied out of order. PostgreSQL databases list their installed extensions. Nothing on the screen changes the database.
+
 ## Content Security Policy
 
 The app is designed for a strict policy such as `SecurityConfig::production_hardened()` (`default-src 'self'`): its page has no inline scripts, it loads nothing from a CDN, and it bundles its own fonts and icons. The page bootstrap is a `<meta>` tag, not a script, and the build fails if an inline `<script>` ever appears in the shell.

@@ -6,6 +6,7 @@ import { DashboardPage } from "@/features/dashboard/dashboard-page";
 import { ModelListPage } from "@/features/models/model-list-page";
 import { RecordPage } from "@/features/records/record-page";
 import { AuditPage } from "@/features/audit/audit-page";
+import { DatabasesPage } from "@/features/system/databases-page";
 import { PluginsPage } from "@/features/system/plugins-page";
 import { LoginPage } from "@/features/login/login-page";
 import { NotFoundPage } from "@/features/not-found/not-found-page";
@@ -43,6 +44,7 @@ export const routes: RouteObject[] = [
           { index: true, element: <NotFoundPage /> },
           { path: "audit", element: <AuditPage />, handle: { crumb: "Audit log" } satisfies RouteHandle },
           { path: "plugins", element: <PluginsPage />, handle: { crumb: "Plugins" } satisfies RouteHandle },
+          { path: "databases", element: <DatabasesPage />, handle: { crumb: "Databases" } satisfies RouteHandle },
         ],
       },
       // Not linked from anywhere: a page for the browser check of the content security policy (see its docs).

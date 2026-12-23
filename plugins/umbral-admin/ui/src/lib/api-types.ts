@@ -534,3 +534,29 @@ export interface PluginsPayload {
   views: Array<{ path: string; label: string; group: string }>;
   migrations_available: boolean;
 }
+
+/** `GET system/databases` (Atlas, room 194 messages 16428/16459; not yet run): one entry per configured database alias. */
+export interface DatabaseInfo {
+  alias: string;
+  default: boolean;
+  backend: string;
+  /** False when the database did not answer: then `version`, `pool` figures and `extensions` are unknown, not zero. */
+  reachable: boolean;
+  version: string | null;
+  pool: { size: number; idle: number; max: number } | null;
+  /** Null when unknown; an empty list is an answer (SQLite has no catalogue). */
+  extensions: Array<{ name: string; version: string }> | null;
+  /** How many registered models are declared on this alias. */
+  models: number;
+}
+export interface DatabasesPayload {
+  databases: DatabaseInfo[];
+}
+
+/** `GET system/migrations`: the drift report, one database (gaps8 #69). Entries are keyed by `plugin`, not `name`. */
+export interface MigrationsPayload {
+  pending: number;
+  has_critical_drift: boolean;
+  plugins: Array<{ plugin: string; counts: MigrationCounts; entries: Array<{ name: string; status: MigrationStatus }> }>;
+  orphaned: Array<{ plugin: string; name: string; status: MigrationStatus }>;
+}

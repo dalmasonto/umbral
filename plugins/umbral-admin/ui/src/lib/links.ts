@@ -35,6 +35,8 @@ export const paths = {
   audit: "/system/audit",
   /** The plugins this app loads and what each adds. */
   plugins: "/system/plugins",
+  /** The databases the app uses, their pools, extensions and migration status. */
+  databases: "/system/databases",
   view: (path: string) => `/views/${path.split("/").map(enc).join("/")}`,
 } as const;
 
