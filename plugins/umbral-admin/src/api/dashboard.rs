@@ -20,7 +20,7 @@
 //! the catalog, the data endpoint and the export. Three copies of that rule is
 //! how one of them quietly drifts and becomes the way around the other two.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, RawQuery, State};
@@ -36,7 +36,9 @@ use crate::AdminState;
 use crate::handlers::dashboard::{can_view_widget, resolve_widget_params, widget_fragment};
 use crate::models;
 use crate::util::is_htmx;
-use crate::widgets::{CatalogEntry, FilterSpec, Widget, WidgetFilter, WidgetFilterKind};
+use crate::widgets::{
+    CatalogEntry, FilterSpec, Span, Widget, WidgetFilter, WidgetFilterKind, WidgetInstance,
+};
 
 /// A filter as the data answer reports it: the declaration plus what is in
 /// force for this request. `carry` / `carry_lead` (query fragments that exist
@@ -90,8 +92,17 @@ async fn may_view(
     }
 }
 
-/// `GET /api/dashboard/catalog`: the widgets this viewer may add to a
-/// dashboard, each with the filters it declares.
+/// `GET /api/dashboard/catalog`: the widgets this viewer may see, in the order and
+/// at the size they arranged them, each with the filters it declares.
+///
+/// The arrangement is the viewer's saved layout, applied by the SAME function the
+/// template dashboard uses ([`crate::view::apply_saved_layout`]), so the two
+/// admins cannot disagree about where a widget goes: saved widgets first, in
+/// saved order and at their saved size; every other widget after them, in
+/// registration order (a newly installed plugin's widget appears rather than
+/// vanishing); an entry naming a widget that is gone, or that the viewer may not
+/// see, is ignored. `span` is the size in force; `default_span` stays the size the
+/// widget was registered with.
 pub(crate) async fn catalog(
     State(state): State<AdminState>,
     headers: HeaderMap,
@@ -107,10 +118,51 @@ pub(crate) async fn catalog(
             title: w.title.clone(),
             kind: w.kind.as_str().to_string(),
             default_span: w.default_span.clone(),
+            span: w.default_span.clone(),
             filters: w.effective_filters().iter().map(FilterSpec::from).collect(),
         });
     }
-    Ok(Json(entries))
+    let layout = crate::view::saved_layout(user.id).await;
+    Ok(Json(arrange(entries, &layout)))
+}
+
+/// `entries` ordered and sized by `layout`, through the template admin's own
+/// [`crate::view::apply_saved_layout`] (one rule, no copy).
+///
+/// The layout reaches that function as the one-section widget list it takes, and
+/// the arranged list is read back onto the entries. A saved span that is not on the
+/// 12-column grid (a layout saved long ago, or by hand) is clamped, never drawn.
+fn arrange(entries: Vec<CatalogEntry>, layout: &[WidgetInstance]) -> Vec<CatalogEntry> {
+    if layout.is_empty() {
+        return entries;
+    }
+    let widgets: Vec<Value> = entries
+        .iter()
+        .map(|e| json!({ "key": e.key, "span": { "cols": e.span.cols, "rows": e.span.rows } }))
+        .collect();
+    let arranged = crate::view::apply_saved_layout(vec![json!({ "widgets": widgets })], layout);
+    let mut by_key: HashMap<String, CatalogEntry> = entries
+        .into_iter()
+        .map(|e| (e.key.to_string(), e))
+        .collect();
+    let mut out = Vec::with_capacity(by_key.len());
+    for w in arranged
+        .iter()
+        .filter_map(|section| section["widgets"].as_array())
+        .flatten()
+    {
+        let Some(mut entry) = w["key"].as_str().and_then(|k| by_key.remove(k)) else {
+            continue;
+        };
+        if let Ok(span) = serde_json::from_value::<Span>(w["span"].clone()) {
+            entry.span = Span {
+                cols: span.cols.clamp(1, 12),
+                rows: span.rows.max(1),
+            };
+        }
+        out.push(entry);
+    }
+    out
 }
 
 /// `GET /api/dashboard/layout`: the viewer's saved layout (`[]` until they
@@ -124,20 +176,135 @@ pub(crate) async fn layout(headers: HeaderMap) -> Result<Response, ApiError> {
     Ok(([(CONTENT_TYPE, "application/json")], prefs.dashboard_layout).into_response())
 }
 
-/// `PUT /api/dashboard/layout`: save the viewer's layout. The body is the JSON
-/// to store; what it must contain is the client's contract with the page that
-/// reads it back, so the server checks only that it is JSON.
-pub(crate) async fn save_layout(headers: HeaderMap, body: Bytes) -> Result<Json<Value>, ApiError> {
+/// The widest a tile may be: the dashboard is a 12-column grid.
+const GRID_COLUMNS: u64 = 12;
+
+/// Check a layout a client sends and turn it into what is stored.
+///
+/// The layout is an array of `{ key, span: { cols, rows } }` (a
+/// [`WidgetInstance`]): `cols` 1 to 12, `rows` 1 to 255, each widget at most once,
+/// and every `key` a widget the viewer may see. Writing is stricter than reading
+/// (a stored entry for a widget that has since gone is ignored when the
+/// dashboard is drawn): a key that names no widget, and a key that names one the
+/// viewer may not see, are refused with the SAME words, so the answer cannot be
+/// used to find which hidden widgets exist. Every bad entry is reported at once,
+/// keyed `layout[i]`; an empty array is valid and means "back to the default
+/// arrangement".
+async fn validate_layout(
+    state: &AdminState,
+    user: &umbral_auth::AuthUser,
+    raw: &Value,
+) -> Result<Vec<WidgetInstance>, ApiError> {
+    fn flag(problems: &mut BTreeMap<String, Vec<String>>, at: &str, message: &str) {
+        problems
+            .entry(at.to_string())
+            .or_default()
+            .push(message.to_string());
+    }
+    let mut problems: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let Some(entries) = raw.as_array() else {
+        flag(
+            &mut problems,
+            "layout",
+            "The layout must be an array of { key, span: { cols, rows } }.",
+        );
+        return Err(ApiError::Validation {
+            fields: problems,
+            non_field: Vec::new(),
+        });
+    };
+
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut layout = Vec::with_capacity(entries.len());
+    for (i, entry) in entries.iter().enumerate() {
+        let at = format!("layout[{i}]");
+        let Some(key) = entry.get("key").and_then(Value::as_str) else {
+            flag(
+                &mut problems,
+                &at,
+                "Each entry needs a `key`: a widget's key.",
+            );
+            continue;
+        };
+        let mut ok = true;
+        let cols = entry.pointer("/span/cols").and_then(Value::as_u64);
+        let rows = entry.pointer("/span/rows").and_then(Value::as_u64);
+        let cols = cols.filter(|c| (1..=GRID_COLUMNS).contains(c));
+        let rows = rows.filter(|r| (1..=u64::from(u8::MAX)).contains(r));
+        if cols.is_none() {
+            flag(
+                &mut problems,
+                &at,
+                "`span.cols` must be a whole number from 1 to 12.",
+            );
+            ok = false;
+        }
+        if rows.is_none() {
+            flag(
+                &mut problems,
+                &at,
+                "`span.rows` must be a whole number from 1 to 255.",
+            );
+            ok = false;
+        }
+        let known = match state.widget_catalog.iter().find(|w| w.key == key) {
+            Some(widget) => can_view_widget(state, user, widget).await,
+            None => false,
+        };
+        if !known {
+            flag(&mut problems, &at, "Unknown widget.");
+            ok = false;
+        }
+        if !seen.insert(key) {
+            flag(&mut problems, &at, "Each widget may appear only once.");
+            ok = false;
+        }
+        if let (true, Some(cols), Some(rows)) = (ok, cols, rows) {
+            layout.push(WidgetInstance {
+                key: key.to_string(),
+                span: Span {
+                    cols: cols as u8,
+                    rows: rows as u8,
+                },
+            });
+        }
+    }
+    if problems.is_empty() {
+        Ok(layout)
+    } else {
+        Err(ApiError::Validation {
+            fields: problems,
+            non_field: Vec::new(),
+        })
+    }
+}
+
+/// `PUT /api/dashboard/layout`: save the viewer's layout.
+///
+/// The body is an array of `{ key, span: { cols, rows } }`, checked by
+/// [`validate_layout`] (a `422` keyed `layout[i]` for each bad entry, an unknown or
+/// forbidden widget included); `[]` resets to the default arrangement. A body that
+/// is not JSON at all is a `400`. What is stored is the validated layout, not the
+/// bytes the client sent.
+pub(crate) async fn save_layout(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
     csrf::verify(&headers)?;
     let user = gate::staff(&headers).await?;
-    let layout: Value = serde_json::from_slice(&body)
+    let raw: Value = serde_json::from_slice(&body)
         .map_err(|_| ApiError::BadRequest("The layout must be valid JSON.".to_string()))?;
+    let layout = validate_layout(&state, &user, &raw).await?;
 
     let mut prefs = models::fetch_or_default(user.id).await.map_err(|e| {
         tracing::error!(error = %e, "umbral-admin: api: reading the dashboard prefs failed");
         ApiError::Internal
     })?;
-    prefs.dashboard_layout = layout.to_string();
+    prefs.dashboard_layout = serde_json::to_string(&layout).map_err(|e| {
+        tracing::error!(error = %e, "umbral-admin: api: serialising the dashboard layout failed");
+        ApiError::Internal
+    })?;
     models::upsert(prefs).await.map_err(|e| {
         tracing::error!(error = %e, "umbral-admin: api: saving the dashboard layout failed");
         ApiError::Internal

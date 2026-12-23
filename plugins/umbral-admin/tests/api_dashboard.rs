@@ -370,7 +370,7 @@ async fn an_export_is_the_file_itself() {
 async fn a_layout_round_trips_for_the_user() {
     let f = boot().await;
     let who = browser("dash_layout").await;
-    let layout = json!([{ "key": "echo", "cols": 6, "rows": 2 }]);
+    let layout = json!([{ "key": "echo", "span": { "cols": 6, "rows": 2 } }]);
 
     let put = who
         .send(

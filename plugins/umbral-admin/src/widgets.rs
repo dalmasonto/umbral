@@ -1493,7 +1493,12 @@ pub struct CatalogEntry {
     pub key: &'static str,
     pub title: String,
     pub kind: String,
+    /// The size the widget was REGISTERED with. It never carries a viewer's
+    /// saved size: a client resets an arrangement to it.
     pub default_span: Span,
+    /// The size in force for this viewer: the span they saved for the widget,
+    /// otherwise `default_span`. A client draws the tile from this one.
+    pub span: Span,
     /// The controls the widget declares, so a client can draw them before it
     /// has fetched a payload.
     pub filters: Vec<FilterSpec>,
