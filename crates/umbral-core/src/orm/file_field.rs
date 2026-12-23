@@ -253,6 +253,27 @@ impl FileField {
         link_refusal(value)
     }
 
+    /// Why `value` is not something a file or image column may hold, or `None` when it
+    /// is empty, a storage key or a valid `https://` link. It is the rule a write is
+    /// held to, as one function, so a value that is refused when written is exactly a
+    /// value this reports.
+    ///
+    /// For reading rows that were written before the rule existed (a plain `String`
+    /// column converted to a file field, raw SQL, an import). Reading such a value never
+    /// fails: it decodes as it was stored. This is how code that shows it tells it from
+    /// a usable one, so it can show the value as it is and offer to replace or clear it,
+    /// instead of treating it as a key (and asking storage about it) or hiding it. The
+    /// sentence is for a log, not for a person.
+    pub fn value_problem(value: &str) -> Option<&'static str> {
+        validate_file_value(value).err()
+    }
+
+    /// `true` when the stored value is empty, a storage key or a valid `https://` link
+    /// ([`value_problem`](Self::value_problem) is `None`).
+    pub fn is_valid(&self) -> bool {
+        validate_file_value(&self.0).is_ok()
+    }
+
     /// The host of a link (`"cdn.example.com"`, without the port), for a UI that
     /// shows where a file lives without fetching it. It is the parser's
     /// normalised form: lower case, and an internationalised name in its ASCII
@@ -724,5 +745,66 @@ mod tests {
             FileField::link_problem("https://u@example.com/a.png"),
             Some("The link must not contain a user name or password.")
         );
+    }
+
+    /// What a plain-string column holds before it becomes a file field: a path under
+    /// `/static`, an `http://` address, a Windows path. None of them is a key or a link,
+    /// and all of them are readable (the field decodes whatever is stored); the rule is
+    /// how a reader tells them from a usable value.
+    #[test]
+    fn a_value_written_before_the_rule_is_told_from_a_usable_one() {
+        for usable in [
+            "",
+            "uploads/a1b2-photo.jpg",
+            "photo..jpg",
+            "a1b2-report:v2.pdf",
+            "https://cdn.example.com/a.png",
+        ] {
+            assert_eq!(FileField::value_problem(usable), None, "{usable:?}");
+            assert!(FileField::from(usable).is_valid(), "{usable:?}");
+            assert!(ImageField::from(usable).is_valid(), "{usable:?}");
+        }
+        for unusable in [
+            "/static/x.png",
+            "../x.png",
+            "uploads/../../x.png",
+            "C:\\photos\\x.png",
+            "uploads\\x.png",
+            "a\nb.png",
+            "http://example.com/a.png",
+            "https://user:secret@example.com/a.png",
+            "https://example.com/a b.png",
+            "javascript:alert(1)",
+        ] {
+            assert!(
+                FileField::value_problem(unusable).is_some(),
+                "{unusable:?} must be reported"
+            );
+            assert!(!FileField::from(unusable).is_valid(), "{unusable:?}");
+            assert!(!ImageField::from(unusable).is_valid(), "{unusable:?}");
+        }
+    }
+
+    /// The rule a write is held to and the rule a reader uses are one function, so a
+    /// value is never accepted on the way in and reported invalid on the way out, or
+    /// the other way round.
+    #[test]
+    fn a_value_is_invalid_exactly_when_a_write_refuses_it() {
+        for value in [
+            "",
+            "uploads/a.png",
+            "/static/x.png",
+            "../x.png",
+            "http://example.com/a.png",
+            "https://example.com/a.png",
+            "https://u@example.com/a.png",
+            "javascript:x",
+        ] {
+            assert_eq!(
+                FileField::value_problem(value).is_some(),
+                parse(value).is_err(),
+                "{value:?}"
+            );
+        }
     }
 }

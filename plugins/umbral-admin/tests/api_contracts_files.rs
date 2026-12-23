@@ -244,5 +244,73 @@ async fn the_file_contract_fixtures_match_the_api() {
         &r,
     );
 
+    // A link given instead of an upload: stored as given, never fetched, and read back
+    // as a link with nothing a stored file has.
+    let r = root
+        .send(
+            &router,
+            Method::POST,
+            table,
+            Some(json!({
+                "name": "Grace",
+                "badge": "https://img.example.com/badge.png",
+                "avatar": "https://img.example.com/grace.png",
+            })),
+        )
+        .await;
+    assert_eq!(r.status.as_u16(), 201, "body: {}", r.raw);
+    let r = root.get(&router, &format!("{table}/2")).await;
+    contracts.record("record.file_link", &format!("GET {table}/2"), 200, &r);
+
+    // A link that is not `https://` is refused in the sentence the form shows.
+    let r = root
+        .send(
+            &router,
+            Method::PATCH,
+            &format!("{table}/2"),
+            Some(json!({ "avatar": "http://img.example.com/grace.png" })),
+        )
+        .await;
+    contracts.record(
+        "record.link_refused",
+        &format!("PATCH {table}/2 (JSON: an avatar link that is not https)"),
+        422,
+        &r,
+    );
+
+    // A value written before the column was a file field (here by a typed update, which
+    // meets no validator): neither a key nor a link. Reading it never fails, and it comes
+    // back as the value as stored.
+    let r = root
+        .send(
+            &router,
+            Method::POST,
+            table,
+            Some(json!({
+                "name": "Hedy",
+                "badge": "https://img.example.com/badge.png",
+                "avatar": "https://img.example.com/hedy.png",
+            })),
+        )
+        .await;
+    assert_eq!(r.status.as_u16(), 201, "body: {}", r.raw);
+    CProfile::objects()
+        .filter(cprofile::ID.eq(3))
+        .update_values(
+            [
+                ("badge".to_string(), json!("/static/badge.png")),
+                (
+                    "avatar".to_string(),
+                    json!("http://img.example.com/hedy.png"),
+                ),
+            ]
+            .into_iter()
+            .collect::<serde_json::Map<_, _>>(),
+        )
+        .await
+        .expect("store the legacy values");
+    let r = root.get(&router, &format!("{table}/3")).await;
+    contracts.record("record.file_invalid", &format!("GET {table}/3"), 200, &r);
+
     contracts.finish();
 }

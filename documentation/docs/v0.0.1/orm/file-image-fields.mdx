@@ -93,6 +93,8 @@ Turn links off for one field with `#[umbral(nolink)]`: a link written to it is r
 **The price of storing a link as given.** A field's accepted types and size limit apply to an upload only: nothing can check a link's type or size, or that anything is there, and nothing notices when a link dies. Code that treats every value as a storage key (deleting or replacing the stored file, serving it, signing its URL) must skip a link. The framework's own do. If yours doesn't, check `is_link()` first.
 </Callout>
 
+**Rows written before the field existed.** Turning a plain `String` column into a file field leaves whatever it held: a path under `/static`, an `http://` address, a Windows path. Reading such a row never fails and never changes the value: the field decodes what is stored, and `FileField::is_valid()` (or `FileField::value_problem(&str)`, which says why) tells it from a usable key or link. The framework's own cleanup skips it, so storage is never asked to delete or serve it. Writing a new value that breaks the rule is still refused. In the admin the value is shown as stored with a note, and can be replaced or cleared.
+
 In the admin, a file or image field offers "Paste link" beside "Choose file" unless it is `nolink`; a stored link is a chip with the site's name and an open button, never an inline picture. See [the Data API](/docs/v0.0.1/admin/data-api) for the wire shape (`{ "kind": "link", "url": ..., "host": ... }`, and `takes_link` in the schema).
 
 ## See also

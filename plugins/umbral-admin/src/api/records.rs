@@ -663,7 +663,10 @@ fn plan(
         // shape a stored link is read as). Never by naming a key: a client must
         // not point a record at somebody else's file. `null` removes the file; the
         // descriptor of a stored file a read returned, sent back with the rest of
-        // the record, means "unchanged".
+        // the record, means "unchanged". So does the descriptor of a stored value that
+        // is neither a key nor a link (`kind: "invalid"`, a row written before the
+        // column was a file field): saving the rest of such a record must not fail on a
+        // value the person did not touch. Writing a new one is refused like any other.
         if uploads::is_file_column(col) {
             match value {
                 Value::Null if col.nullable => {
@@ -671,6 +674,8 @@ fn plan(
                 }
                 Value::Null => plan.reject(name, "This file is required, so it cannot be removed."),
                 Value::Object(file) if file.contains_key("key") => {}
+                Value::Object(stored)
+                    if stored.get("kind").and_then(Value::as_str) == Some("invalid") => {}
                 Value::Object(link) if link.get("url").is_some_and(Value::is_string) => {
                     let text = link.get("url").and_then(Value::as_str).unwrap_or_default();
                     take_link(&mut plan, col, text);

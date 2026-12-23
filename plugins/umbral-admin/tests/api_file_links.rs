@@ -502,3 +502,147 @@ async fn a_link_a_no_link_field_holds_is_read_cleared_and_may_be_sent_back_uncha
     assert_eq!(cleared.status.as_u16(), 200, "body: {}", cleared.raw);
     assert!(cleared.body["record"]["cover"].is_null());
 }
+
+// ---------------------------------------------------------------------------
+// Values written before the column was a file field
+// ---------------------------------------------------------------------------
+
+/// Store `value` in `field` of the profile `id` the one way that meets no validator
+/// (a typed `update_values`): what a plain text column held before it became a file
+/// field, a raw-SQL write, an import.
+async fn store_raw(id: i64, field: &str, value: &str) {
+    LinkProfile::objects()
+        .filter(linkprofile::ID.eq(id))
+        .update_values(
+            [(field.to_string(), json!(value))]
+                .into_iter()
+                .collect::<serde_json::Map<_, _>>(),
+        )
+        .await
+        .expect("store the raw value");
+}
+
+fn invalid_descriptor(value: &str) -> Value {
+    json!({ "kind": "invalid", "value": value })
+}
+
+/// "Existing rows are the test": a value that is neither a key nor an `https://` link
+/// is read, never refused, and is shown as stored, with nothing a file has and nothing
+/// that could be opened. The list and the record say the same.
+#[tokio::test]
+async fn a_value_written_before_the_rule_is_read_as_invalid_in_the_record_and_the_list() {
+    for (n, (attachment, cover)) in [
+        ("/static/x.png", "/static/c.png"),
+        ("http://docs.example.com/old.pdf", "uploads\\c.png"),
+        ("../x.pdf", "javascript:alert(1)"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = linked(&format!("legacy read {n}")).await;
+        store_raw(id, "attachment", attachment).await;
+        store_raw(id, "cover", cover).await;
+
+        let seen = read(id).await;
+        assert_eq!(
+            seen.status.as_u16(),
+            200,
+            "a read never fails: {}",
+            seen.raw
+        );
+        assert_eq!(
+            seen.body["record"]["attachment"],
+            invalid_descriptor(attachment),
+            "the value as stored and nothing else"
+        );
+        assert_eq!(seen.body["record"]["cover"], invalid_descriptor(cover));
+        assert_eq!(
+            seen.body["record"]["badge"],
+            link_descriptor(BADGE, "img.example.com"),
+            "a usable value in the same record is described as before"
+        );
+
+        let f = boot().await;
+        let list = f.root.get(&f.router, TABLE).await;
+        assert_eq!(list.status.as_u16(), 200, "body: {}", list.raw);
+        let row = list.body["rows"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap_or_else(|| panic!("row {id} in {}", list.raw));
+        assert_eq!(row["attachment"], invalid_descriptor(attachment));
+        assert_eq!(row["cover"], invalid_descriptor(cover));
+    }
+}
+
+/// A legacy value never blocks saving the rest of its record, a new invalid value is
+/// refused as before, and replacing or clearing one never hands it to storage.
+#[tokio::test]
+async fn a_record_holding_a_legacy_value_saves_replaces_and_clears_it_without_touching_storage() {
+    let legacy = "uploads\\held-by-mistake.pdf";
+    // The backend holds an object under exactly that name: if the admin ever handed the
+    // legacy value to storage as a key, the replace below would delete it.
+    storage()
+        .files
+        .lock()
+        .unwrap()
+        .insert(legacy.to_string(), b"not ours to delete".to_vec());
+    let id = linked("legacy write").await;
+    store_raw(id, "attachment", legacy).await;
+    store_raw(id, "cover", "/static/c.png").await;
+
+    // The record as it was read, sent back with another field changed.
+    let seen = read(id).await;
+    let mut echoed = seen.body["record"].clone();
+    echoed["name"] = json!("renamed with a legacy value");
+    let saved = patch(id, echoed).await;
+    assert_eq!(saved.status.as_u16(), 200, "body: {}", saved.raw);
+    assert_eq!(saved.body["record"]["name"], "renamed with a legacy value");
+    assert_eq!(
+        saved.body["record"]["attachment"],
+        invalid_descriptor(legacy)
+    );
+    let row = LinkProfile::objects()
+        .filter(linkprofile::ID.eq(id))
+        .get()
+        .await
+        .expect("the row");
+    assert_eq!(
+        row.attachment.expect("attachment").key(),
+        legacy,
+        "an echoed legacy value is unchanged, not rewritten"
+    );
+
+    // A NEW value that breaks the rule is refused, in the sentences the form uses.
+    let key_like = patch(id, json!({ "attachment": "/static/y.pdf" })).await;
+    assert_eq!(key_like.status.as_u16(), 422, "body: {}", key_like.raw);
+    assert_eq!(
+        fields_of(&key_like)["attachment"],
+        json!(["Upload a file, send an https link, or send null to remove it."])
+    );
+    let plain_http = patch(id, json!({ "attachment": "http://docs.example.com/y.pdf" })).await;
+    assert_eq!(plain_http.status.as_u16(), 422, "body: {}", plain_http.raw);
+    assert_eq!(
+        fields_of(&plain_http)["attachment"],
+        json!(["The link must start with https://"])
+    );
+    assert_eq!(
+        read(id).await.body["record"]["attachment"],
+        invalid_descriptor(legacy),
+        "a refused write changed nothing"
+    );
+
+    // A usable value replaces it, and null clears the other one.
+    let fixed = patch(id, json!({ "attachment": SPEC, "cover": null })).await;
+    assert_eq!(fixed.status.as_u16(), 200, "body: {}", fixed.raw);
+    assert_eq!(
+        fixed.body["record"]["attachment"],
+        link_descriptor(SPEC, "docs.example.com")
+    );
+    assert!(fixed.body["record"]["cover"].is_null());
+    assert!(
+        storage().has(legacy),
+        "the replaced legacy value is not a key, so storage was never asked to delete it"
+    );
+}

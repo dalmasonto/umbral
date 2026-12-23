@@ -433,12 +433,17 @@ pub(crate) fn register_cleanup(spec: &CleanupSpec) {
 /// any registered/configured variant keys (best-effort). Shared by the
 /// delete and replace cleanup handlers.
 async fn delete_keys_best_effort(keys: Vec<String>, extra_variants: Vec<String>, context: &str) {
-    // A file column can hold an `https://` link instead of a stored key. A link names
-    // nothing in storage, so there is nothing to delete, and the variant keys derived
-    // from it would be nonsense that a path-joining backend could even resolve.
+    // A file column can hold an `https://` link instead of a stored key, or a legacy
+    // value that is neither (a row written before the column was a file field: a path
+    // under `/static`, an `http://` address). Neither names anything in storage, so there
+    // is nothing to delete, and the variant keys derived from one would be nonsense that
+    // a path-joining backend could even resolve.
     let keys: Vec<String> = keys
         .into_iter()
-        .filter(|key| !umbral::orm::FileField::from(key.as_str()).is_link())
+        .filter(|key| {
+            let value = umbral::orm::FileField::from(key.as_str());
+            !value.is_link() && value.is_valid()
+        })
         .collect();
     if keys.is_empty() {
         return;

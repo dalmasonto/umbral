@@ -1,0 +1,43 @@
+{
+  "body": {
+    "inlines": [],
+    "label": "Grace",
+    "link": {
+      "id": 2,
+      "label": "Grace",
+      "table": "cprofile"
+    },
+    "m2m": {},
+    "perms": {
+      "add": true,
+      "change": true,
+      "delete": true,
+      "view": true
+    },
+    "pk": "id",
+    "record": {
+      "avatar": {
+        "host": "img.example.com",
+        "kind": "link",
+        "url": "https://img.example.com/grace.png"
+      },
+      "badge": {
+        "host": "img.example.com",
+        "kind": "link",
+        "url": "https://img.example.com/badge.png"
+      },
+      "id": 2,
+      "name": "Grace"
+    },
+    "reverse": [],
+    "row_actions": [
+      "view",
+      "edit",
+      "delete"
+    ],
+    "soft_delete": false,
+    "table": "cprofile"
+  },
+  "request": "GET /admin/api/models/cprofile/2",
+  "status": 200
+}

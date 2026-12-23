@@ -387,3 +387,119 @@ async fn an_update_over_several_rows_must_find_the_link_unchanged_on_every_one()
         "https://example.com/own-cover.png"
     );
 }
+
+/// A row whose `attachment` holds `value`, stored the one way that never meets a
+/// validator (a typed `update_values`): what a plain `String` column held before it
+/// became a file field, a raw-SQL write, an import.
+async fn doc_holding_a_raw_attachment(name: &str, value: &str) -> i64 {
+    let saved = LinkDoc::objects()
+        .create(doc(name, None, None))
+        .await
+        .expect("create");
+    LinkDoc::objects()
+        .filter(link_doc::ID.eq(saved.id))
+        .update_values(body(&[("attachment", json!(value))]))
+        .await
+        .expect("store the raw value");
+    saved.id
+}
+
+/// Values that are neither a key nor an `https://` link: the paths and addresses a
+/// plain text column held before it became a file field.
+const WRITTEN_BEFORE_THE_RULE: [&str; 6] = [
+    "/static/x.png",
+    "http://example.com/a.png",
+    "uploads\\x.png",
+    "../x.png",
+    "javascript:alert(1)",
+    "https://example.com/a b.png",
+];
+
+/// "Existing rows are the test": a column that used to be a plain string holds values
+/// the rule would refuse today. Reading them never fails and never changes them; the
+/// field reports them invalid, which is how code that shows one tells it from a usable
+/// value.
+#[tokio::test]
+async fn a_value_written_before_the_rule_is_read_back_as_stored_and_reported_invalid() {
+    boot().await;
+    let meta = ModelMeta::for_::<LinkDoc>();
+    for value in WRITTEN_BEFORE_THE_RULE {
+        let id = doc_holding_a_raw_attachment("legacy", value).await;
+
+        // The typed read, one row and a list: the value decodes as it was stored.
+        let one = read(id).await.attachment.expect("the attachment");
+        assert_eq!(one.key(), value, "{value:?} is read back exactly");
+        assert!(!one.is_valid(), "{value:?} is reported invalid");
+        assert!(!one.is_link(), "{value:?} is not a link");
+
+        let listed = LinkDoc::objects()
+            .filter(link_doc::ID.eq(id))
+            .fetch()
+            .await
+            .expect("the list read does not fail on a legacy value");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            listed[0].attachment.as_ref().map(FileField::key),
+            Some(value)
+        );
+
+        // The late-bound read (the admin and REST read rows this way).
+        let rows = DynQuerySet::for_meta(&meta)
+            .filter_eq_string("id", &id.to_string())
+            .fetch_as_strings()
+            .await
+            .expect("the dynamic read does not fail on a legacy value");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get("attachment").map(String::as_str), Some(value));
+    }
+}
+
+/// The rule still holds on the way in: a legacy value does not make a new one
+/// acceptable. A row that holds one can be corrected (a key, a link) or cleared.
+#[tokio::test]
+async fn a_legacy_value_is_still_refused_as_a_new_one_and_can_be_replaced_or_cleared() {
+    boot().await;
+    let id = doc_holding_a_raw_attachment("legacy", "/static/x.png").await;
+
+    // Writing a value that breaks the rule is refused, as before.
+    expect_refusal(
+        update_json(id, &[("attachment", json!("/static/y.png"))]).await,
+        "attachment",
+        "storage key must be relative (must not start with `/`)",
+    );
+    expect_refusal(
+        update_json(id, &[("attachment", json!("http://example.com/a.png"))]).await,
+        "attachment",
+        SENTENCE_HTTPS,
+    );
+    expect_refusal(
+        insert_json(&[
+            ("name", json!("new")),
+            ("attachment", json!("/static/y.png")),
+        ])
+        .await,
+        "attachment",
+        "storage key must be relative (must not start with `/`)",
+    );
+    assert_eq!(
+        read(id).await.attachment.expect("unchanged").key(),
+        "/static/x.png",
+        "a refused write changes nothing"
+    );
+
+    // A usable value replaces it, and null clears it.
+    update_json(
+        id,
+        &[("attachment", json!("https://example.com/fixed.pdf"))],
+    )
+    .await
+    .expect("a valid link replaces a legacy value");
+    let fixed = read(id).await.attachment.expect("the link");
+    assert!(fixed.is_valid() && fixed.is_link());
+
+    let other = doc_holding_a_raw_attachment("legacy two", "uploads\\x.png").await;
+    update_json(other, &[("attachment", Value::Null)])
+        .await
+        .expect("a legacy value can be cleared");
+    assert!(read(other).await.attachment.is_none());
+}

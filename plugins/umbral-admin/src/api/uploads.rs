@@ -554,9 +554,9 @@ async fn remove_object(key: &str) {
 /// Delete `keys`, the files a saved record no longer holds, unless some record of
 /// any model still names one (a key copied by hand, or imported). Best effort.
 pub(crate) async fn release(keys: &[String]) {
-    // A column can hold an `https://` link instead of a stored key; a link names
-    // nothing in storage, so there is nothing to delete.
-    for key in keys.iter().filter(|k| !k.is_empty() && !is_link(k)) {
+    // A column can hold an `https://` link instead of a stored key, or a legacy value
+    // that is neither; neither names anything in storage, so there is nothing to delete.
+    for key in keys.iter().filter(|k| names_stored_file(k)) {
         if still_referenced(key).await {
             tracing::warn!(
                 key = key.as_str(),
@@ -656,6 +656,29 @@ pub(crate) fn is_link(value: &str) -> bool {
     umbral::orm::FileField::from(value).is_link()
 }
 
+/// `true` when a stored value breaks the rules a write to a file column is held to:
+/// neither a storage key nor an `https://` link. Rows written before the column was a
+/// file field (a path under `/static`, an `http://` address), raw SQL and imports can
+/// hold one. Reading it never fails; it is shown as it is.
+pub(crate) fn is_invalid(value: &str) -> bool {
+    umbral::orm::FileField::value_problem(value).is_some()
+}
+
+/// `true` when a stored value names an object in storage: not empty, not a link and not
+/// [`is_invalid`]. Only such a value is looked up, signed or deleted; the rest is not a
+/// key, so storage is never asked about it.
+pub(crate) fn names_stored_file(value: &str) -> bool {
+    !value.is_empty() && !is_link(value) && !is_invalid(value)
+}
+
+/// A stored value that is neither a key nor a link, as the API describes it: the value
+/// exactly as stored, and nothing a file has (no key, size, type or url), because there
+/// is no file to describe and nothing to open. `kind` says what it is, as it does for a
+/// link, so a client tells the three apart without guessing from the other keys.
+pub(crate) fn invalid_descriptor(value: &str) -> Value {
+    json!({ "kind": "invalid", "value": value })
+}
+
 /// A link as the API describes it: where it goes and the host to show, and nothing a
 /// stored file has (no key, size, type, dimensions or thumbnail), because the admin
 /// never fetches it. `url` is for an `href`, never an `src`; `host` is the parser's
@@ -729,8 +752,7 @@ pub(crate) async fn describe_in_place(
     for row in rows.iter() {
         for column in &columns {
             if let Some(Value::String(key)) = row.get(*column)
-                && !key.is_empty()
-                && !is_link(key)
+                && names_stored_file(key)
                 && !keys.contains(key)
             {
                 keys.push(key.clone());
@@ -745,6 +767,7 @@ pub(crate) async fn describe_in_place(
                 continue;
             };
             *value = match value {
+                Value::String(stored) if is_invalid(stored) => invalid_descriptor(stored),
                 Value::String(link) if is_link(link) => link_descriptor(link),
                 Value::String(key) if !key.is_empty() => {
                     let url = storage
