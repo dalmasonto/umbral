@@ -8,9 +8,8 @@ use umbral_auth::AuthUser;
 // A small, closed set of states. `Choices` teaches the framework the
 // allowed values, so the admin renders a dropdown, the OpenAPI schema
 // lists an enum, and GraphQL gets an enum type - all from this one place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
     Todo,
     InProgress,
