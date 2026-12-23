@@ -117,6 +117,7 @@ async fn boot() -> &'static axum::Router {
                         }],
                     }],
                     x_type: "t".to_string(),
+                    ..Default::default()
                 })
             }),
         )
@@ -151,6 +152,9 @@ async fn boot() -> &'static axum::Router {
             // shapes registered: both builtins + a custom widget.
             .plugin(
                 AdminPlugin::default()
+                    // These tests pin the exact widgets they register, so the default "At a glance"
+                    // section stays out of them (it has its own tests in `default_widgets*.rs`).
+                    .no_default_widgets()
                     .register_widget(umbral_admin::builtin_total_models_widget())
                     .register_widget(umbral_admin::builtin_recent_users_widget())
                     .register_widget(custom_widget)

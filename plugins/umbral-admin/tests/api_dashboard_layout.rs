@@ -48,6 +48,7 @@ fn widget(key: &'static str, cols: u8, rows: u8) -> Widget {
                     }],
                 }],
                 x_type: "t".to_string(),
+                ..Default::default()
             })
         }),
     )
@@ -65,6 +66,9 @@ async fn boot() -> &'static axum::Router {
             .plugin(SessionsPlugin::default().without_auto_layer())
             .plugin(
                 AdminPlugin::default()
+                    // These tests pin the exact widgets they register, so the default "At a glance"
+                    // section stays out of them (it has its own tests in `default_widgets*.rs`).
+                    .no_default_widgets()
                     // Registered in this order, each at its own default size.
                     .register_widget(widget("alpha", 3, 1))
                     .register_widget(widget("beta", 4, 2))

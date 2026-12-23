@@ -157,6 +157,7 @@ data: WidgetDataFn::with_params(|_user, params| async move {
     WidgetPayload::Line(LinePayload {
         series: vec![Series { name: "USD".to_string(), points }],
         x_type: "date".to_string(),
+        ..Default::default()
     })
 }),
 ```
@@ -171,6 +172,7 @@ WidgetPayload::Line(LinePayload {
         Series { name: "New customers".into(),  points: customers_points },
     ],
     x_type: "date".to_string(),
+    ..Default::default()
 })
 ```
 
@@ -244,6 +246,7 @@ WidgetPayload::Bar(BarPayload {
             .collect(),
     }],
     x_type: "category".to_string(),
+    ..Default::default()
 })
 ```
 
@@ -371,8 +374,11 @@ WidgetPayload::Feed(FeedPayload {
         })
         .collect(),
     view_all_url: Some("/admin/auth_user/".into()),
+    view_all_label: Some("View all users".into()),
 })
 ```
+
+`actor` is the name to show; an empty string means nobody acted (a background job, the CLI), and the admin words it "No user". Build `view_all_url` with `admin_model_url` or `admin_system_url`, never by hand: they follow the admin's base path.
 
 The `at` value is an RFC 3339 timestamp string; the feed template renders it through the admin's `naturaltime` filter ("2 hours ago") with the absolute date in a hover tooltip.
 

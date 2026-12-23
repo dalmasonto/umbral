@@ -39,6 +39,7 @@ pub fn builtin_total_models_widget() -> Widget {
                     points,
                 }],
                 x_type: "plugin".to_string(),
+                ..Default::default()
             })
         }),
     }

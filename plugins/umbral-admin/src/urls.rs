@@ -36,6 +36,20 @@ pub fn admin_view_url(path: &str) -> String {
     )
 }
 
+/// The admin URL of one of its own system screens: `"audit"`, `"plugins"`,
+/// `"databases"`, `"schema"` or `"views"`. Honours the configured base path.
+pub fn admin_system_url(page: &str) -> String {
+    system_url_in(
+        &crate::branding::current().base_path,
+        crate::spa::SPA_PREFIX,
+        page,
+    )
+}
+
+fn system_url_in(base: &str, prefix: &str, page: &str) -> String {
+    format!("{base}{prefix}/system/{}", urlencoding_simple(page))
+}
+
 fn model_url_in(base: &str, prefix: &str, table: &str, id: Option<&str>) -> String {
     let mut url = format!("{base}{prefix}/models/{}", urlencoding_simple(table));
     if let Some(id) = id {
@@ -81,6 +95,18 @@ mod tests {
         assert_eq!(
             view_url_in("/admin", "", "security/rls"),
             "/admin/views/security/rls"
+        );
+    }
+
+    #[test]
+    fn a_system_screen_sits_under_system_and_follows_the_prefix() {
+        assert_eq!(
+            system_url_in("/admin", "/app", "audit"),
+            "/admin/app/system/audit"
+        );
+        assert_eq!(
+            system_url_in("/admin", "", "databases"),
+            "/admin/system/databases"
         );
     }
 

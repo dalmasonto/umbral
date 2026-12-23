@@ -58,6 +58,9 @@ async fn boot() -> &'static Fixture {
             .plugin(PermissionsPlugin)
             .plugin(
                 AdminPlugin::default()
+                    // These tests pin the exact widgets they register, so the default "At a glance"
+                    // section stays out of them (it has its own tests in `default_widgets*.rs`).
+                    .no_default_widgets()
                     .view(
                         AdminView::new("reports/sales", "Sales report")
                             .with_subtitle("Revenue and orders")

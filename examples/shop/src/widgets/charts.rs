@@ -51,6 +51,7 @@ pub fn shop_daily_sales_chart() -> Widget {
                     points,
                 }],
                 x_type: "date".to_string(),
+                ..Default::default()
             })
         }),
     }
@@ -114,6 +115,7 @@ pub fn shop_activity_chart() -> Widget {
                     mk_series("New customers", customers),
                 ],
                 x_type: "date".to_string(),
+                ..Default::default()
             })
         }),
     }
