@@ -115,7 +115,7 @@
     "nodes": [
       {
         "database": "default",
-        "label": "Audit log",
+        "label": "Audit logs",
         "plugin": "admin",
         "primary_key": "id",
         "table": "admin_audit_log",
@@ -124,7 +124,7 @@
       },
       {
         "database": "default",
-        "label": "User preference",
+        "label": "User preferences",
         "plugin": "admin",
         "primary_key": "id",
         "table": "admin_user_pref",
@@ -133,7 +133,7 @@
       },
       {
         "database": "default",
-        "label": "CtAuthor",
+        "label": "Ct authors",
         "plugin": "app",
         "primary_key": "slug",
         "table": "ctauthor",
@@ -142,7 +142,7 @@
       },
       {
         "database": "default",
-        "label": "CtAuthorStats",
+        "label": "Ct author stats",
         "plugin": "app",
         "primary_key": "slug",
         "table": "ctauthorstats",
@@ -160,7 +160,7 @@
       },
       {
         "database": "default",
-        "label": "CtPost",
+        "label": "Ct posts",
         "plugin": "app",
         "primary_key": "id",
         "table": "ctpost",
@@ -169,7 +169,7 @@
       },
       {
         "database": "default",
-        "label": "CtProfile",
+        "label": "Ct profiles",
         "plugin": "app",
         "primary_key": "id",
         "table": "ctprofile",
@@ -178,7 +178,7 @@
       },
       {
         "database": "default",
-        "label": "CtShelf",
+        "label": "Ct shelves",
         "plugin": "app",
         "primary_key": "id",
         "table": "ctshelf",
@@ -187,7 +187,7 @@
       },
       {
         "database": "default",
-        "label": "CtTag",
+        "label": "Ct tags",
         "plugin": "app",
         "primary_key": "id",
         "table": "cttag",
@@ -196,7 +196,7 @@
       },
       {
         "database": "default",
-        "label": "CtVault",
+        "label": "Ct vaults",
         "plugin": "app",
         "primary_key": "id",
         "table": "ctvault",
@@ -214,7 +214,7 @@
       },
       {
         "database": "default",
-        "label": "AuthChallenge",
+        "label": "Auth challenges",
         "plugin": "auth",
         "primary_key": "id",
         "table": "auth_challenge",
@@ -223,7 +223,7 @@
       },
       {
         "database": "default",
-        "label": "AuthToken",
+        "label": "Auth tokens",
         "plugin": "auth",
         "primary_key": "id",
         "table": "auth_token",
@@ -232,7 +232,7 @@
       },
       {
         "database": "default",
-        "label": "AuthUser",
+        "label": "Auth users",
         "plugin": "auth",
         "primary_key": "id",
         "table": "auth_user",
@@ -295,7 +295,7 @@
       },
       {
         "database": "default",
-        "label": "Session",
+        "label": "Sessions",
         "plugin": "sessions",
         "primary_key": "id",
         "table": "session",

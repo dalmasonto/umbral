@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "validation_failed",
+      "fields": {
+        "badge": [
+          "This file is required."
+        ]
+      },
+      "message": "Some fields need attention.",
+      "non_field": []
+    }
+  },
+  "request": "POST /admin/api/models/cprofile (multipart: body only, no badge)",
+  "status": 422
+}
