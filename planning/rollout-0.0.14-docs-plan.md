@@ -421,6 +421,53 @@ Not safe: any December silo or ablation figure until a report is committed; "26.
 
 `changelog/0.0.14.md` is the source of truth; derive from it, never the other way round: the root `CHANGELOG.md` `[0.0.14]` highlights (keep short; link here), the `changelog/README.md` table row (theme sentence without perf numbers unless sourced), the website `ChangelogEntry` rows, and the docs. Root `CHANGELOG.md` must also fix its `[0.0.13]` date and strip tracker IDs.
 
+### 5.8 Security advisory: default REST exposure of framework tables (draft entry for the top of Security)
+
+Requested by Builder after gaps8 #31 was confirmed by execution on the current tree (Alpha: anonymous `GET /api/auth_token/` and `GET /api/auth_challenge/` return rows under a default `RestPlugin`). This section records how far back it goes and drafts the notes entry. **Disclosure is Builder's and the human's call; nothing here has been posted outside the repo.**
+
+**How the affected range was established (read-only, from git).** `RestPlugin::allow()` and `DEFAULT_BLOCKED_TABLES` are the same at every release tag: ten entries (`auth_user`, `session`, `umbral_migrations`, `permissions_permission`, `permissions_contenttype`, `permissions_group`, `permissions_usergroup`, `permissions_userpermission`, `task_row`, `admin_audit_log`), served-unless-blocked, from `umbral-v0.0.1` through `umbral-v0.0.13` and the `v0.0.4` hotfix. The default permission is `ReadOnly` (`default_permission: Arc::new(ReadOnly)`, `ReadOnly::check` passes for every read action regardless of identity) at every tag. `AuthToken` is a registered model (`AuthPlugin::models()`) from 0.0.1; `AuthChallenge` from 0.0.3. Neither `key_hash` nor `secret_hash` ever carried `#[umbral(secret)]`, and the hard-denied field list is just `password_hash`. Reproduce a data point with `git show umbral-v0.0.N:plugins/umbral-rest/src/lib.rs | awk '/const DEFAULT_BLOCKED_TABLES/,/\];/'` and `git show umbral-v0.0.N:plugins/umbral-auth/src/lib.rs | grep 'ModelMeta::for_::<Auth'`.
+
+| Table | Plugin | First release containing the model | Notes |
+|---|---|---|---|
+| `auth_token` | `umbral-auth` | 0.0.1 | user id, label, created, last used (and `expires_at` from 0.0.14), and `key_hash`. The digest is SHA-256 of a 256-bit random key and cannot be used to authenticate. |
+| `auth_challenge` | `umbral-auth` | 0.0.3 | `secret_hash` for email-verification codes is SHA-256 of a **6-digit** code (recoverable offline in microseconds); password-reset tokens are 256-bit and are not. |
+| `logs_requestlog`, `periodic_task`, `tenant`, `admin_user_pref`, `media_file`, `social_account` | logs, tasks, tenants, admin, storage, oauth | 0.0.1 (as plugin models; `social_account` token columns are `Masked`, so already stripped) | Same mechanism; **not exercised**, to be covered by the fix's guard test. |
+| `permissions_objectpermission` | `umbral-permissions` | 0.0.6 | Same mechanism; not exercised. |
+| `umbral_audit` | core (registered when any model is `audited`) | 0.0.7 | Field-level change history with old and new values. Same mechanism; **not exercised**, and potentially the most sensitive of the unblocked tables. |
+
+Per-crate tags exist as `umbral-rest-v*` and `umbral-auth-v*` for 0.0.1 to 0.0.13 except 0.0.4 (the hotfix has only the workspace tag `v0.0.4`, so I could not tell from git which crates it published to crates.io; its source at that tag is affected in the same way).
+
+**What an attacker needs.** An app that mounts `RestPlugin` without `include_only`, with the default permission or any permission that allows anonymous reads, and that installed the plugin that owns the table (`AuthPlugin` with the default `AuthUser` for the two auth tables). With `.default_permission(IsAuthenticated)` the same rows are readable by any signed-in user instead.
+
+**What the verify-email path adds.** `verify_email(email, code)` is an unauthenticated JSON/form endpoint (`POST <auth prefix>/verify-email`, mounted by `with_default_routes`); it takes an email address and a code and does not need the victim's session. Its attempt cap does not constrain offline cracking of a leaked digest, so an attacker who can read a pending `email_verify` challenge can mark that user's email verified without access to the mailbox. This is derived from reading the code; it was **not** exercised.
+
+**Draft Security entry (user-facing wording, no tracker IDs or hashes):**
+
+> **The default REST API served framework tables to anonymous callers.** With `RestPlugin` mounted and no `include_only` or `exclude`, every registered model that was not on a short built-in block list was served at `/api/<table>/` to unauthenticated clients, because the default permission allows reads for everyone. The block list covered `auth_user`, `session`, `umbral_migrations`, the `permissions_*` tables, `task_row` and `admin_audit_log` but not the other tables that built-in plugins register. The ones that matter most are `auth_token` (user id, label, created and last-used times, and a SHA-256 digest of each bearer token; the digest cannot be used to sign in) and `auth_challenge` (pending email-verification and password-reset challenges, each with a digest of its secret). A six-digit email-verification code can be recovered from its digest offline, and the verify-email endpoint (`/api/auth/verify-email` by default) accepts an email address and code without a session, so an attacker could mark another user's address as verified. Password-reset tokens are 256-bit random values and cannot be recovered from their digests. The same mechanism applied to `logs_requestlog`, `permissions_objectpermission`, `periodic_task`, `tenant`, `admin_user_pref`, `media_file`, `social_account` and, when a model is audited, `umbral_audit`.
+>
+> **Affected:** every published release, 0.0.1 through 0.0.13 (`auth_token` from 0.0.1, `auth_challenge` from 0.0.3, `umbral_audit` from 0.0.7), for apps that mount `RestPlugin` with its defaults.
+>
+> **Fixed in 0.0.14:** framework-internal tables are closed to REST by default (opt in with `.expose(table)`), and the digest columns are marked secret so they are never serialised. Upgrade to 0.0.14 (fill in the final mechanism from the fix when it lands).
+>
+> **If you cannot upgrade yet:** serve only what you name, which is also the safest default for a public API:
+>
+> ```rust
+> RestPlugin::default().include_only(["article", "comment"])
+> ```
+>
+> or keep the defaults and block the framework tables you do not mean to expose:
+>
+> ```rust
+> RestPlugin::default().exclude([
+>     "auth_token", "auth_challenge", "logs_requestlog", "permissions_objectpermission",
+>     "periodic_task", "tenant", "admin_user_pref", "media_file", "social_account", "umbral_audit",
+> ])
+> ```
+>
+> Treat pending email-verification codes as exposed: delete unused `auth_challenge` rows with `purpose = 'email_verify'` so users request a fresh code. Existing bearer tokens do not need rotating, but their labels, owners and activity times were readable.
+
+Workaround verification: `RestPlugin::include_only` and `RestPlugin::exclude` exist with the same signatures (`IntoIterator<Item = impl Into<String>>`) at `umbral-v0.0.1`, `0.0.3`, `0.0.9` and `0.0.13`, and `allow()` applies `include_only` first, then `expose`, then the built-in block list, then `exclude`, so both forms close the tables on every affected release. Not executed against old tags: an integration test per affected release would need Alpha and a checkout of each tag. The `exclude` list above should be re-checked against whatever the guard test finds (it is the authoritative inventory).
+
 ## 6. Phases and ordering
 
 Nothing below starts until Builder says go, after the admin SPA lands and Alpha's sweep is green (role instructions). Builder merges; nobody commits to main; Alpha owns every cargo build, one at a time. What I can do without any build: documentation, prose, changelog, README and website seed text. What needs Alpha: anything that compiles (`makemigrations` output for examples, `gen-client` regeneration, `cargo test -p umbral-cli --test version_pins`, the website `public::version_tests`).
