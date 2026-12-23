@@ -234,6 +234,25 @@ impl FileField {
         is_link_shaped(&self.0) && parse_link(&self.0).is_ok()
     }
 
+    /// `true` when `value` is shaped like a link: a URL scheme followed by `//`, or one
+    /// of the schemes a browser runs (`javascript:`, `data:`). Whether it is an
+    /// acceptable link is [`link_problem`](Self::link_problem). A key (even one with a
+    /// colon in its filename), an empty string and anything else is not link-shaped.
+    ///
+    /// For code that receives a bare string and must tell "a link someone typed" from
+    /// "a storage key" before it builds a `FileField`.
+    pub fn looks_like_link(value: &str) -> bool {
+        is_link_shaped(value)
+    }
+
+    /// Why `value` is refused as a link, in the sentence a person is shown, or `None`
+    /// when it is not link-shaped ([`looks_like_link`](Self::looks_like_link)) or is a
+    /// valid `https://` link. The same sentences a write refuses with, so a form that
+    /// checks a pasted link and the server that receives it agree.
+    pub fn link_problem(value: &str) -> Option<&'static str> {
+        link_refusal(value)
+    }
+
     /// The host of a link (`"cdn.example.com"`, without the port), for a UI that
     /// shows where a file lives without fetching it. It is the parser's
     /// normalised form: lower case, and an internationalised name in its ASCII
@@ -677,5 +696,33 @@ mod tests {
         assert!(!f.is_link());
         assert_eq!(f.link_host(), None);
         assert!(!FileField::from("http://example.com/a.png").is_link());
+    }
+    #[test]
+    fn a_bare_string_can_be_told_a_link_from_a_key_before_a_field_is_built() {
+        for link in [
+            "https://example.com/a.png",
+            "http://example.com/a.png",
+            "javascript:x",
+        ] {
+            assert!(FileField::looks_like_link(link), "{link}");
+        }
+        for not_a_link in [
+            "",
+            "uploads/a.png",
+            "a1b2-report:v2.pdf",
+            "example.com/a.png",
+        ] {
+            assert!(!FileField::looks_like_link(not_a_link), "{not_a_link}");
+            assert_eq!(FileField::link_problem(not_a_link), None, "{not_a_link}");
+        }
+        assert_eq!(FileField::link_problem("https://example.com/a.png"), None);
+        assert_eq!(
+            FileField::link_problem("http://example.com/a.png"),
+            Some("The link must start with https://")
+        );
+        assert_eq!(
+            FileField::link_problem("https://u@example.com/a.png"),
+            Some("The link must not contain a user name or password.")
+        );
     }
 }
