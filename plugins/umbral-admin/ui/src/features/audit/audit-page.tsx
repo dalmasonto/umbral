@@ -66,6 +66,10 @@ export function AuditPage() {
   const refusal = list.isError && isApiError(list.error) && list.error.code === "validation_failed" ? list.error : null;
   const rangeRefusal = refusal ? [...(refusal.fields["start"] ?? []), ...(refusal.fields["end"] ?? [])] : [];
   const rangeRefused = ranged && rangeRefusal.length > 0;
+  // Any other parameter the server refused (a hand-edited actor, a flag this screen has no control for) is said the same way:
+  // by name, with the server's reason, and the list stays empty rather than showing rows that ignore it.
+  const otherRefusals = refusal ? Object.entries(refusal.fields).filter(([name]) => name !== "start" && name !== "end") : [];
+  const refused = rangeRefused || otherRefusals.length > 0;
   const open = (id: string | number) => change({ entry: String(id) });
 
   const detail = params.entry && (
@@ -133,18 +137,29 @@ export function AuditPage() {
           The date range was refused: {rangeRefusal.join(" ")}
         </p>
       )}
+      {otherRefusals.map(([name, reasons]) => (
+        <p key={name} role="alert" className="text-sm text-destructive">
+          The {FILTER_LABELS[name as AuditFilterKey]?.toLowerCase() ?? name} filter was refused: {reasons.join(" ")}
+        </p>
+      ))}
 
       <div className="grid grid-cols-12 items-start gap-4">
         <div className={cn("col-span-12 min-w-0", params.entry && wide ? "lg:col-span-8" : "")}>
-          {rangeRefused ? (
+          {refused ? (
             <EmptyState
               icon="search"
               title="No results"
-              description="The server could not use this date range, so no entries are shown rather than the wrong ones."
+              description={`The server could not use ${otherRefusals.length > 0 ? "this request" : "this date range"}, so no entries are shown rather than the wrong ones.`}
               action={
-                <Button variant="outline" size="sm" onClick={() => change({ range: {} })}>
-                  Clear the date filter
-                </Button>
+                otherRefusals.length > 0 ? (
+                  <Button variant="outline" size="sm" onClick={() => change({ filters: {}, range: {} })}>
+                    Clear filters
+                  </Button>
+                ) : (
+                  <Button variant="outline" size="sm" onClick={() => change({ range: {} })}>
+                    Clear the date filter
+                  </Button>
+                )
               }
             />
           ) : (

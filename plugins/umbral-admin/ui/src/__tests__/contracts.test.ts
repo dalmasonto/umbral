@@ -19,6 +19,17 @@ const CONSUMERS: Record<string, { status: number; check: Check }> = {
   "action.run": { status: 200, check: shape.runActionResponse },
   "action.run_all_matching": { status: 200, check: shape.runActionResponse },
   "action.run_refused": { status: 422, check: shape.errorEnvelope },
+  "audit.detail": { status: 200, check: shape.auditEntry },
+  "audit.detail_after_unavailable": { status: 200, check: shape.auditEntry },
+  "audit.detail_created": { status: 200, check: shape.auditEntry },
+  "audit.detail_erased": { status: 200, check: shape.auditEntry },
+  "audit.detail_unattributed": { status: 200, check: shape.auditEntry },
+  "audit.detail_withheld": { status: 200, check: shape.auditEntry },
+  "audit.forbidden": { status: 403, check: shape.errorEnvelope },
+  "audit.list": { status: 200, check: shape.auditList },
+  "audit.no_actor": { status: 200, check: shape.auditList },
+  "audit.not_found": { status: 404, check: shape.errorEnvelope },
+  "audit.refused": { status: 422, check: shape.errorEnvelope },
   "bootstrap.anonymous": { status: 401, check: shape.errorEnvelope },
   "bootstrap.signed_in": { status: 200, check: shape.bootstrap },
   "dashboard.catalog": { status: 200, check: shape.dashboardCatalog },
@@ -48,6 +59,14 @@ const CONSUMERS: Record<string, { status: number; check: Check }> = {
   "record.not_found": { status: 404, check: shape.errorEnvelope },
   "record.update": { status: 200, check: shape.recordDoc },
   "schema.cpost": { status: 200, check: shape.modelSchema },
+  "schema.graph": { status: 200, check: shape.schemaGraph },
+  "schema.views": { status: 200, check: shape.schemaViews },
+  "system.databases": { status: 200, check: shape.systemDatabases },
+  "system.forbidden": { status: 403, check: shape.errorEnvelope },
+  "system.migrations": { status: 200, check: shape.systemMigrations },
+  "system.plugins": { status: 200, check: shape.systemPlugins },
+  // No screen reads the per-model TypeScript yet: this pins the server's shape for when one does.
+  "typescript.ctpost": { status: 200, check: shape.modelTypescript },
 };
 
 describe("the contract fixtures", () => {
@@ -152,5 +171,57 @@ describe("what the fixtures pin that the SPA relies on", () => {
       expect(error.message.length, name).toBeGreaterThan(0);
       if (fixture(name).status !== 422) expect(error.fields, name).toBeUndefined();
     }
+  });
+});
+
+describe("what the audit and system fixtures pin that the SPA relies on", () => {
+  type Entry = { after_unavailable: boolean; erased: boolean; actor: unknown; changes: Array<Record<string, unknown>>; fields: string[] };
+  const entry = (name: string) => fixture(name).body as Entry;
+
+  it("an event whose new values were not recorded has `after` ABSENT on its shown changes, never null", () => {
+    const unavailable = entry("audit.detail_after_unavailable");
+    expect(unavailable.after_unavailable).toBe(true);
+    const shown = unavailable.changes.filter((change) => !("redacted" in change));
+    expect(shown.length).toBeGreaterThan(0);
+    for (const change of shown) {
+      expect("before" in change).toBe(true);
+      expect("after" in change).toBe(false);
+    }
+    // And no ordinary event says so.
+    for (const name of ["audit.detail", "audit.detail_created", "audit.detail_unattributed", "audit.detail_withheld"]) expect(entry(name).after_unavailable, name).toBe(false);
+  });
+
+  it("an erased event has no fields and no flag: erasure wins", () => {
+    const erased = entry("audit.detail_erased");
+    expect(erased.erased).toBe(true);
+    expect(erased.after_unavailable).toBe(false);
+    expect(erased.changes).toEqual([]);
+    expect(erased.fields).toEqual([]);
+  });
+
+  it("a secret field is `{field, redacted: true}` and carries no value", () => {
+    const withheld = entry("audit.detail_after_unavailable").changes.find((change) => "redacted" in change)!;
+    expect(withheld).toEqual({ field: expect.any(String), redacted: true });
+  });
+
+  it("an event with nobody signed in has a null actor, and the no_actor list is all of them", () => {
+    expect(entry("audit.detail_unattributed").actor).toBeNull();
+    const rows = (fixture("audit.no_actor").body as { rows: Array<{ actor: unknown }> }).rows;
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((row) => row.actor === null)).toBe(true);
+  });
+
+  it("a refused audit request names every refused parameter in one answer", () => {
+    const fields = Object.keys((fixture("audit.refused").body as { error: { fields: object } }).error.fields).sort();
+    expect(fields).toEqual(["actor", "no_actor", "start"]);
+  });
+
+  it("the system plugins name each model's target, so a trail table is never a dead link: the core audit trail is `audit`, another trail table `none`", () => {
+    const plugins = (fixture("system.plugins").body as { plugins: Array<{ models: Array<{ table: string; target?: string }> }> }).plugins;
+    const targets = new Map(plugins.flatMap((plugin) => plugin.models.map((model) => [model.table, model.target] as const)));
+    expect(targets.get("umbral_audit")).toBe("audit");
+    expect(targets.get("admin_audit_log")).toBe("none");
+    // Every model reference on the screen says where it goes: none is left to a table-name guess.
+    expect([...targets.values()].every((value) => value === "model" || value === "audit" || value === "none")).toBe(true);
   });
 });

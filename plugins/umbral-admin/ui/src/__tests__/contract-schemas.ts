@@ -7,12 +7,18 @@
 import type { Csrf } from "@/lib/api";
 import type {
   ActionVariant,
+  AuditChange,
+  AuditEntry,
+  AuditList,
+  AuditRow,
   Avatar,
   BadgeSpec,
   BootstrapPayload,
   Branding,
   Capabilities,
   CardPayload,
+  DatabaseInfo,
+  DatabasesPayload,
   ChartPoint,
   Facet,
   FieldChoice,
@@ -24,6 +30,9 @@ import type {
   KpiPayload,
   ListColumn,
   ListResponse,
+  MigrationCounts,
+  MigrationStatus,
+  MigrationsPayload,
   ModelAction,
   ModelPerms,
   ModelSchema,
@@ -35,6 +44,8 @@ import type {
   NavViewGroup,
   PasswordOutcome,
   Perms,
+  PluginInfo,
+  PluginsPayload,
   Prefs,
   RecordDoc,
   RecordRef,
@@ -44,6 +55,8 @@ import type {
   ReverseRelation,
   RunActionResponse,
   SchemaField,
+  SchemaGraph,
+  SchemaViews,
   Series,
   SessionUser,
   WidgetCatalogEntry,
@@ -347,3 +360,115 @@ export const widgetData: Check = obj<WidgetData>({ key: str, kind: widgetKind, t
 export const layoutSaved: Check = obj<{ ok: boolean }>({ ok: bool });
 
 export { nul };
+
+// ---- the audit log -------------------------------------------------------------------------------------------
+
+const modelRefOf = obj<{ table: string; label: string; target?: ModelTarget }>({ table: str, label: str, target }, ["target"]);
+const auditRecord = obj<AuditRow["record"]>({ table: str, id: recordId, label: nullable(str), exists: nullable(bool), target }, ["target"]);
+
+const auditRowShape = {
+  id: recordId,
+  at: str,
+  action: str,
+  actor: nullable(recordRef),
+  model: modelRefOf,
+  record: auditRecord,
+  source: nullable(str),
+  scope: nullable(str),
+  erased: bool,
+  after_unavailable: bool,
+  fields: arr(str),
+};
+
+/** A change is `{field, before, after}`, `{field, before}` (the new value was not recorded) or `{field, redacted: true}`. */
+const auditChange: Check = either(
+  obj<Extract<AuditChange, { after: unknown }>>({ field: str, before: any, after: any }),
+  obj<{ field: string; before: unknown }>({ field: str, before: any }),
+  obj<{ field: string; redacted: true }>({ field: str, redacted: lit(true) }),
+);
+
+export const auditList: Check = obj<AuditList>({ enabled: bool, rows: arr(obj<AuditRow>(auditRowShape)), page });
+export const auditEntry: Check = obj<AuditEntry>({ ...auditRowShape, changes: arr(auditChange) });
+
+// ---- System screens (superuser) ------------------------------------------------------------------------------
+
+const MIGRATION_STATUS: Record<MigrationStatus, true> = { applied: true, pending: true, out_of_order: true, applied_but_missing: true };
+const migrationStatus = members<MigrationStatus>(MIGRATION_STATUS);
+const migrationCounts = obj<MigrationCounts>({ applied: num, pending: num, out_of_order: num, applied_but_missing: num });
+const migrationEntries = arr(obj<{ name: string; status: MigrationStatus }>({ name: str, status: migrationStatus }));
+
+export const systemPlugins: Check = obj<PluginsPayload>({
+  plugins: arr(
+    obj<PluginInfo>({
+      name: str,
+      order: num,
+      depends_on: arr(str),
+      models: arr(obj<{ table: string; label: string; target?: ModelTarget }>({ table: str, label: str, target }, ["target"])),
+      commands: arr(obj<{ name: string; about: string }>({ name: str, about: str })),
+      migrations: nullable(obj<{ counts: MigrationCounts; entries: Array<{ name: string; status: MigrationStatus }> }>({ counts: migrationCounts, entries: migrationEntries })),
+    }),
+  ),
+  views: arr(obj<{ path: string; label: string; group: string }>({ path: str, label: str, group: str })),
+  migrations_available: bool,
+});
+
+export const systemMigrations: Check = obj<MigrationsPayload>({
+  pending: num,
+  has_critical_drift: bool,
+  plugins: arr(obj<{ plugin: string; counts: MigrationCounts; entries: Array<{ name: string; status: MigrationStatus }> }>({ plugin: str, counts: migrationCounts, entries: migrationEntries })),
+  orphaned: arr(obj<{ plugin: string; name: string; status: MigrationStatus }>({ plugin: str, name: str, status: migrationStatus })),
+});
+
+export const systemDatabases: Check = obj<DatabasesPayload>({
+  databases: arr(
+    obj<DatabaseInfo>({
+      alias: str,
+      default: bool,
+      backend: str,
+      reachable: bool,
+      version: nullable(str),
+      pool: nullable(obj<{ size: number; idle: number; max: number }>({ size: num, idle: num, max: num })),
+      extensions: nullable(arr(obj<{ name: string; version: string }>({ name: str, version: str }))),
+      models: num,
+    }),
+  ),
+});
+
+export const schemaGraph: Check = obj<SchemaGraph>({
+  nodes: arr(
+    obj<SchemaGraph["nodes"][number]>({ table: str, label: str, plugin: str, database: str, view: bool, primary_key: str, target }, ["target"]),
+  ),
+  edges: arr(
+    obj<SchemaGraph["edges"][number]>(
+      {
+        from: str,
+        from_target: target,
+        field: str,
+        to: str,
+        to_target: target,
+        kind: lit("fk", "o2o", "m2m"),
+        nullable: nullable(bool),
+        on_delete: nullable(lit("no_action", "cascade", "restrict", "set_null")),
+      },
+      ["from_target", "to_target"],
+    ),
+  ),
+});
+
+export const schemaViews: Check = obj<SchemaViews>({
+  views: arr(
+    obj<SchemaViews["views"][number]>({
+      table: str,
+      target,
+      label: str,
+      plugin: str,
+      database: str,
+      materialized: bool,
+      definition: str,
+      fields: arr(obj<{ name: string; type: string; nullable: boolean }>({ name: str, type: str, nullable: bool })),
+    }, ["target"]),
+  ),
+});
+
+/** `GET /models/{table}/typescript`: the model as a TypeScript type, for a developer. No screen reads it yet; this pins the shape for when one does. */
+export const modelTypescript: Check = obj<{ name: string; table: string; typescript: string }>({ name: str, table: str, typescript: str });

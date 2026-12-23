@@ -6,7 +6,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { json, renderApp, signedInServer } from "@/__tests__/harness";
+import { json, renderApp, signedInServer, superuserBootstrap } from "@/__tests__/harness";
 import { body, fixture } from "@/__tests__/fixtures";
 import { describeRange } from "@/features/widgets/widget-filters";
 import type { WidgetCatalogEntry, WidgetData } from "@/lib/api-types";
@@ -210,5 +210,132 @@ describe("the model screens on the server's real schema, list and record", () =>
     const trail = body<{ entries: Array<{ summary: string }> }>("history").entries;
     for (const entry of trail) expect(await within(sheet).findByText(entry.summary)).toBeInTheDocument();
     expect(within(sheet).queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("the audit log on the server's real events", () => {
+  const rows = body<{ rows: Array<{ id: number }> }>("audit.list").rows;
+  const entries: Record<string, string> = {
+    "1": "audit.detail_created",
+    "2": "audit.detail",
+    "3": "audit.detail_unattributed",
+    "4": "audit.detail_after_unavailable",
+    "5": "audit.detail_withheld",
+    "6": "audit.detail_erased",
+  };
+
+  function audit(list = "audit.list") {
+    const api = signedInServer({
+      "GET /staff/api/bootstrap": () => json(200, superuserBootstrap()),
+      "GET /staff/api/audit": () => reply(list),
+      ...Object.fromEntries(Object.entries(entries).map(([id, name]) => [`GET /staff/api/audit/${id}`, () => reply(name)])),
+    });
+    return api;
+  }
+
+  it("the fixtures' ids are the ones this file serves", () => {
+    for (const [id, name] of Object.entries(entries)) expect(String((fixture(name).body as { id: number }).id), name).toBe(id);
+    expect(rows.map((row) => String(row.id)).sort()).toEqual(Object.keys(entries));
+  });
+
+  it("an event whose new values were not recorded shows the note once, the unknown as 'Not recorded' and a secret as withheld", async () => {
+    renderApp({ api: audit(), entries: ["/staff/app/system/audit?entry=4"] });
+    expect(await screen.findByText("The new values were not recorded for this change.")).toBeInTheDocument();
+    const detail = fixture("audit.detail_after_unavailable").body as { changes: Array<Record<string, unknown>> };
+    const shown = detail.changes.filter((change) => !("redacted" in change));
+    const table = screen.getByRole("table", { name: "" });
+    for (const change of shown) {
+      const row = within(table).getByText(String(change["field"])).closest("tr")!;
+      expect(within(row).getByText("Not recorded")).toBeInTheDocument();
+    }
+    for (const change of detail.changes.filter((c) => "redacted" in c)) {
+      expect(within(within(table).getByText(String(change["field"])).closest("tr")!).getByText("Changed. Value not recorded.")).toBeInTheDocument();
+    }
+  });
+
+  it("an event nobody signed in for reads 'No user'", async () => {
+    renderApp({ api: audit(), entries: ["/staff/app/system/audit?entry=3"] });
+    expect(await screen.findByText("By")).toBeInTheDocument();
+    expect(screen.getByText("By").nextElementSibling).toHaveTextContent("No user");
+  });
+
+  it("an erased event says so and shows no note", async () => {
+    renderApp({ api: audit(), entries: ["/staff/app/system/audit?entry=6"] });
+    expect(await screen.findByText("Values erased.")).toBeInTheDocument();
+    expect(screen.queryByText("The new values were not recorded for this change.")).not.toBeInTheDocument();
+  });
+
+  it("an ordinary update shows its before and after values", async () => {
+    renderApp({ api: audit(), entries: ["/staff/app/system/audit?entry=2"] });
+    const change = (fixture("audit.detail").body as { changes: Array<{ field: string; before: string; after: string }> }).changes[0]!;
+    const row = (await screen.findByText(change.field)).closest("tr")!;
+    expect(within(row).getByText(change.before)).toBeInTheDocument();
+    expect(within(row).getByText(change.after)).toBeInTheDocument();
+  });
+
+  it("lists the events the server sent", async () => {
+    renderApp({ api: audit(), entries: ["/staff/app/system/audit"] });
+    await screen.findAllByRole("row");
+    await waitFor(() => expect(screen.getAllByRole("row").length).toBeGreaterThan(rows.length));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a request the server refuses on several parameters at once is shown as refused with every reason, not as an empty list", async () => {
+    renderApp({ api: audit("audit.refused"), entries: ["/staff/app/system/audit?actor=1&no_actor=true"] });
+    const fields = (fixture("audit.refused").body as { error: { fields: Record<string, string[]> } }).error.fields;
+    // `start` is a range the URL does not carry here, so `actor` and `no_actor` are what the page can name.
+    expect((await screen.findAllByRole("alert")).length).toBeGreaterThan(0);
+    for (const name of ["actor", "no_actor"]) expect(screen.getByText(fields[name]![0]!, { exact: false })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
+    // Nothing is shown in place of what the server refused.
+    expect(screen.queryByRole("table", { name: "" })).not.toBeInTheDocument();
+  });
+});
+
+describe("the System screens on the server's real answers", () => {
+  function system(over: Record<string, () => Response> = {}) {
+    return signedInServer({
+      "GET /staff/api/bootstrap": () => json(200, superuserBootstrap()),
+      "GET /staff/api/system/plugins": () => reply("system.plugins"),
+      "GET /staff/api/system/databases": () => reply("system.databases"),
+      "GET /staff/api/system/migrations": () => reply("system.migrations"),
+      "GET /staff/api/schema/graph": () => reply("schema.graph"),
+      "GET /staff/api/schema/views": () => reply("schema.views"),
+      ...over,
+    });
+  }
+
+  it("Plugins lists each plugin the server reports, in its load order", async () => {
+    renderApp({ api: system(), entries: ["/staff/app/system/plugins"] });
+    const names = body<{ plugins: Array<{ name: string }> }>("system.plugins").plugins.map((plugin) => plugin.name);
+    for (const name of names) expect((await screen.findAllByText(name, { exact: false })).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("Databases shows the database the server reports, its version as the server wrote it, and its pool", async () => {
+    renderApp({ api: system(), entries: ["/staff/app/system/databases"] });
+    const database = body<{ databases: Array<{ alias: string; version: string; backend: string }> }>("system.databases").databases[0]!;
+    expect((await screen.findAllByText(database.alias, { exact: false })).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(database.version, { exact: false }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("Schema draws the nodes and relations the server reports", async () => {
+    renderApp({ api: system(), entries: ["/staff/app/system/schema"] });
+    const graph = body<{ nodes: Array<{ label: string }>; edges: unknown[] }>("schema.graph");
+    expect((await screen.findAllByText(graph.nodes[0]!.label, { exact: false })).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("Database views lists the view the server reports with its definition", async () => {
+    renderApp({ api: system(), entries: ["/staff/app/system/views"] });
+    const view = body<{ views: Array<{ label: string }> }>("schema.views").views[0]!;
+    expect((await screen.findAllByText(view.label, { exact: false })).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a viewer who may not open them gets the server's refusal drawn as one", async () => {
+    renderApp({ api: system({ "GET /staff/api/system/plugins": () => reply("system.forbidden") }), entries: ["/staff/app/system/plugins"] });
+    expect(await screen.findByText("You don't have access to this")).toBeInTheDocument();
   });
 });
