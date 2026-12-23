@@ -252,10 +252,10 @@ If you also run **umbral-rest**, these same `login` / `connect` endpoints show u
 On the callback, the resolved identity is matched in order:
 
 <Steps>
-<Step title="Already linked">If a `SocialAccount` exists for `(provider, provider_uid)`, refresh its tokens and log in as its user. (In connect mode, this is refused if the identity belongs to a *different* user.)</Step>
+<Step title="Already linked">If a `SocialAccount` exists for `(provider, provider_uid)`, refresh its tokens and log in as its user. (In connect mode, this is refused if the identity belongs to a *different* user. An inactive user is refused with "this account is inactive".)</Step>
 <Step title="Connect mode">If a logged-in user started a connect flow, attach the identity to them.</Step>
-<Step title="Verified-email link">If a **trusted** provider asserts a **verified** email matching an existing user, link to that user. Two gates: the email must be verified *and* the provider must be trusted to assert verification. An unverified address — or a verified one from an untrusted provider — can't capture an account.</Step>
-<Step title="Auto-create">Otherwise mint a new `AuthUser` (unique username; the password is unusable until they set one).</Step>
+<Step title="Verified-email link">If a **trusted** provider asserts a **verified** email matching an existing user, link to that user. Three gates: the email must be verified, the provider must be trusted to assert verification, **and the existing account's own email must already be verified** (`email_verified_at` is set). An unverified address, a verified one from an untrusted provider, or a local account that never confirmed its email can't be captured: matching falls through to the next step. An inactive user is refused with "this account is inactive".</Step>
+<Step title="Auto-create">Otherwise mint a new `AuthUser` (unique username; the password is unusable until they set one). Closed or invite-only apps turn this step off with `OAuthPlugin::allow_auto_create(false)` (default `true`); an identity that matches no account then fails with "no account found for this social identity", while linking existing accounts still works.</Step>
 </Steps>
 
 <Callout type="warning">
