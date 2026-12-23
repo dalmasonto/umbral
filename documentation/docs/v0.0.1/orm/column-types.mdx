@@ -431,7 +431,7 @@ The two usually agree (`#[default] Draft` + `default = "draft"`), but they may d
 
 | Item | Why |
 |---|---|
-| `impl umbral::orm::ChoiceField` | Trait carrying `VALUES` (DB strings) + `LABELS` (admin display) + `as_str` + `from_str_ok`. The `Model` derive reads `VALUES` / `LABELS` at compile time to populate the column's `FieldSpec`. |
+| `impl umbral::orm::ChoiceField` | Trait carrying `VALUES` (DB strings) + `LABELS` (admin display) + `TONES` and `ICONS` (optional badge hints, below) + `as_str` + `from_str_ok`. The `Model` derive reads `VALUES` / `LABELS` at compile time to populate the column's `FieldSpec`. |
 | `impl Display` + `impl FromStr` | String round-trip. |
 | `impl sqlx::Type` + `Encode` + `Decode` for `Sqlite` and `Postgres` | The bind / decode path. `sqlx::query!` works without per-variant glue. |
 
@@ -442,6 +442,24 @@ The two usually agree (`#[default] Draft` + `default = "draft"`), but they may d
 | Enum | `rename_all = "..."` | Naming convention for the DB-stored variant strings. Accepts `lowercase` (default), `UPPERCASE`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `none` (preserve variant ident as-is). |
 | Variant | `value = "..."` | Override the DB string for one variant. Bypasses `rename_all`. |
 | Variant | `label = "..."` | Override the admin-form label for one variant. Defaults to the Rust variant ident verbatim. |
+| Variant | `tone = "..."` | A semantic badge colour for the admin: `primary`, `success`, `warning`, `info`, `destructive`, `accent` or `muted`, in any letter case. Any other value is a compile error that lists the known tones. A variant without a tone gets none. |
+| Variant | `icon = "..."` | A [Lucide](https://lucide.dev/icons/) icon slug, such as `check-circle`, shown with the badge. umbral does not check the name at compile time. |
+
+The same keys are accepted as `#[umbral(...)]` on a variant, so a variant can carry its label, tone and icon together:
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, umbral::orm::Choices)]
+enum OrderStatus {
+    #[umbral(label = "Pending", tone = "warning", icon = "clock")]
+    Pending,
+    #[umbral(label = "Paid", tone = "success", icon = "check-circle")]
+    Paid,
+    #[umbral(label = "Refunded", tone = "destructive", icon = "rotate-ccw")]
+    Refunded,
+}
+```
+
+`ChoiceField::TONES` and `ICONS` list the hints in declaration order, with an empty string for a variant that sets none, and are empty slices when no variant sets any (`OrderStatus::TONES` is `["warning", "success", "destructive"]` above). The `Model` derive collects them for each choices column as `Model::CHOICE_BADGES`, which the admin reads to draw its status badges.
 
 #### Validation, layered
 
