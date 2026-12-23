@@ -378,7 +378,7 @@ async fn reverse_relations(state: &AdminState, cx: &ModelCx, pk_value: &str) -> 
 
 /// A primary-key value in its true JSON shape: a number for an integer key, a
 /// string otherwise.
-fn typed_id(pk: &Column, raw: &str) -> Value {
+pub(super) fn typed_id(pk: &Column, raw: &str) -> Value {
     if matches!(
         pk.ty,
         SqlType::SmallInt | SqlType::Integer | SqlType::BigInt

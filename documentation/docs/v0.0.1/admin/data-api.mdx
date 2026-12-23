@@ -256,6 +256,24 @@ Send rows under `inlines`, keyed by the child table. A row with an `id` is an up
 - **Errors are per row**, keyed by the row's position in the array you sent: `error.fields["inlines.comment.2.text"]` for a field and `error.fields["inlines.comment.2"]` for the row itself. Any error rolls back the parent and every other row. A database-level failure on a row that passes these checks (a race on a unique column, say) comes back as a `non_field` message that names the inline and the row.
 - **Bounds.** At most 500 rows per inline per request, and `rows` in a document stops at 500 (`truncated: true`). A new row with nothing in it is skipped, an empty list changes nothing, and an inline you do not name is untouched.
 
+## Relation options
+
+`GET /api/models/{table}/{field}/options` and `GET /api/models/{table}/{field}/options/resolve` serve the choices behind a foreign-key or many-to-many field, so a form never loads the related table.
+
+```bash
+curl -b cookies.txt -G 'http://localhost:8000/admin/api/models/post/author/options' --data-urlencode 'search=ad' --data-urlencode 'page=1'
+```
+
+```json
+{ "items": [ { "value": 7, "label": "Ada" } ], "page": 1, "page_size": 20, "has_more": false }
+```
+
+`search`, `page` and `page_size` (1 to 100, default 20) work as in the list; results are newest first, or in the related model's configured ordering. `value` is typed like the related model's key (a number for an integer key, a string otherwise), so a client sends back exactly what it received. `label` is the related model's own label (the one a record link carries), never a secret or private column, and matching only ever runs over searchable columns; a `search` on a model with nothing searchable is a `422`.
+
+`options/resolve?ids[]=7&ids[]=9` returns `{ "items": [...] }` with the labels of ids already chosen (an id that names no row is left out; 1 to 200 ids). `ids` is spelled like a list filter: `ids[]=a` once per value is canonical and verbatim, so a key containing a comma is exact; a repeated `ids=` is verbatim too, and a single `ids=a,b` is a comma list.
+
+The viewer needs `view`, `add` or `change` on the model that has the field (someone who may only add a record still has to fill its selectors) **and** `view` on the related model. Without the second there are no options at all: a `403`, which a client draws as a restricted field. A field that is not a relation, or does not exist, is a `404`.
+
 ## `GET /api/models/{table}/{id}/history`
 
 One record's trail: what the admin did to it, newest first and paged. It reads the admin's own audit table, where every write made through the admin is recorded (`create`, `update`, `delete`, and `action:<key>`).

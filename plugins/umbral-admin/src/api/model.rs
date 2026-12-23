@@ -43,6 +43,17 @@ pub(crate) async fn resolve(
     table: &str,
     need: Action,
 ) -> Result<ModelCx, ApiError> {
+    resolve_any(headers, table, &[need]).await
+}
+
+/// Like [`resolve`], but the viewer needs ANY ONE of `need`: for an endpoint that
+/// serves a form (the choices behind a relation field are wanted by whoever may
+/// view, add or change the record, not only by whoever may view it).
+pub(crate) async fn resolve_any(
+    headers: &HeaderMap,
+    table: &str,
+    need: &[Action],
+) -> Result<ModelCx, ApiError> {
     let user = gate::staff(headers).await?;
     let Some((plugin, meta)) = find_model(table) else {
         return Err(ApiError::NotFound(format!(
@@ -51,26 +62,20 @@ pub(crate) async fn resolve(
     };
     let codenames = viewer_codenames(&user).await;
     let perms = AdminPerms::for_viewer(codenames.as_ref(), &plugin, table);
-    let (allowed, denied) = match need {
-        Action::View => (
-            perms.can_view,
-            "You do not have permission to view this model.",
-        ),
-        Action::Add => (
-            perms.can_add,
-            "You do not have permission to add to this model.",
-        ),
-        Action::Change => (
-            perms.can_change,
-            "You do not have permission to change this model.",
-        ),
-        Action::Delete => (
-            perms.can_delete,
-            "You do not have permission to delete from this model.",
-        ),
-    };
+    let allowed = need.iter().any(|action| match action {
+        Action::View => perms.can_view,
+        Action::Add => perms.can_add,
+        Action::Change => perms.can_change,
+        Action::Delete => perms.can_delete,
+    });
     if !allowed {
-        return Err(ApiError::Forbidden(denied));
+        return Err(ApiError::Forbidden(match need {
+            [Action::View] => "You do not have permission to view this model.",
+            [Action::Add] => "You do not have permission to add to this model.",
+            [Action::Change] => "You do not have permission to change this model.",
+            [Action::Delete] => "You do not have permission to delete from this model.",
+            _ => "You do not have permission to use this model.",
+        }));
     }
     Ok(ModelCx {
         user,
