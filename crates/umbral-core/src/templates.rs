@@ -520,6 +520,9 @@ pub fn resolve_static_url(path: &str) -> String {
 ///
 /// - An empty key yields the empty string (the surrounding `{% if %}`
 ///   guard skips the markup).
+/// - A value that is an `https://` link (a file or image field can hold one) is
+///   returned as it is: it already is the URL, and the storage backend is not asked
+///   about it.
 /// - With no `Storage` backend registered, the raw key falls through
 ///   unchanged.
 /// - A `None`/optional field serializes to null, which the template's
@@ -529,9 +532,13 @@ fn register_media_url_function(env: &mut Environment<'static>) {
         if key.is_empty() {
             return minijinja::Value::from("");
         }
-        let url = crate::storage::storage_opt()
-            .map(|s| s.url(&key))
-            .unwrap_or(key);
+        let url = if crate::orm::FileField::from(key.as_str()).is_link() {
+            key
+        } else {
+            crate::storage::storage_opt()
+                .map(|s| s.url(&key))
+                .unwrap_or(key)
+        };
         // NOTE: `key` is an uploaded filename — user-controlled. `safe_url` keeps the
         // escaping on any URL carrying an HTML-special character, so a hostile name
         // cannot break out of the attribute.

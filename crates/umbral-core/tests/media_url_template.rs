@@ -74,4 +74,16 @@ fn media_url_resolves_through_ambient_storage() {
     );
     let resolved = render("m.txt", &json!({ "key": "k.png" })).expect("render with backend");
     assert_eq!(resolved, "http://localhost:8100/media/k.png");
+
+    // A file field can hold an `https://` link instead of a key: it is already the URL,
+    // so the backend is not asked and it never becomes `.../media/https://...`.
+    let link = render(
+        "m.txt",
+        &json!({ "key": "https://cdn.example.com/files/report.pdf" }),
+    )
+    .expect("render a link");
+    assert_eq!(link, "https://cdn.example.com/files/report.pdf");
+    // A key with a colon in its filename is still a key.
+    let colon = render("m.txt", &json!({ "key": "a1b2-report:v2.pdf" })).expect("render a key");
+    assert_eq!(colon, "http://localhost:8100/media/a1b2-report:v2.pdf");
 }

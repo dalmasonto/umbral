@@ -71,7 +71,15 @@ fn sign(secret: &str, key: &str, exp: i64) -> String {
 ///
 /// This is how you hand a private filesystem-backed file to someone for a
 /// bounded window without a session — the link IS the access grant.
+///
+/// A value that is an `https://` link rather than a stored key is returned as it is.
 pub fn signed_media_url(mount: &str, key: &str, ttl: std::time::Duration) -> String {
+    // A file column can hold an `https://` link instead of a stored key. A link is its
+    // own URL and names nothing under this mount, so it is handed back unchanged:
+    // signing it would mint `/media/https:...`, a path that serves nothing.
+    if umbral::orm::FileField::from(key).is_link() {
+        return key.to_string();
+    }
     let secret = umbral::settings::get_opt()
         .map(|s| s.secret_key.clone())
         .unwrap_or_default();
@@ -220,6 +228,21 @@ mod tests {
             !signed_request_ok(Some("exp=9999999999"), "f.jpg"),
             "no sig param"
         );
+    }
+
+    #[test]
+    fn a_link_is_its_own_url_and_is_never_signed_under_the_mount() {
+        let link = "https://cdn.example.com/files/a%20b.png?v=2";
+        assert_eq!(
+            signed_media_url("/media", link, std::time::Duration::from_secs(300)),
+            link,
+            "a link is handed back unchanged, not turned into `/media/https:...`"
+        );
+        // A key with a colon in its filename is still a key and is still signed.
+        let key = "a1b2-report:v2.pdf";
+        let url = signed_media_url("/media", key, std::time::Duration::from_secs(300));
+        assert!(url.starts_with("/media/a1b2-report"), "{url}");
+        assert!(url.contains("?exp=") && url.contains("&sig="), "{url}");
     }
 
     #[test]
