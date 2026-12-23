@@ -10,7 +10,8 @@ export interface TablePrefs {
   density: Density;
 }
 
-export const DEFAULT_PREFS: TablePrefs = { hidden: [], density: "comfortable" };
+/** Compact is the default: the rows are what the page is for, and a list of sixty rows should not need three screens. */
+export const DEFAULT_PREFS: TablePrefs = { hidden: [], density: "compact" };
 
 const key = (table: string) => `umbral-admin:table:${table}`;
 
@@ -23,7 +24,7 @@ export function readTablePrefs(storage: Pick<Storage, "getItem">, table: string)
       const { hidden, density } = parsed as { hidden?: unknown; density?: unknown };
       return {
         hidden: Array.isArray(hidden) ? hidden.filter((name): name is string => typeof name === "string") : [],
-        density: density === "compact" ? "compact" : "comfortable",
+        density: density === "comfortable" ? "comfortable" : DEFAULT_PREFS.density,
       };
     }
   } catch (error) {

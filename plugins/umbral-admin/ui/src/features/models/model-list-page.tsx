@@ -7,18 +7,21 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useNav } from "@/app/nav";
 import { useBootstrapData } from "@/app/session";
+import { TextLink } from "@/components/entity-link";
 import { auditForModel } from "@/features/audit/audit-params";
 import type { ModelAction, ModelSchema } from "@/lib/api-types";
 import { formatNumber } from "@/lib/format";
+import { inProse } from "@/lib/text";
+import { cn } from "@/lib/utils";
 import { RecordSheet } from "@/features/records/record-sheet";
-import { parseSheetState, withSheet } from "@/lib/links";
+import { paths, parseSheetState, withSheet } from "@/lib/links";
 import { useModelList, useModelSchema } from "@/features/models/api";
 import { bulkActionsFor, rowActionsFor } from "@/features/models/actions";
 import { BulkBar } from "@/features/models/bulk-bar";
 import { Cell } from "@/features/models/cells";
 import { DataTable, type Row } from "@/features/models/data-table";
 import { ListToolbar } from "@/features/models/list-toolbar";
-import { RowActions } from "@/features/models/row-actions";
+import { ROW_ACTION_BUTTON, RowActions } from "@/features/models/row-actions";
 import { useConfirmedAction } from "@/features/models/use-confirmed-action";
 import { parseListParams, refusedFilters, withListChange, type ListParams } from "@/features/models/list-params";
 import { isApiError } from "@/lib/api";
@@ -70,7 +73,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
   const valueLabel = (field: string, value: string) =>
     fields.get(field)?.choices.find((choice) => String(choice.value) === value)?.label ?? schema.badges[field]?.[value]?.label ?? value;
   const pluginLabel = nav.data?.apps.find((app) => app.plugin === schema.plugin)?.label ?? schema.plugin;
-  const noun = schema.label.toLowerCase();
+  const noun = inProse(schema.label);
   const filtering = params.search !== "" || Object.keys(params.filters).length > 0;
   // When the server refuses part of the query (a filter, the sort, the search: a 422 naming it) the screen says which
   // part, shows no rows, and offers the one action that removes it. It never shows rows that ignore what the address
@@ -82,7 +85,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
   const refusals: Array<{ message: string; action: string; run: () => void }> = [];
   if (refusedFilterFields.length > 0) {
     refusals.push({
-      message: refusedFilterFields.map((field) => `The ${(fields.get(field)?.label ?? field).toLowerCase()} filter was refused: ${(refusedByField[field] ?? []).join(" ")}`).join(" "),
+      message: refusedFilterFields.map((field) => `The ${inProse(fields.get(field)?.label ?? field)} filter was refused: ${(refusedByField[field] ?? []).join(" ")}`).join(" "),
       action: "Clear filters",
       run: () => changeList({ filters: Object.fromEntries(Object.entries(params.filters).filter(([field]) => !refusedFilterFields.includes(field))) }),
     });
@@ -129,7 +132,8 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
 
   // Two different empties: a model with nothing in it yet (offer to create the first), and a list whose search or
   // filters match nothing (offer to clear them). The sheet that fixes this copy is the design's /admin/states.
-  const singular = (schema.label_singular ?? "record").toLowerCase();
+  const singular = inProse(schema.label_singular ?? "record");
+  const filtersApplied = Object.keys(params.filters).length > 0;
   const emptyBody = params.trash ? (
     <EmptyState icon="trash-2" title="Trash is empty" description="Deleted records show up here." />
   ) : filtering ? (
@@ -138,8 +142,9 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
       title={`No ${noun} match these filters`}
       description="Remove a filter or change the search to see more."
       action={
+        // It names what it clears: the search, the filters, or both, so nobody wonders what is left on afterwards.
         <Button variant="outline" onClick={clearSearchAndFilters}>
-          Clear filters
+          {params.search !== "" && filtersApplied ? "Clear search and filters" : params.search !== "" ? "Clear search" : "Clear filters"}
         </Button>
       }
     />
@@ -173,28 +178,45 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
     <div className="space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <h1 className="flex items-baseline gap-2 text-2xl font-semibold tracking-tight">
+          <h1 className="flex items-baseline gap-2 text-xl font-semibold tracking-tight">
             {schema.label}
-            {total !== undefined && <span className="text-base font-normal tabular-nums text-muted-foreground">{formatNumber(total)}</span>}
+            {total !== undefined && <span className="text-sm font-normal tabular-nums text-muted-foreground">{formatNumber(total)}</span>}
           </h1>
           <p className="text-sm text-muted-foreground">
-            Model <code className="font-mono">{table}</code> in the <span className="font-medium text-foreground">{pluginLabel}</span> plugin
+            Model <code className="font-mono">{table}</code> in the{" "}
+            {/* The plugin's own page is a System screen: named as a link only for someone who may open it, never as a dead end. */}
+            {capabilities.system ? (
+              <TextLink to={paths.plugin(schema.plugin)} className="font-medium text-foreground">
+                {pluginLabel}
+              </TextLink>
+            ) : (
+              <span className="font-medium text-foreground">{pluginLabel}</span>
+            )}{" "}
+            plugin
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          {/* Only for a viewer who may read the audit log: a link that ends in "not allowed" is a dead end. */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Each of these is drawn only for a viewer who may open where it leads: a link that ends in "not allowed" is a dead end. */}
+          {capabilities.system && (
+            <Button asChild variant="outline">
+              <Link to={paths.schemaOf(table)}>
+                <Icon name="workflow" className="size-3.5" />
+                Schema
+              </Link>
+            </Button>
+          )}
           {capabilities.audit_log && (
             <Button asChild variant="outline">
               <Link to={auditForModel(table)}>
-                <Icon name="history" className="size-4" />
+                <Icon name="history" className="size-3.5" />
                 History
               </Link>
             </Button>
           )}
           {schema.perms.add && (
             <Button onClick={() => setSearch((current) => withSheet(current, { mode: "create" }))}>
-              <Icon name="plus" className="size-4" />
-              New {(schema.label_singular ?? "record").toLowerCase()}
+              <Icon name="plus" className="size-3.5" />
+              New {inProse(schema.label_singular ?? "record")}
             </Button>
           )}
         </div>
@@ -223,7 +245,6 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
           density={prefs.density}
           onSearch={(value) => changeList({ search: value }, { replace: true })}
           onFilters={(filters) => changeList({ filters })}
-          onClear={clearSearchAndFilters}
           onHiddenChange={(hidden) => updatePrefs({ ...prefs, hidden })}
           onDensityChange={(density) => updatePrefs({ ...prefs, density })}
         />
@@ -289,7 +310,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
                             <span className="inline-flex items-center">
                               {/* The pencil is the menu's Edit, one click closer: editing is what most rows are opened for. */}
                               {allowed.some((action) => action.key === "edit") && (
-                                <Button asChild variant="ghost" size="icon" className="text-muted-foreground">
+                                <Button asChild variant="ghost" size="icon" className={cn(ROW_ACTION_BUTTON, "text-muted-foreground")}>
                                   <Link to={recordLink(row, "edit")} aria-label={`Edit ${rowLabelOf(row)}`} title="Edit">
                                     <Icon name="pencil" className="size-4" />
                                   </Link>

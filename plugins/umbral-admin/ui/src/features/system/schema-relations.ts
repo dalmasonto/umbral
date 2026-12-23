@@ -34,6 +34,24 @@ export function relationsInScope(graph: SchemaGraph, scope: Node[]): Edge[] {
   return graph.edges.filter((edge) => tables.has(edge.from));
 }
 
+/**
+ * The model with the most relations (what it links to plus what links to it), the first of them in the order given when
+ * they tie. It is where the Schema screen opens when the address names no model: the first model by name may have none
+ * at all, and a screen whose first sentence is "This model has no relations" teaches nothing about the screen.
+ */
+export function mostRelated(graph: SchemaGraph, scope: Node[]): Node | undefined {
+  let best: Node | undefined;
+  let bestCount = -1;
+  for (const node of scope) {
+    const count = outgoingOf(graph, node.table).length + incomingOf(graph, node.table).length;
+    if (count > bestCount) {
+      best = node;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
 export const outgoingOf = (graph: SchemaGraph, table: string) => graph.edges.filter((edge) => edge.from === table);
 /** What links TO this model, from other models (a model linking to itself is already its own outgoing row). */
 export const incomingOf = (graph: SchemaGraph, table: string) => graph.edges.filter((edge) => edge.to === table && edge.from !== table);

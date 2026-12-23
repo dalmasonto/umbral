@@ -5,6 +5,7 @@ import { isApiError } from "@/lib/api";
 import type { Arrange } from "@/features/widgets/tile-options";
 import { catalogKey } from "@/features/dashboard/api";
 import type { WidgetCatalogEntry } from "@/lib/api-types";
+import { hasHeadings, sectionRuns } from "@/features/dashboard/sections";
 
 /** How long a tile that was just moved wears its ring. */
 export const RING_MS = 1500;
@@ -112,6 +113,10 @@ export function useArrangement(entries: WidgetCatalogEntry[]) {
       const from = current.findIndex((entry) => entry.key === key);
       const to = from + delta;
       if (from < 0 || to < 0 || to >= current.length) return;
+      // A tile moves within its own section: the menu never offers a move across (the first and last of a section disable theirs),
+      // and if that ever broke the server would refuse it and the tile would say so, which is better than this quietly not moving.
+      const run = sectionRuns(current).find((candidate) => from >= candidate.start && from < candidate.start + candidate.entries.length);
+      if (!run) return;
       const next = [...current];
       [next[from], next[to]] = [next[to]!, next[from]!];
 
@@ -119,26 +124,31 @@ export function useArrangement(entries: WidgetCatalogEntry[]) {
       void queryClient.cancelQueries({ queryKey: catalogKey });
       queryClient.setQueryData(catalogKey, next);
       setMoved({ key, at: Date.now() });
-      setAnnouncement(`${current[from]!.title} moved ${delta < 0 ? "earlier" : "later"}. Position ${to + 1} of ${next.length}.`);
+      // Position and count are the section's; the section is named when the page names its sections at all.
+      const named = hasHeadings(sectionRuns(next)) && run.title !== null ? ` in ${run.title}` : "";
+      setAnnouncement(`${current[from]!.title} moved ${delta < 0 ? "earlier" : "later"}. Position ${to - run.start + 1} of ${run.entries.length}${named}.`);
       queued.current = { entries: next, movedKey: key };
       void flush();
     },
     [entries, flush, queryClient],
   );
 
-  /** What a tile is given to be arranged. */
-  const forTile = (entry: WidgetCatalogEntry, index: number): Arrange => ({
-    position: index + 1,
-    total: entries.length,
-    onMove: (delta) => move(entry.key, delta),
-    ring: moved?.key === entry.key,
-    refusal: refusal?.key === entry.key ? refusal.reason : undefined,
-    onDismissRefusal: () => setRefusal(null),
-    buttonRef: (element) => {
-      if (element) buttons.current.set(entry.key, element);
-      else buttons.current.delete(entry.key);
-    },
-  });
+  /** What a tile is given to be arranged: its place among the tiles of ITS section, so the first and last of each disable a move out. */
+  const forTile = (entry: WidgetCatalogEntry, index: number): Arrange => {
+    const run = sectionRuns(entries).find((candidate) => index >= candidate.start && index < candidate.start + candidate.entries.length);
+    return {
+      position: index - (run?.start ?? 0) + 1,
+      total: run?.entries.length ?? entries.length,
+      onMove: (delta) => move(entry.key, delta),
+      ring: moved?.key === entry.key,
+      refusal: refusal?.key === entry.key ? refusal.reason : undefined,
+      onDismissRefusal: () => setRefusal(null),
+      buttonRef: (element) => {
+        if (element) buttons.current.set(entry.key, element);
+        else buttons.current.delete(entry.key);
+      },
+    };
+  };
 
   return { forTile, announcement };
 }

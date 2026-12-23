@@ -23,7 +23,7 @@ describe("the session gate", () => {
   it("lets a signed-in user through to the app", async () => {
     const api = mockApi({ "GET /staff/api/bootstrap": () => json(200, bootstrapPayload()), "GET /staff/api/dashboard/catalog": () => json(200, []) });
     renderApp({ api });
-    expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     // The home screen is the dashboard, and it asked the server for this person's widgets.
     expect(await screen.findByText("No widgets to show")).toBeInTheDocument();
   });
@@ -43,7 +43,7 @@ describe("the session gate", () => {
     expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /try again/i }));
-    expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
   });
 
   it("an unreachable server says so", async () => {
@@ -59,7 +59,7 @@ describe("the session gate", () => {
   it("a signed-in user who opens /login is sent on to where they were going", async () => {
     const api = mockApi({ "GET /staff/api/bootstrap": () => json(200, bootstrapPayload()) });
     const { router } = renderApp({ api, entries: ["/staff/app/login"] });
-    expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/staff/app");
   });
 
@@ -67,6 +67,6 @@ describe("the session gate", () => {
     const api = mockApi({ "GET /staff/api/bootstrap": () => json(200, bootstrapPayload()) });
     renderApp({ api, entries: ["/staff/app/nothing/here"] });
     expect(await screen.findByRole("alert")).toHaveTextContent("Not found");
-    expect(screen.getByRole("link", { name: /back to the overview/i })).toHaveAttribute("href", "/staff/app");
+    expect(screen.getByRole("link", { name: /back to the dashboard/i })).toHaveAttribute("href", "/staff/app");
   });
 });

@@ -2,6 +2,7 @@ import type { ApexOptions } from "apexcharts";
 import { mixHex } from "@/lib/color";
 import type { BarPayload, DonutPayload, HeatmapPayload, LinePayload, RadialPayload } from "@/lib/api-types";
 import { alignSeries, compact, foldSeries, foldSlices, MAX_CHART_SERIES } from "@/features/widgets/chart-data";
+import { timeAxis } from "@/features/widgets/chart-time";
 
 /** The colours a chart needs, already resolved to hex (ApexCharts shades colours itself and cannot read oklch). */
 export interface ChartTheme {
@@ -37,16 +38,15 @@ function base(theme: ChartTheme, height: number): NonNullable<ApexOptions["chart
     zoom: { enabled: false },
     animations: { enabled: false },
     parentHeightOffset: 0,
+    // ApexCharts appends inline <style> elements (its base stylesheet, and legend styles for every chart) unless told not to, and the
+    // production policy blocks those. Its stylesheet ships with the app instead (`apexcharts/dist/apexcharts.css` in apex-chart.tsx),
+    // and the built-in legend is off (the tile draws its own), so nothing is lost.
+    injectStyleSheet: false,
   };
 }
 
 const label = (theme: ChartTheme) => ({ style: { fontSize: "11px", colors: theme.ink } });
 const tooltip = (theme: ChartTheme): ApexOptions["tooltip"] => ({ theme: theme.dark ? "dark" : "light" });
-
-/** Whether every x is a real date, and the payload says the axis is one (`date` / `datetime`), so it can be a time axis. */
-function isTimeAxis(payload: LinePayload | BarPayload, categories: string[]): boolean {
-  return (payload.x_type === "datetime" || payload.x_type === "date") && categories.length > 0 && categories.every((x) => !Number.isNaN(Date.parse(x)));
-}
 
 /**
  * Line and bar (vertical) charts: series on a shared axis, five colours at most, grid and ink from the theme. A date
@@ -57,8 +57,10 @@ export function cartesian(kind: "line" | "bar", payload: LinePayload | BarPayloa
   const { categories, series } = foldSeries(alignSeries(payload.series));
   const colors = series.map((_, i) => colorAt(theme, i));
   const axisLabel = label(theme);
-  const time = isTimeAxis(payload, categories);
-  const stamps = time ? categories.map((x) => Date.parse(x)) : [];
+  // A date axis when every x is a real date and the payload says so (`date` / `datetime`): a real time axis, so ApexCharts thins
+  // the labels itself and they never touch. Its labels follow the series' own grain (see chart-time.ts).
+  const time = timeAxis(categories, payload.x_type);
+  const stamps = time?.stamps ?? [];
   return {
     type: kind,
     series: series.map((s) => ({ name: s.name, data: time ? s.data.map((y, i) => ({ x: stamps[i] ?? 0, y })) : s.data })),
@@ -72,13 +74,15 @@ export function cartesian(kind: "line" | "bar", payload: LinePayload | BarPayloa
       plotOptions: { bar: { borderRadius: 4, borderRadiusApplication: "end", columnWidth: "58%" } },
       grid: { borderColor: theme.grid, strokeDashArray: 3, padding: { left: 4, right: 8, top: 0, bottom: 0 } },
       xaxis: {
-        ...(time ? { type: "datetime" as const, labels: { ...axisLabel, datetimeUTC: false } } : { categories, labels: axisLabel }),
+        ...(time
+          ? { type: "datetime" as const, labels: { ...axisLabel, datetimeUTC: time.utc, formatter: (_value: string, stamp?: number) => (stamp === undefined ? _value : time.label(stamp)) } }
+          : { categories, labels: axisLabel }),
         axisBorder: { color: theme.grid },
         axisTicks: { show: false },
         tooltip: { enabled: false },
       },
       yaxis: { tickAmount: 4, labels: { ...axisLabel, formatter: (value: number) => compact(value) } },
-      tooltip: { ...tooltip(theme), ...(kind === "line" ? { shared: true, intersect: false } : {}), y: { formatter: (value: number | null) => (value == null ? "" : value.toLocaleString()) } },
+      tooltip: { ...tooltip(theme), ...(time ? { x: { formatter: (stamp: number) => time.tooltip(stamp) } } : {}), ...(kind === "line" ? { shared: true, intersect: false } : {}), y: { formatter: (value: number | null) => (value == null ? "" : value.toLocaleString()) } },
     },
   };
 }
@@ -177,7 +181,7 @@ export function sparkline(points: number[], theme: ChartTheme): ChartConfig {
     type: "area",
     series: [{ data: points }],
     options: {
-      chart: { type: "area", height: 32, width: 96, sparkline: { enabled: true }, animations: { enabled: false } },
+      chart: { type: "area", height: 32, width: 96, sparkline: { enabled: true }, animations: { enabled: false }, injectStyleSheet: false },
       colors: [theme.ink],
       stroke: { curve: "straight", width: 1.5 },
       fill: { type: "solid", opacity: 0.12 },

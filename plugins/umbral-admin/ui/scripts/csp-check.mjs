@@ -1,0 +1,304 @@
+#!/usr/bin/env node
+/**
+ * Measures the admin SPA under the production Content-Security-Policy, in a real browser.
+ *
+ * It builds the UI into a scratch directory (never `dist/`), serves it with a mock API answered from the contract fixtures and the
+ * policy `SecurityPlugin::production_hardened()` sends (`default-src 'self'; ...`, so no inline <style> and no inline style
+ * attributes), drives a private headless Chrome through the main screens over the DevTools protocol, and prints every
+ * `securitypolicyviolation` it sees. It exits non-zero if there is one.
+ *
+ *   npm run check:csp            Chrome is found as google-chrome / chromium, or set CHROME=/path/to/chrome
+ *   SHOTS=/tmp/shots npm run check:csp   also writes a screenshot of each screen there
+ *
+ * The unit suite (src/__tests__/csp.test.tsx) pins the three known causes; this is the measurement that finds the next one.
+ *
+ * A screen may also carry layout `checks`: expressions run in the page that each return a list of problems (empty is fine). jsdom has
+ * no layout, so a pinned column that clips its buttons can only be seen here. The same exit code covers both.
+ */
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const CONTRACTS = join(ROOT, "src", "__contracts__");
+const BASE = "/admin";
+const CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+const fixture = (name) => JSON.parse(readFileSync(join(CONTRACTS, `${name}.json`), "utf8")).body;
+const entry = (key, title, kind, cols = 6) => ({ key, title, kind, default_span: { cols, rows: 1 }, span: { cols, rows: 1 }, filters: [] });
+const CATALOG = [entry("card", "Revenue", "card", 4), entry("line", "Signups", "line"), entry("bar", "Orders", "bar"), entry("donut", "Status", "donut", 4), entry("radial", "Goal", "radial", 4), entry("heat", "Traffic", "heatmap", 4), entry("table", "Recent", "table", 12)];
+const DAYS = Array.from({ length: 14 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`);
+const PAYLOADS = {
+  card: { kind: "card", value: "811.22", unit: "USD", icon: "users", subtitle: "Last 30 days", delta_percent: 4.2, delta_label: "vs previous", sparkline: [1, 3, 2, 5, 4, 6] },
+  line: { kind: "line", x_type: "date", series: [{ name: "Signups", points: DAYS.map((x, i) => ({ x, y: ((i * 3) % 7) + 2 })) }, { name: "Churn", points: DAYS.map((x, i) => ({ x, y: (i % 4) + 1 })) }] },
+  bar: { kind: "bar", x_type: "date", series: [{ name: "Orders", points: DAYS.map((x, i) => ({ x, y: ((i * 5) % 9) + 3 })) }] },
+  donut: { kind: "donut", slices: [{ label: "Paid", value: 60 }, { label: "Open", value: 30 }, { label: "Void", value: 10 }] },
+  radial: { kind: "radial", tracks: [{ label: "Goal", value: 73 }] },
+  heat: { kind: "heatmap", rows: [{ name: "Mon", cells: [{ x: "00", y: 1 }, { x: "06", y: 5 }, { x: "12", y: 3 }] }, { name: "Tue", cells: [{ x: "00", y: 2 }, { x: "06", y: 4 }, { x: "12", y: 6 }] }] },
+  table: { kind: "table", columns: [{ key: "a", label: "Name" }, { key: "b", label: "Total" }], rows: [{ a: "Alpha", b: "12" }, { a: "Beta", b: "7" }], view_all_url: null },
+};
+
+/**
+ * Every row's pinned action buttons (the pencil, the "⋯") sit inside the table's visible area and are what a click at their centre
+ * reaches. The clipped column this guards against had the "⋯" at 1240-1276px in a table that ended at 1247px, so a click landed on the
+ * page behind it, and the actions were reachable only after scrolling the table fully right.
+ */
+const ROW_ACTIONS_REACHABLE = `(() => {
+  const problems = [];
+  const table = document.querySelector("[data-slot=table-container]") ?? document.querySelector("table")?.parentElement;
+  const area = table?.getBoundingClientRect();
+  const buttons = [...document.querySelectorAll("tbody td:last-child button, tbody td:last-child a[aria-label^='Edit']")];
+  if (!area || buttons.length === 0) return ["no row action buttons found on the list"];
+  for (const button of buttons.slice(0, 6)) {
+    const box = button.getBoundingClientRect();
+    const label = button.getAttribute("aria-label") ?? button.textContent;
+    if (box.left < area.left - 0.5 || box.right > area.right + 0.5) problems.push(label + " is outside the table: " + Math.round(box.left) + "-" + Math.round(box.right) + "px in " + Math.round(area.left) + "-" + Math.round(area.right) + "px");
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    if (!hit || !(button === hit || button.contains(hit))) problems.push(label + " is covered at its centre by " + (hit?.tagName ?? "nothing"));
+  }
+  return problems;
+})()`;
+
+/** An audit entry whose values are long unbroken text (a nanosecond timestamp, a UUID): the worst case for the change table's width. */
+const AUDIT_ROW = {
+  id: 1,
+  at: "2026-12-23T13:03:31.400834300Z",
+  action: "create",
+  actor: null,
+  model: { table: "cpost", label: "Posts", target: "model" },
+  record: { table: "cpost", id: "1", label: "First post", exists: true, target: "model" },
+  source: "admin",
+  scope: null,
+  erased: false,
+  after_unavailable: false,
+  fields: ["created_at", "updated_at", "token"],
+};
+const AUDIT_ENTRY = {
+  ...AUDIT_ROW,
+  changes: [
+    { field: "created_at", before: null, after: "2026-12-23T13:03:31.400834300Z" },
+    { field: "updated_at", before: "2026-12-22T09:00:00.123456789Z", after: "2026-12-23T13:03:31.400834300Z" },
+    { field: "token", before: null, after: "3f9a1c2e-7b4d-4e8a-9c01-5d2f6a7b8c90" },
+  ],
+};
+
+/** The audit entry's change table stays inside its panel, and the page does not scroll sideways (it ran 62px past the panel at 1280px). */
+const AUDIT_PANEL_FITS = `(() => {
+  const problems = [];
+  const page = document.documentElement;
+  if (page.scrollWidth > page.clientWidth + 1) problems.push("the page scrolls sideways: " + page.scrollWidth + "px of content in " + page.clientWidth + "px");
+  const table = [...document.querySelectorAll("table")].find((t) => t.querySelector("th")?.textContent === "Field");
+  const panel = table?.closest(".rounded-lg");
+  if (!table || !panel) return problems.concat(["the change table or its panel was not found"]);
+  const t = table.getBoundingClientRect();
+  const p = panel.getBoundingClientRect();
+  if (t.right > p.right + 0.5) problems.push("the change table runs " + Math.round(t.right - p.right) + "px past its panel");
+  for (const cell of table.querySelectorAll("td")) if (cell.scrollWidth > cell.clientWidth + 1) problems.push("a value is cut off in its cell: " + JSON.stringify(cell.textContent.slice(0, 40)));
+  return problems;
+})()`;
+
+// -- the screens, and what to do on each --------------------------------------------------------------------------
+const wait = (ms) => ({ wait: ms });
+const press = (key) => ({ keydown: key });
+const click = (selector) => ({ click: selector });
+/** The search box, Filter and View are one height: a 36px box beside 32px buttons reads as a mistake. */
+const TOOLBAR_CONTROLS_ALIGNED = `(() => {
+  const heights = [
+    ["Search this list", document.querySelector("input[aria-label='Search this list']")],
+    ["Filter", [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("Filter"))],
+    ["View options", document.querySelector("button[aria-label='View options']")],
+  ].map(([name, el]) => [name, el ? Math.round(el.getBoundingClientRect().height) : null]);
+  const missing = heights.filter(([, h]) => h === null).map(([name]) => name + " not found");
+  const distinct = new Set(heights.map(([, h]) => h));
+  return missing.length ? missing : distinct.size === 1 ? [] : ["toolbar controls differ in height: " + heights.map(([n, h]) => n + " " + h + "px").join(", ")];
+})()`;
+
+/** The View menu's two headings read as headings (small, muted), not as a third and fourth menu item. */
+const MENU_LABELS_QUIET = `(() => {
+  const labels = [...document.querySelectorAll("[data-slot=dropdown-menu-label]")];
+  if (labels.length === 0) return ["no menu headings found"];
+  return labels.flatMap((label) => {
+    const style = getComputedStyle(label);
+    const item = document.querySelector("[role=menuitemradio], [role=menuitemcheckbox], [role=menuitem]");
+    const itemStyle = item ? getComputedStyle(item) : null;
+    const problems = [];
+    if (parseFloat(style.fontSize) > 12.5) problems.push("heading " + JSON.stringify(label.textContent) + " is " + style.fontSize + ", it should be 12px");
+    if (itemStyle && style.color === itemStyle.color) problems.push("heading " + JSON.stringify(label.textContent) + " is the same colour as the items (" + style.color + ")");
+    return problems;
+  });
+})()`;
+
+const SCREENS = [
+  { name: "dashboard (every widget kind)", path: "/admin/app/", steps: [wait(3500)] },
+  { name: "search dialog open", path: "/admin/app/", steps: [wait(1500), press("k"), wait(1200)] },
+  { name: "account menu open", path: "/admin/app/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
+  { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED] },
+  { name: "record sheet open", path: "/admin/app/models/cpost?record=1", steps: [wait(3000)] },
+  { name: "audit log, entry open, at 1280px", path: "/admin/app/system/audit?entry=1", viewport: [1280, 800], steps: [wait(2500)], checks: [AUDIT_PANEL_FITS] },
+  { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)], checks: [MENU_LABELS_QUIET] },
+];
+
+// -- the mock server ----------------------------------------------------------------------------------------------
+function serve(dist) {
+  const json = (res, status, body) => {
+    res.writeHead(status, { "content-type": "application/json", "content-security-policy": CSP });
+    res.end(JSON.stringify(body));
+  };
+  const types = { ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml" };
+  const server = createServer((req, res) => {
+    const path = (req.url ?? "/").split("?")[0];
+    if (path.startsWith(`${BASE}/api/`)) {
+      const api = path.slice(`${BASE}/api`.length);
+      if (api === "/bootstrap") {
+        const boot = fixture("bootstrap.signed_in");
+        return json(res, 200, { ...boot, capabilities: { ...boot.capabilities, audit_log: true, system: true } });
+      }
+      if (api === "/audit") return json(res, 200, { enabled: true, rows: [AUDIT_ROW], page: { page: 1, page_size: 50, total: 1, total_pages: 1 } });
+      if (api === "/audit/1") return json(res, 200, AUDIT_ENTRY);
+      if (api === "/nav") return json(res, 200, fixture("nav"));
+      if (api === "/search") return json(res, 200, { results: [], truncated: false });
+      if (api === "/dashboard/catalog") return json(res, 200, CATALOG);
+      const widget = /^\/dashboard\/widgets\/(\w+)\/data$/.exec(api);
+      if (widget && PAYLOADS[widget[1]]) {
+        const key = widget[1];
+        return json(res, 200, { key, kind: PAYLOADS[key].kind, title: CATALOG.find((e) => e.key === key).title, payload: PAYLOADS[key], exportable: false, filters: [] });
+      }
+      if (api === "/models/cpost/schema") return json(res, 200, fixture("schema.cpost"));
+      if (api === "/models/cpost") return json(res, 200, fixture("list.page_1"));
+      if (api === "/models/cpost/1") return json(res, 200, fixture("record.detail"));
+      if (api === "/models/cpost/1/history") return json(res, 200, fixture("history"));
+      return json(res, 404, { error: { code: "not_found", message: `mock API has no ${api}` } });
+    }
+    const rel = path.startsWith(`${BASE}/app/`) ? path.slice(`${BASE}/app/`.length) : null;
+    if (rel === null) return json(res, 404, { error: { code: "not_found", message: path } });
+    try {
+      if (rel && statSync(join(dist, rel)).isFile()) {
+        res.writeHead(200, { "content-type": types[extname(rel)] ?? "application/octet-stream", "content-security-policy": CSP });
+        return res.end(readFileSync(join(dist, rel)));
+      }
+    } catch {
+      /* not a file: the SPA's index answers every page */
+    }
+    const boot = JSON.stringify({ adminBase: BASE, appBase: `${BASE}/app`, apiBase: `${BASE}/api` }).replaceAll('"', "&quot;");
+    const html = readFileSync(join(dist, "index.html"), "utf8").replace("<!--umbral-admin:bootstrap-->", `<base href="${BASE}/app/">\n<meta name="umbral-admin" content="${boot}">`);
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP });
+    res.end(html);
+  });
+  return new Promise((ok) => server.listen(0, "127.0.0.1", () => ok(server)));
+}
+
+// -- Chrome over the DevTools protocol ----------------------------------------------------------------------------
+const COLLECT = `window.__csp = [];
+document.addEventListener('securitypolicyviolation', (e) => window.__csp.push({ directive: e.violatedDirective, blocked: e.blockedURI,
+  source: (e.sourceFile || '').split('/').pop(), line: e.lineNumber, col: e.columnNumber }), true);`;
+
+function findChrome() {
+  for (const candidate of [process.env.CHROME, "google-chrome", "google-chrome-stable", "chromium", "chromium-browser"].filter(Boolean)) {
+    if (spawnSync(candidate, ["--version"], { stdio: "ignore" }).status === 0) return candidate;
+  }
+  throw new Error("No Chrome found: install google-chrome or chromium, or set CHROME=/path/to/chrome");
+}
+
+async function connect(port) {
+  for (let i = 0; i < 100; i += 1) {
+    try {
+      const tabs = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+      const page = tabs.find((tab) => tab.type === "page");
+      if (page) return page.webSocketDebuggerUrl;
+    } catch {
+      /* Chrome is still starting */
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error("Chrome did not open its debugging port");
+}
+
+function client(url) {
+  const socket = new WebSocket(url);
+  let id = 0;
+  const pending = new Map();
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    if (message.id !== undefined) pending.get(message.id)?.(message);
+  });
+  const opened = new Promise((ok) => socket.addEventListener("open", ok));
+  return opened.then(() => ({
+    call: (method, params = {}) => new Promise((ok) => { id += 1; pending.set(id, ok); socket.send(JSON.stringify({ id, method, params })); }),
+    close: () => socket.close(),
+  }));
+}
+
+const snippet = (dist, v) => {
+  try {
+    const line = readFileSync(join(dist, "assets", v.source), "utf8").split("\n")[v.line - 1] ?? "";
+    return line.slice(Math.max(0, v.col - 71), v.col + 50);
+  } catch {
+    return "";
+  }
+};
+
+// -- main ---------------------------------------------------------------------------------------------------------
+const work = mkdtempSync(join(tmpdir(), "umbral-csp-"));
+const dist = join(work, "dist");
+let chrome;
+let server;
+let failed = false;
+try {
+  console.log("building the UI into a scratch directory…");
+  const built = spawnSync("npx", ["vite", "build", "--outDir", dist, "--emptyOutDir"], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
+  if (built.status !== 0) throw new Error("vite build failed");
+
+  server = await serve(dist);
+  const appPort = server.address().port;
+  const debugPort = 9222 + Math.floor(Math.random() * 500);
+  chrome = spawn(findChrome(), ["--headless=new", "--disable-gpu", "--no-sandbox", `--user-data-dir=${join(work, "profile")}`, `--remote-debugging-port=${debugPort}`, "--window-size=1400,1000", "about:blank"], { stdio: "ignore" });
+  const cdp = await client(await connect(debugPort));
+  await cdp.call("Page.enable");
+  await cdp.call("Runtime.enable");
+  await cdp.call("Page.addScriptToEvaluateOnNewDocument", { source: COLLECT });
+  if (process.env.SHOTS) mkdirSync(process.env.SHOTS, { recursive: true });
+
+  let total = 0;
+  for (const screen of SCREENS) {
+    const [width, height] = screen.viewport ?? [1400, 1000];
+    await cdp.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await cdp.call("Page.navigate", { url: `http://127.0.0.1:${appPort}${screen.path}` });
+    for (const step of screen.steps) {
+      if (step.wait) await new Promise((r) => setTimeout(r, step.wait));
+      if (step.keydown) await cdp.call("Runtime.evaluate", { expression: `document.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(step.keydown)}, ctrlKey: true, bubbles: true }))` });
+      // A Radix menu opens on pointerdown, not on click: a bare .click() leaves it shut and the screen measured would be the closed one.
+      if (step.click) await cdp.call("Runtime.evaluate", { expression: `(() => { const el = document.querySelector(${JSON.stringify(step.click)}); if (!el) return; for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" })); })()` });
+    }
+    const found = JSON.parse((await cdp.call("Runtime.evaluate", { expression: "JSON.stringify(window.__csp)", returnByValue: true })).result.result.value);
+    const h1 = (await cdp.call("Runtime.evaluate", { expression: "document.querySelector('h1')?.textContent ?? '(no h1)'", returnByValue: true })).result.result.value;
+    const layout = [];
+    for (const expression of screen.checks ?? []) layout.push(...(await cdp.call("Runtime.evaluate", { expression, returnByValue: true })).result.result.value);
+    if (process.env.SHOTS) {
+      const shot = await cdp.call("Page.captureScreenshot", { format: "png" });
+      writeFileSync(join(process.env.SHOTS, `${screen.name.split(" ")[0]}-${SCREENS.indexOf(screen)}.png`), Buffer.from(shot.result.data, "base64"));
+    }
+    console.log(`\n${found.length === 0 && layout.length === 0 ? "ok " : "FAIL"}  ${screen.name}: ${found.length} violation(s), page h1 ${JSON.stringify(h1)}`);
+    for (const problem of layout) console.log(`   layout  ${problem}`);
+    const distinct = new Map();
+    for (const v of found) {
+      const key = `${v.directive} blocked=${v.blocked} from=${v.source}\n        at ...${snippet(dist, v)}...`;
+      distinct.set(key, (distinct.get(key) ?? 0) + 1);
+    }
+    for (const [key, count] of distinct) console.log(`   x${count}  ${key}`);
+    total += found.length + layout.length;
+  }
+  failed = total > 0;
+  console.log(failed ? `\n${total} problem(s): violations of ${CSP}, or layout checks above` : `\nno violations under: ${CSP}, and the layout checks hold`);
+  cdp.close();
+} catch (error) {
+  console.error(String(error?.stack ?? error));
+  failed = true;
+} finally {
+  chrome?.kill();
+  server?.close();
+  rmSync(work, { recursive: true, force: true });
+}
+process.exit(failed ? 1 : 0);

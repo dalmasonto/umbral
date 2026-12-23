@@ -61,6 +61,20 @@ describe("previewing a record", () => {
     expect(related).toHaveTextContent("2");
   });
 
+  it("names each related list by the model's own label in running text, keeping an acronym's capitals", async () => {
+    const doc = recordDoc({
+      reverse: [
+        { table: "coupon_product", field: "post", label: "Coupon products", count: 4 },
+        { table: "api_token", field: "post", label: "API tokens", count: 1 },
+      ],
+    });
+    renderApp({ api: recordServer({ doc }), entries: ["/staff/app/models/post?record=1"] });
+    const dialog = await sheet();
+    // The model's label, read as a sentence: its first letter goes down, an acronym is left alone (toLowerCase() made it "api tokens").
+    expect(await within(dialog).findByRole("link", { name: /Coupon products/ })).toHaveTextContent("View coupon products for this post");
+    expect(within(dialog).getByRole("link", { name: /API tokens/ })).toHaveTextContent("View API tokens for this post");
+  });
+
   it("opening a row in the list puts the record in the URL, and closing it leaves the list as it was", async () => {
     const { router } = renderApp({ api: recordServer(), entries: ["/staff/app/models/post?search=hello"] });
     await userEvent.click(await screen.findByRole("link", { name: "Hello world" }));

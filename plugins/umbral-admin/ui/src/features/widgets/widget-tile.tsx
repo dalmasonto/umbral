@@ -101,7 +101,13 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
                   />
                 ))}
                 {exportHref && (
-                  <Button asChild variant="ghost" size="icon" className="size-8 text-muted-foreground">
+                  <Button
+                    asChild
+                    variant="ghost"
+                    size="icon"
+                    // Beside filters it is their height and sits on their line; alone it sits on the title's line, like the options button.
+                    className={cn("text-muted-foreground", spec.filters.length > 0 ? "size-8" : "-my-2 size-9 sm:-my-1 sm:size-7")}
+                  >
                     <a href={exportHref} download aria-label={`Export ${spec.title} as CSV`} title="Export CSV">
                       <Icon name="download" className="size-4" />
                     </a>
@@ -116,7 +122,7 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
               </p>
             )}
           </div>
-          {arrange && <TileOptions title={spec.title} arrange={arrange} withFilters={spec.filters.length > 0 || exportHref !== undefined} />}
+          {arrange && <TileOptions title={spec.title} arrange={arrange} withFilters={spec.filters.length > 0} />}
         </div>
         {arrange?.refusal !== undefined && <MoveRefusal reason={arrange.refusal} onDismiss={arrange.onDismissRefusal} />}
       </header>

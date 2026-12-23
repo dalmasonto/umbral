@@ -5,6 +5,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import type { ModelAction } from "@/lib/api-types";
 import { BUILTIN_ICONS } from "@/features/models/actions";
 
+/**
+ * The size of a button in the row's pinned actions column (the pencil, the "⋯"): 28px. The column is sized from it, twice, plus
+ * the cell's own padding (`ACTIONS_WIDTH` in `data-table.tsx`; `row-actions.test.tsx` fails if the two stop agreeing).
+ */
+export const ROW_ACTION_BUTTON = "size-7";
+
 /** The "⋯" menu at the end of a row: what this viewer may do to this row, destructive actions last and set apart. */
 export function RowActions({
   label,
@@ -35,7 +41,7 @@ export function RowActions({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         {trigger ?? (
-          <Button variant="ghost" size="icon" aria-label={`Actions for ${label}`}>
+          <Button variant="ghost" size="icon" aria-label={`Actions for ${label}`} className={ROW_ACTION_BUTTON}>
             <Icon name="ellipsis" className="size-4" />
           </Button>
         )}
