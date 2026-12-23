@@ -169,7 +169,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
   return (
     <>
       <div
-        className="min-h-0 flex-1 overflow-y-auto px-6 py-5"
+        className="scrollbar-themed min-h-0 flex-1 overflow-y-auto px-6 py-5"
         onKeyDown={(event) => {
           if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
             event.preventDefault();

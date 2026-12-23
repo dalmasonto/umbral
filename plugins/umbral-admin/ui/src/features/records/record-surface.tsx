@@ -183,7 +183,7 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
 }
 
 function Body({ children }: { children: ReactNode }) {
-  return <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>;
+  return <div className="scrollbar-themed min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>;
 }
 
 /** Every change to the record, paged, inside the same sheet: the way back is the record. */

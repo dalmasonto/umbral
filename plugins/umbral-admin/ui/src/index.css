@@ -15,9 +15,43 @@
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
+/*
+ * Scrollbars follow the theme: the thumb is the muted ink at a low alpha (`--scrollbar-thumb`, `--scrollbar-thumb-hover` in
+ * tokens.css), so every theme gets a visible thumb with no per-theme value, and the track is transparent. The border
+ * colour was tried and is too faint to read as a thumb (Designer, `admin-shell` v16).
+ *
+ * `scrollbar-width` and `scrollbar-color` are the standard properties (Firefox, Chrome 121+, Safari 18.2+). A browser
+ * without them gets the same look from the WebKit pseudo-elements; the `@supports not` keeps the two from stacking,
+ * because a browser that knows both would otherwise let the pseudo-elements replace the standard scrollbar.
+ */
+@utility scrollbar-themed {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+
+  @supports not (scrollbar-color: auto) {
+    &::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+    &::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    &::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border-radius: 9999px;
+      border: 2px solid transparent;
+      background-clip: content-box;
+    }
+    &::-webkit-scrollbar-thumb:hover {
+      background: var(--scrollbar-thumb-hover);
+      background-clip: content-box;
+    }
+  }
+}
+
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring/50 scrollbar-themed;
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;

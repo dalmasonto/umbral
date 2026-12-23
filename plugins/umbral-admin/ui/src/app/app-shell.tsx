@@ -45,7 +45,7 @@ export function AppShell() {
           blocks it costs nothing. */}
       <SidebarProvider defaultOpen={!prefs.sidebar_collapsed} className="h-svh min-h-0 overflow-hidden">
         <AppSidebar />
-        <SidebarInset className="min-h-0 overflow-y-auto">
+        <SidebarInset className="scrollbar-themed min-h-0 overflow-y-auto">
           <TopBar />
           <main className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-5 py-6 lg:px-8 lg:py-8">
             <Outlet />

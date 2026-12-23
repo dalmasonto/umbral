@@ -273,7 +273,7 @@ export function AuditPage() {
 
       {params.entry && !wide && (
         <Sheet open onOpenChange={(next) => !next && change({ entry: null })}>
-          <SheetContent side="right" className="w-full gap-0 overflow-y-auto p-0 sm:max-w-md">
+          <SheetContent side="right" className="scrollbar-themed w-full gap-0 overflow-y-auto p-0 sm:max-w-md">
             <SheetTitle className="sr-only">Audit entry</SheetTitle>
             <SheetDescription className="sr-only">What changed in this entry, and who changed it.</SheetDescription>
             <AuditDetail id={params.entry} />
