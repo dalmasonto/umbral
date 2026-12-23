@@ -59,7 +59,7 @@ export function bootstrapPayload(overrides: Partial<BootstrapPayload> = {}): Boo
     perms: { enforced: false, all: true, codenames: [] },
     capabilities: { audit_log: false, system: false },
     csrf: { token: "session-token", header: "X-CSRF-Token" },
-    prefs: { theme: "system", density: "comfortable", sidebar_collapsed: false },
+    prefs: { theme: "system", density: "comfortable", sidebar_collapsed: false, hidden_columns: {} },
     branding: { site_title: "umbral admin", site_description: "", brand_color: "", version_label: "umbral v0.0.14" },
     ...overrides,
   };
@@ -107,11 +107,15 @@ export function navPayload(overrides: Partial<NavPayload> = {}): NavPayload {
   };
 }
 
-/** A signed-in server: bootstrap and nav answer, plus whatever the test adds. */
+/**
+ * A signed-in server: bootstrap and nav answer, and so does the record search (it finds nothing: the palette asks for any
+ * query of two characters, so a test about models and pages is not about records), plus whatever the test adds.
+ */
 export function signedInServer(extra: Record<string, Handler> = {}, nav: NavPayload = navPayload()) {
   return mockApi({
     "GET /staff/api/bootstrap": () => json(200, bootstrapPayload()),
     "GET /staff/api/nav": () => json(200, nav),
+    "GET /staff/api/search": () => json(200, { results: [], truncated: false }),
     ...extra,
   });
 }

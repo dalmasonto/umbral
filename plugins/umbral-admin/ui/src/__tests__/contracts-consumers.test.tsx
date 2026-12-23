@@ -22,7 +22,7 @@ const reply = (name: string) => {
   return new Response(JSON.stringify(payload), { status, headers: { "Content-Type": "application/json" } });
 };
 
-describe("the Overview on a saved layout", () => {
+describe("the Dashboard on a saved layout", () => {
   const catalog = body<WidgetCatalogEntry[]>("dashboard.catalog_arranged");
 
   function overview(over: Record<string, () => Response> = {}) {
@@ -34,6 +34,34 @@ describe("the Overview on a saved layout", () => {
       ...over,
     });
   }
+
+  it("draws the developer's section headings, each tile under its own section, and the subtitle on the heading's line", async () => {
+    renderApp({ api: overview() });
+    const sections = new Map(catalog.flatMap((entry) => (entry.section ? [[entry.section.index, entry.section] as const] : [])));
+    expect(sections.size).toBe(2);
+    for (const section of sections.values()) {
+      const heading = await screen.findByRole("heading", { level: 2, name: section.title });
+      if (section.subtitle) expect(within(heading.parentElement!).getByText(section.subtitle)).toBeInTheDocument();
+      else expect(heading.parentElement!.children).toHaveLength(1);
+      const region = screen.getByRole("region", { name: section.title });
+      for (const entry of catalog.filter((candidate) => candidate.section?.index === section.index)) {
+        expect(await within(region).findByRole("region", { name: entry.title })).toBeInTheDocument();
+      }
+    }
+  });
+
+  it("draws no headings when the app declares one section, and groups by position, never by a shared title", async () => {
+    const one = catalog.map((entry) => ({ ...entry, section: { index: 0, title: "Everything", subtitle: null } }));
+    const first = renderApp({ api: overview({ [CATALOG]: () => json(200, one) }) });
+    await screen.findByRole("region", { name: "Orders" });
+    expect(within(await screen.findByRole("main")).queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
+    first.unmount();
+
+    // Two declared sections with the same title are two headings, not one.
+    const twins = catalog.map((entry, i) => ({ ...entry, section: { index: i === 0 ? 0 : 3, title: "Stats", subtitle: null } }));
+    renderApp({ api: overview({ [CATALOG]: () => json(200, twins) }) });
+    expect(await within(await screen.findByRole("main")).findAllByRole("heading", { level: 2, name: "Stats" })).toHaveLength(2);
+  });
 
   it("draws each tile at the span in force, not the size it was registered with", async () => {
     renderApp({ api: overview() });
@@ -122,10 +150,43 @@ describe("the Overview on a saved layout", () => {
       // The whole order, each tile with the size in force: exactly what the server's validator accepts.
       expect(sent[0]).toEqual([
         { key: "orders", span: { cols: 6, rows: 2 } },
-        { key: "daily", span: { cols: 12, rows: 1 } },
-        { key: "deploys", span: { cols: 3, rows: 1 } },
+        { key: "deploys", span: { cols: 12, rows: 1 } },
+        { key: "daily", span: { cols: 8, rows: 1 } },
       ]);
       expect(screen.queryByText(/Not moved/)).not.toBeInTheDocument();
+    });
+
+    it("a tile moves within its own section: Position and the first and last are the section's, and the announcement names it", async () => {
+      renderApp({ api: overview() });
+      await screen.findByRole("region", { name: "Orders" });
+      // The arranged catalog is deploys, orders (Key figures), then daily (Trends, alone in its section).
+      await userEvent.click(screen.getByRole("button", { name: "Options for Orders" }));
+      expect(await screen.findByText("Position 2 of 2")).toBeInTheDocument();
+      expect(screen.getByRole("menuitem", { name: "Move later" })).toHaveAttribute("aria-disabled", "true");
+      expect(screen.getByRole("menuitem", { name: "Move earlier" })).not.toHaveAttribute("aria-disabled", "true");
+      await userEvent.keyboard("{Escape}");
+
+      // Daily is the only tile of Trends: nothing to move to, though Orders sits right before it in the list.
+      await userEvent.click(screen.getByRole("button", { name: "Options for Daily" }));
+      expect(await screen.findByText("Position 1 of 1")).toBeInTheDocument();
+      expect(screen.getByRole("menuitem", { name: "Move earlier" })).toHaveAttribute("aria-disabled", "true");
+      expect(screen.getByRole("menuitem", { name: "Move later" })).toHaveAttribute("aria-disabled", "true");
+      await userEvent.keyboard("{Escape}");
+
+      await userEvent.click(screen.getByRole("button", { name: "Options for Orders" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Move earlier" }));
+      expect(await screen.findByText("Orders moved earlier. Position 1 of 2 in Key figures.")).toBeInTheDocument();
+    });
+
+    it("shows the server's sentence when a layout that leaves a section is refused, on the tile that moved", async () => {
+      const api = overview({ [LAYOUT]: () => reply("dashboard.layout_section_refused") });
+      renderApp({ api });
+      await screen.findByRole("region", { name: "Orders" });
+      await userEvent.click(screen.getByRole("button", { name: "Options for Orders" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Move earlier" }));
+      const fields = (fixture("dashboard.layout_section_refused").body as { error: { fields: Record<string, string[]> } }).error.fields;
+      // `layout[1]` is the second tile of the order that was sent: deploys, which went second when orders moved first.
+      expect(await screen.findByText(fields["layout[1]"]![0]!, { exact: false })).toBeInTheDocument();
     });
 
     it("a refused layout shows the server's reason for the moved tile as it is, and the catalog is read again", async () => {
@@ -199,14 +260,18 @@ describe("the model screens on the server's real schema, list and record", () =>
   it("opens a record from the server's real document: its values, related rows, child rows and history", async () => {
     renderApp({ api: models(), entries: ["/staff/app/models/cpost?record=1"] });
     const sheet = await screen.findByRole("dialog");
-    const record = body<{ record: { title: string; body: string; author: { label: string } }; reverse: Array<{ label: string; count: number }>; inlines: Array<{ rows: Array<{ text: string }> }> }>("record.detail");
+    const record = body<{ record: { title: string; body: string; author: { label: string } }; reverse: Array<{ label: string; count: number; table: string; field: string }>; inlines: Array<{ label: string; model: string; fk_field: string; rows: Array<{ text: string }> }> }>("record.detail");
 
     // Each is read back from the fixture, so the test cannot drift from what the server sends.
     expect(await within(sheet).findByText(record.record.body)).toBeInTheDocument();
     expect(within(sheet).getAllByText(record.record.title).length).toBeGreaterThan(0);
     expect(within(sheet).getByText(record.record.author.label)).toBeInTheDocument();
     for (const row of record.inlines[0]!.rows) expect(within(sheet).getByText(row.text)).toBeInTheDocument();
-    expect(within(sheet).getAllByText(record.reverse[0]!.label, { exact: false }).length).toBeGreaterThan(0);
+    // A reverse relation that is also an inline is drawn as that inline's table, under the inline's own label: the
+    // reverse list does not carry it a second time. (The fixture's one reverse relation is such an inline.)
+    const reverse = record.reverse[0]!;
+    const inline = record.inlines.find((spec) => spec.model === reverse.table && spec.fk_field === reverse.field)!;
+    expect(within(sheet).getByRole("table", { name: inline.label })).toBeInTheDocument();
     const trail = body<{ entries: Array<{ summary: string }> }>("history").entries;
     for (const entry of trail) expect(await within(sheet).findByText(entry.summary)).toBeInTheDocument();
     expect(within(sheet).queryByRole("alert")).not.toBeInTheDocument();
@@ -322,8 +387,17 @@ describe("the System screens on the server's real answers", () => {
 
   it("Schema draws the nodes and relations the server reports", async () => {
     renderApp({ api: system(), entries: ["/staff/app/system/schema"] });
-    const graph = body<{ nodes: Array<{ label: string }>; edges: unknown[] }>("schema.graph");
-    expect((await screen.findAllByText(graph.nodes[0]!.label, { exact: false })).length).toBeGreaterThan(0);
+    const graph = body<{ nodes: Array<{ table: string; label: string }>; edges: Array<{ from: string; to: string }> }>("schema.graph");
+    // The screen opens on the model with the most relations (the first one on a tie), counted here from the fixture
+    // and not through the screen's own helper, so a screen that opened on the first node by name would fail this.
+    const relationsOf = (table: string) => graph.edges.filter((edge) => edge.from === table || edge.to === table);
+    const centre = graph.nodes.reduce((best, node) => (relationsOf(node.table).length > relationsOf(best.table).length ? node : best));
+    expect(await screen.findByRole("heading", { level: 2, name: centre.label })).toBeInTheDocument();
+    const labelOf = new Map(graph.nodes.map((node) => [node.table, node.label]));
+    for (const edge of relationsOf(centre.table)) {
+      const other = labelOf.get(edge.from === centre.table ? edge.to : edge.from)!;
+      expect(screen.getAllByText(other, { exact: false }).length).toBeGreaterThan(0);
+    }
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -337,5 +411,105 @@ describe("the System screens on the server's real answers", () => {
   it("a viewer who may not open them gets the server's refusal drawn as one", async () => {
     renderApp({ api: system({ "GET /staff/api/system/plugins": () => reply("system.forbidden") }), entries: ["/staff/app/system/plugins"] });
     expect(await screen.findByText("You don't have access to this")).toBeInTheDocument();
+  });
+});
+
+describe("the search dialog on the server's real search answers", () => {
+  const SEARCH = "GET /staff/api/search";
+  const searched = body<{ results: Array<{ table: string; id: string; label: string; model_label: string }> }>("search.results").results;
+
+  const open = async () => {
+    await screen.findByRole("heading", { name: "Dashboard" });
+    await userEvent.keyboard("{Control>}k{/Control}");
+    return screen.findByRole("dialog");
+  };
+
+  it("shows the record the server found, named by its model, and opens it in its model's sheet", async () => {
+    const api = signedInServer({ [SEARCH]: () => reply("search.results"), [CATALOG]: () => json(200, []) });
+    const { router } = renderApp({ api, entries: ["/staff/app/"] });
+    const dialog = await open();
+    await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "launch");
+
+    const [record] = searched;
+    const row = await within(dialog).findByRole("option", { name: new RegExp(record!.label) });
+    expect(row).toHaveTextContent(record!.model_label);
+    expect(api.requests.filter((r) => new URL(r.url).pathname === "/staff/api/search").map((r) => new URL(r.url).searchParams.get("q"))).toEqual(["launch"]);
+
+    await userEvent.click(row);
+    // The id is a string on the wire, whatever the key's type: it goes into the address as it is.
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/staff/app/models/${record!.table}`));
+    expect(new URLSearchParams(router.state.location.search).get("record")).toBe(record!.id);
+  });
+
+  it("an answer with no records is 'nothing found' and not an error", async () => {
+    const api = signedInServer({ [SEARCH]: () => reply("search.too_short"), [CATALOG]: () => json(200, []) });
+    renderApp({ api, entries: ["/staff/app/"] });
+    const dialog = await open();
+    await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "zq");
+
+    expect(await within(dialog).findByText(/No model, page or record matches/)).toBeInTheDocument();
+    expect(within(dialog).queryByText("Records could not be searched.")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Records")).not.toBeInTheDocument();
+  });
+});
+
+describe("a custom view on the server's real answers", () => {
+  const VIEW = "GET /staff/api/views/reports/sales";
+  const sales = body<{ title: string; subtitle: string; sections: Array<{ title: string; subtitle: string | null; widgets: Array<{ key: string; title: string }> }> }>("views.sales");
+  const card = (key: string, title: string) => json(200, { key, kind: "card", title, payload: { kind: "card", value: title.toUpperCase() }, exportable: false, filters: [] });
+  const data = Object.fromEntries(sales.sections.flatMap((section) => section.widgets).map((widget) => [DATA(widget.key), () => card(widget.key, widget.title)]));
+
+  it("draws the page's title and subtitle, each section under its own heading, and every tile from the dashboard's data endpoint", async () => {
+    const api = signedInServer({ [VIEW]: () => reply("views.sales"), ...data });
+    renderApp({ api, entries: ["/staff/app/views/reports/sales"] });
+
+    expect(await screen.findByRole("heading", { level: 1, name: sales.title })).toBeInTheDocument();
+    expect(screen.getByText(sales.subtitle)).toBeInTheDocument();
+    for (const section of sales.sections) {
+      const heading = screen.getByRole("heading", { level: 2, name: section.title });
+      // The subtitle follows the title on the same line.
+      if (section.subtitle) expect(within(heading.parentElement!).getByText(section.subtitle)).toBeInTheDocument();
+      const region = screen.getByRole("region", { name: section.title });
+      for (const widget of section.widgets) expect(await within(region).findByRole("region", { name: widget.title })).toBeInTheDocument();
+    }
+    // A view is not rearranged: a drag on one used to overwrite the dashboard's saved layout.
+    expect(screen.queryByRole("button", { name: /^Options for/ })).not.toBeInTheDocument();
+  });
+
+  it("reads Dashboard, then the group, then the view in the trail, the group being a label and not a link", async () => {
+    renderApp({ api: signedInServer({ [VIEW]: () => reply("views.sales"), ...data }), entries: ["/staff/app/views/reports/sales"] });
+    await screen.findByRole("heading", { level: 1, name: sales.title });
+    const trail = screen.getByRole("navigation", { name: "breadcrumb" });
+    expect(within(trail).getByRole("link", { name: "Dashboard" })).toBeInTheDocument();
+    expect(within(trail).getByText("Reports")).not.toHaveAttribute("href");
+    expect(within(trail).queryByRole("link", { name: "Reports" })).not.toBeInTheDocument();
+    expect(within(trail).getByText("Sales report")).toHaveAttribute("aria-current", "page");
+  });
+
+  it("says a page the viewer may not open is not open to them, in the server's words", async () => {
+    renderApp({ api: signedInServer({ "GET /staff/api/views/ops/locked": () => reply("views.forbidden") }), entries: ["/staff/app/views/ops/locked"] });
+    expect(await screen.findByText("You don't have access to this")).toBeInTheDocument();
+    expect(screen.getByText(body<{ error: { message: string } }>("views.forbidden").error.message)).toBeInTheDocument();
+  });
+
+  it("says a page that does not exist is not found, in the server's words", async () => {
+    renderApp({ api: signedInServer({ "GET /staff/api/views/no/such/view": () => reply("views.not_found") }), entries: ["/staff/app/views/no/such/view"] });
+    expect(await screen.findByText("Not found")).toBeInTheDocument();
+    expect(screen.getByText(body<{ error: { message: string } }>("views.not_found").error.message)).toBeInTheDocument();
+  });
+
+  it("with one section there is no heading, and two sections with the same title stay two", async () => {
+    const entry = (key: string) => ({ key, title: key, kind: "card", default_span: { cols: 3, rows: 1 }, span: { cols: 3, rows: 1 }, filters: [] });
+    const one = { ...sales, sections: [{ index: 0, title: "Only", subtitle: null, widgets: [entry("alpha")] }] };
+    const first = renderApp({ api: signedInServer({ [VIEW]: () => json(200, one), [DATA("alpha")]: () => card("alpha", "Alpha") }), entries: ["/staff/app/views/reports/sales"] });
+    await screen.findByRole("region", { name: "alpha" });
+    // (Inside the page: the closed search dialog keeps a visually hidden heading of its own.)
+    expect(within(screen.getByRole("main")).queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
+    first.unmount();
+
+    const twins = { ...sales, sections: [{ index: 0, title: "Stats", subtitle: null, widgets: [entry("alpha")] }, { index: 2, title: "Stats", subtitle: null, widgets: [entry("beta")] }] };
+    renderApp({ api: signedInServer({ [VIEW]: () => json(200, twins), [DATA("alpha")]: () => card("alpha", "Alpha"), [DATA("beta")]: () => card("beta", "Beta") }), entries: ["/staff/app/views/reports/sales"] });
+    // Grouped by the declared position, not by equal titles: two sections that share a name never merge into one heading.
+    expect(await within(await screen.findByRole("main")).findAllByRole("heading", { level: 2, name: "Stats" })).toHaveLength(2);
   });
 });

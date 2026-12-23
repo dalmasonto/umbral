@@ -39,6 +39,7 @@ const CONSUMERS: Record<string, { status: number; check: Check }> = {
   "dashboard.days_one_day": { status: 200, check: shape.widgetData },
   "dashboard.days_refused": { status: 422, check: shape.errorEnvelope },
   "dashboard.layout_refused": { status: 422, check: shape.errorEnvelope },
+  "dashboard.layout_section_refused": { status: 422, check: shape.errorEnvelope },
   "dashboard.layout_saved": { status: 200, check: shape.layoutSaved },
   "dashboard.window": { status: 200, check: shape.widgetData },
   "dashboard.window_refused": { status: 422, check: shape.errorEnvelope },
@@ -54,6 +55,20 @@ const CONSUMERS: Record<string, { status: number; check: Check }> = {
   options: { status: 200, check: shape.relationOptions },
   "options.resolve": { status: 200, check: shape.relationResolved },
   "record.create": { status: 201, check: shape.recordDoc },
+  "prefs.updated": { status: 200, check: shape.prefs },
+  "prefs.refused": { status: 422, check: shape.errorEnvelope },
+  "record.file_created": { status: 201, check: shape.recordDocWithFiles("avatar", "badge") },
+  "record.file_descriptor": { status: 200, check: shape.recordDocWithFiles("avatar", "badge") },
+  "record.file_required": { status: 422, check: shape.errorEnvelope },
+  "record.password_created": { status: 201, check: shape.recordDoc },
+  "record.password_updated": { status: 200, check: shape.recordDoc },
+  "record.password_weak": { status: 422, check: shape.errorEnvelope },
+  "record.password_mismatch": { status: 422, check: shape.errorEnvelope },
+  "record.upload_refused": { status: 422, check: shape.errorEnvelope },
+  "record.upload_type_refused": { status: 422, check: shape.errorEnvelope },
+  "schema.file_field": { status: 200, check: shape.modelSchema },
+  "schema.password_field": { status: 200, check: shape.modelSchema },
+  "upload.editor_image": { status: 201, check: shape.uploadedFile },
   "record.create_invalid": { status: 422, check: shape.errorEnvelope },
   "record.detail": { status: 200, check: shape.recordDoc },
   "record.not_found": { status: 404, check: shape.errorEnvelope },
@@ -61,12 +76,17 @@ const CONSUMERS: Record<string, { status: number; check: Check }> = {
   "schema.cpost": { status: 200, check: shape.modelSchema },
   "schema.graph": { status: 200, check: shape.schemaGraph },
   "schema.views": { status: 200, check: shape.schemaViews },
+  "search.results": { status: 200, check: shape.searchResponse },
+  "search.too_short": { status: 200, check: shape.searchResponse },
   "system.databases": { status: 200, check: shape.systemDatabases },
   "system.forbidden": { status: 403, check: shape.errorEnvelope },
   "system.migrations": { status: 200, check: shape.systemMigrations },
   "system.plugins": { status: 200, check: shape.systemPlugins },
   // No screen reads the per-model TypeScript yet: this pins the server's shape for when one does.
   "typescript.ctpost": { status: 200, check: shape.modelTypescript },
+  "views.forbidden": { status: 403, check: shape.errorEnvelope },
+  "views.not_found": { status: 404, check: shape.errorEnvelope },
+  "views.sales": { status: 200, check: shape.customView },
 };
 
 describe("the contract fixtures", () => {
@@ -125,6 +145,23 @@ describe("the checker bites", () => {
     const body = fixture("record.detail").body as { inlines?: unknown };
     delete body.inlines;
     expect(problemsOf(shape.recordDoc, body)).toEqual([]);
+  });
+
+  it("a read's file may have no known size and an upload's may not: the two descriptors differ on exactly that", () => {
+    const read = fixture("record.file_descriptor").body as { record: { avatar: { size: number | null } } };
+    expect(read.record.avatar.size, "the fixture is the case itself: a file stored before the storage plugin was installed").toBeNull();
+    expect(problemsOf(shape.recordDocWithFiles("avatar", "badge"), read)).toEqual([]);
+
+    const upload = fixture("upload.editor_image").body as { size: number | null };
+    expect(problemsOf(shape.uploadedFile, upload)).toEqual([]);
+    upload.size = null;
+    expect(problemsOf(shape.uploadedFile, upload)).toEqual([expect.stringContaining("$.size: expected a number")]);
+  });
+
+  it("a file column named in a record check is held to the descriptor: a read whose file lost a key is named", () => {
+    const body = fixture("record.file_descriptor").body as { record: { avatar: Record<string, unknown> } };
+    delete body.record.avatar["filename"];
+    expect(problemsOf(shape.recordDocWithFiles("avatar", "badge"), body)).toEqual([expect.stringContaining("$.record.avatar.filename: missing")]);
   });
 });
 

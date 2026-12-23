@@ -1,6 +1,7 @@
 import { ApiError } from "@/lib/api";
 import type { InlineSpec, SchemaField } from "@/lib/api-types";
 import { emptyFormValue, sameFormValue, toApiValue, toFormValue } from "@/features/records/field-codecs";
+import { isReadonlyIn, type FormMode } from "@/features/records/form-state";
 import type { FormValues } from "@/features/records/form-state";
 
 /** One child row in the form. `id` is null until it is saved; `deleted` marks a saved row to remove on Save. */
@@ -23,10 +24,10 @@ export function inlineColumns(spec: InlineSpec): SchemaField[] {
 }
 
 /** The columns a person can edit; the rest are shown read-only. */
-export function editableInlineColumns(spec: InlineSpec): SchemaField[] {
+export function editableInlineColumns(spec: InlineSpec, mode: FormMode = "edit"): SchemaField[] {
   // A write-only field (a password) is written through the record's own body; the inline payload has no contract for
   // one, so it is not offered here (gaps8 #57).
-  return inlineColumns(spec).filter((field) => field.in_form && !field.readonly && !field.write_only && !spec.readonly_fields.includes(field.name));
+  return inlineColumns(spec).filter((field) => field.in_form && !isReadonlyIn(field, mode) && !field.write_only && !spec.readonly_fields.includes(field.name));
 }
 
 export const isEditableInline = (spec: InlineSpec) => spec.perms.change || spec.perms.add;
@@ -41,7 +42,8 @@ function rowFrom(spec: InlineSpec, raw: Record<string, unknown>): InlineRow {
 let blankCounter = 0;
 export function blankRow(spec: InlineSpec): InlineRow {
   const values: FormValues = {};
-  for (const field of editableInlineColumns(spec)) values[field.name] = emptyFormValue(field);
+  // A new row is a create: a `noedit` column is an input on it.
+  for (const field of editableInlineColumns(spec, "create")) values[field.name] = emptyFormValue(field);
   return { key: `new:${++blankCounter}`, id: null, values, raw: {}, deleted: false };
 }
 
@@ -59,7 +61,7 @@ export function initialInlines(specs: InlineSpec[]): InlineValues {
 /** A new row nobody has typed in: it is not sent, so the blank rows offered by `extra` cost nothing if left alone. */
 function isUntouchedBlank(spec: InlineSpec, row: InlineRow): boolean {
   if (row.id !== null) return false;
-  return editableInlineColumns(spec).every((field) => sameFormValue(row.values[field.name], emptyFormValue(field)));
+  return editableInlineColumns(spec, "create").every((field) => sameFormValue(row.values[field.name], emptyFormValue(field)));
 }
 
 /** Whether anything about the inlines differs from what the form opened with. */
@@ -96,7 +98,8 @@ export interface InlinePayload {
 export function buildInlinePayload(specs: InlineSpec[], initial: InlineValues, current: InlineValues): InlinePayload {
   const out: InlinePayload = { body: {}, sent: {}, errors: {} };
   for (const spec of specs) {
-    const columns = editableInlineColumns(spec);
+    const columns = editableInlineColumns(spec, "edit");
+    const newColumns = editableInlineColumns(spec, "create");
     const entries: Array<Record<string, unknown>> = [];
     const keys: string[] = [];
     for (const row of current[spec.model] ?? []) {
@@ -122,7 +125,7 @@ export function buildInlinePayload(specs: InlineSpec[], initial: InlineValues, c
         keys.push(row.key);
       } else if (!row.deleted && !isUntouchedBlank(spec, row)) {
         const entry: Record<string, unknown> = {};
-        for (const field of columns) {
+        for (const field of newColumns) {
           const converted = toApiValue(field, row.values[field.name]);
           if (!converted.ok) (out.errors[row.key] ??= {})[field.name] = [converted.message];
           else if (converted.value !== undefined) entry[field.name] = converted.value;

@@ -370,7 +370,7 @@ pub(crate) async fn index(
                 serde_json::json!({
                     "table":  sidebar_model.table,
                     "label":  sidebar_model.label,
-                    "icon":   if sidebar_model.icon.is_empty() { "database".to_string() } else { sidebar_model.icon.clone() },
+                    "icon":   if sidebar_model.icon.is_empty() { "table".to_string() } else { sidebar_model.icon.clone() },
                     "count":  count,
                     "url":    format!("{}/{}/", crate::branding::current().base_path, sidebar_model.table),
                 })

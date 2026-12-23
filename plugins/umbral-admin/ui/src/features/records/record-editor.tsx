@@ -16,6 +16,7 @@ import { useLeaveGuard } from "@/features/records/use-leave-guard";
 import { useRecordActions } from "@/features/records/use-record-actions";
 import { isApiError } from "@/lib/api";
 import { isFullRecord, type ModelSchema, type RecordDoc, type RecordWriteAnswer } from "@/lib/api-types";
+import { inProse } from "@/lib/text";
 
 const NO_ERRORS: ServerErrors = { byField: {}, general: [] };
 
@@ -47,7 +48,7 @@ const idOf = (answer: RecordWriteAnswer) => String(isFullRecord(answer) ? answer
 export function RecordEditor({ schema, doc, nav }: Props) {
   const creating = doc === null;
   const formId = useId();
-  const fields = useMemo(() => editableFields(schema), [schema]);
+  const fields = useMemo(() => editableFields(schema, creating ? "create" : "edit"), [schema, creating]);
   const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
   const save = useSaveRecord(schema.table);
 
@@ -89,7 +90,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
   });
   const deleteAction = schema.actions.find((action) => action.key === "delete");
   const canDelete = !creating && !!deleteAction && doc.row_actions.includes("delete");
-  const label = (schema.label_singular ?? "record").toLowerCase();
+  const label = inProse(schema.label_singular ?? "record");
 
   const change = (name: string, value: FormValue) => {
     setValues((current) => ({ ...current, [name]: value }));
@@ -169,7 +170,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
   return (
     <>
       <div
-        className="min-h-0 flex-1 overflow-y-auto px-6 py-5"
+        className="scrollbar-themed min-h-0 flex-1 overflow-y-auto px-6 py-5"
         onKeyDown={(event) => {
           if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
             event.preventDefault();

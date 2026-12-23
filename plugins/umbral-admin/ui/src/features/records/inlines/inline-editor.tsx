@@ -9,6 +9,7 @@ import type { FormValue } from "@/features/records/field-codecs";
 import type { InlineSpec } from "@/lib/api-types";
 import { paths } from "@/lib/links";
 import { cn } from "@/lib/utils";
+import { inProse } from "@/lib/text";
 
 interface Props {
   spec: InlineSpec;
@@ -28,7 +29,9 @@ interface Props {
 export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId }: Props) {
   const uid = useId();
   const columns = inlineColumns(spec);
-  const editable = new Set(editableInlineColumns(spec).map((field) => field.name));
+  // A saved row edits what an update may change; a new row is a create, where a `noedit` column is an input too.
+  const editableOnSaved = new Set(editableInlineColumns(spec, "edit").map((field) => field.name));
+  const editableOnNew = new Set(editableInlineColumns(spec, "create").map((field) => field.name));
   const visible = rows.filter((row) => !(row.id === null && row.deleted));
   const canRemoveSaved = spec.can_delete && spec.perms.delete;
   const setRow = (key: string, patch: Partial<InlineRow>) => onChange(rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
@@ -97,7 +100,7 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId 
                     const cellErrors = rowErrors?.byField[field.name] ?? [];
                     return (
                       <td key={field.name} className="px-2 py-1.5">
-                        {editable.has(field.name) && mayEdit ? (
+                        {(row.id === null ? editableOnNew : editableOnSaved).has(field.name) && mayEdit ? (
                           <>
                             <label htmlFor={id} className="sr-only">
                               {field.label}, {name}
@@ -163,7 +166,7 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId 
             className="flex h-9 w-full items-center gap-1.5 border-t border-border px-3 text-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
           >
             <Icon name="plus" className="size-3.5" />
-            Add {spec.label_singular.toLowerCase()}
+            Add {inProse(spec.label_singular)}
           </button>
         )}
       </div>

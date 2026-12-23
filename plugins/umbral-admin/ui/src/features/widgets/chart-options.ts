@@ -2,6 +2,7 @@ import type { ApexOptions } from "apexcharts";
 import { mixHex } from "@/lib/color";
 import type { BarPayload, DonutPayload, HeatmapPayload, LinePayload, RadialPayload } from "@/lib/api-types";
 import { alignSeries, compact, foldSeries, foldSlices, MAX_CHART_SERIES } from "@/features/widgets/chart-data";
+import { timeAxis } from "@/features/widgets/chart-time";
 
 /** The colours a chart needs, already resolved to hex (ApexCharts shades colours itself and cannot read oklch). */
 export interface ChartTheme {
@@ -37,16 +38,15 @@ function base(theme: ChartTheme, height: number): NonNullable<ApexOptions["chart
     zoom: { enabled: false },
     animations: { enabled: false },
     parentHeightOffset: 0,
+    // ApexCharts appends inline <style> elements (its base stylesheet, and legend styles for every chart) unless told not to, and the
+    // production policy blocks those. Its stylesheet ships with the app instead (`apexcharts/dist/apexcharts.css` in apex-chart.tsx),
+    // and the built-in legend is off (the tile draws its own), so nothing is lost.
+    injectStyleSheet: false,
   };
 }
 
 const label = (theme: ChartTheme) => ({ style: { fontSize: "11px", colors: theme.ink } });
 const tooltip = (theme: ChartTheme): ApexOptions["tooltip"] => ({ theme: theme.dark ? "dark" : "light" });
-
-/** Whether every x is a real date, and the payload says the axis is one (`date` / `datetime`), so it can be a time axis. */
-function isTimeAxis(payload: LinePayload | BarPayload, categories: string[]): boolean {
-  return (payload.x_type === "datetime" || payload.x_type === "date") && categories.length > 0 && categories.every((x) => !Number.isNaN(Date.parse(x)));
-}
 
 /**
  * Line and bar (vertical) charts: series on a shared axis, five colours at most, grid and ink from the theme. A date
@@ -54,31 +54,43 @@ function isTimeAxis(payload: LinePayload | BarPayload, categories: string[]): bo
  * as it comes.
  */
 export function cartesian(kind: "line" | "bar", payload: LinePayload | BarPayload, theme: ChartTheme, height = 220): ChartConfig {
+  // A line may ask to be drawn as an area (the line with its fill); a bar may ask to run sideways, one bar per category, which suits
+  // names too long for a column's foot. A sideways bar has categories, never a time axis.
+  const area = kind === "line" && "area" in payload && payload.area === true;
+  const horizontal = kind === "bar" && "horizontal" in payload && payload.horizontal === true;
+  const type = area ? "area" : kind;
   const { categories, series } = foldSeries(alignSeries(payload.series));
   const colors = series.map((_, i) => colorAt(theme, i));
   const axisLabel = label(theme);
-  const time = isTimeAxis(payload, categories);
-  const stamps = time ? categories.map((x) => Date.parse(x)) : [];
+  // A date axis when every x is a real date and the payload says so (`date` / `datetime`): a real time axis, so ApexCharts thins
+  // the labels itself and they never touch. Its labels follow the series' own grain (see chart-time.ts).
+  const time = horizontal ? null : timeAxis(categories, payload.x_type);
+  const stamps = time?.stamps ?? [];
   return {
-    type: kind,
+    type,
     series: series.map((s) => ({ name: s.name, data: time ? s.data.map((y, i) => ({ x: stamps[i] ?? 0, y })) : s.data })),
     options: {
-      chart: { ...base(theme, height), type: kind },
+      chart: { ...base(theme, height), type },
       colors,
       dataLabels: { enabled: false },
       legend: { show: false },
       stroke: kind === "line" ? { curve: "straight", width: 2 } : { show: true, width: 2, colors: [theme.surface] },
+      ...(area ? { fill: { type: "solid", opacity: 0.14 } } : {}),
       markers: { size: 0, strokeColors: theme.surface, strokeWidth: 2, hover: { size: 4 } },
-      plotOptions: { bar: { borderRadius: 4, borderRadiusApplication: "end", columnWidth: "58%" } },
+      plotOptions: { bar: { borderRadius: 4, borderRadiusApplication: "end", columnWidth: "58%", ...(horizontal ? { horizontal: true, barHeight: "58%" } : {}) } },
       grid: { borderColor: theme.grid, strokeDashArray: 3, padding: { left: 4, right: 8, top: 0, bottom: 0 } },
       xaxis: {
-        ...(time ? { type: "datetime" as const, labels: { ...axisLabel, datetimeUTC: false } } : { categories, labels: axisLabel }),
+        ...(time
+          ? { type: "datetime" as const, labels: { ...axisLabel, datetimeUTC: time.utc, formatter: (_value: string, stamp?: number) => (stamp === undefined ? _value : time.label(stamp)) } }
+          : // On a sideways bar the categories are on the vertical axis and the figures run along the horizontal one, so the figures' formatter lives here.
+            { categories, labels: horizontal ? { ...axisLabel, formatter: (value: string) => compact(Number(value)) } : axisLabel }),
         axisBorder: { color: theme.grid },
         axisTicks: { show: false },
         tooltip: { enabled: false },
       },
-      yaxis: { tickAmount: 4, labels: { ...axisLabel, formatter: (value: number) => compact(value) } },
-      tooltip: { ...tooltip(theme), ...(kind === "line" ? { shared: true, intersect: false } : {}), y: { formatter: (value: number | null) => (value == null ? "" : value.toLocaleString()) } },
+      // Not on a sideways bar: its vertical axis holds the category names, and a number formatter turns every one of them into "NaN".
+      yaxis: horizontal ? { labels: axisLabel } : { tickAmount: 4, labels: { ...axisLabel, formatter: (value: number) => compact(value) } },
+      tooltip: { ...tooltip(theme), ...(time ? { x: { formatter: (stamp: number) => time.tooltip(stamp) } } : {}), ...(kind === "line" ? { shared: true, intersect: false } : {}), y: { formatter: (value: number | null) => (value == null ? "" : value.toLocaleString()) } },
     },
   };
 }
@@ -177,7 +189,7 @@ export function sparkline(points: number[], theme: ChartTheme): ChartConfig {
     type: "area",
     series: [{ data: points }],
     options: {
-      chart: { type: "area", height: 32, width: 96, sparkline: { enabled: true }, animations: { enabled: false } },
+      chart: { type: "area", height: 32, width: 96, sparkline: { enabled: true }, animations: { enabled: false }, injectStyleSheet: false },
       colors: [theme.ink],
       stroke: { curve: "straight", width: 1.5 },
       fill: { type: "solid", opacity: 0.12 },

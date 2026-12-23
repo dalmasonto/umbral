@@ -8,7 +8,9 @@ import type { ModelSchema, RecordDoc, SchemaField } from "@/lib/api-types";
 import { cn } from "@/lib/utils";
 
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const hintFor = (field: SchemaField) => (field.kind === "datetime-local" ? `Your time zone: ${ZONE}.` : undefined);
+/** A `noedit` column on the create form says it can be given a value now and never again: the server's own sentence, shortened to a hint. */
+const hintFor = (field: SchemaField, creating: boolean) =>
+  field.kind === "datetime-local" ? `Your time zone: ${ZONE}.` : creating && field.readonly && !field.readonly_on_create ? "Cannot be changed after it is created." : undefined;
 
 interface Props {
   formId: string;
@@ -66,7 +68,7 @@ export function RecordForm({ formId, schema, doc, fields, values, onChange, erro
           const { Edit, wide } = rendererFor(field);
           const id = `${uid}-${field.name}`;
           const fieldErrors = errors.byField[field.name] ?? [];
-          const hint = hintFor(field);
+          const hint = hintFor(field, creating);
           // A write-only field is required on create only: saving an existing record without it keeps what is stored.
           const shown = field.write_only && !creating && field.required ? { ...field, required: false } : field;
           return (

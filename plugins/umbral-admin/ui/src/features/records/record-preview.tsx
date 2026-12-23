@@ -6,6 +6,7 @@ import { InlinePreview } from "@/features/records/inlines/inline-preview";
 import type { ModelSchema, RecordDoc, SchemaField } from "@/lib/api-types";
 import { paths } from "@/lib/links";
 import { cn } from "@/lib/utils";
+import { inProse } from "@/lib/text";
 
 /** Everything on a record the viewer can see, in declared order: the key is the record's name, not a field. */
 export function previewFields(schema: ModelSchema, doc: RecordDoc): SchemaField[] {
@@ -60,7 +61,7 @@ export function RecordPreview({ schema, doc, onViewHistory }: { schema: ModelSch
                     {relation.count !== null && <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">{relation.count}</span>}
                   </span>
                   <span className="flex items-center gap-1 text-muted-foreground">
-                    View {relation.label.toLowerCase()} for this {(schema.label_singular ?? "record").toLowerCase()}
+                    View {inProse(relation.label)} for this {inProse(schema.label_singular ?? "record")}
                     <Icon name="chevron-right" className="size-3.5" />
                   </span>
                 </Link>

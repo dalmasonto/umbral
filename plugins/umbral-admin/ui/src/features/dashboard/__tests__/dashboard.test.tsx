@@ -22,6 +22,7 @@ const entry = (key: string, title: string, filters: WidgetFilterSpec[] = []): Wi
   default_span: { cols: 4, rows: 1 },
   span: { cols: 4, rows: 1 },
   filters,
+  section: null,
 });
 const answer = (key: string, title: string, value: string, over: Partial<WidgetData> = {}): WidgetData => ({
   key,
@@ -38,7 +39,7 @@ const windowA = describeRange("datetime_range", { start: WINDOW_A.active_start, 
 const urlOf = (request: Request) => new URL(request.url);
 const asked = (api: { requests: Request[] }, key: string) => api.requests.filter((request) => urlOf(request).pathname.endsWith(`/widgets/${key}/data`)).map(urlOf);
 
-describe("the overview", () => {
+describe("the dashboard", () => {
   it("draws every widget the catalog lists, each from its own data", async () => {
     const api = signedInServer({
       [CATALOG]: () => json(200, [entry("members", "Members"), entry("revenue", "Revenue")]),
@@ -48,6 +49,27 @@ describe("the overview", () => {
     renderApp({ api });
     expect(await within(await screen.findByRole("region", { name: "Members" })).findByText("6,706")).toBeInTheDocument();
     expect(await within(screen.getByRole("region", { name: "Revenue" })).findByText("KES 1.2M")).toBeInTheDocument();
+  });
+
+  it("a server that does not send `section` at all gets one group with no heading, every tile drawn", async () => {
+    // The catalog of a server that predates sections: the key is not null, it is not there.
+    const bare = (key: string, title: string) => {
+      const { section: _section, ...rest } = entry(key, title);
+      return rest;
+    };
+    const api = signedInServer({
+      [CATALOG]: () => json(200, [bare("members", "Members"), bare("revenue", "Revenue")]),
+      [DATA("members")]: () => json(200, answer("members", "Members", "6,706")),
+      [DATA("revenue")]: () => json(200, answer("revenue", "Revenue", "KES 1.2M")),
+    });
+    renderApp({ api });
+    expect(await within(await screen.findByRole("region", { name: "Members" })).findByText("6,706")).toBeInTheDocument();
+    expect(await within(screen.getByRole("region", { name: "Revenue" })).findByText("KES 1.2M")).toBeInTheDocument();
+    // No section heading: the only level-2 headings in the page body would be a section's title.
+    expect(within(screen.getByRole("main")).queryAllByRole("heading", { level: 2 })).toHaveLength(0);
+    // One group: both tiles sit in the same grid.
+    const grids = new Set([screen.getByRole("region", { name: "Members" }), screen.getByRole("region", { name: "Revenue" })].map((tile) => tile.parentElement));
+    expect(grids.size).toBe(1);
   });
 
   it("a widget that fails says so with a retry, and the others carry on", async () => {

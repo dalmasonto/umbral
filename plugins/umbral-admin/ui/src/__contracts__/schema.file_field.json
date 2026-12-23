@@ -1,0 +1,181 @@
+{
+  "body": {
+    "actions": [
+      {
+        "builtin": true,
+        "confirm": null,
+        "icon": "eye",
+        "key": "view",
+        "label": "View",
+        "permission": null,
+        "requires_confirm": false,
+        "scope": "row",
+        "variant": "default"
+      },
+      {
+        "builtin": true,
+        "confirm": null,
+        "icon": "pencil",
+        "key": "edit",
+        "label": "Edit",
+        "permission": null,
+        "requires_confirm": false,
+        "scope": "row",
+        "variant": "default"
+      },
+      {
+        "builtin": true,
+        "confirm": "Delete this record? This cannot be undone.",
+        "icon": "trash-2",
+        "key": "delete",
+        "label": "Delete",
+        "permission": null,
+        "requires_confirm": true,
+        "scope": "both",
+        "variant": "danger"
+      }
+    ],
+    "badges": {},
+    "fields": [
+      {
+        "choices": [],
+        "default": null,
+        "filterable": false,
+        "help": "",
+        "in_form": false,
+        "kind": "number",
+        "label": "Id",
+        "max_length": null,
+        "multi": false,
+        "name": "id",
+        "nullable": false,
+        "primary_key": true,
+        "readonly": true,
+        "readonly_on_create": true,
+        "relation": null,
+        "required": false,
+        "searchable": false,
+        "sortable": true,
+        "type": "bigint",
+        "unique": false,
+        "widget": null
+      },
+      {
+        "choices": [],
+        "default": null,
+        "filterable": false,
+        "help": "",
+        "in_form": true,
+        "kind": "textarea",
+        "label": "Name",
+        "max_length": null,
+        "multi": false,
+        "name": "name",
+        "nullable": false,
+        "primary_key": false,
+        "readonly": false,
+        "readonly_on_create": false,
+        "relation": null,
+        "required": true,
+        "searchable": true,
+        "sortable": true,
+        "type": "text",
+        "unique": true,
+        "widget": null
+      },
+      {
+        "accept": [
+          "image/png"
+        ],
+        "choices": [],
+        "default": null,
+        "filterable": false,
+        "help": "",
+        "in_form": true,
+        "kind": "image",
+        "label": "Avatar",
+        "max_length": null,
+        "max_size": 2048,
+        "multi": false,
+        "name": "avatar",
+        "nullable": true,
+        "primary_key": false,
+        "readonly": false,
+        "readonly_on_create": false,
+        "relation": null,
+        "required": false,
+        "searchable": true,
+        "sortable": true,
+        "type": "text",
+        "unique": false,
+        "widget": "image"
+      },
+      {
+        "accept": [
+          "image/png",
+          "image/jpeg",
+          "image/gif",
+          "image/webp",
+          "image/svg+xml"
+        ],
+        "choices": [],
+        "default": null,
+        "filterable": false,
+        "help": "",
+        "in_form": true,
+        "kind": "image",
+        "label": "Badge",
+        "max_length": null,
+        "max_size": 10485760,
+        "multi": false,
+        "name": "badge",
+        "nullable": false,
+        "primary_key": false,
+        "readonly": false,
+        "readonly_on_create": false,
+        "relation": null,
+        "required": true,
+        "searchable": true,
+        "sortable": true,
+        "type": "text",
+        "unique": false,
+        "widget": "image"
+      }
+    ],
+    "icon": "table",
+    "inlines": [],
+    "label": "CProfiles",
+    "label_singular": "CProfile",
+    "list": {
+      "column_widths": {},
+      "display": [
+        "name",
+        "avatar",
+        "badge"
+      ],
+      "filters": [],
+      "inline_edit": [],
+      "ordering": [],
+      "per_page": 25,
+      "search_fields": [
+        "name",
+        "avatar",
+        "badge"
+      ]
+    },
+    "password_field": null,
+    "perms": {
+      "add": true,
+      "change": true,
+      "delete": true,
+      "view": true
+    },
+    "pk": "id",
+    "plugin": "app",
+    "searchable": true,
+    "soft_delete": false,
+    "table": "cprofile"
+  },
+  "request": "GET /admin/api/models/cprofile/schema",
+  "status": 200
+}

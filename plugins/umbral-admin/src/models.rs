@@ -200,6 +200,67 @@ pub async fn set_table_pref(
     Ok(())
 }
 
+/// Every table's hidden columns for the person whose preferences these are,
+/// as stored under `preferences.tables.<table>.hidden_cols`. A table with none
+/// hidden is absent. A malformed blob reads as "none hidden", like
+/// [`get_table_pref`], and the next write replaces it.
+pub fn hidden_columns_of(prefs: &AdminUserPref) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut out = std::collections::BTreeMap::new();
+    let Some(raw) = prefs.preferences.as_deref() else {
+        return out;
+    };
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return out;
+    };
+    let Some(tables) = root.get("tables").and_then(|t| t.as_object()) else {
+        return out;
+    };
+    for (table, value) in tables {
+        if let Ok(pref) = serde_json::from_value::<TablePref>(value.clone())
+            && !pref.hidden_cols.is_empty()
+        {
+            out.insert(table.clone(), pref.hidden_cols);
+        }
+    }
+    out
+}
+
+/// Set the hidden columns of `table` on `prefs` in memory, keeping everything
+/// else stored for that table (its saved filters, search, sort and page size)
+/// and for every other table. The caller saves the row, so a request that
+/// changes several preferences writes once. The error is the table's preferences
+/// failing to serialize, which a plain struct of strings does not do; it is
+/// returned rather than written as a `null` that would erase them.
+pub fn set_hidden_columns_in(
+    prefs: &mut AdminUserPref,
+    table: &str,
+    columns: &[String],
+) -> Result<(), serde_json::Error> {
+    let mut root: serde_json::Value = prefs
+        .preferences
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    let tables = root
+        .as_object_mut()
+        .expect("root is an object")
+        .entry("tables")
+        .or_insert_with(|| serde_json::json!({}));
+    if !tables.is_object() {
+        *tables = serde_json::json!({});
+    }
+    let tables = tables.as_object_mut().expect("tables is an object");
+    let mut pref: TablePref = tables
+        .get(table)
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    pref.hidden_cols = columns.to_vec();
+    tables.insert(table.to_string(), serde_json::to_value(&pref)?);
+    prefs.preferences = Some(root.to_string());
+    Ok(())
+}
+
 /// gaps2 #11 round 2 — read the "last viewed admin URL" for
 /// `user_id`. Used by the admin index handler to redirect
 /// `/admin/` → the user's last working changelist.
