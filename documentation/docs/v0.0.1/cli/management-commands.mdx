@@ -398,6 +398,8 @@ UMBRAL_SUPERUSER_PASSWORD='strong-password' \
 
 The password is read from `UMBRAL_SUPERUSER_PASSWORD` whenever that variable is set and not empty, with or without `--noinput` (never via a flag - flags land in shell history). `--noinput` only turns a missing password into an error instead of a prompt.
 
+The password is checked against the same password policy a signup uses (the four default rules - length, common passwords, all-digit, similarity to the username and email - unless you configured your own on `AuthPlugin`). A password from the variable that fails the check makes the command fail with the policy's reasons, and no bypass is offered because nobody is there to confirm. A password typed at the prompt that fails shows the reasons and asks `Bypass password validation and create user anyway? [y/N]`; only `y` or `yes` (any case) creates the user, and an empty line or the end of input refuses.
+
 ## tasks-worker - `umbral-tasks`
 
 Drain the task queue. Without flags, loops forever. With `--once`, processes one batch and exits - cron-friendly.
