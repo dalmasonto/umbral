@@ -489,6 +489,7 @@ async fn the_detail_shows_before_and_after_for_an_ordinary_field() {
         json!([{ "field": "title", "label": "Title", "before": "First", "after": "Renamed" }]),
     );
     assert_eq!(r.body["fields"], json!(["title"]));
+    assert_eq!(r.body["field_labels"], json!(["Title"]));
     assert_eq!(r.body["action"], "update");
     assert_eq!(r.body["erased"], false);
     assert_eq!(r.body["id"], rename_id);

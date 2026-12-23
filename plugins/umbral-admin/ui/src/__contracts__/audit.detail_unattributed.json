@@ -24,6 +24,11 @@
       }
     ],
     "erased": false,
+    "field_labels": [
+      "ID",
+      "Title",
+      "Token"
+    ],
     "fields": [
       "id",
       "title",

@@ -467,7 +467,8 @@ fn text_opt(row: &Map<String, Value>, key: &str) -> Option<String> {
 }
 
 /// One event as the client sees it. `with_changes` adds the field-by-field
-/// before and after; the list carries only the names of the changed fields.
+/// before and after; the list carries only the names of the changed fields
+/// (`fields`) and, in the same order, their labels (`field_labels`).
 fn shape(row: &Map<String, Value>, ctx: &Context, with_changes: bool) -> Value {
     let table = text(row, "table_name");
     let pk = text(row, "row_pk");
@@ -517,6 +518,8 @@ fn shape(row: &Map<String, Value>, ctx: &Context, with_changes: bool) -> Value {
         "erased": erased,
         "after_unavailable": after_unavailable,
         "fields": changes.iter().map(Change::field).collect::<Vec<_>>(),
+        // The same fields, in the same order, as a person reads them.
+        "field_labels": changes.iter().map(Change::label).collect::<Vec<_>>(),
     });
     if with_changes {
         event["changes"] = json!(changes.iter().map(Change::json).collect::<Vec<_>>());
@@ -543,6 +546,12 @@ impl Change {
     fn field(&self) -> &str {
         match self {
             Change::Shown { field, .. } | Change::Withheld { field, .. } => field,
+        }
+    }
+
+    fn label(&self) -> &str {
+        match self {
+            Change::Shown { label, .. } | Change::Withheld { label, .. } => label,
         }
     }
 

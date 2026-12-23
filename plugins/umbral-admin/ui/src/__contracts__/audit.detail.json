@@ -18,6 +18,9 @@
       }
     ],
     "erased": false,
+    "field_labels": [
+      "Title"
+    ],
     "fields": [
       "title"
     ],

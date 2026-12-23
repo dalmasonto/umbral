@@ -17,6 +17,10 @@
       }
     ],
     "erased": false,
+    "field_labels": [
+      "Code",
+      "Label"
+    ],
     "fields": [
       "code",
       "label"

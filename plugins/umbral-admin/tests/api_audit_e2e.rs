@@ -280,6 +280,12 @@ async fn an_update_is_recorded_against_the_person_who_made_it_not_the_creator() 
     assert_admin_event(&events[0], "create", f.alice_id);
     assert_admin_event(&events[1], "update", f.bob_id);
     assert_eq!(events[1]["fields"], json!(["title"]), "{}", events[1]);
+    assert_eq!(
+        events[1]["field_labels"],
+        json!(["Title"]),
+        "the labels follow the names: {}",
+        events[1]
+    );
 
     let detail = event_detail(&events[1]).await;
     assert_eq!(
@@ -380,6 +386,7 @@ async fn an_inline_row_saved_with_its_parent_is_recorded_on_the_child() {
     assert_eq!(actions(&events), vec!["create", "update"], "{events:?}");
     assert_admin_event(&events[1], "update", f.bob_id);
     assert_eq!(events[1]["fields"], json!(["qty"]), "{}", events[1]);
+    assert_eq!(events[1]["field_labels"], json!(["Qty"]), "{}", events[1]);
 }
 
 /// The audit row is written in the same transaction as the write it describes,

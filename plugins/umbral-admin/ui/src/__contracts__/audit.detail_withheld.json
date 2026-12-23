@@ -18,6 +18,10 @@
       }
     ],
     "erased": false,
+    "field_labels": [
+      "Title",
+      "Token"
+    ],
     "fields": [
       "title",
       "token"
