@@ -122,7 +122,11 @@ pub(crate) async fn create(
         add_to_answer(&mut document, "password", password::created());
     }
     if !stored.is_empty() {
-        add_to_answer(&mut document, "uploaded", uploaded_json(&stored));
+        add_to_answer(
+            &mut document,
+            "uploaded",
+            uploaded_json(&stored, cx.user.id),
+        );
     }
     Ok((StatusCode::CREATED, Json(document)).into_response())
 }
@@ -231,7 +235,11 @@ pub(crate) async fn update(
         add_to_answer(&mut document, "password", outcome);
     }
     if !stored.is_empty() {
-        add_to_answer(&mut document, "uploaded", uploaded_json(&stored));
+        add_to_answer(
+            &mut document,
+            "uploaded",
+            uploaded_json(&stored, cx.user.id),
+        );
     }
     Ok(Json(document))
 }
@@ -244,10 +252,10 @@ fn add_to_answer(document: &mut Value, key: &str, value: Value) {
 }
 
 /// The files a write just stored, by field, with the dimensions of the images.
-fn uploaded_json(stored: &[uploads::Stored]) -> Value {
+fn uploaded_json(stored: &[uploads::Stored], viewer: i64) -> Value {
     let mut by_field = Map::new();
     for file in stored {
-        by_field.insert(file.field.clone(), uploads::stored_descriptor(file));
+        by_field.insert(file.field.clone(), uploads::stored_descriptor(file, viewer));
     }
     Value::Object(by_field)
 }
@@ -357,7 +365,7 @@ async fn document(
         }
     }
 
-    uploads::describe_in_place(meta, std::slice::from_mut(&mut row)).await;
+    uploads::describe_in_place(meta, std::slice::from_mut(&mut row), cx.user.id).await;
 
     let mut m2m = Map::new();
     for rel in &meta.m2m_relations {

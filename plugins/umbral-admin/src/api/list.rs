@@ -127,7 +127,7 @@ pub(crate) async fn list(
     }
 
     // A file cell is its descriptor, one `media_file` lookup for the whole page.
-    super::uploads::describe_in_place(meta, &mut rows).await;
+    super::uploads::describe_in_place(meta, &mut rows, cx.user.id).await;
 
     let columns: Vec<Value> = display
         .iter()
