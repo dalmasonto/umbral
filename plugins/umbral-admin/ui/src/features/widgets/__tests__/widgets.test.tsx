@@ -184,6 +184,24 @@ describe("tiles drawn without a chart library", () => {
     expect(screen.queryByRole("link", { name: "View all" })).not.toBeInTheDocument();
   });
 
+  it("a table keeps every value on one line: cut, with its full text in a title, and never wrapped onto a second line (D6)", () => {
+    const title = "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest";
+    const payload = { kind: "table" as const, columns: [{ key: "order", label: "Order" }, { key: "seats", label: "Seats" }], rows: [{ order: "CANCEL-005", seats: 1204 }, { order: title, seats: null }], view_all_url: null };
+    show(<WidgetTile spec={spec({ kind: "table", title: "Recent", span: { cols: 12, rows: 1 } })} status="ready" payload={payload} />);
+
+    // The long value is cut (`truncate` is nowrap, hidden overflow and an ellipsis) and still readable in full on hover.
+    const long = screen.getByText(title);
+    expect(long).toHaveClass("truncate");
+    expect(long).toHaveAttribute("title", title);
+    // A short one carries its title too, and breaks at no hyphen: "CANCEL-005" is one cell on one line.
+    expect(screen.getByText("CANCEL-005")).toHaveClass("truncate");
+    expect(screen.getByText("CANCEL-005")).toHaveAttribute("title", "CANCEL-005");
+    // A number is formatted and still right-aligned; the dash for no value is not a title.
+    expect(screen.getByText("1,204")).toHaveAttribute("title", "1,204");
+    expect(screen.getByRole("columnheader", { name: "Seats" })).toHaveClass("text-right");
+    expect(screen.getByText("—")).not.toHaveAttribute("title");
+  });
+
   it("a feed names who did what to what, links only local objects, and shows the time", () => {
     show(
       <WidgetTile

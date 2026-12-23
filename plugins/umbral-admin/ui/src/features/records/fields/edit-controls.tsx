@@ -1,11 +1,9 @@
-import { Icon } from "@/components/icon";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { DateTimeInput } from "@/features/records/fields/date-time-input";
-import { FileDisplay } from "@/features/records/fields/displays";
 import type { EditProps } from "@/features/records/fields/types";
 
 const text = (value: EditProps["value"]) => (typeof value === "string" ? value : "");
@@ -201,25 +199,5 @@ export function TimeEdit({ field, value, onChange, id, invalid, describedBy, dis
       onChange={(event) => onChange(event.target.value)}
       className="h-9 w-40 tabular-nums"
     />
-  );
-}
-
-/** A stored file or image: shown on the form, but changed by an upload, which the JSON record contract does not carry yet. */
-export function StoredFileEdit() {
-  return (
-    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-      <Icon name="lock" className="size-3" />
-      Uploading a replacement is not available in this admin yet.
-    </p>
-  );
-}
-
-/** A stored file or image: shown as the card the record view uses, with the note that replacing it is not available here yet. */
-export function FileEdit({ field, value }: EditProps) {
-  return (
-    <div className="space-y-2">
-      <FileDisplay field={field} value={value} badges={undefined} />
-      <StoredFileEdit />
-    </div>
   );
 }

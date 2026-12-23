@@ -38,14 +38,15 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
-use umbral::migrate::ModelMeta;
+use umbral::migrate::{Column, ModelMeta};
 use umbral::orm::{DynQuerySet, SqlType};
 
 use super::error::ApiError;
 use super::list::link_foreign_keys;
 use super::model::ModelCx;
 use super::records::{
-    WritePlan, dangling_foreign_keys, form_string, is_rfc3339_instant, scalar_id, server_managed,
+    NOEDIT_CHANGED, WritePlan, changed_noedit, dangling_foreign_keys, form_string,
+    is_rfc3339_instant, scalar_id, server_managed,
 };
 use super::{labels, schema};
 use crate::AdminState;
@@ -135,17 +136,14 @@ fn descriptor(state: &AdminState, r: &Resolved<'_>) -> Value {
         .filter_map(|name| child.fields.iter().find(|c| &c.name == name))
         .map(|col| schema::field_json(col, &readonly, &readonly_on_create, &[], &[], None))
         .collect();
-    let singular = labels::display_words(&child.display);
-    let label = state
-        .registry
-        .get(&child.table)
-        .map(|reg| reg.label.clone())
-        .unwrap_or_else(|| singular.clone());
+    // `label_for` is the one function every other surface names a model with
+    // (sidebar, reverse relations, search), so an inline heading reads the same
+    // plural ("Comments") whether or not the child carries its own registration.
     json!({
         "model": child.table,
         "fk_field": r.inline.fk_field,
-        "label": label,
-        "label_singular": singular,
+        "label": state.registry.label_for(child),
+        "label_singular": labels::display_words(&child.display),
         "kind": r.inline.kind.as_str(),
         "extra": r.inline.extra,
         "can_delete": r.inline.can_delete,
@@ -246,6 +244,9 @@ struct Row {
     id: Option<String>,
     intent: Intent,
     values: HashMap<String, String>,
+    /// The `noedit` columns an EXISTING row names, with what it says they are, to be compared
+    /// with the stored row (gaps8 #104).
+    noedit: Vec<(String, Value)>,
 }
 
 struct Work<'r, 'c> {
@@ -394,6 +395,7 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
             id,
             intent: Intent::Delete,
             values: HashMap::new(),
+            noedit: Vec::new(),
         });
     }
 
@@ -403,6 +405,7 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
         WriteMode::Update
     });
     let mut values = HashMap::new();
+    let mut noedit: Vec<(String, Value)> = Vec::new();
     for (name, value) in map {
         if name == "id" || name == "_delete" {
             continue;
@@ -416,6 +419,13 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
         // not confirm that a secret column is there.
         if labels::is_hidden_column(col) {
             plan.reject(&field_key, "Unknown field.");
+            continue;
+        }
+        // gaps8 #104: a `noedit` column is read-only once the row exists. Whether an existing
+        // row's value is a CHANGE is decided against the stored row (`validate_rows`). (A new
+        // row is a create, where it is writable.)
+        if id.is_some() && col.refuses_update() && name != &r.inline.fk_field {
+            noedit.push((name.clone(), value.clone()));
             continue;
         }
         // Echoed back by a client, never written: the key, the link back to
@@ -447,12 +457,14 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
             id: None,
             intent: Intent::Insert,
             values,
+            noedit: Vec::new(),
         }),
         Some(_) => Some(Row {
             index,
             id,
             intent: Intent::Update,
             values,
+            noedit,
         }),
     }
 }
@@ -487,6 +499,22 @@ async fn validate_rows(w: &Work<'_, '_>, plan: &mut WritePlan) -> Result<(), Api
                 &key(&child.table, row.index, Some(field.as_str())),
                 &message,
             );
+        }
+        // gaps8 #104: an existing row that CHANGES a `noedit` column is refused by name.
+        if let (Some(id), Some(child_pk)) = (row.id.as_deref(), pk_column(child)) {
+            let named: Vec<(&Column, &Value)> = row
+                .noedit
+                .iter()
+                .filter_map(|(name, value)| {
+                    Some((child.fields.iter().find(|c| &c.name == name)?, value))
+                })
+                .collect();
+            for name in changed_noedit(child, child_pk, id, &named).await? {
+                plan.reject(
+                    &key(&child.table, row.index, Some(name.as_str())),
+                    NOEDIT_CHANGED,
+                );
+            }
         }
     }
     Ok(())

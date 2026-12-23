@@ -9,11 +9,40 @@ import { isRecordRef } from "@/lib/record-ref";
  * function, so the whole save path is testable without rendering anything.
  */
 
-/** A field's value as the form holds it. */
-export type FormValue = string | boolean | null | RecordRef | RecordRef[] | Array<string | number | boolean> | FileDescriptor;
+/**
+ * A file chosen in the form and not sent yet (it goes with the record, on Save). `replaces` is what the field held
+ * before it was chosen, so "Remove" on the chosen file puts that back. `problem` is why it cannot be saved, worked out
+ * when it was chosen (too large, the wrong type), or null.
+ */
+export interface PickedFile {
+  picked: File;
+  replaces: FileDescriptor | null;
+  problem: string | null;
+}
 
-/** `value: undefined` means "leave this field out of the request" (an empty field the server should default). */
-export type Converted = { ok: true; value: unknown } | { ok: false; message: string };
+/** A stored file the person removed. It stays on the record until Save; Undo puts `removed` back. */
+export interface RemovedFile {
+  removed: FileDescriptor;
+}
+
+/** A field's value as the form holds it. */
+export type FormValue = string | boolean | null | RecordRef | RecordRef[] | Array<string | number | boolean> | FileDescriptor | PickedFile | RemovedFile;
+
+export const isPickedFile = (value: unknown): value is PickedFile =>
+  typeof value === "object" && value !== null && (value as PickedFile).picked instanceof File;
+
+export const isRemovedFile = (value: unknown): value is RemovedFile =>
+  typeof value === "object" && value !== null && !isPickedFile(value) && typeof (value as RemovedFile).removed === "object" && (value as RemovedFile).removed !== null;
+
+/** A stored file, as the server describes it. */
+export const isStoredFile = (value: unknown): value is FileDescriptor =>
+  typeof value === "object" && value !== null && typeof (value as FileDescriptor).key === "string" && typeof (value as FileDescriptor).filename === "string" && typeof (value as FileDescriptor).url === "string";
+
+/**
+ * `value: undefined` means "leave this field out of the request" (an empty field the server should default).
+ * `file` is a file to send as its own part of the request instead of a value in the JSON body.
+ */
+export type Converted = { ok: true; value: unknown; file?: File } | { ok: false; message: string };
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -106,7 +135,10 @@ export function toApiValue(field: SchemaField, form: FormValue | undefined): Con
     }
     case "file":
     case "image":
-      // Uploads are not part of the JSON record contract yet (gaps8): a stored file is shown, never rewritten.
+      // A chosen file travels as its own part of the request; a removed one is `null` in the body, which the server
+      // reads as "clear it". A stored file that was not touched is left out, so it is never rewritten.
+      if (isPickedFile(form)) return { ok: true, value: undefined, file: form.picked };
+      if (isRemovedFile(form)) return { ok: true, value: null };
       return { ok: true, value: undefined };
     case "password":
       // An empty password is never sent, on create or on edit: the server refuses "" (422) and an absent key leaves
@@ -117,9 +149,12 @@ export function toApiValue(field: SchemaField, form: FormValue | undefined): Con
   }
 }
 
-/** Whether two form values are the same thing to the user: relations by identity, not by object reference. */
+/** Whether two form values are the same thing to the user: relations by identity and files by key, not by object reference. */
 export function sameFormValue(a: FormValue | undefined, b: FormValue | undefined): boolean {
   if (a === b) return true;
+  if (isPickedFile(a) || isPickedFile(b)) return isPickedFile(a) && isPickedFile(b) && a.picked === b.picked;
+  if (isRemovedFile(a) || isRemovedFile(b)) return isRemovedFile(a) && isRemovedFile(b) && a.removed.key === b.removed.key;
+  if (isStoredFile(a) && isStoredFile(b)) return a.key === b.key;
   if (Array.isArray(a) && Array.isArray(b)) {
     return a.length === b.length && a.every((item, i) => sameFormValue(item as FormValue, b[i] as FormValue));
   }

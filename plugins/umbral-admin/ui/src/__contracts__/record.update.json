@@ -31,7 +31,7 @@
         ],
         "fk_field": "post",
         "kind": "tabular",
-        "label": "CComment",
+        "label": "CComments",
         "label_singular": "CComment",
         "model": "ccomment",
         "perms": {

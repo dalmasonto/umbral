@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { json, renderApp, signedInServer, superuserBootstrap } from "@/__tests__/harness";
 import { body, fixture } from "@/__tests__/fixtures";
 import { describeRange } from "@/features/widgets/widget-filters";
-import type { WidgetCatalogEntry, WidgetData } from "@/lib/api-types";
+import type { PasswordOutcome, RecordDoc, WidgetCatalogEntry, WidgetData } from "@/lib/api-types";
 
 vi.mock("react-apexcharts", () => ({ default: () => <div data-testid="apex" /> }));
 vi.mock("apexcharts/dist/apexcharts.css", () => ({}));
@@ -511,5 +511,84 @@ describe("a custom view on the server's real answers", () => {
     renderApp({ api: signedInServer({ [VIEW]: () => json(200, twins), [DATA("alpha")]: () => card("alpha", "Alpha"), [DATA("beta")]: () => card("beta", "Beta") }), entries: ["/staff/app/views/reports/sales"] });
     // Grouped by the declared position, not by equal titles: two sections that share a name never merge into one heading.
     expect(await within(await screen.findByRole("main")).findAllByRole("heading", { level: 2, name: "Stats" })).toHaveLength(2);
+  });
+});
+
+describe("a password on the server's real answers", () => {
+  // `cpassword` is the fixtures' model with a write-only password entry (`schema.password_field`); `record.password_*` are what a write to it answers.
+  const edit = ["/staff/app/models/cpassword?record=1&mode=edit"];
+  const create = ["/staff/app/models/cpassword?mode=create"];
+  const { password: outcome, ...stored } = body<RecordDoc & { password?: PasswordOutcome }>("record.password_updated");
+  const refusal = (name: string) => (body<{ error: { fields: Record<string, string[]> } }>(name).error.fields);
+
+  /** The model as the server describes it; a read has no `password` outcome (that is on a write's answer only), so the stored doc is the update's answer without it. */
+  function passwordModel(writes: Record<string, () => Response>) {
+    const listing = body<Record<string, unknown>>("list.page_1");
+    return signedInServer({
+      "GET /staff/api/models/cpassword/schema": () => reply("schema.password_field"),
+      "GET /staff/api/models/cpassword": () => json(200, { ...listing, rows: [], row_actions: {}, facets: [], searchable: false, page: { page: 1, page_size: 10, total: 0, total_pages: 1 } }),
+      "GET /staff/api/models/cpassword/1": () => json(200, stored),
+      "GET /staff/api/models/cpassword/1/history": () => json(200, { ...body<Record<string, unknown>>("history"), entries: [] }),
+      ...writes,
+    });
+  }
+  const sent = async (api: ReturnType<typeof passwordModel>, method: string) => api.requests.filter((request) => request.method === method).map((request) => request.json());
+
+  async function changePassword(typed: string) {
+    await userEvent.click(await screen.findByRole("button", { name: "Change password" }));
+    await userEvent.type(await screen.findByLabelText(/^Password/), typed);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  }
+
+  it("a changed password is sent alone and the notice claims only what the server says it did", async () => {
+    expect(outcome, "the fixture is a model that is not the user model: it answers `changed` and no counts").toEqual({ changed: true });
+    const api = passwordModel({ "PATCH /staff/api/models/cpassword/1": () => reply("record.password_updated") });
+    renderApp({ api, entries: edit });
+    await changePassword("correct horse battery");
+
+    expect(await screen.findByText("Password changed.")).toBeInTheDocument();
+    expect(screen.queryByText(/sessions?|tokens?/i)).not.toBeInTheDocument();
+    expect(await Promise.all(await sent(api, "PATCH"))).toEqual([{ password: "correct horse battery" }]);
+  });
+
+  it("a password the policy refuses is explained, in the server's words, under the input, which stays open with what was typed", async () => {
+    const api = passwordModel({ "PATCH /staff/api/models/cpassword/1": () => reply("record.password_weak") });
+    renderApp({ api, entries: edit });
+    await userEvent.click(await screen.findByRole("button", { name: "Change password" }));
+    const input = await screen.findByLabelText(/^Password/);
+    await userEvent.type(input, "short");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const [sentence] = refusal("record.password_weak")["password"]!;
+    const alert = await screen.findByText(sentence!);
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveValue("short");
+    expect(screen.queryByText(/Password changed/)).not.toBeInTheDocument();
+  });
+
+  it("a refusal keyed on a field this form has no input for is still shown, not swallowed", async () => {
+    // The server's check of a confirmation (`password_confirm`) answers under that key; this form has one password input and no such field,
+    // so the sentence has nowhere to sit under an input and is shown as an alert that names the key it is about.
+    const api = passwordModel({ "PATCH /staff/api/models/cpassword/1": () => reply("record.password_mismatch") });
+    renderApp({ api, entries: edit });
+    await changePassword("correct horse battery");
+
+    const [sentence] = refusal("record.password_mismatch")["password_confirm"]!;
+    expect(await screen.findByRole("alert")).toHaveTextContent(`password_confirm: ${sentence}`);
+    expect(screen.queryByText(/Password changed/)).not.toBeInTheDocument();
+  });
+
+  it("a new record made with a password is created from the server's document and reports only the creation", async () => {
+    const api = passwordModel({ "POST /staff/api/models/cpassword": () => reply("record.password_created") });
+    renderApp({ api, entries: create });
+    await userEvent.type(await screen.findByLabelText(/^Login/), "ada");
+    await userEvent.type(screen.getByLabelText(/^Password/), "correct horse battery");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    // The model's singular label as the server wrote it ("CPassword"), not a lower-cased copy.
+    expect(await screen.findByText(`Created the ${body<{ label_singular: string }>("schema.password_field").label_singular}.`)).toBeInTheDocument();
+    expect(screen.queryByText(/Password changed/)).not.toBeInTheDocument();
+    expect(await Promise.all(await sent(api, "POST"))).toEqual([{ login: "ada", password: "correct horse battery" }]);
   });
 });

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import type { ListColumn } from "@/lib/api-types";
@@ -150,6 +150,7 @@ describe("long and structured values", () => {
 
 describe("files", () => {
   const descriptor = {
+    key: "uploads/invoice.pdf",
     filename: "invoice.pdf",
     size: 2048,
     mime: "application/pdf",
@@ -157,28 +158,52 @@ describe("files", () => {
     url: "/media/invoice.pdf",
     thumbnail_url: null,
     language: null,
+    width: null,
+    height: null,
   };
 
-  it("a file is a chip with its name and size, linking to it", () => {
+  it("a file is its name as a link that opens it in a new tab, with its size on hover and not in the cell", () => {
     cell({ value: descriptor, column: col("file") });
-    const link = screen.getByRole("link", { name: /invoice\.pdf/ });
+    const link = screen.getByRole("link", { name: "invoice.pdf" });
     expect(link).toHaveAttribute("href", "/media/invoice.pdf");
-    expect(link).toHaveTextContent("2 KB");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("title", "invoice.pdf (2 KB)");
+    expect(link).not.toHaveTextContent("KB");
   });
 
-  it("a file the server has no size for is its name alone: no invented '0 B'", () => {
+  it("a file stored with no recorded size says only its name, never '0 KB'", () => {
     // A file stored before the storage plugin was installed has no `media_file` row, so the server sends `size: null`.
     cell({ value: { ...descriptor, size: null }, column: col("file") });
-    const link = screen.getByRole("link", { name: /invoice\.pdf/ });
+    const link = screen.getByRole("link", { name: "invoice.pdf" });
     expect(link).toHaveTextContent(/^invoice\.pdf$/);
     expect(link).toHaveAttribute("title", "invoice.pdf");
   });
 
-  it("an image is its thumbnail", () => {
+  it("a thumbnail that cannot be loaded is the image mark in the same 24px tile, and the link keeps its name and address", () => {
     cell({
       value: { ...descriptor, filename: "logo.png", mime: "image/png", preview_kind: "image", thumbnail_url: "/media/logo.thumb.png" },
       column: col("image"),
     });
-    expect(screen.getByRole("img", { name: "logo.png" })).toHaveAttribute("src", "/media/logo.thumb.png");
+    // Still on its way: the picture is there, the mark is not.
+    const picture = screen.getByRole("img", { name: "logo.png" });
+    expect(picture.closest("a")!.querySelector("svg")).toBeNull();
+
+    fireEvent.error(picture);
+    const link = screen.getByRole("link", { name: "logo.png" });
+    expect(link).toHaveAttribute("href", "/media/invoice.pdf");
+    expect(link).toHaveClass("size-6");
+    expect(link.querySelector("svg.lucide-image")).not.toBeNull();
+    expect(screen.queryByRole("img", { name: "logo.png" })).not.toBeInTheDocument();
+  });
+
+  it("an image is its 24px thumbnail, and it links to the full picture", () => {
+    cell({
+      value: { ...descriptor, filename: "logo.png", mime: "image/png", preview_kind: "image", thumbnail_url: "/media/logo.thumb.png" },
+      column: col("image"),
+    });
+    const picture = screen.getByRole("img", { name: "logo.png" });
+    expect(picture).toHaveAttribute("src", "/media/logo.thumb.png");
+    expect(picture.closest("a")).toHaveAttribute("href", "/media/invoice.pdf");
+    expect(picture.closest("a")).toHaveClass("size-6");
   });
 });
