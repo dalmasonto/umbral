@@ -218,7 +218,7 @@ describe("one entry", () => {
     expect(router.state.location.search).toBe("?entry=1");
 
     const changes = screen.getByRole("table", { name: "" });
-    expect(within(changes).getByText("tier")).toBeInTheDocument();
+    expect(within(changes).getByText(labelOf("tier"))).toBeInTheDocument();
     expect(within(changes).getByText("Pro")).toBeInTheDocument();
     expect(within(changes).getByText("Premium")).toBeInTheDocument();
     expect(within(changes).getByText("14")).toBeInTheDocument();
@@ -351,14 +351,14 @@ describe("one entry", () => {
       expect(headers()).toEqual(["Field", "Value"]);
 
       const table = screen.getByRole("table", { name: "" });
-      expect(within(table).getByText("number")).toBeInTheDocument();
+      expect(within(table).getByText(labelOf("number"))).toBeInTheDocument();
       expect(within(table).getByText("CANCEL-005")).toBeInTheDocument();
       // The hidden field is a row of its own, one cell: it is not "empty", and it is not in the empty line.
       expect(within(table).getByText("Hidden. This field's values are never recorded.")).toBeInTheDocument();
-      expect(within(table).queryByText("coupon")).not.toBeInTheDocument();
+      expect(within(table).queryByText(labelOf("coupon"))).not.toBeInTheDocument();
       expect(within(table).queryByText("—")).not.toBeInTheDocument();
       const line = screen.getByText("2 fields left empty:").closest("p")!;
-      expect(line).toHaveTextContent("2 fields left empty: coupon, invoice.");
+      expect(line).toHaveTextContent("2 fields left empty: Coupon, Invoice.");
     });
 
     it("a delete has Field and Value, the values the record had, says the record is gone, and names the fields that were empty", async () => {
@@ -373,7 +373,7 @@ describe("one entry", () => {
       expect(headers()).toEqual(["Field", "Value"]);
       expect(screen.getByText("INV-00318")).toBeInTheDocument();
       expect(screen.getByText("peter@riftvalley.example")).toBeInTheDocument();
-      expect(screen.getByText("1 field was empty:").closest("p")).toHaveTextContent("1 field was empty: accepted_at.");
+      expect(screen.getByText("1 field was empty:").closest("p")).toHaveTextContent("1 field was empty: Accepted at.");
     });
 
     it("says 'were' for several empty fields of a delete and 'was' for one", async () => {
@@ -383,7 +383,7 @@ describe("one entry", () => {
         { field: "note", label: labelOf("note"), before: null, after: null },
       ];
       renderApp({ api: server([row({ action: "delete" })], { "1": deleted(two) }), entries: at });
-      expect((await screen.findByText("2 fields were empty:")).closest("p")).toHaveTextContent("2 fields were empty: accepted_at, note.");
+      expect((await screen.findByText("2 fields were empty:")).closest("p")).toHaveTextContent("2 fields were empty: Accepted at, Note.");
     });
 
     it("draws a value by the field's kind: a date as a date, a choice as its label, each with the stored value on hover", async () => {
@@ -440,14 +440,14 @@ describe("one entry", () => {
       expect(note).not.toHaveClass("text-muted-foreground");
 
       const changes = screen.getByRole("table", { name: "" });
-      const tier = within(changes).getByText("tier").closest("tr")!;
+      const tier = within(changes).getByText(labelOf("tier")).closest("tr")!;
       expect(within(tier).getByText("Pro")).toBeInTheDocument();
       const unknown = within(tier).getByText("Not recorded");
       expect(unknown).toHaveClass("text-muted-foreground");
       // Unknown is not empty: no dash, no "null", no "empty" in that row.
       expect(within(tier).queryByText("—")).not.toBeInTheDocument();
       expect(within(tier).queryByText(/null|empty/i)).not.toBeInTheDocument();
-      expect(within(within(changes).getByText("seats").closest("tr")!).getByText("Not recorded")).toBeInTheDocument();
+      expect(within(within(changes).getByText(labelOf("seats")).closest("tr")!).getByText("Not recorded")).toBeInTheDocument();
       // A secret column is unchanged: its one muted cell, not "Not recorded".
       const secret = screen.getByText("Hidden. This field's values are never recorded.").closest("tr")!;
       expect(within(secret).queryByText("Not recorded")).not.toBeInTheDocument();
@@ -459,7 +459,7 @@ describe("one entry", () => {
         entries: open1,
       });
       await screen.findByText("The new values were not recorded for this change.");
-      const tier = within(screen.getByRole("table", { name: "" })).getByText("tier").closest("tr")!;
+      const tier = within(screen.getByRole("table", { name: "" })).getByText(labelOf("tier")).closest("tr")!;
       expect(within(tier).getByText("Not recorded")).toBeInTheDocument();
     });
 
@@ -476,7 +476,7 @@ describe("one entry", () => {
         api: server([row()], { "1": entry({ changes: [{ field: "tier", label: labelOf("tier"), before: "Pro", after: null }] }) }),
         entries: open1,
       });
-      const tier = (await screen.findByText("tier")).closest("tr")!;
+      const tier = (await screen.findByText(labelOf("tier"))).closest("tr")!;
       expect(within(tier).getByText("—")).toBeInTheDocument();
       expect(within(tier).queryByText("Not recorded")).not.toBeInTheDocument();
       expect(screen.queryByText("The new values were not recorded for this change.")).not.toBeInTheDocument();
@@ -602,9 +602,9 @@ describe("what the list and the sheet say was changed", () => {
   it("names up to three changed fields in the Changes column and counts the rest", async () => {
     renderApp({ api: server([row({ fields: ["name", "email", "plan", "seats", "tier"] })]), entries: open });
     const line = await screen.findByRole("row", { name: /update Memberships/ });
-    expect(within(line).getByText("name, email, plan +2")).toBeInTheDocument();
+    expect(within(line).getByText("Name, Email, Plan +2")).toBeInTheDocument();
     // The whole list of names is still there on hover.
-    expect(within(line).getByText("name, email, plan +2")).toHaveAttribute("title", "name, email, plan, seats, tier");
+    expect(within(line).getByText("Name, Email, Plan +2")).toHaveAttribute("title", "Name, Email, Plan, Seats, Tier");
   });
 
   it("says how many fields a create set, not which, and 1 field in the singular", async () => {
