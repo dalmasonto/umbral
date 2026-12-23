@@ -196,6 +196,8 @@ Or read the URL from the environment (`UMBRAL_REDIS_URL`):
 let store = RedisStore::from_env().await?;
 ```
 
+The connect is bounded: two retries and a 5 second connection and response timeout, so an unreachable Redis returns an error within a few seconds instead of hanging the boot. The error says `Redis unreachable at <url>: <cause>` with any password in the URL masked (`redis://***@host:6379/0`). Before 0.0.14 the same failure took five to ten minutes to surface. The Redis cache backend and the realtime backplane connect the same way.
+
 How it works:
 
 - **Key format.** `umbral:session:<sha256hex(token)>` - same hash-before-storage invariant as `DbStore`. The raw token never leaves the cookie.

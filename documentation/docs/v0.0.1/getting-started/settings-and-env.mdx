@@ -142,6 +142,8 @@ let settings = umbral::Settings::from_env_with_secrets(secrets)?;
 let app = App::builder().settings(settings).build()?;
 ```
 
+To name a connection URL in a log line or an error without leaking its password, run it through `umbral::settings::redact_url_userinfo`: `redact_url_userinfo("postgres://alice:hunter2@db.host/app")` returns `postgres://***@db.host/app`, and a URL with no user information (`sqlite::memory:`) comes back unchanged. The Redis stores use it for their "unreachable" errors.
+
 ## Reading settings from anywhere
 
 ```rust
