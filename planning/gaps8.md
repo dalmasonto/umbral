@@ -278,4 +278,10 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
     *(src: Alpha #17230; Builder #17233, #17235, #17241, #17251; the human's ruling that the upgrade ships before 0.0.14)*
 
+95. [ ] **[LOW] umbral-logs, umbral-analytics — the default exclusions are fixed prefixes, so an admin mounted at a custom base path logs a row per bundle file**
+    - `umbral-logs` (`DEFAULT_EXCLUDE_PREFIXES`) and `umbral-analytics` (`DEFAULT_EXCLUDE_PREFIXES`) skip `/admin/assets` (changed from `/admin/static`, the server-rendered admin's mount, in the flip). The single-page admin serves its hashed bundle under `<base>/assets/`, so with `AdminPlugin::at("/staff")` every page load writes a `RequestLog` row and an analytics event per JS and CSS file. Not observed; it follows from the prefixes being literals.
+    - Fix, not done: the exclusion should come from the plugins that own the paths. The Plugin trait has no "paths that are not user traffic" hook, so the right shape is one (`Plugin::static_prefixes()` or similar, read by logs and analytics at `on_ready`), not a second literal in each. `AdminPlugin` would return `<base>/assets/`.
+    - Remove when: that hook exists and both plugins read it; then delete the literals.
+    - *(src: the admin flip, steps 2/3)*
+
 103. [x] **[MEDIUM] umbral-core (db) — `pool.max_lifetime_secs = 0` and `idle_timeout_secs = 0` never disabled connection recycling** — archived in `planning/archive/gaps8-done.md`
