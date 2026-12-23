@@ -63,6 +63,7 @@ Built-in plugins contribute their own subcommands through the `Plugin::commands(
   <Card icon="cpu" title="tasks-worker" description="umbral-tasks. Drain the task queue. --once runs one batch and exits (cron-friendly)." />
   <Card icon="clock" title="tasks-beat" description="umbral-tasks. Run the periodic-task scheduler. --once syncs schedules, runs one tick, exits." />
   <Card icon="trash-2" title="clearsessions" description="umbral-sessions. Delete all expired session rows from the database." />
+  <Card icon="key-round" title="prune-tokens" description="umbral-auth. Delete expired and idle-timed-out bearer tokens from auth_token." />
   <Card icon="folder-down" title="collectstatic" description="umbral-storage. Collect every plugin's static assets into static_root. --clear / --hashed / --storage." />
   <Card icon="wand-2" title="startpermission / startauthentication / startpagination / startthrottle" description="umbral-rest. Scaffold one of REST's four extension classes, registered and ready to wire. See rest/scaffolding-classes." />
 </CardGrid>
@@ -439,6 +440,17 @@ cargo run -- clearsessions
 ```
 
 No flags. Deletes session rows whose `expires_at` is in the past.
+
+## prune-tokens - `umbral-auth`
+
+Delete every expired bearer token from `auth_token`, and every idle one when an idle limit is configured (`AuthPlugin::token_lifetime`). Lookup only removes the token it is checking, so run this periodically (cron / a scheduled task) to keep rows that nobody presents again from piling up.
+
+```bash
+cargo run -- prune-tokens
+# -> Pruned 12 expired bearer token(s).
+```
+
+No flags. See [Bearer tokens](/docs/v0.0.1/auth/bearer-tokens) for the lifetime settings.
 
 ## collectstatic - `umbral-storage`
 
