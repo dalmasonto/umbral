@@ -282,11 +282,17 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
     /// Record an audited write against the rows `ids` names, through the tx.
     /// DELETE has no after-image; CREATE/UPDATE re-read the after-image BY PK
     /// on the tx connection (so it reflects the in-flight, uncommitted write).
+    ///
+    /// `written` is the set of columns the write SET (empty for a delete); a secret
+    /// column in it is recorded as `"changed"` with no value, because the images
+    /// read through the client-facing field policy never carry secret columns
+    /// (gaps8 #31). See `QuerySet::audit_post`.
     async fn audit_post_in_tx(
         &mut self,
         before: Vec<serde_json::Map<String, serde_json::Value>>,
         ids: &[serde_json::Value],
         action: &str,
+        written: &[&str],
     ) {
         let meta = crate::migrate::ModelMeta::for_::<T>();
         if !meta.audited {
@@ -310,7 +316,9 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         } else {
             crate::orm::dynamic::audit_pairs(&meta, before, after)
         };
-        crate::orm::audit::record_many_in_tx(&meta, action, pairs, &mut *self.tx).await;
+        let marked = crate::orm::audit::secret_columns_written(&meta, written.iter().copied());
+        crate::orm::audit::record_many_in_tx_marked(&meta, action, pairs, &marked, &mut *self.tx)
+            .await;
     }
 
     // -----------------------------------------------------------------------
@@ -404,7 +412,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         // bulk-signal buffering below moves `ids`). Runs through the tx, so it
         // rolls back with the delete it describes.
         if count > 0 {
-            self.audit_post_in_tx(audit_before, &ids, crate::orm::audit::DELETE)
+            self.audit_post_in_tx(audit_before, &ids, crate::orm::audit::DELETE, &[])
                 .await;
         }
         if !ids.is_empty() {
@@ -527,7 +535,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         // gaps6 #16: audit the soft delete as a DELETE (needs `&ids`; the bulk
         // signal below moves `ids`).
         if count > 0 {
-            self.audit_post_in_tx(audit_before, &ids, crate::orm::audit::DELETE)
+            self.audit_post_in_tx(audit_before, &ids, crate::orm::audit::DELETE, &[])
                 .await;
         }
         if !ids.is_empty() {
@@ -601,8 +609,13 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         // bulk signal below moves `ids`). The after-image is re-read by PK
         // through the tx, so it reflects the in-flight UPDATE.
         if count > 0 {
-            self.audit_post_in_tx(audit_before, &ids, crate::orm::audit::UPDATE)
-                .await;
+            self.audit_post_in_tx(
+                audit_before,
+                &ids,
+                crate::orm::audit::UPDATE,
+                &input_values.keys().map(String::as_str).collect::<Vec<_>>(),
+            )
+            .await;
         }
         if !ids.is_empty() {
             let table = T::TABLE;
@@ -668,8 +681,13 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
                 })
                 .unwrap_or_default();
             if !ids.is_empty() {
-                self.audit_post_in_tx(audit_before, &ids, crate::orm::audit::UPDATE)
-                    .await;
+                self.audit_post_in_tx(
+                    audit_before,
+                    &ids,
+                    crate::orm::audit::UPDATE,
+                    &input_values.keys().map(String::as_str).collect::<Vec<_>>(),
+                )
+                .await;
                 let table = T::TABLE;
                 self.tx.push_pending_signal(Box::new(move || {
                     Box::pin(async move {

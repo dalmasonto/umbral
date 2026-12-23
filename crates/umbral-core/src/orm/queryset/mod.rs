@@ -746,10 +746,17 @@ impl<T> QuerySet<T> {
     }
 
     /// Record an audited write against the rows `ids` names.
+    ///
+    /// `written` is the set of columns the write SET (the keys of the map given to
+    /// `update_values`, the column of an `update_expr`; empty for a delete or a
+    /// create). The before/after images come through the client-facing field
+    /// policy, which strips secret columns, so a secret column the write set is
+    /// recorded from this list as `"changed"`, with no value (gaps8 #31).
     async fn audit_post(
         before: Vec<serde_json::Map<String, JsonValue>>,
         ids: &[JsonValue],
         action: &str,
+        written: &[&str],
     ) where
         T: crate::orm::Model,
     {
@@ -775,7 +782,8 @@ impl<T> QuerySet<T> {
         } else {
             crate::orm::dynamic::audit_pairs(&meta, before, after)
         };
-        crate::orm::audit::record_many(&meta, action, pairs).await;
+        let marked = crate::orm::audit::secret_columns_written(&meta, written.iter().copied());
+        crate::orm::audit::record_many_marked(&meta, action, pairs, &marked).await;
     }
 
     /// Predicates the ORM adds on its own, independent of what the caller
@@ -4290,7 +4298,7 @@ impl<T: Model> QuerySet<T> {
         };
         let count = ids.len() as u64;
         if !ids.is_empty() {
-            Self::audit_post(audit_before, &ids, crate::orm::audit::DELETE).await;
+            Self::audit_post(audit_before, &ids, crate::orm::audit::DELETE, &[]).await;
 
             // gaps3 #29 / gaps6 #14: PER-ROW `post_delete:<table>`, not only the
             // bulk signal. `save()` and `update_or_create()` emit per-row signals;
@@ -4436,7 +4444,7 @@ impl<T: Model> QuerySet<T> {
         };
         let count = ids.len() as u64;
         if !ids.is_empty() {
-            Self::audit_post(audit_before, &ids, crate::orm::audit::UPDATE).await;
+            Self::audit_post(audit_before, &ids, crate::orm::audit::UPDATE, &[col_name]).await;
             crate::signals::emit_bulk_post_save::<T>(ids, false).await;
         }
         Ok(count)
@@ -4581,7 +4589,13 @@ impl<T: Model> QuerySet<T> {
                 })
                 .unwrap_or_default();
             if !ids.is_empty() {
-                Self::audit_post(audit_before, &ids, crate::orm::audit::UPDATE).await;
+                Self::audit_post(
+                    audit_before,
+                    &ids,
+                    crate::orm::audit::UPDATE,
+                    &input_values.keys().map(String::as_str).collect::<Vec<_>>(),
+                )
+                .await;
                 crate::signals::emit_bulk_post_save::<T>(ids, false).await;
             }
             for row in &rows {
@@ -4712,7 +4726,13 @@ impl<T: Model> QuerySet<T> {
         };
         let count = ids.len() as u64;
         if !ids.is_empty() {
-            Self::audit_post(audit_before, &ids, crate::orm::audit::UPDATE).await;
+            Self::audit_post(
+                audit_before,
+                &ids,
+                crate::orm::audit::UPDATE,
+                &input_values.keys().map(String::as_str).collect::<Vec<_>>(),
+            )
+            .await;
             crate::signals::emit_bulk_post_save::<T>(ids, false).await;
         }
         Ok(count)
@@ -4824,7 +4844,7 @@ impl<T: Model> QuerySet<T> {
         };
         let count = ids.len() as u64;
         if !ids.is_empty() {
-            Self::audit_post(audit_before, &ids, crate::orm::audit::DELETE).await;
+            Self::audit_post(audit_before, &ids, crate::orm::audit::DELETE, &[]).await;
             crate::signals::emit_bulk_post_delete::<T>(ids).await;
         }
         Ok(count)
@@ -5802,7 +5822,7 @@ impl<T: Model> Manager<T> {
         };
         let count = ids.len() as u64;
         if !ids.is_empty() {
-            QuerySet::<T>::audit_post(Vec::new(), &ids, crate::orm::audit::CREATE).await;
+            QuerySet::<T>::audit_post(Vec::new(), &ids, crate::orm::audit::CREATE, &[]).await;
             crate::signals::emit_bulk_post_save::<T>(ids, true).await;
         }
         Ok(count)

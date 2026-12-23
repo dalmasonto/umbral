@@ -3028,12 +3028,24 @@ impl<'a> DynQuerySet<'a> {
         // Boxed because the audit row is itself written through `insert_json` —
         // a real cycle. It terminates: the audit table is not `audited`, so
         // `record` returns before writing another.
-        Box::pin(crate::orm::audit::record(
+        //
+        // gaps8 #31: `out` is the row as a CLIENT may see it, so it cannot carry the
+        // secret columns this insert wrote. Derive their `"changed"` markers from the
+        // write set (the post-normalisation body) instead of reading a secret value
+        // back; a null secret is not a recorded value, as on the typed create path.
+        let marked = crate::orm::audit::secret_columns_written(
+            self.meta,
+            body.iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, _)| k.as_str()),
+        );
+        Box::pin(crate::orm::audit::record_marked(
             self.meta,
             &crate::orm::audit::pk_of(self.meta, &out),
             crate::orm::audit::CREATE,
             None,
             Some(&out),
+            &marked,
         ))
         .await;
         Ok(out)
@@ -3679,7 +3691,22 @@ impl<'a> DynQuerySet<'a> {
                 None => Vec::new(),
             };
             let pairs = audit_pairs(self.meta, audit_before, after);
-            crate::orm::audit::record_many(self.meta, crate::orm::audit::UPDATE, pairs).await;
+            // gaps8 #31: both images above come through the client-facing field
+            // policy, which strips secret columns, so `diff` cannot see them. Mark
+            // the secret columns this update SET (from the post-normalisation body,
+            // never by reading a value back); an unchanged value written again
+            // still records "changed", which is the honest answer for an audit trail.
+            let marked = crate::orm::audit::secret_columns_written(
+                self.meta,
+                body.keys().map(String::as_str),
+            );
+            crate::orm::audit::record_many_marked(
+                self.meta,
+                crate::orm::audit::UPDATE,
+                pairs,
+                &marked,
+            )
+            .await;
         }
 
         // audit_2 core-orm #4 — report the UPDATE's real affected-row

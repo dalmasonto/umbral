@@ -169,7 +169,19 @@ fn diff(
     after: Option<&Map<String, Value>>,
 ) -> Value {
     let is_skip = |k: &str| meta.audit_skip_fields.iter().any(|f| f == k);
-    let is_redact = |k: &str| meta.audit_redact_fields.iter().any(|f| f == k);
+    // gaps8 #31: a column that is secret everywhere else must not be copied into
+    // the audit trail either. `#[umbral(secret)]`, a `Masked<T>` (secret by
+    // construction) and the hard-denied `password_hash` name are recorded as
+    // `"changed"` with no old or new value, exactly like an explicit
+    // `audit = "redact"`. Requiring the second annotation next to `secret` is how
+    // the first one ends up leaking: nobody remembers to write both.
+    let is_redact = |k: &str| {
+        meta.audit_redact_fields.iter().any(|f| f == k)
+            || meta
+                .fields
+                .iter()
+                .any(|c| c.name == k && crate::orm::secrets::is_secret_column(c))
+    };
     let mut out = Map::new();
     match (before, after) {
         (None, Some(a)) => {
@@ -286,7 +298,23 @@ pub async fn record(
     before: Option<&Map<String, Value>>,
     after: Option<&Map<String, Value>>,
 ) {
-    let Some(body) = audit_body(meta, row_pk, action, before, after) else {
+    record_marked(meta, row_pk, action, before, after, &[]).await;
+}
+
+/// [`record`] for a write whose before/after images cannot carry the secret
+/// columns it touched (the dynamic and bulk paths read their images through the
+/// client-facing field policy, which strips them). `marked` names the secret
+/// columns the write SET; each is recorded as `"changed"` with no value, the same
+/// shape the typed single-row path produces. See [`secret_columns_written`].
+pub(crate) async fn record_marked(
+    meta: &ModelMeta,
+    row_pk: &str,
+    action: &str,
+    before: Option<&Map<String, Value>>,
+    after: Option<&Map<String, Value>>,
+    marked: &[String],
+) {
+    let Some(body) = audit_body(meta, row_pk, action, before, after, marked) else {
         return;
     };
     let audit = audit_meta();
@@ -316,7 +344,20 @@ pub async fn record_in_tx(
     after: Option<&Map<String, Value>>,
     tx: &mut crate::db::Transaction,
 ) {
-    let Some(body) = audit_body(meta, row_pk, action, before, after) else {
+    record_in_tx_marked(meta, row_pk, action, before, after, &[], tx).await;
+}
+
+/// Transaction-bound sibling of [`record_marked`].
+pub(crate) async fn record_in_tx_marked(
+    meta: &ModelMeta,
+    row_pk: &str,
+    action: &str,
+    before: Option<&Map<String, Value>>,
+    after: Option<&Map<String, Value>>,
+    marked: &[String],
+    tx: &mut crate::db::Transaction,
+) {
+    let Some(body) = audit_body(meta, row_pk, action, before, after, marked) else {
         return;
     };
     let audit = audit_meta();
@@ -370,11 +411,23 @@ fn audit_body(
     action: &str,
     before: Option<&Map<String, Value>>,
     after: Option<&Map<String, Value>>,
+    marked: &[String],
 ) -> Option<Map<String, Value>> {
     if !meta.audited {
         return None;
     }
-    let changes = diff(meta, before, after);
+    let mut changes = diff(meta, before, after);
+    // gaps8 #31: a write path that reads its images through the client-facing
+    // field policy never sees the secret columns it wrote, so `diff` cannot
+    // detect them. It passes the secret columns the write SET instead, and each
+    // is recorded as `"changed"` with no value, the shape `diff` produces for a
+    // secret column on the typed single-row path. An entry `diff` already made is
+    // left alone.
+    if let Some(obj) = changes.as_object_mut() {
+        for name in marked {
+            obj.entry(name.clone()).or_insert_with(|| json!("changed"));
+        }
+    }
     // An update that changed nothing (or only touched `audit = "skip"` fields)
     // is not an event worth a row.
     if action == UPDATE && changes.as_object().is_some_and(Map::is_empty) {
@@ -422,11 +475,28 @@ pub async fn record_many(
         Option<Map<String, Value>>,
     )>,
 ) {
+    record_many_marked(meta, action, rows, &[]).await;
+}
+
+/// [`record_many`] where every matched row also gets the `marked` secret-column
+/// entries (see [`record_marked`]). A bulk write sets the same columns on every
+/// row it matches, so one list serves them all.
+#[allow(clippy::type_complexity)]
+pub(crate) async fn record_many_marked(
+    meta: &ModelMeta,
+    action: &str,
+    rows: Vec<(
+        String,
+        Option<Map<String, Value>>,
+        Option<Map<String, Value>>,
+    )>,
+    marked: &[String],
+) {
     if !meta.audited {
         return;
     }
     for (pk, before, after) in rows {
-        record(meta, &pk, action, before.as_ref(), after.as_ref()).await;
+        record_marked(meta, &pk, action, before.as_ref(), after.as_ref(), marked).await;
     }
 }
 
@@ -444,12 +514,61 @@ pub async fn record_many_in_tx(
     )>,
     tx: &mut crate::db::Transaction,
 ) {
+    record_many_in_tx_marked(meta, action, rows, &[], tx).await;
+}
+
+/// Transaction-bound sibling of [`record_many_marked`].
+#[allow(clippy::type_complexity)]
+pub(crate) async fn record_many_in_tx_marked(
+    meta: &ModelMeta,
+    action: &str,
+    rows: Vec<(
+        String,
+        Option<Map<String, Value>>,
+        Option<Map<String, Value>>,
+    )>,
+    marked: &[String],
+    tx: &mut crate::db::Transaction,
+) {
     if !meta.audited {
         return;
     }
     for (pk, before, after) in rows {
-        record_in_tx(meta, &pk, action, before.as_ref(), after.as_ref(), tx).await;
+        record_in_tx_marked(
+            meta,
+            &pk,
+            action,
+            before.as_ref(),
+            after.as_ref(),
+            marked,
+            tx,
+        )
+        .await;
     }
+}
+
+/// The secret columns a write SETS, for [`record_marked`] and friends.
+///
+/// `written` is the set of column names the write targets: the body of a dynamic
+/// create or update, or the map handed to a typed bulk `update_values`. A column
+/// counts when [`is_secret_column`](crate::orm::secrets::is_secret_column) holds
+/// for it (`#[umbral(secret)]`, any `Masked<T>`, or the hard-denied name), so the
+/// audit trail learns THAT a secret was written without the write path ever reading
+/// a secret value back through the client-facing field policy.
+///
+/// The marker means "this secret was written": writing the same value again still
+/// records `"changed"`, which is the honest answer for an audit trail.
+pub(crate) fn secret_columns_written<'a>(
+    meta: &ModelMeta,
+    written: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    let written: Vec<&str> = written.into_iter().collect();
+    meta.fields
+        .iter()
+        .filter(|c| crate::orm::secrets::is_secret_column(c))
+        .filter(|c| written.contains(&c.name.as_str()))
+        .map(|c| c.name.clone())
+        .collect()
 }
 
 /// `pk IN (…)` for the rows an audited write touched.
