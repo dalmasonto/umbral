@@ -145,7 +145,8 @@ async fn a_new_person_has_the_default_preferences_and_no_hidden_columns() {
 
     let prefs = prefs_of(&fresh).await;
 
-    assert_eq!(prefs["density"], "comfortable", "{prefs}");
+    assert_eq!(prefs["theme"], "system", "{prefs}");
+    assert_eq!(prefs["density"], "compact", "{prefs}");
     assert_eq!(prefs["sidebar_collapsed"], false, "{prefs}");
     assert_eq!(prefs["hidden_columns"], json!({}), "{prefs}");
 }

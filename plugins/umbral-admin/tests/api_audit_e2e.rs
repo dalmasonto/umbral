@@ -263,11 +263,17 @@ async fn an_update_is_recorded_against_the_person_who_made_it_not_the_creator() 
     assert_admin_event(&events[0], "create", f.alice_id);
     assert_admin_event(&events[1], "update", f.bob_id);
     assert_eq!(events[1]["fields"], json!(["title"]), "{}", events[1]);
+    assert_eq!(
+        events[1]["field_labels"],
+        json!(["Title"]),
+        "the labels follow the names: {}",
+        events[1]
+    );
 
     let detail = event_detail(&events[1]).await;
     assert_eq!(
         detail["changes"],
-        json!([{ "field": "title", "before": "before", "after": "after" }]),
+        json!([{ "field": "title", "label": "Title", "before": "before", "after": "after" }]),
         "{detail}"
     );
 }
@@ -363,6 +369,7 @@ async fn an_inline_row_saved_with_its_parent_is_recorded_on_the_child() {
     assert_eq!(actions(&events), vec!["create", "update"], "{events:?}");
     assert_admin_event(&events[1], "update", f.bob_id);
     assert_eq!(events[1]["fields"], json!(["qty"]), "{}", events[1]);
+    assert_eq!(events[1]["field_labels"], json!(["Qty"]), "{}", events[1]);
 }
 
 /// The audit row is written in the same transaction as the write it describes,
@@ -449,7 +456,7 @@ async fn a_password_change_is_recorded_as_changed_and_the_hash_is_never_shown() 
     let detail = event_detail(&events[0]).await;
     assert_eq!(
         detail["changes"],
-        json!([{ "field": "pw", "redacted": true }]),
+        json!([{ "field": "pw", "label": "Pw", "redacted": true }]),
         "a secret column is changed, with no value: {detail}"
     );
     // Neither the new password nor its hash reaches the Audit log.

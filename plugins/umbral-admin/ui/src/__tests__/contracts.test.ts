@@ -211,8 +211,43 @@ describe("what the fixtures pin that the SPA relies on", () => {
   });
 });
 
+describe("what the file and label fixtures pin that the SPA relies on", () => {
+  /** Every `url` and `thumbnail_url` in a fixture body, wherever it sits (a record's value, an `uploaded` descriptor, the editor's answer). */
+  const urlsIn = (value: unknown): string[] =>
+    Array.isArray(value)
+      ? value.flatMap(urlsIn)
+      : value !== null && typeof value === "object"
+        ? Object.entries(value).flatMap(([key, item]) => ((key === "url" || key === "thumbnail_url") && typeof item === "string" ? [item] : urlsIn(item)))
+        : [];
+
+  /** A path on this origin, under the admin's files route, with an expiry and a signature: the shape a stored file's address has. */
+  const signedSameOrigin = (url: string) => /^\/admin\/api\/files\/[^?]+\?exp=[^&]+&sig=.+$/.test(url) && !/^[a-z][a-z0-9+.-]*:|^\/\//i.test(url);
+
+  it("a stored file's address is a signed path on this origin, never another site's: the policy would block a picture from one", () => {
+    for (const name of ["record.file_descriptor", "record.file_created", "upload.editor_image"]) {
+      const urls = urlsIn(fixture(name).body);
+      expect(urls.length, `${name} carries a url`).toBeGreaterThan(0);
+      for (const url of urls) expect(signedSameOrigin(url), `${name}: ${url}`).toBe(true);
+    }
+  });
+
+  it("the address check refuses another site's, a protocol-relative one, an unsigned one and an unexpiring one", () => {
+    for (const bad of ["https://cdn.test/uploads/ada.png", "//cdn.test/uploads/ada.png", "/admin/api/files/uploads/ada.png", "/admin/api/files/uploads/ada.png?sig=abc", "/media/uploads/ada.png?exp=1&sig=abc"]) {
+      expect(signedSameOrigin(bad), bad).toBe(false);
+    }
+    expect(signedSameOrigin("/admin/api/files/uploads/ada.png?exp=1800&sig=abc")).toBe(true);
+  });
+
+  it("the primary key's label is `ID`, as it is drawn in a list header and in the audit trail", () => {
+    const schema = fixture("schema.cpost").body as { fields: Array<{ name: string; label: string; primary_key: boolean }> };
+    expect(schema.fields.find((field) => field.primary_key)!.label).toBe("ID");
+    const created = fixture("audit.detail_created").body as { fields: string[]; field_labels: string[] };
+    expect(created.field_labels[created.fields.indexOf("id")]).toBe("ID");
+  });
+});
+
 describe("what the audit and system fixtures pin that the SPA relies on", () => {
-  type Entry = { after_unavailable: boolean; erased: boolean; actor: unknown; changes: Array<Record<string, unknown>>; fields: string[] };
+  type Entry = { after_unavailable: boolean; erased: boolean; actor: unknown; changes: Array<Record<string, unknown> & { field: string; label: string }>; fields: string[]; field_labels: string[] };
   const entry = (name: string) => fixture(name).body as Entry;
 
   it("an event whose new values were not recorded has `after` ABSENT on its shown changes, never null", () => {
@@ -236,9 +271,33 @@ describe("what the audit and system fixtures pin that the SPA relies on", () => 
     expect(erased.fields).toEqual([]);
   });
 
-  it("a secret field is `{field, redacted: true}` and carries no value", () => {
+  it("a secret field is `{field, label, redacted: true}` and carries no value", () => {
     const withheld = entry("audit.detail_after_unavailable").changes.find((change) => "redacted" in change)!;
-    expect(withheld).toEqual({ field: expect.any(String), redacted: true });
+    // Exact: a `before` or an `after` on a secret field would be a leak, so any key beyond these three fails this.
+    expect(withheld).toEqual({ field: expect.any(String), label: expect.any(String), redacted: true });
+  });
+
+  /** What is wrong with an event's labels: not one per field, or a change that carries another field's label. */
+  const labelProblems = (event: Pick<Entry, "fields" | "field_labels" | "changes">): string[] => [
+    ...(event.field_labels.length === event.fields.length ? [] : [`${event.field_labels.length} labels for ${event.fields.length} fields`]),
+    ...event.changes.filter((change) => change.label !== event.field_labels[event.fields.indexOf(change.field)]).map((change) => `${change.field} is labelled "${change.label}"`),
+  ];
+
+  it("every event names its fields by label, in the same order as `fields`, and each change carries the label of its own field", () => {
+    const rows = (fixture("audit.list").body as { rows: Array<{ fields: string[]; field_labels: string[] }> }).rows;
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row.field_labels).toHaveLength(row.fields.length);
+
+    const details = files.filter((file) => file.startsWith("audit.detail"));
+    expect(details.length).toBeGreaterThan(0);
+    for (const name of details) expect(labelProblems(entry(name)), name).toEqual([]);
+  });
+
+  it("the label check names a count that does not match and a change that carries another field's label", () => {
+    const created = entry("audit.detail_created");
+    expect(labelProblems({ ...created, field_labels: created.field_labels.slice(1) })[0]).toMatch(/labels for \d+ fields/);
+    const swapped = { ...created, field_labels: [...created.field_labels].reverse() };
+    expect(labelProblems(swapped).join(" ")).toMatch(/is labelled/);
   });
 
   it("an event with nobody signed in has a null actor, and the no_actor list is all of them", () => {

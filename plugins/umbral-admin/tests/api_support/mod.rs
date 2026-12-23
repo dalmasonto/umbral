@@ -427,8 +427,9 @@ pub async fn grant_perm(
 /// By default a fixture that differs from, or is missing next to, the real
 /// answer FAILS the test. `UPDATE_CONTRACTS=1` rewrites them instead, so a
 /// deliberate change to the wire shows up as a reviewable diff of the fixture.
-/// Only what is volatile is normalised: a timestamp becomes `"<timestamp>"` and
-/// a CSRF token `"<token>"`; keys are sorted so the files do not depend on how
+/// Only what is volatile is normalised: a timestamp becomes `"<timestamp>"`, a
+/// CSRF token `"<token>"` and the `exp` and `sig` of a signed file URL
+/// `<exp>` and `<sig>`; keys are sorted so the files do not depend on how
 /// `serde_json` was built. A resolved filter's `active_start` / `active_end`, a
 /// request's own `start` / `end` and every id are kept: they are the contract.
 pub struct Contracts {
@@ -544,6 +545,14 @@ fn scrub(value: &mut serde_json::Value, key: Option<&str>) {
         serde_json::Value::String(s) => {
             if key == Some("token") {
                 *s = "<token>".to_string();
+            } else if key == Some("url")
+                && let Some(i) = s.find("?exp=")
+                && s[..i].contains("/api/files/")
+            {
+                // A signed file URL (gaps8 #112): the path is the contract; the
+                // expiry and the signature change with the clock.
+                s.truncate(i);
+                s.push_str("?exp=<exp>&sig=<sig>");
             } else if !matches!(key, Some("active_start" | "active_end" | "start" | "end"))
                 && looks_like_a_timestamp(s)
             {

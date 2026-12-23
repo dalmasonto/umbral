@@ -125,8 +125,8 @@ async fn bootstrap_describes_the_signed_in_staff_user_and_the_admin() {
     assert_eq!(b["perms"]["codenames"], serde_json::json!([]));
 
     // Defaults for a user who has never saved a preference.
-    assert_eq!(b["prefs"]["theme"], "dark");
-    assert_eq!(b["prefs"]["density"], "comfortable");
+    assert_eq!(b["prefs"]["theme"], "system");
+    assert_eq!(b["prefs"]["density"], "compact");
     assert_eq!(b["prefs"]["sidebar_collapsed"], false);
 
     // The developer's branding, as configured on AdminPlugin.

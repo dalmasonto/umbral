@@ -7,14 +7,20 @@
     "changes": [
       {
         "field": "code",
+        "label": "Code",
         "redacted": true
       },
       {
         "before": "Old",
-        "field": "label"
+        "field": "label",
+        "label": "Label"
       }
     ],
     "erased": false,
+    "field_labels": [
+      "Code",
+      "Label"
+    ],
     "fields": [
       "code",
       "label"

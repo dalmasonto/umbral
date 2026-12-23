@@ -50,6 +50,7 @@ mod csrf;
 mod custom_views;
 mod dashboard;
 mod error;
+mod file_url;
 mod gate;
 mod history;
 mod inline_rows;
@@ -149,6 +150,7 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
     let router = audit::mount(router, base);
     let router = palette::mount(router, base);
     let router = custom_views::mount(router, base);
+    let router = file_url::mount(router, base);
     let router = system::mount(router, base);
     // Everything else under `<base>/api/` is the API's own 404, in its error envelope, for every
     // method. Without these the single-page admin's catch-all (`<base>/{*path}`) would answer a
@@ -196,6 +198,7 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
     specs.extend(audit::route_specs(base));
     specs.extend(palette::route_specs(base));
     specs.extend(custom_views::route_specs(base));
+    specs.extend(file_url::route_specs(base));
     specs.extend(system::route_specs(base));
     specs
 }

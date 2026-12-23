@@ -413,12 +413,12 @@ pub struct AuthUser {
     pub is_superuser: bool,
     #[umbral(help = "Set when the account is created.")]
     pub date_joined: DateTime<Utc>,
-    #[umbral(help = "Stamped on every successful login; NULL until the first one.")]
+    #[umbral(help = "Empty until the first login.")]
     pub last_login: Option<DateTime<Utc>>,
     /// When this user's email was verified, NULL until they complete the
     /// verification flow. Tracked always; only enforced when the plugin is
     /// built with `require_verified_email()`.
-    #[umbral(help = "When the email was verified; NULL until the verification flow completes.")]
+    #[umbral(help = "Empty until the email is verified.")]
     pub email_verified_at: Option<DateTime<Utc>>,
 }
 
