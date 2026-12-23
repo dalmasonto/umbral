@@ -1,0 +1,203 @@
+#!/usr/bin/env node
+/**
+ * Measures the admin SPA under the production Content-Security-Policy, in a real browser.
+ *
+ * It builds the UI into a scratch directory (never `dist/`), serves it with a mock API answered from the contract fixtures and the
+ * policy `SecurityPlugin::production_hardened()` sends (`default-src 'self'; ...`, so no inline <style> and no inline style
+ * attributes), drives a private headless Chrome through the main screens over the DevTools protocol, and prints every
+ * `securitypolicyviolation` it sees. It exits non-zero if there is one.
+ *
+ *   npm run check:csp            Chrome is found as google-chrome / chromium, or set CHROME=/path/to/chrome
+ *   SHOTS=/tmp/shots npm run check:csp   also writes a screenshot of each screen there
+ *
+ * The unit suite (src/__tests__/csp.test.tsx) pins the three known causes; this is the measurement that finds the next one.
+ */
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const CONTRACTS = join(ROOT, "src", "__contracts__");
+const BASE = "/admin";
+const CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+const fixture = (name) => JSON.parse(readFileSync(join(CONTRACTS, `${name}.json`), "utf8")).body;
+const entry = (key, title, kind, cols = 6) => ({ key, title, kind, default_span: { cols, rows: 1 }, span: { cols, rows: 1 }, filters: [] });
+const CATALOG = [entry("card", "Revenue", "card", 4), entry("line", "Signups", "line"), entry("bar", "Orders", "bar"), entry("donut", "Status", "donut", 4), entry("radial", "Goal", "radial", 4), entry("heat", "Traffic", "heatmap", 4), entry("table", "Recent", "table", 12)];
+const DAYS = Array.from({ length: 14 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`);
+const PAYLOADS = {
+  card: { kind: "card", value: "811.22", unit: "USD", icon: "users", subtitle: "Last 30 days", delta_percent: 4.2, delta_label: "vs previous", sparkline: [1, 3, 2, 5, 4, 6] },
+  line: { kind: "line", x_type: "date", series: [{ name: "Signups", points: DAYS.map((x, i) => ({ x, y: ((i * 3) % 7) + 2 })) }, { name: "Churn", points: DAYS.map((x, i) => ({ x, y: (i % 4) + 1 })) }] },
+  bar: { kind: "bar", x_type: "date", series: [{ name: "Orders", points: DAYS.map((x, i) => ({ x, y: ((i * 5) % 9) + 3 })) }] },
+  donut: { kind: "donut", slices: [{ label: "Paid", value: 60 }, { label: "Open", value: 30 }, { label: "Void", value: 10 }] },
+  radial: { kind: "radial", tracks: [{ label: "Goal", value: 73 }] },
+  heat: { kind: "heatmap", rows: [{ name: "Mon", cells: [{ x: "00", y: 1 }, { x: "06", y: 5 }, { x: "12", y: 3 }] }, { name: "Tue", cells: [{ x: "00", y: 2 }, { x: "06", y: 4 }, { x: "12", y: 6 }] }] },
+  table: { kind: "table", columns: [{ key: "a", label: "Name" }, { key: "b", label: "Total" }], rows: [{ a: "Alpha", b: "12" }, { a: "Beta", b: "7" }], view_all_url: null },
+};
+
+// -- the screens, and what to do on each --------------------------------------------------------------------------
+const wait = (ms) => ({ wait: ms });
+const press = (key) => ({ keydown: key });
+const click = (selector) => ({ click: selector });
+const SCREENS = [
+  { name: "dashboard (every widget kind)", path: "/admin/app/", steps: [wait(3500)] },
+  { name: "search dialog open", path: "/admin/app/", steps: [wait(1500), press("k"), wait(1200)] },
+  { name: "account menu open", path: "/admin/app/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
+  { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)] },
+  { name: "record sheet open", path: "/admin/app/models/cpost?record=1", steps: [wait(3000)] },
+  { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)] },
+];
+
+// -- the mock server ----------------------------------------------------------------------------------------------
+function serve(dist) {
+  const json = (res, status, body) => {
+    res.writeHead(status, { "content-type": "application/json", "content-security-policy": CSP });
+    res.end(JSON.stringify(body));
+  };
+  const types = { ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml" };
+  const server = createServer((req, res) => {
+    const path = (req.url ?? "/").split("?")[0];
+    if (path.startsWith(`${BASE}/api/`)) {
+      const api = path.slice(`${BASE}/api`.length);
+      if (api === "/bootstrap") return json(res, 200, fixture("bootstrap.signed_in"));
+      if (api === "/nav") return json(res, 200, fixture("nav"));
+      if (api === "/search") return json(res, 200, { results: [], truncated: false });
+      if (api === "/dashboard/catalog") return json(res, 200, CATALOG);
+      const widget = /^\/dashboard\/widgets\/(\w+)\/data$/.exec(api);
+      if (widget && PAYLOADS[widget[1]]) {
+        const key = widget[1];
+        return json(res, 200, { key, kind: PAYLOADS[key].kind, title: CATALOG.find((e) => e.key === key).title, payload: PAYLOADS[key], exportable: false, filters: [] });
+      }
+      if (api === "/models/cpost/schema") return json(res, 200, fixture("schema.cpost"));
+      if (api === "/models/cpost") return json(res, 200, fixture("list.page_1"));
+      if (api === "/models/cpost/1") return json(res, 200, fixture("record.detail"));
+      if (api === "/models/cpost/1/history") return json(res, 200, fixture("history"));
+      return json(res, 404, { error: { code: "not_found", message: `mock API has no ${api}` } });
+    }
+    const rel = path.startsWith(`${BASE}/app/`) ? path.slice(`${BASE}/app/`.length) : null;
+    if (rel === null) return json(res, 404, { error: { code: "not_found", message: path } });
+    try {
+      if (rel && statSync(join(dist, rel)).isFile()) {
+        res.writeHead(200, { "content-type": types[extname(rel)] ?? "application/octet-stream", "content-security-policy": CSP });
+        return res.end(readFileSync(join(dist, rel)));
+      }
+    } catch {
+      /* not a file: the SPA's index answers every page */
+    }
+    const boot = JSON.stringify({ adminBase: BASE, appBase: `${BASE}/app`, apiBase: `${BASE}/api` }).replaceAll('"', "&quot;");
+    const html = readFileSync(join(dist, "index.html"), "utf8").replace("<!--umbral-admin:bootstrap-->", `<base href="${BASE}/app/">\n<meta name="umbral-admin" content="${boot}">`);
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP });
+    res.end(html);
+  });
+  return new Promise((ok) => server.listen(0, "127.0.0.1", () => ok(server)));
+}
+
+// -- Chrome over the DevTools protocol ----------------------------------------------------------------------------
+const COLLECT = `window.__csp = [];
+document.addEventListener('securitypolicyviolation', (e) => window.__csp.push({ directive: e.violatedDirective, blocked: e.blockedURI,
+  source: (e.sourceFile || '').split('/').pop(), line: e.lineNumber, col: e.columnNumber }), true);`;
+
+function findChrome() {
+  for (const candidate of [process.env.CHROME, "google-chrome", "google-chrome-stable", "chromium", "chromium-browser"].filter(Boolean)) {
+    if (spawnSync(candidate, ["--version"], { stdio: "ignore" }).status === 0) return candidate;
+  }
+  throw new Error("No Chrome found: install google-chrome or chromium, or set CHROME=/path/to/chrome");
+}
+
+async function connect(port) {
+  for (let i = 0; i < 100; i += 1) {
+    try {
+      const tabs = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+      const page = tabs.find((tab) => tab.type === "page");
+      if (page) return page.webSocketDebuggerUrl;
+    } catch {
+      /* Chrome is still starting */
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error("Chrome did not open its debugging port");
+}
+
+function client(url) {
+  const socket = new WebSocket(url);
+  let id = 0;
+  const pending = new Map();
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    if (message.id !== undefined) pending.get(message.id)?.(message);
+  });
+  const opened = new Promise((ok) => socket.addEventListener("open", ok));
+  return opened.then(() => ({
+    call: (method, params = {}) => new Promise((ok) => { id += 1; pending.set(id, ok); socket.send(JSON.stringify({ id, method, params })); }),
+    close: () => socket.close(),
+  }));
+}
+
+const snippet = (dist, v) => {
+  try {
+    const line = readFileSync(join(dist, "assets", v.source), "utf8").split("\n")[v.line - 1] ?? "";
+    return line.slice(Math.max(0, v.col - 71), v.col + 50);
+  } catch {
+    return "";
+  }
+};
+
+// -- main ---------------------------------------------------------------------------------------------------------
+const work = mkdtempSync(join(tmpdir(), "umbral-csp-"));
+const dist = join(work, "dist");
+let chrome;
+let server;
+let failed = false;
+try {
+  console.log("building the UI into a scratch directory…");
+  const built = spawnSync("npx", ["vite", "build", "--outDir", dist, "--emptyOutDir"], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
+  if (built.status !== 0) throw new Error("vite build failed");
+
+  server = await serve(dist);
+  const appPort = server.address().port;
+  const debugPort = 9222 + Math.floor(Math.random() * 500);
+  chrome = spawn(findChrome(), ["--headless=new", "--disable-gpu", "--no-sandbox", `--user-data-dir=${join(work, "profile")}`, `--remote-debugging-port=${debugPort}`, "--window-size=1400,1000", "about:blank"], { stdio: "ignore" });
+  const cdp = await client(await connect(debugPort));
+  await cdp.call("Page.enable");
+  await cdp.call("Runtime.enable");
+  await cdp.call("Page.addScriptToEvaluateOnNewDocument", { source: COLLECT });
+  if (process.env.SHOTS) mkdirSync(process.env.SHOTS, { recursive: true });
+
+  let total = 0;
+  for (const screen of SCREENS) {
+    await cdp.call("Page.navigate", { url: `http://127.0.0.1:${appPort}${screen.path}` });
+    for (const step of screen.steps) {
+      if (step.wait) await new Promise((r) => setTimeout(r, step.wait));
+      if (step.keydown) await cdp.call("Runtime.evaluate", { expression: `document.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(step.keydown)}, ctrlKey: true, bubbles: true }))` });
+      if (step.click) await cdp.call("Runtime.evaluate", { expression: `document.querySelector(${JSON.stringify(step.click)})?.click()` });
+    }
+    const found = JSON.parse((await cdp.call("Runtime.evaluate", { expression: "JSON.stringify(window.__csp)", returnByValue: true })).result.result.value);
+    const h1 = (await cdp.call("Runtime.evaluate", { expression: "document.querySelector('h1')?.textContent ?? '(no h1)'", returnByValue: true })).result.result.value;
+    if (process.env.SHOTS) {
+      const shot = await cdp.call("Page.captureScreenshot", { format: "png" });
+      writeFileSync(join(process.env.SHOTS, `${screen.name.split(" ")[0]}-${SCREENS.indexOf(screen)}.png`), Buffer.from(shot.result.data, "base64"));
+    }
+    console.log(`\n${found.length === 0 ? "ok " : "FAIL"}  ${screen.name}: ${found.length} violation(s), page h1 ${JSON.stringify(h1)}`);
+    const distinct = new Map();
+    for (const v of found) {
+      const key = `${v.directive} blocked=${v.blocked} from=${v.source}\n        at ...${snippet(dist, v)}...`;
+      distinct.set(key, (distinct.get(key) ?? 0) + 1);
+    }
+    for (const [key, count] of distinct) console.log(`   x${count}  ${key}`);
+    total += found.length;
+  }
+  failed = total > 0;
+  console.log(failed ? `\n${total} violation(s) under: ${CSP}` : `\nno violations under: ${CSP}`);
+  cdp.close();
+} catch (error) {
+  console.error(String(error?.stack ?? error));
+  failed = true;
+} finally {
+  chrome?.kill();
+  server?.close();
+  rmSync(work, { recursive: true, force: true });
+}
+process.exit(failed ? 1 : 0);

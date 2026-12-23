@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check:dist": "node scripts/source-hash.mjs --check",
+    "check:csp": "node scripts/csp-check.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
