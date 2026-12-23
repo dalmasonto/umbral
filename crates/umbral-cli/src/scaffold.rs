@@ -392,7 +392,7 @@ const DOCS_URL: &str = "https://dalmasonto.github.io/umbral/docs/v0.0.1";
 /// │   │   └── credentials.rs# idempotent dev-superuser seed
 /// │   └── widgets/
 /// │       ├── mod.rs        # per-kind re-export layer
-/// │       └── cards.rs      # one builtin admin dashboard widget
+/// │       └── cards.rs      # one dashboard widget of your own, as a pattern
 /// ├── plugins/
 /// │   ├── .gitkeep          # local app plugins land here (umbral startplugin)
 /// │   └── README.md
@@ -663,7 +663,7 @@ use umbral::prelude::*;
 use umbral::web::{{SlashRedirect}};
 use umbral_auth::{{AuthPlugin, AuthUser, login_required_html}};
 use umbral_sessions::SessionsPlugin;
-use umbral_admin::AdminPlugin;
+use umbral_admin::{{AdminPlugin, defaults}};
 use umbral_rest::{{RestPlugin, ResourceConfig}};
 use umbral_openapi::OpenApiPlugin;
 use umbral_security::SecurityPlugin;
@@ -723,10 +723,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {{
         // Sessions: session table + cookie middleware.
         .plugin(SessionsPlugin::default())
         // Admin: auto CRUD UI at /admin/ for every registered model.
-        // The dashboard mounts one builtin widget from `widgets/` so a
-        // fresh admin isn't empty — add your own with `.dashboard_section`.
+        // The dashboard opens on an "At a glance" section of default widgets,
+        // each shown only when what it reads exists. `AdminPlugin::default()`
+        // shows all of them; naming the ones you want, as below, replaces that
+        // set, so comment a line out to drop its widget, or call
+        // `.no_default_widgets()` for none. Your own sections, like the one in
+        // `widgets/`, sit below.
         .plugin(
             AdminPlugin::default()
+                .default_widgets([
+                    defaults::models(),
+                    defaults::users(),
+                    defaults::sessions(),
+                    // defaults::audit_today(),   // needs a model marked #[umbral(audited)]
+                    defaults::signups(),
+                    defaults::models_by_plugin(),
+                    defaults::migrations(),
+                    defaults::recent_signups(),
+                    // defaults::recent_changes(),  // needs a model marked #[umbral(audited)]
+                    defaults::active_staff(),
+                    defaults::database(),
+                    // defaults::storage_files(), // needs `.media(..)` on StoragePlugin
+                ])
                 .dashboard_section(widgets::cards::overview_section()),
         )
         // REST: JSON CRUD + filtering at /api/<table>/.
@@ -1038,28 +1056,54 @@ pub mod cards;
     write_file(&root, "src/widgets/mod.rs", widgets_mod_rs, &mut files)?;
 
     // ------------------------------------------------------------------ //
-    // src/widgets/cards.rs — one builtin dashboard widget so a fresh      //
-    // admin isn't empty                                                    //
+    // src/widgets/cards.rs — one widget of the app's own, as a pattern    //
+    // to copy (the framework's default widgets need no code)               //
     // ------------------------------------------------------------------ //
-    let widgets_cards_rs = r#"//! Dashboard widget builders. This starter re-exports one framework
-//! builtin so a fresh `/admin/` dashboard isn't empty; replace it with
-//! your own KPI tiles as the app grows.
+    let widgets_cards_rs = r#"//! Dashboard widget builders. The admin's "At a glance" section (models,
+//! users, signups, ...) comes from the framework and needs no code; this
+//! file is where the widgets that are about YOUR app live. Start by copying
+//! `posts_card` below.
 //!
 //! A widget is a `Widget` value handed to `WidgetSection::widget(...)`.
 //! Each section becomes one row of tiles on the admin dashboard. See
 //! `documentation/docs/v0.0.1/admin/` and the `examples/shop/src/widgets`
 //! reference for the data-closure pattern that hits the ORM.
 
-use umbral_admin::WidgetSection;
+use umbral_admin::{
+    CardPayload, CardState, Widget, WidgetDataFn, WidgetKind, WidgetPayload, WidgetSection,
+    admin_model_url, format_thousands,
+};
 
-/// One dashboard section wiring two framework builtins: a model-count
-/// tile and a recent-users list. Mounted from `main.rs` via
-/// `.dashboard_section(widgets::cards::overview_section())`.
+use crate::Post;
+
+/// One dashboard section of the app's own widgets. Mounted from `main.rs`
+/// via `.dashboard_section(widgets::cards::overview_section())`.
 pub fn overview_section() -> WidgetSection {
-    WidgetSection::new("Overview")
-        .subtitle("Framework-wide health + recent activity")
-        .widget(umbral_admin::builtin_total_models_widget().with_span(8, 2))
-        .widget(umbral_admin::builtin_recent_users_widget().with_span(4, 2))
+    WidgetSection::new("Your app").widget(posts_card())
+}
+
+/// A card counting the app's posts. It reads through the ORM, links to the
+/// post list, and says so, rather than showing a zero, when the count fails.
+fn posts_card() -> Widget {
+    Widget::new(
+        "posts",
+        "Posts",
+        WidgetKind::Card,
+        WidgetDataFn::new(|_user| async move {
+            match Post::objects().count().await {
+                Ok(posts) => WidgetPayload::Card(
+                    CardPayload::new(format_thousands(posts as f64))
+                        .icon("file-text")
+                        .subtitle("Published and drafts")
+                        .href(admin_model_url("post", None)),
+                ),
+                Err(e) => {
+                    eprintln!("posts widget: could not count posts: {e}");
+                    WidgetPayload::Card(CardPayload::new("—").state(CardState::Unreadable))
+                }
+            }
+        }),
+    )
 }
 "#;
     write_file(&root, "src/widgets/cards.rs", widgets_cards_rs, &mut files)?;
@@ -2641,9 +2685,13 @@ mod tests {
 
         let cards = fs::read_to_string(root.join("src/widgets/cards.rs")).unwrap();
         assert!(
-            cards.contains("builtin_total_models_widget")
-                || cards.contains("builtin_recent_users_widget"),
-            "cards.rs should re-export a builtin widget so the dashboard isn't empty",
+            cards.contains("fn posts_card") && cards.contains("pub fn overview_section"),
+            "cards.rs should hold one widget of the app's own as a pattern to copy",
+        );
+        assert!(
+            !cards.contains("builtin_total_models_widget")
+                && !cards.contains("builtin_recent_users_widget"),
+            "the two deprecated builtin widgets are replaced by `umbral_admin::defaults`",
         );
     }
 
@@ -2662,6 +2710,16 @@ mod tests {
         assert!(
             main.contains("mod widgets;"),
             "main.rs must declare mod widgets",
+        );
+
+        // The default dashboard widgets are listed so a line can be commented out (#1716).
+        assert!(
+            main.contains(".default_widgets(["),
+            "main.rs should list the default dashboard widgets",
+        );
+        assert!(
+            main.contains("defaults::signups(),") && main.contains("// defaults::recent_changes(),"),
+            "the list shows widgets that are on and, commented out, ones that need a source",
         );
 
         // Routes reference the per-concern handlers.
