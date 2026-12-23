@@ -273,3 +273,43 @@ export interface RunActionResponse {
   /** How many rows the action ran against (after `all_matching` is resolved). A handler returns no count of its own. */
   matched: number;
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Records: one row, with what the viewer may do to it. Pinned by the backend's record tests (room message
+// 16350): `GET/PATCH /models/{table}/{id}`, `POST /models/{table}`; DELETE answers 204.
+// ---------------------------------------------------------------------------------------------------------
+
+/** A reverse relation: other rows that point at this one. `table` + `field` is the list to open, filtered to it. */
+export interface ReverseRelation {
+  table: string;
+  /** The foreign key on `table` that points back at this record. */
+  field: string;
+  label: string;
+  count: number;
+}
+
+export interface RecordDoc {
+  table: string;
+  pk: string;
+  soft_delete: boolean;
+  /**
+   * Typed JSON, one entry per readable column. A foreign key is a `RecordRef`, a file or image a
+   * `FileDescriptor`; a secret column is not here at all. Many-to-many selections are in `m2m`, not here.
+   */
+  record: Record<string, unknown>;
+  /** How the record names itself. */
+  label: string;
+  link: RecordRef;
+  m2m: Record<string, RecordRef[]>;
+  reverse: ReverseRelation[];
+  perms: ModelPerms;
+  /** The action keys this viewer may run on this record (`view`, `edit`, `delete`, and the app's own). */
+  row_actions: string[];
+}
+
+/** A page of a relation field's choices, searched on the server (`GET .../{field}/options`). */
+export interface RelationOptions {
+  items: Array<{ value: RecordId; label: string }>;
+  page: number;
+  has_more: boolean;
+}

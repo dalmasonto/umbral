@@ -1,0 +1,70 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useApi } from "@/app/services";
+import type { RecordDoc, RecordId, RelationOptions } from "@/lib/api-types";
+import { modelKeys } from "@/features/models/api";
+
+const modelPath = (table: string) => `/models/${encodeURIComponent(table)}`;
+const recordPath = (table: string, id: RecordId) => `${modelPath(table)}/${encodeURIComponent(String(id))}`;
+
+export const recordKeys = {
+  one: (table: string, id: string) => [...modelKeys.all(table), "record", id] as const,
+  options: (table: string, field: string, search: string) => [...modelKeys.all(table), "options", field, search] as const,
+};
+
+/** One record with its relations and what the viewer may do to it. Always read fresh: it is what an edit starts from. */
+export function useRecord(table: string, id: string | undefined) {
+  const api = useApi();
+  return useQuery({
+    queryKey: recordKeys.one(table, id ?? ""),
+    queryFn: () => api.get<RecordDoc>(recordPath(table, id ?? "")),
+    enabled: id !== undefined,
+    staleTime: 0,
+  });
+}
+
+/**
+ * Save: `PATCH` an existing record with only the fields that changed, `POST` a new one. Both answer with the
+ * saved record, which replaces the cached copy, and every list of the model is refetched (a title, a sort
+ * position or a filter match may have changed). Validation errors (422) are left to the caller to show on the
+ * fields they belong to.
+ */
+export function useSaveRecord(table: string) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string | null; body: Record<string, unknown> }) =>
+      id === null ? api.post<RecordDoc>(modelPath(table), body) : api.patch<RecordDoc>(recordPath(table, id), body),
+    onSuccess: (doc) => {
+      queryClient.setQueryData(recordKeys.one(table, String(doc.record[doc.pk])), doc);
+      void queryClient.invalidateQueries({ queryKey: [...modelKeys.all(table), "list"] });
+    },
+  });
+}
+
+/** Delete answers 204. The record's own cache entry goes with it, and the lists are refetched. */
+export function useDeleteRecord(table: string) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete<void>(recordPath(table, id)),
+    onSuccess: (_void, id) => {
+      queryClient.removeQueries({ queryKey: recordKeys.one(table, id) });
+      void queryClient.invalidateQueries({ queryKey: modelKeys.all(table) });
+    },
+  });
+}
+
+/**
+ * The choices of a relation field, searched on the server so a table of a million rows is never loaded to fill a
+ * dropdown. The previous results stay while the next search loads.
+ */
+export function useRelationOptions(table: string, field: string, search: string, enabled: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: recordKeys.options(table, field, search),
+    queryFn: () => api.get<RelationOptions>(`${modelPath(table)}/${encodeURIComponent(field)}/options`, { search, page: 1, page_size: 20 }),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  });
+}
