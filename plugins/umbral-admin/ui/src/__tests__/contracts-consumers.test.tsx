@@ -22,7 +22,7 @@ const reply = (name: string) => {
   return new Response(JSON.stringify(payload), { status, headers: { "Content-Type": "application/json" } });
 };
 
-describe("the Overview on a saved layout", () => {
+describe("the Dashboard on a saved layout", () => {
   const catalog = body<WidgetCatalogEntry[]>("dashboard.catalog_arranged");
 
   function overview(over: Record<string, () => Response> = {}) {

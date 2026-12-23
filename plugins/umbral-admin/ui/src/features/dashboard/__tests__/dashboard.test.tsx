@@ -38,7 +38,7 @@ const windowA = describeRange("datetime_range", { start: WINDOW_A.active_start, 
 const urlOf = (request: Request) => new URL(request.url);
 const asked = (api: { requests: Request[] }, key: string) => api.requests.filter((request) => urlOf(request).pathname.endsWith(`/widgets/${key}/data`)).map(urlOf);
 
-describe("the overview", () => {
+describe("the dashboard", () => {
   it("draws every widget the catalog lists, each from its own data", async () => {
     const api = signedInServer({
       [CATALOG]: () => json(200, [entry("members", "Members"), entry("revenue", "Revenue")]),

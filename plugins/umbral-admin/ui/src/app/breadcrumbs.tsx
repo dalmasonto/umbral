@@ -43,7 +43,7 @@ export function Breadcrumbs() {
         )}
         <BreadcrumbItem className="max-sm:hidden">
           <BreadcrumbLink asChild>
-            <Link to={paths.home} aria-label="Overview" className="grid place-items-center">
+            <Link to={paths.home} aria-label="Dashboard" className="grid place-items-center">
               <Icon name="layout-dashboard" className="size-4" />
             </Link>
           </BreadcrumbLink>

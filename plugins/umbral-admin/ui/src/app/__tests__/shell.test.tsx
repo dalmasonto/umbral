@@ -47,7 +47,7 @@ describe("the sidebar", () => {
       "href",
       "/staff/app/views/reports/sales",
     );
-    expect(within(await findSidebar()).getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+    expect(within(await findSidebar()).getByRole("link", { name: "Dashboard" })).toHaveAttribute("aria-current", "page");
     expect(posts).not.toHaveAttribute("aria-current");
   });
 
@@ -118,7 +118,7 @@ describe("the sidebar", () => {
     renderApp({ api });
 
     expect(await within(await findSidebar()).findByText("The server returned an error.")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
 
     await userEvent.click(within(await findSidebar()).getByRole("button", { name: /try again/i }));
     expect(await within(await findSidebar()).findByRole("link", { name: "Posts" })).toBeInTheDocument();
@@ -183,12 +183,12 @@ describe("the top bar", () => {
     const current = await screen.findByText("Not found", { selector: '[aria-current="page"]' });
     expect(current).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "breadcrumb" });
-    expect(within(nav).getByRole("link", { name: "Overview" })).toHaveAttribute("href", "/staff/app");
+    expect(within(nav).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/staff/app");
   });
 
   it("switches theme and remembers it", async () => {
     renderApp({ api: signedInServer() });
-    await screen.findByRole("heading", { name: "Overview" });
+    await screen.findByRole("heading", { name: "Dashboard" });
 
     await userEvent.click(screen.getByRole("button", { name: "Change theme" }));
     await userEvent.click(await screen.findByRole("menuitemradio", { name: "Dark" }));
@@ -246,6 +246,6 @@ describe("leaving", () => {
     expect(within(ask).getByText(/the form you were editing keeps its values/)).toBeInTheDocument();
     // Not sent to the sign-in page: the screen is still there, behind the dialog.
     expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Overview", hidden: true })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Dashboard", hidden: true })).toBeInTheDocument();
   });
 });

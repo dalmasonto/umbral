@@ -87,9 +87,9 @@ function CommandPalette() {
           <>
             <CommandEmpty>No models or views match.</CommandEmpty>
             <CommandGroup heading="Go to">
-              <CommandItem value="Overview dashboard home" onSelect={() => go(paths.home)}>
+              <CommandItem value="Dashboard home" onSelect={() => go(paths.home)}>
                 <Icon name="layout-dashboard" className="size-4 text-muted-foreground" />
-                Overview
+                Dashboard
               </CommandItem>
             </CommandGroup>
             {groups.map(([group, targets]) => (

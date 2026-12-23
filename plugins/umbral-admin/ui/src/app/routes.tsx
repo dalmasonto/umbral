@@ -26,7 +26,7 @@ export const routes: RouteObject[] = [
       </RequireAuth>
     ),
     children: [
-      { index: true, element: <DashboardPage />, handle: { crumb: "Overview" } satisfies RouteHandle },
+      { index: true, element: <DashboardPage />, handle: { crumb: "Dashboard" } satisfies RouteHandle },
       {
         path: "models/:table",
         handle: {

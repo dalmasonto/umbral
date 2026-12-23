@@ -47,7 +47,7 @@ Click a row (or press Enter on it) and the record opens in a wide panel beside t
 
 The JSON and markdown editors are plain text areas with a live check and preview, so they work under a strict content security policy.
 
-## The overview
+## The dashboard
 
 The home screen is a grid of the widgets your account may see (the same ones the dashboard declares), each loading, failing and filtering on its own: one slow or broken widget never holds up the rest, and a widget that could not load says so and offers **Try again**. A widget's own controls sit in its header: a period or a choice applies at once, and a date-and-time range opens a calendar with the times in your time zone (stated) and **Apply** stays off until the end is after the start. The controls always show what the server says is in force, never what you asked for, so a range the server did not apply cannot look applied; a widget with no range in force shows the control's name instead of a stale window. **Clear** in a range asks the server to forget it.
 
@@ -59,7 +59,7 @@ If the server refuses a move, the tiles go back, the dashboard is read again, an
 
 ## When your session ends
 
-If the server stops recognising you while you work (the session expired, or you signed out in another tab), the page stays exactly where it is and a dialog says **Your session ended**. Sign in again in the dialog and carry on: the form you were editing keeps what you typed, and the same save goes through. Your username is kept for you. If someone else signs in there, they start from the overview and nothing of your page, unsaved edits included, carries over. Signing out on purpose goes to the sign-in page as usual.
+If the server stops recognising you while you work (the session expired, or you signed out in another tab), the page stays exactly where it is and a dialog says **Your session ended**. Sign in again in the dialog and carry on: the form you were editing keeps what you typed, and the same save goes through. Your username is kept for you. If someone else signs in there, they start from the dashboard and nothing of your page, unsaved edits included, carries over. Signing out on purpose goes to the sign-in page as usual.
 
 ## Audit log
 

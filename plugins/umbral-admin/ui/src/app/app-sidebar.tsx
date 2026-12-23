@@ -279,7 +279,7 @@ export function AppSidebar() {
         <SidebarGroup className="py-1">
           <SidebarGroupContent>
             <SidebarMenu>
-              <NavItem to={paths.home} active={pathname === paths.home} icon="layout-dashboard" fallback="layout-dashboard" label="Overview" />
+              <NavItem to={paths.home} active={pathname === paths.home} icon="layout-dashboard" fallback="layout-dashboard" label="Dashboard" />
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
