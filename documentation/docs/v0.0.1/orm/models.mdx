@@ -478,6 +478,20 @@ Takes a `serde_json::Map<String, Value>` of column → new value. Each value is 
 A typed per-column setter API (`.update([post::TITLE.set("...")])`) is on the roadmap. For now the JSON-map shape reuses the same dispatch the REST plugin uses for PATCH bodies, which means a request body lands directly in `.update_values(...)` with no intermediate struct.
 </Callout>
 
+### `.update_values_and_emit(map)`: UPDATE and tell the listeners
+
+`update_values` fires one `bulk_post_save` signal with the affected ids and never loads the rows, so a subscriber that wants each row (realtime `expose` subscribers, a per-row `post_save` listener) hears nothing useful. `update_values_and_emit` takes the same column map, but returns the fresh rows and emits a per-row `post_save` (`created = false`) for each one, in addition to `bulk_post_save`:
+
+```rust
+let updated: Vec<Doc> = Doc::objects()
+    .filter(doc::SUMMARY.eq("batch_emit"))
+    .update_values_and_emit(updates)
+    .await?;
+// updated.len() rows, each already read back from the database
+```
+
+Reach for it when you want a guarded, lost-update-safe update (`.filter(id & status = expected)`) whose changes still reach subscribers, without loading and `save()`-ing the whole row. Fields marked `#[umbral(signal_skip)]` are stripped from the payload, as on every other signal. The same method exists on a transaction-bound queryset. It is refused on a database view with `WriteError::ReadOnlyView`. See [Signals](/docs/v0.0.1/orm/signals) for the payload shapes.
+
 ### `get_or_create(predicate, defaults)`: INSERT only when missing
 
 Fetch the first row matching `predicate`; if none exists, insert `defaults` and return it. The second tuple element says whether a write happened so the caller can branch on first-time-ever vs already-seeded.
