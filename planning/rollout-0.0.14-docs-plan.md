@@ -17,6 +17,8 @@ Builder approved decisions D2 (keep the rolling `v0.0.1` docs folder) and D4 (Sc
 | Five new pages: `rest/pagination`, `rest/nested-from-custom-views`, `graphql/nested-mutations`, `auth/bearer-tokens`, `migrations/destructive-operations` | `9694bc78`, `04e45698`, `12bc3b92`, `8e607e51`, `01f0e861` |
 | Advisory analysis for #31 (section 5.8) | `07a50948` |
 | Plan-2.2 extends: grouped counts, related-column ordering, `update_values_and_emit`, Dev unbounded-fetch warning, audit scope/source/privacy/erasure, `csrf_exempt_bearer`, OAuth link rules, signup validation and `change-password`, realtime `to_identity(ies)`, GraphQL WebSocket origin check, environment-only knobs, tasks `parallelize` and upgrade steps, `prune-tokens`, user identity cache, `AuthPlugin` builder table, REST `lookup_by`/1:1/node ceiling, embedded-relation filters, sync middleware hooks, testing helpers, tenancy `schema_name`, analytics excludes | `f5375150` .. `b883b30f` |
+| Skill `changelog-claims-audit` (the audit method, with the docs link-check script) | `f24eeadd` |
+| Draft `changelog/0.0.14.md` (Security first, Upgrading, Performance capped at October, Known limitations and untested S3); unlanded fixes and the admin are HTML-commented `PENDING` / `ADMIN` markers; the rc file stays until the release PR | `6a5d9f98` |
 
 **Deferred on purpose.** `Choices` `tone`/`icon` (what the admin does with them is being rebuilt); `plugins/rls.mdx` (`admin_card_widget`, `rls_status`) and `plugins/logs.mdx` (`admin_widgets()`), which describe admin widgets and wait for the SPA, plus the #33 install-feature edit; `UMBRAL_TYPED_PREFETCH` (the source calls it a diagnostic switch, not a user-facing setting; decide whether the notes name it).
 
