@@ -384,10 +384,14 @@ mod tests {
             "/admin/nonsense/new",
             "/admin/models/new",
             "/admin/post/new/extra",
-            "/admin/post/newer",
         ] {
             assert_eq!(target(path), None, "{path}");
         }
+        assert_eq!(
+            target("/admin/post/newer").as_deref(),
+            Some("/admin/models/post/newer"),
+            "only the exact segment `new` is the add form; `newer` is an ordinary record id"
+        );
     }
 
     #[test]
