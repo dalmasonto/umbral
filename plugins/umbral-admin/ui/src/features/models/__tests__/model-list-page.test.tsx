@@ -14,8 +14,8 @@ describe("the list", () => {
 
     const heading = await screen.findByRole("heading", { name: /Posts/ });
     await waitFor(() => expect(heading).toHaveTextContent("2")); // the count arrives with the rows
-    // The plugin, by the nav's label: named once in the sidebar's tree and once on the page itself.
-    expect(screen.getAllByText("Blog", { selector: "span" }).filter((element) => !element.closest('[data-slot="sidebar"]'))).toHaveLength(1);
+    // The plugin, by the nav's label: in the sidebar's tree, in the trail above the page and in the page's own subtitle.
+    expect(screen.getByText(/in the/, { selector: "p" })).toHaveTextContent("Model post in the Blog plugin");
     const table = await findTable();
 
     const first = within(table).getByRole("row", { name: "Hello world" });

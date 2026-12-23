@@ -12,6 +12,7 @@ import { ViewsPage } from "@/features/system/views-page";
 import { PluginsPage } from "@/features/system/plugins-page";
 import { LoginPage } from "@/features/login/login-page";
 import { NotFoundPage } from "@/features/not-found/not-found-page";
+import { paths } from "@/lib/links";
 
 /**
  * Paths are relative to the router's basename (`<admin_base>/app`). View screens are added as they are built;
@@ -33,6 +34,12 @@ export const routes: RouteObject[] = [
           crumb: (match, nav) =>
             nav?.apps.flatMap((app) => app.models).find((model) => model.table === match.params.table)?.label ??
             String(match.params.table),
+          // "Club > Memberships": the plugin leads, and names its page for someone who may open it.
+          startsTrail: true,
+          ancestors: (match, nav, capabilities) => {
+            const app = nav?.apps.find((candidate) => candidate.models.some((model) => model.table === match.params.table));
+            return app ? [{ label: app.label, to: capabilities.system ? paths.plugin(app.plugin) : undefined }] : [];
+          },
         } satisfies RouteHandle,
         children: [
           { index: true, element: <ModelListPage /> },

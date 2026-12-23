@@ -7,8 +7,10 @@ import {
   json,
   mockApi,
   navPayload,
+  postServer,
   renderApp,
   signedInServer,
+  superuserBootstrap,
   unauthenticated,
 } from "@/__tests__/harness";
 import { SHELL_HEADER_HEIGHT } from "@/app/shell-metrics";
@@ -199,6 +201,53 @@ describe("the top bar", () => {
     expect(current).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "breadcrumb" });
     expect(within(nav).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/staff/app");
+  });
+
+  describe("the trail on a model's screens", () => {
+    const plain = () => postServer();
+    const asSuperuser = () => {
+      const api = postServer();
+      api.handlers["GET /staff/api/bootstrap"] = () => json(200, superuserBootstrap());
+      return api;
+    };
+    const trail = () => screen.getByRole("navigation", { name: "breadcrumb" });
+    // The icon-only back button under `sm` is a list item too: it has no name.
+    const names = () => within(trail()).queryAllByRole("listitem").map((item) => item.textContent ?? "").filter((text) => text !== "");
+
+    it("starts with the plugin, not the Dashboard, and the plugin names its page for someone who may open it", async () => {
+      renderApp({ api: asSuperuser(), entries: ["/staff/app/models/post"] });
+      await screen.findByRole("heading", { name: /Posts/ });
+      expect(names()).toEqual(["Blog", "Posts"]);
+      expect(within(trail()).queryByRole("link", { name: "Dashboard" })).not.toBeInTheDocument();
+      expect(within(trail()).getByRole("link", { name: "Blog" })).toHaveAttribute("href", "/staff/app/system/plugins?plugin=blog");
+      expect(within(trail()).getByText("Posts")).toHaveAttribute("aria-current", "page");
+    });
+
+    it("is not a link to a page that someone without System access would be refused: it is the plugin's name, plain", async () => {
+      renderApp({ api: plain(), entries: ["/staff/app/models/post"] });
+      await screen.findByRole("heading", { name: /Posts/ });
+      expect(names()).toEqual(["Blog", "Posts"]);
+      expect(within(trail()).queryByRole("link", { name: "Blog" })).not.toBeInTheDocument();
+    });
+
+    it("carries on to the record: plugin, model (a link back to its list), then the record", async () => {
+      renderApp({ api: asSuperuser(), entries: ["/staff/app/models/post/1"] });
+      await screen.findByRole("heading", { level: 1 });
+      expect(names()).toEqual(["Blog", "Posts", "#1"]);
+      expect(within(trail()).getByRole("link", { name: "Posts" })).toHaveAttribute("href", "/staff/app/models/post");
+    });
+
+    it("names the plugin in the page's subtitle as the same link, and plain for someone who may not open it", async () => {
+      const first = renderApp({ api: asSuperuser(), entries: ["/staff/app/models/post"] });
+      const subtitle = await screen.findByText(/in the/, { selector: "p" });
+      expect(within(subtitle).getByRole("link", { name: "Blog" })).toHaveAttribute("href", "/staff/app/system/plugins?plugin=blog");
+      first.unmount();
+
+      renderApp({ api: plain(), entries: ["/staff/app/models/post"] });
+      const quiet = await screen.findByText(/in the/, { selector: "p" });
+      expect(within(quiet).queryByRole("link")).not.toBeInTheDocument();
+      expect(quiet).toHaveTextContent("Model post in the Blog plugin");
+    });
   });
 
   it("switches theme and remembers it", async () => {

@@ -7,11 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useNav } from "@/app/nav";
 import { useBootstrapData } from "@/app/session";
+import { TextLink } from "@/components/entity-link";
 import { auditForModel } from "@/features/audit/audit-params";
 import type { ModelAction, ModelSchema } from "@/lib/api-types";
 import { formatNumber } from "@/lib/format";
 import { RecordSheet } from "@/features/records/record-sheet";
-import { parseSheetState, withSheet } from "@/lib/links";
+import { paths, parseSheetState, withSheet } from "@/lib/links";
 import { useModelList, useModelSchema } from "@/features/models/api";
 import { bulkActionsFor, rowActionsFor } from "@/features/models/actions";
 import { BulkBar } from "@/features/models/bulk-bar";
@@ -178,7 +179,16 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
             {total !== undefined && <span className="text-sm font-normal tabular-nums text-muted-foreground">{formatNumber(total)}</span>}
           </h1>
           <p className="text-sm text-muted-foreground">
-            Model <code className="font-mono">{table}</code> in the <span className="font-medium text-foreground">{pluginLabel}</span> plugin
+            Model <code className="font-mono">{table}</code> in the{" "}
+            {/* The plugin's own page is a System screen: named as a link only for someone who may open it, never as a dead end. */}
+            {capabilities.system ? (
+              <TextLink to={paths.plugin(schema.plugin)} className="font-medium text-foreground">
+                {pluginLabel}
+              </TextLink>
+            ) : (
+              <span className="font-medium text-foreground">{pluginLabel}</span>
+            )}{" "}
+            plugin
           </p>
         </div>
         <div className="flex items-center gap-2">
