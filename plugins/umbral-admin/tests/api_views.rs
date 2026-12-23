@@ -326,10 +326,9 @@ async fn a_views_widget_is_the_dashboard_catalogs_entry_for_it() {
     for section in ok(&r)["sections"].as_array().expect("sections") {
         for w in section["widgets"].as_array().expect("widgets") {
             let key = w["key"].as_str().expect("key");
-            let in_catalog = entries
-                .iter()
-                .find(|e| e["key"] == key)
-                .unwrap_or_else(|| panic!("{key} is not in the dashboard catalog: {catalog:?}"));
+            let in_catalog = entries.iter().find(|e| e["key"] == key).unwrap_or_else(|| {
+                panic!("{key} is not in the dashboard catalog: {}", catalog.raw)
+            });
             assert_eq!(w, in_catalog, "{key}");
             compared += 1;
         }
