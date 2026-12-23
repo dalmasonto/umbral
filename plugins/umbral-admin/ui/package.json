@@ -13,14 +13,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@codemirror/lang-json": "^6.0.2",
-    "@codemirror/lang-markdown": "^6.5.3",
-    "@codemirror/lint": "^6.9.8",
     "@fontsource-variable/inter": "^5.3.2",
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@tanstack/react-query": "^5.108.9",
-    "@tanstack/react-table": "^9.3.7",
-    "@uiw/react-codemirror": "^4.25.15",
     "apexcharts": "^8.10.1",
     "class-variance-authority": "^0.7.1",
     "cmdk": "^1.1.1",
@@ -32,7 +27,6 @@
     "react-apexcharts": "^2.2.1",
     "react-day-picker": "^10.0.3",
     "react-dom": "^19.3.1",
-    "react-json-view-lite": "^2.5.0",
     "react-markdown": "^10.1.0",
     "react-router": "^8.5.5",
     "rehype-sanitize": "^6.0.0",
