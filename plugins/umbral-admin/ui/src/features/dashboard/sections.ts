@@ -19,7 +19,7 @@ export interface SectionRun {
 export function sectionRuns(entries: WidgetCatalogEntry[]): SectionRun[] {
   const runs: SectionRun[] = [];
   entries.forEach((entry, position) => {
-    const section: DashboardSection | null = entry.section;
+    const section: DashboardSection | null = entry.section ?? null;
     const last = runs.at(-1);
     if (last && last.index === (section?.index ?? null)) {
       last.entries.push(entry);

@@ -573,9 +573,10 @@ export interface WidgetCatalogEntry {
   /**
    * The section this tile is in, or null for one in none (a custom view's tiles). The catalog lists tiles section by section, in the
    * order the developer declared them, then within a section in the order this person arranged them. A tile never leaves its
-   * section: the server refuses a layout that moves one.
+   * section: the server refuses a layout that moves one. A server that does not send the key at all is read as "in none": the
+   * tiles are one group with no heading.
    */
-  section: DashboardSection | null;
+  section?: DashboardSection | null;
   /** The size the widget was registered with. Never a saved one: Reset (not built yet) goes back to it. */
   default_span: { cols: number; rows: number };
   /** The size in force for this viewer: the span they saved, else `default_span`. Tiles are drawn from this one. */
