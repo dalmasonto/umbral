@@ -68,8 +68,8 @@ describe("the Dashboard on a saved layout", () => {
     // The fixture was generated with `daily` resized to 12 columns and `orders` to 6: each differs from its default.
     for (const entry of catalog) {
       const tile = await screen.findByRole("region", { name: entry.title });
-      expect(tile).toHaveClass(`lg:col-span-${entry.span.cols}`);
-      if (entry.span.cols !== entry.default_span.cols) expect(tile).not.toHaveClass(`lg:col-span-${entry.default_span.cols}`);
+      expect(tile).toHaveClass(`@4xl/grid:col-span-${entry.span.cols}`);
+      if (entry.span.cols !== entry.default_span.cols) expect(tile).not.toHaveClass(`@4xl/grid:col-span-${entry.default_span.cols}`);
     }
   });
 

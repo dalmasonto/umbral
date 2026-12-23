@@ -28,6 +28,8 @@ const CONTRACTS = join(ROOT, "src", "__contracts__");
 const BASE = "/admin";
 const CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
+/** What the mock server answers for the current screen: whether the account's sidebar is collapsed (D8 measures the dashboard both ways). */
+const mock = { collapsed: false };
 const fixture = (name) => JSON.parse(readFileSync(join(CONTRACTS, `${name}.json`), "utf8")).body;
 
 /** A solid, opaque PNG of the given size and colour: a real file for the file input to be given, with a width and height a test can name. */
@@ -307,11 +309,43 @@ const STORED_PICTURE_FAILED = `(() => {
   });
 })()`;
 
+/**
+ * The dashboard grid answers to its OWN width, not the window's (D8): the sidebar takes 256px of the window, so a window breakpoint made
+ * a "4 of 12" tile 219px wide at 1024px. Below 40rem of grid every tile is a full row; from 40rem a tile of span 4 or less is half a row
+ * and a wider one is still a full row; from 56rem every tile has its developer's span. Measured: each tile's real width against the
+ * width its step gives it (columns share a 16px gap), in the grid the tile sits in.
+ */
+const DASHBOARD_GRID_STEPS = `(() => {
+  const COLS = ${JSON.stringify(Object.fromEntries(CATALOG.map((entry) => [entry.title, entry.default_span.cols])))};
+  const tiles = [...document.querySelectorAll("main section[aria-label]")].filter((tile) => COLS[tile.getAttribute("aria-label")] !== undefined);
+  if (tiles.length < 10) return ["expected the dashboard's tiles, found " + tiles.length];
+  const problems = [];
+  for (const tile of tiles) {
+    const grid = tile.parentElement;
+    const width = grid.getBoundingClientRect().width;
+    const gap = parseFloat(getComputedStyle(grid).columnGap);
+    const span = (n) => n * ((width - 11 * gap) / 12) + (n - 1) * gap;
+    const name = tile.getAttribute("aria-label");
+    const cols = COLS[name];
+    const want = width < 640 ? 12 : width < 896 ? (cols <= 4 ? 6 : 12) : cols;
+    const got = tile.getBoundingClientRect().width;
+    if (Math.abs(got - span(want)) > 2) problems.push(name + ": " + Math.round(got) + "px in a grid of " + Math.round(width) + "px, expected " + want + " of 12 (" + Math.round(span(want)) + "px)");
+  }
+  return problems;
+})()`;
+
 const SCREENS = [
   // Tall, so every tile is on screen (and in the screenshot) at once.
-  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT] },
+  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT, DASHBOARD_GRID_STEPS] },
   // The same tiles at the widths Designer measured D7 at: the table must not be wider than its card at any of them.
-  ...[390, 768, 1024, 1280].map((width) => ({ name: `dashboard table widgets fit their cards at ${width}px`, path: "/admin/app/", viewport: [width, 2600], steps: [wait(3500)], checks: [TABLE_WIDGETS_FIT] })),
+  ...[[390, false], [768, false], [1024, false], [1152, false], [1280, false], [768, true], [1024, true]].map(([width, collapsed]) => ({
+    name: `dashboard grid steps and table widgets at ${width}px${collapsed ? ", sidebar collapsed" : ""}`,
+    path: "/admin/app/",
+    viewport: [width, 2600],
+    collapsed,
+    steps: [wait(3500)],
+    checks: [DASHBOARD_GRID_STEPS, TABLE_WIDGETS_FIT],
+  })),
   { name: "search dialog open", path: "/admin/app/", steps: [wait(1500), press("k"), wait(1200)] },
   { name: "account menu open", path: "/admin/app/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
   { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED] },
@@ -336,7 +370,7 @@ function serve(dist) {
       const api = path.slice(`${BASE}/api`.length);
       if (api === "/bootstrap") {
         const boot = fixture("bootstrap.signed_in");
-        return json(res, 200, { ...boot, capabilities: { ...boot.capabilities, audit_log: true, system: true } });
+        return json(res, 200, { ...boot, capabilities: { ...boot.capabilities, audit_log: true, system: true }, prefs: { ...boot.prefs, sidebar_collapsed: mock.collapsed } });
       }
       if (api === "/audit") return json(res, 200, { enabled: true, rows: [AUDIT_ROW], page: { page: 1, page_size: 50, total: 1, total_pages: 1 } });
       if (api === "/audit/1") return json(res, 200, AUDIT_ENTRY);
@@ -454,6 +488,7 @@ try {
   let total = 0;
   for (const screen of SCREENS) {
     const [width, height] = screen.viewport ?? [1400, 1000];
+    mock.collapsed = screen.collapsed === true;
     await cdp.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await cdp.call("Page.navigate", { url: `http://127.0.0.1:${appPort}${screen.path}` });
     for (const step of screen.steps) {
