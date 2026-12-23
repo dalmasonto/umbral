@@ -166,6 +166,14 @@ describe("files", () => {
     expect(link).toHaveTextContent("2 KB");
   });
 
+  it("a file the server has no size for is its name alone: no invented '0 B'", () => {
+    // A file stored before the storage plugin was installed has no `media_file` row, so the server sends `size: null`.
+    cell({ value: { ...descriptor, size: null }, column: col("file") });
+    const link = screen.getByRole("link", { name: /invoice\.pdf/ });
+    expect(link).toHaveTextContent(/^invoice\.pdf$/);
+    expect(link).toHaveAttribute("title", "invoice.pdf");
+  });
+
   it("an image is its thumbnail", () => {
     cell({
       value: { ...descriptor, filename: "logo.png", mime: "image/png", preview_kind: "image", thumbnail_url: "/media/logo.thumb.png" },

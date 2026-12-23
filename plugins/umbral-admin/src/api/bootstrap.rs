@@ -90,6 +90,7 @@ pub(crate) async fn payload(
             "theme": prefs.theme,
             "density": prefs.density,
             "sidebar_collapsed": prefs.sidebar_collapsed,
+            "hidden_columns": crate::models::hidden_columns_of(&prefs),
         },
         "branding": {
             "site_title": brand.site_title,

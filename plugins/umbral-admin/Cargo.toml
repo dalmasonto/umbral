@@ -49,6 +49,11 @@ tokio = { version = "1", features = ["rt"] }
 # (was a real N+1 from the user's perspective: every additional model
 # registered added another sequential round-trip to /admin/).
 futures-util = "0.3"
+# The plural of a model's display name for the sidebar ("CouponCategory" is
+# "Coupon categories"). English inflection is not worth hand-rolling: this crate is
+# a port of the `pluralize` library's rules and tables, MIT OR Apache-2.0, and it
+# is called from exactly one function (`api::labels::plural`).
+pluralizer = "0.6"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync"] }
@@ -72,7 +77,9 @@ sha2 = "0.10"
 # registers is closed to anonymous readers. Dev-only and path-only (a versioned
 # dev-dep would block `cargo publish`); umbral-rest does not depend on this crate.
 umbral-rest = { path = "../umbral-rest" }
-# gaps8 #91: tests/api_admin_create_flag.rs creates a `MediaFile` through the admin API as a
-# superuser and expects a 403. Dev-only and path-only (a versioned dev-dep would block
-# `cargo publish`); umbral-storage does not depend on this crate.
+# tests/api_uploads_owner.rs boots the real storage plugin to prove an admin upload
+# is tracked and bound to its owner, and (gaps8 #91) tests/api_admin_create_flag.rs
+# creates a `MediaFile` through the admin API as a superuser and expects a 403.
+# Dev-only and path-only (a versioned dev-dep would block `cargo publish`);
+# umbral-storage does not depend on this crate.
 umbral-storage = { path = "../umbral-storage" }

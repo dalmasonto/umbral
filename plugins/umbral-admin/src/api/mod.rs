@@ -53,20 +53,24 @@ mod error;
 mod gate;
 mod history;
 mod inline_rows;
-mod labels;
+pub(crate) mod labels;
 mod list;
 mod model;
 mod nav;
 mod options;
 mod palette;
+pub(crate) mod password;
+mod prefs;
 mod records;
 mod schema;
 mod session;
 mod system;
+pub(crate) mod uploads;
 pub(crate) mod window;
 
 use axum::Router;
-use axum::routing::{any, get, post};
+use axum::extract::DefaultBodyLimit;
+use axum::routing::{any, get, patch, post};
 use umbral::routes::RouteSpec;
 use umbral::web::{IntoResponse, Response};
 
@@ -83,6 +87,7 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
         .route(&format!("{base}/api/login"), post(session::login))
         .route(&format!("{base}/api/logout"), post(session::logout))
         .route(&format!("{base}/api/nav"), get(nav::nav))
+        .route(&format!("{base}/api/prefs"), patch(prefs::patch))
         .route(
             &format!("{base}/api/dashboard/catalog"),
             get(dashboard::catalog),
@@ -101,7 +106,9 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
         )
         .route(
             &format!("{base}/api/models/{{table}}"),
-            get(list::list).post(records::create),
+            get(list::list).merge(
+                post(records::create).layer(DefaultBodyLimit::max(uploads::MAX_REQUEST_BYTES)),
+            ),
         )
         .route(
             &format!("{base}/api/models/{{table}}/schema"),
@@ -128,9 +135,13 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
         // not reachable here.
         .route(
             &format!("{base}/api/models/{{table}}/{{id}}"),
-            get(records::detail)
-                .patch(records::update)
-                .delete(records::delete),
+            get(records::detail).delete(records::delete).merge(
+                patch(records::update).layer(DefaultBodyLimit::max(uploads::MAX_REQUEST_BYTES)),
+            ),
+        )
+        .route(
+            &format!("{base}/api/uploads"),
+            post(uploads::upload).layer(DefaultBodyLimit::max(uploads::MAX_REQUEST_BYTES)),
         );
     // The read-only schema, audit and system endpoints mount from their own
     // modules, one line each.
@@ -167,10 +178,12 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
         RouteSpec::new(at("/login"), vec!["POST"]),
         RouteSpec::new(at("/logout"), vec!["POST"]),
         RouteSpec::new(at("/nav"), vec!["GET"]),
+        RouteSpec::new(at("/prefs"), vec!["PATCH"]),
         RouteSpec::new(at("/dashboard/catalog"), vec!["GET"]),
         RouteSpec::new(at("/dashboard/layout"), vec!["GET", "PUT"]),
         RouteSpec::new(at("/dashboard/widgets/{key}/data"), vec!["GET"]),
         RouteSpec::new(at("/dashboard/widgets/{key}/export.csv"), vec!["GET"]),
+        RouteSpec::new(at("/uploads"), vec!["POST"]),
         RouteSpec::new(at("/models/{table}"), vec!["GET", "POST"]),
         RouteSpec::new(at("/models/{table}/schema"), vec!["GET"]),
         RouteSpec::new(at("/models/{table}/actions/{key}"), vec!["POST"]),

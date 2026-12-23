@@ -16,7 +16,7 @@
             "type": "text"
           }
         ],
-        "label": "CtAuthorStats",
+        "label": "Ct author stats",
         "materialized": false,
         "plugin": "app",
         "table": "ctauthorstats",

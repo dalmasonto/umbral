@@ -805,6 +805,44 @@ pub struct AdminModel {
     pub(crate) password_field: Option<String>,
     /// Per-field semantic badge overrides (gaps8 #27).
     pub(crate) field_badges: std::collections::HashMap<String, BadgeMap>,
+    /// What each file or image field accepts (`file_field(..)`).
+    pub(crate) file_fields: std::collections::HashMap<String, FileOptions>,
+}
+
+/// What one file or image field accepts: the largest upload and the types let
+/// through. Anything left unset keeps its default (10 MiB; for an image field the
+/// image types, for a file field anything).
+///
+/// ```ignore
+/// AdminModel::new("profile").file_field(
+///     "avatar",
+///     FileOptions::new().max_size(2 * 1024 * 1024).accept(&["image/png", "image/jpeg"]),
+/// )
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileOptions {
+    pub(crate) max_size: Option<u64>,
+    pub(crate) accept: Option<Vec<String>>,
+}
+
+impl FileOptions {
+    /// Defaults for everything; chain the setters below.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The largest upload, in bytes.
+    pub fn max_size(mut self, bytes: u64) -> Self {
+        self.max_size = Some(bytes);
+        self
+    }
+
+    /// The MIME types let through: exact (`image/png`) or a family
+    /// (`image/*`). An empty list accepts anything.
+    pub fn accept(mut self, types: &[&str]) -> Self {
+        self.accept = Some(types.iter().map(|t| (*t).to_string()).collect());
+        self
+    }
 }
 
 /// Names of sensitive columns that are always read-only by default.
@@ -833,7 +871,22 @@ impl AdminModel {
             column_widths: Vec::new(),
             password_field: None,
             field_badges: std::collections::HashMap::new(),
+            file_fields: std::collections::HashMap::new(),
         }
+    }
+
+    /// Set the limits of one file or image field: the largest upload and the
+    /// types let through. The single-page admin enforces them on a record's
+    /// `POST` and `PATCH` and reports them in the schema, so a form can say them
+    /// before anything is sent.
+    pub fn file_field(mut self, field: impl Into<String>, options: FileOptions) -> Self {
+        self.file_fields.insert(field.into(), options);
+        self
+    }
+
+    /// The options set for `field` with [`AdminModel::file_field`], if any.
+    pub(crate) fn file_options(&self, field: &str) -> Option<&FileOptions> {
+        self.file_fields.get(field)
     }
 
     /// Attach a semantic badge map to `field` (for booleans, status strings,

@@ -65,7 +65,7 @@ pub use branding::{
 };
 pub use config::{
     Action, ActionInvocation, ActionResult, ActionScope, ActionVariant, AdminConfig, AdminContext,
-    AdminModel, BadgeMap, BadgeSpec, InlineKind, InlineModel, ToastLevel, Tone,
+    AdminModel, BadgeMap, BadgeSpec, FileOptions, InlineKind, InlineModel, ToastLevel, Tone,
 };
 pub use registry::{AdminRegistration, AdminRegistry, App as AdminApp};
 // The two builtin dashboard widgets — `Models by Plugin` (bar)
@@ -127,10 +127,10 @@ pub use urls::{admin_model_url, admin_view_url};
 #[cfg(doctest)]
 struct DeprecatedDashboardBuilders;
 pub use widgets::{
-    BarPayload, CardPayload, CatalogEntry, ChartPoint, DonutPayload, DonutSlice, FeedItem,
-    FeedPayload, FilterOption, FilterSpec, HeatmapCell, HeatmapPayload, HeatmapRow, KpiPayload,
-    LinePayload, ProgressItem, ProgressPayload, RadialPayload, RadialTrack, Series, Span,
-    TableColumn, TablePayload, Widget, WidgetDataFn, WidgetFilter, WidgetFilterKind,
+    BarPayload, CardPayload, CatalogEntry, CatalogSection, ChartPoint, DonutPayload, DonutSlice,
+    FeedItem, FeedPayload, FilterOption, FilterSpec, HeatmapCell, HeatmapPayload, HeatmapRow,
+    KpiPayload, LinePayload, ProgressItem, ProgressPayload, RadialPayload, RadialTrack, Series,
+    Span, TableColumn, TablePayload, Widget, WidgetDataFn, WidgetFilter, WidgetFilterKind,
     WidgetInstance, WidgetKind, WidgetParams, WidgetPayload, WidgetSection, format_thousands,
     humanize_number,
 };

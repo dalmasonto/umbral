@@ -27,6 +27,8 @@ A dashboard tile is a `WidgetSpec` (title, kind, span, filters) plus a `WidgetPa
 - ApexCharts v8's own legend injects a `<style>` (with a `chart.nonce` hook); the tiles draw their own HTML legend and set `legend.show: false`, so none is injected. Whether ApexCharts is otherwise clean under `default-src 'self'` is for the CSP browser check (`/app/csp-probe` lists violations live).
 - `--primary` is never a text colour (`design-rules.test.ts` enforces it): use `text-syntax-string` for JSON strings, ink for icons, `TextLink` for links.
 
+- **Payload fields the "At a glance" section added (all optional, additive):** a card's `href` makes its *title* the link (no footer link on a card) and its `state` (`unreadable`, `uncountable`) draws a muted dash and a caption instead of the figure; `view_all_url` + `view_all_label` give a footer link to a table, feed, bar and radial (`footerLink` returns `{href, label}`); `LinePayload.area`, `BarPayload.horizontal`, `RadialPayload.status {tone, text}`; a feed item with `actor: ""` is "No user". A sideways bar has categories on the vertical axis: never give that axis the number formatter (every name prints "NaN"); `npm run check:csp` draws one of each variant and fails on any chart label reading NaN, undefined or Infinity. jsdom cannot see that, so look at the harness screenshot (`SHOTS=/tmp/x npm run check:csp`) whenever a chart option changes.
+
 ## See also
 
 - `.claude/skills/admin-spa-records.md`, `.claude/skills/admin-spa-embed.md`

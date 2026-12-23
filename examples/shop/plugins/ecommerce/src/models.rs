@@ -25,9 +25,13 @@ pub enum ProductStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
 #[choices(rename_all = "lowercase")]
 pub enum Currency {
+    #[choices(label = "USD")]
     Usd,
+    #[choices(label = "EUR")]
     Eur,
+    #[choices(label = "GBP")]
     Gbp,
+    #[choices(label = "KES")]
     Kes,
 }
 
@@ -97,23 +101,26 @@ pub struct Brand {
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, Model)]
 pub struct Product {
     pub id: i64,
-    #[umbral(unique)]
+    #[umbral(unique, widget = "text")]
     pub sku: String,
-    #[umbral(unique)]
+    #[umbral(unique, widget = "text")]
     pub slug: String,
-    #[umbral(string)]
+    #[umbral(string, widget = "text")]
     pub name: String,
     pub description: String,
     #[umbral(choices)]
     pub status: ProductStatus,
     pub category: ForeignKey<Category>,
     pub brand: Option<ForeignKey<Brand>>,
+    #[umbral(widget = "text")]
     pub price: String,
+    #[umbral(widget = "text")]
     pub compare_at_price: Option<String>,
+    #[umbral(widget = "text")]
     pub cost: String,
     #[umbral(choices)]
     pub currency: Currency,
-    #[umbral(default = "0")]
+    #[umbral(default = "0", widget = "text")]
     pub tax_rate: String,
     #[umbral(default = "0")]
     pub stock_quantity: i32,
@@ -155,6 +162,7 @@ pub struct ProductVariant {
     #[umbral(max_length = 64)]
     pub sku: String,
     pub attributes: serde_json::Value,
+    #[umbral(widget = "text")]
     pub price_override: Option<String>,
     #[umbral(default = "0")]
     pub stock_quantity: i32,

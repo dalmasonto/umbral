@@ -16,7 +16,13 @@ import type {
   BootstrapPayload,
   Branding,
   Capabilities,
+  BarPayload,
   CardPayload,
+  FeedPayload,
+  FileDescriptor,
+  LinePayload,
+  RadialPayload,
+  TablePayload,
   DatabaseInfo,
   DatabasesPayload,
   ChartPoint,
@@ -101,7 +107,7 @@ export const bootstrap: Check = obj<BootstrapPayload>({
   perms: obj<Perms>({ enforced: bool, all: bool, codenames: arr(str) }),
   capabilities: obj<Capabilities>({ audit_log: bool, system: bool }),
   csrf: obj<Csrf>({ token: str, header: str }),
-  prefs: obj<Prefs>({ theme: lit("light", "dark", "system"), density: lit("comfortable", "compact"), sidebar_collapsed: bool }),
+  prefs: obj<Prefs>({ theme: lit("light", "dark", "system"), density: lit("comfortable", "compact"), sidebar_collapsed: bool, hidden_columns: dict(arr(str)) }),
   branding: obj<Branding>({ site_title: str, site_description: str, brand_color: str, version_label: nullable(str) }),
 });
 
@@ -152,6 +158,7 @@ const schemaField = obj<SchemaField>(
     widget: nullable(str),
     nullable: bool,
     readonly: bool,
+    readonly_on_create: bool,
     in_form: bool,
     required: bool,
     max_length: nullable(num),
@@ -166,8 +173,10 @@ const schemaField = obj<SchemaField>(
     primary_key: bool,
     unique: bool,
     write_only: bool,
+    max_size: nullable(num),
+    accept: nullable(arr(str)),
   },
-  ["write_only"],
+  ["write_only", "max_size", "accept"],
 );
 
 const inline = obj<InlineSpec>(
@@ -248,6 +257,17 @@ export const listResponse: Check = obj<ListResponse>({
 
 const recordRef: Check = obj<RecordRef>({ id: recordId, table: str, label: nullable(str), target }, ["target"]);
 
+const descriptorShape = { key: str, filename: str, size: nullable(num), mime: str, preview_kind: str, url: str, thumbnail_url: nullable(str), language: nullable(str), width: nullable(num), height: nullable(num) };
+
+/**
+ * A file or image as a READ sends it, in a record's values: the size is null for a file with no `media_file` row (stored before the storage
+ * plugin was installed), and a read does not carry the pixel size.
+ */
+export const fileDescriptor: Check = obj<FileDescriptor>(descriptorShape);
+
+/** A file or image as an UPLOAD answers it (`uploaded`, the editor's upload endpoint): it was just stored, so its size is always known. */
+export const uploadedFile: Check = obj<FileDescriptor>({ ...descriptorShape, size: num });
+
 const passwordOutcome = obj<PasswordOutcome>({ changed: bool, sessions_revoked: nullable(num), tokens_revoked: nullable(num) }, ["sessions_revoked", "tokens_revoked"]);
 
 export const recordDoc: Check = obj<RecordDoc>(
@@ -264,9 +284,24 @@ export const recordDoc: Check = obj<RecordDoc>(
     row_actions: arr(str),
     inlines: arr(inline),
     password: passwordOutcome,
+    uploaded: dict(uploadedFile),
   },
-  ["inlines", "password"],
+  ["inlines", "password", "uploaded"],
 );
+
+/**
+ * A record document whose named columns are files or images: `record` is `dict(any)` (its columns are the model's own), so the
+ * descriptors a read sends are held to `fileDescriptor` here, by name, or a wrong shape in them would pass unseen.
+ */
+export const recordDocWithFiles =
+  (...columns: string[]): Check =>
+  (value, path, out) => {
+    recordDoc(value, path, out);
+    const record = (value as { record?: Record<string, unknown> } | null)?.record;
+    for (const column of columns) fileDescriptor(record?.[column], `${path}.record.${column}`, out);
+  };
+
+export const prefs: Check = obj<Prefs>({ theme: lit("light", "dark", "system"), density: lit("comfortable", "compact"), sidebar_collapsed: bool, hidden_columns: dict(arr(str)) });
 
 export const recordWriteBare: Check = obj<RecordWriteBare>({ table: str, pk: str, id: recordId, perms: modelPerms, password: passwordOutcome }, ["password"]);
 
@@ -335,14 +370,34 @@ const widgetKind = members<WidgetPayload["kind"]>(WIDGET_KINDS);
 
 export const widgetPayload: Check = tagged("kind", {
   card: obj<CardPayload>(
-    { kind: lit("card"), value: str, unit: nullable(str), icon: nullable(str), subtitle: nullable(str), delta_percent: nullable(num), delta_label: nullable(str), sparkline: nullable(arr(num)) },
-    ["unit", "icon", "subtitle", "delta_percent", "delta_label", "sparkline"],
+    {
+      kind: lit("card"),
+      value: str,
+      unit: nullable(str),
+      icon: nullable(str),
+      subtitle: nullable(str),
+      delta_percent: nullable(num),
+      delta_label: nullable(str),
+      sparkline: nullable(arr(num)),
+      href: nullable(str),
+      state: nullable(lit("unreadable", "uncountable")),
+    },
+    ["unit", "icon", "subtitle", "delta_percent", "delta_label", "sparkline", "href", "state"],
   ),
   kpi: obj<KpiPayload>({ kind: lit("kpi"), value: str, unit: nullable(str), delta: nullable(num), sparkline: nullable(arr(num)) }, ["unit", "delta", "sparkline"]),
-  line: obj<{ kind: "line"; series: Series[]; x_type: string }>({ kind: lit("line"), series: arr(series), x_type: str }),
-  bar: obj<{ kind: "bar"; series: Series[]; x_type: string }>({ kind: lit("bar"), series: arr(series), x_type: str }),
+  line: obj<LinePayload>({ kind: lit("line"), series: arr(series), x_type: str, area: bool }, ["area"]),
+  bar: obj<BarPayload>({ kind: lit("bar"), series: arr(series), x_type: str, horizontal: bool, view_all_url: nullable(str), view_all_label: nullable(str) }, ["horizontal", "view_all_url", "view_all_label"]),
   donut: obj<{ kind: "donut"; slices: Array<{ label: string; value: number; color?: string | null }> }>({ kind: lit("donut"), slices: arr(slice) }),
-  radial: obj<{ kind: "radial"; tracks: Array<{ label: string; value: number; color?: string | null }> }>({ kind: lit("radial"), tracks: arr(slice) }),
+  radial: obj<RadialPayload>(
+    {
+      kind: lit("radial"),
+      tracks: arr(slice),
+      status: nullable(obj<{ tone: "ok" | "warning" | "error"; text: string }>({ tone: lit("ok", "warning", "error"), text: str })),
+      view_all_url: nullable(str),
+      view_all_label: nullable(str),
+    },
+    ["status", "view_all_url", "view_all_label"],
+  ),
   heatmap: obj<{ kind: "heatmap"; rows: Array<{ name: string; cells: Array<{ x: string; y: number }> }> }>({
     kind: lit("heatmap"),
     rows: arr(obj<{ name: string; cells: Array<{ x: string; y: number }> }>({ name: str, cells: arr(obj<{ x: string; y: number }>({ x: str, y: num })) })),
@@ -351,17 +406,18 @@ export const widgetPayload: Check = tagged("kind", {
     kind: lit("progress"),
     items: arr(obj<{ label: string; display: string; percent: number; color?: string | null }>({ label: str, display: str, percent: num, color: nullable(str) }, ["color"])),
   }),
-  table: obj<{ kind: "table"; columns: Array<{ key: string; label: string }>; rows: Array<Record<string, unknown>>; view_all_url?: string | null }>(
-    { kind: lit("table"), columns: arr(obj<{ key: string; label: string }>({ key: str, label: str })), rows: arr(dict(any)), view_all_url: nullable(str) },
-    ["view_all_url"],
+  table: obj<TablePayload>(
+    { kind: lit("table"), columns: arr(obj<{ key: string; label: string }>({ key: str, label: str })), rows: arr(dict(any)), view_all_url: nullable(str), view_all_label: nullable(str) },
+    ["view_all_url", "view_all_label"],
   ),
-  feed: obj<{ kind: "feed"; items: Array<{ actor: string; verb: string; object: string; object_link?: string | null; at: string }>; view_all_url?: string | null }>(
+  feed: obj<FeedPayload>(
     {
       kind: lit("feed"),
       items: arr(obj<{ actor: string; verb: string; object: string; object_link?: string | null; at: string }>({ actor: str, verb: str, object: str, object_link: nullable(str), at: str }, ["object_link"])),
       view_all_url: nullable(str),
+      view_all_label: nullable(str),
     },
-    ["view_all_url"],
+    ["view_all_url", "view_all_label"],
   ),
 });
 

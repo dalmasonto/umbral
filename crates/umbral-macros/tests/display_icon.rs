@@ -7,7 +7,7 @@
 //!   1. A model with explicit `display` and `icon` attributes emits the
 //!      right `Model::DISPLAY` and `Model::ICON` constants.
 //!   2. A model with no `#[umbral(...)]` attributes falls back to the
-//!      defaults: `DISPLAY == NAME` and `ICON == "database"`.
+//!      defaults: `DISPLAY == NAME` and `ICON == "table"`.
 //!   3. A model with only `display` set gets the custom label and the
 //!      default icon.
 //!   4. A model with only `icon` set gets the default display and the
@@ -67,14 +67,14 @@ fn no_attributes_fall_back_to_defaults() {
     // DISPLAY defaults to NAME (the struct ident string).
     assert_eq!(<BlogPost as Model>::DISPLAY, <BlogPost as Model>::NAME);
     assert_eq!(<BlogPost as Model>::NAME, "BlogPost");
-    // ICON defaults to "database".
-    assert_eq!(<BlogPost as Model>::ICON, "database");
+    // ICON defaults to "table".
+    assert_eq!(<BlogPost as Model>::ICON, "table");
 }
 
 #[test]
 fn display_only_uses_custom_label_and_default_icon() {
     assert_eq!(<Article as Model>::DISPLAY, "Articles");
-    assert_eq!(<Article as Model>::ICON, "database");
+    assert_eq!(<Article as Model>::ICON, "table");
 }
 
 #[test]

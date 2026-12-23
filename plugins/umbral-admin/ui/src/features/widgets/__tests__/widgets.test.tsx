@@ -319,3 +319,145 @@ describe("a tile's filters", () => {
     expect(params().end).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 });
+
+describe("what the \"At a glance\" section needs of a payload", () => {
+  const glance = (over: Partial<WidgetSpec> = {}) => spec({ title: "Users", ...over });
+
+  describe("a card's title", () => {
+    it("is the card's link when the payload gives a local path, and its accessible name is the title", () => {
+      show(<WidgetTile spec={glance()} status="ready" payload={{ kind: "card", value: "1,204", href: "/admin/models/auth_user" }} />);
+      const link = screen.getByRole("link", { name: "Users" });
+      expect(link).toHaveAttribute("href", "/admin/models/auth_user");
+      expect(link.closest("h3")).not.toBeNull();
+      // The title is the link, so the card has no footer link (a footer line doubled a small card's height).
+      expect(screen.queryByRole("link", { name: /view all/i })).not.toBeInTheDocument();
+    });
+
+    it("is plain text when there is no link (a viewer who cannot open the target), and never a link to another site", () => {
+      const first = show(<WidgetTile spec={glance()} status="ready" payload={{ kind: "card", value: "1,204" }} />);
+      expect(screen.queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Users" })).toBeInTheDocument();
+      first.unmount();
+      show(<WidgetTile spec={glance()} status="ready" payload={{ kind: "card", value: "1", href: "https://evil.example/" }} />);
+      expect(screen.queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("a card whose figure could not be had", () => {
+    it("shows a muted dash and says it could not be read, with an alert, in place of the figure", () => {
+      show(<WidgetTile spec={glance()} status="ready" payload={{ kind: "card", value: "—", state: "unreadable" }} />);
+      expect(screen.getByLabelText("No value")).toHaveClass("text-muted-foreground");
+      expect(screen.getByRole("alert")).toHaveTextContent("Could not be read");
+    });
+
+    it("says a session store cannot count, with no alert: it is a fact about the store, not a failure", () => {
+      show(<WidgetTile spec={glance({ title: "Signed in now" })} status="ready" payload={{ kind: "card", value: "—", state: "uncountable" }} />);
+      expect(screen.getByText("This session store cannot be counted")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("ignores the placeholder value and the sparkline: nothing of the dead figure is drawn", async () => {
+      show(<WidgetTile spec={glance()} status="ready" payload={{ kind: "card", value: "0", state: "unreadable", sparkline: [1, 2, 3], delta_percent: 5, subtitle: "Last 30 days" }} />);
+      expect(screen.queryByText("0")).not.toBeInTheDocument();
+      expect(screen.queryByText("Last 30 days")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("apex")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("the footer link", () => {
+    const table = { kind: "table" as const, columns: [{ key: "a", label: "User" }], rows: [{ a: "Ada" }] };
+
+    it("uses the words the server gave it, and 'View all' when it gave none", () => {
+      const first = show(<WidgetTile spec={glance({ kind: "table" })} status="ready" payload={{ ...table, view_all_url: "/admin/models/auth_user", view_all_label: "View all users" }} />);
+      expect(screen.getByRole("link", { name: "View all users" })).toHaveAttribute("href", "/admin/models/auth_user");
+      first.unmount();
+      show(<WidgetTile spec={glance({ kind: "table" })} status="ready" payload={{ ...table, view_all_url: "/admin/models/auth_user", view_all_label: "  " }} />);
+      expect(screen.getByRole("link", { name: "View all" })).toBeInTheDocument();
+    });
+
+    it("is offered by a bar and a radial too, not only a table and a feed", () => {
+      const bar = show(<WidgetTile spec={glance({ kind: "bar", title: "Models by plugin" })} status="ready" payload={{ kind: "bar", x_type: "category", series: [{ name: "Models", points: [{ x: "blog", y: 3 }] }], view_all_url: "/admin/system/plugins", view_all_label: "Open plugins" }} />);
+      expect(screen.getByRole("link", { name: "Open plugins" })).toHaveAttribute("href", "/admin/system/plugins");
+      bar.unmount();
+      show(<WidgetTile spec={glance({ kind: "radial", title: "Migrations" })} status="ready" payload={{ kind: "radial", tracks: [{ label: "Applied", value: 100 }], view_all_url: "/admin/system/databases", view_all_label: "Open databases" }} />);
+      expect(screen.getByRole("link", { name: "Open databases" })).toBeInTheDocument();
+    });
+  });
+
+  describe("charts", () => {
+    const points = [{ x: "2026-12-01", y: 1 }, { x: "2026-12-02", y: 4 }, { x: "2026-12-03", y: 2 }];
+
+    it("a line that asks for an area is drawn as an area with a fill; without the ask it is the line it was", async () => {
+      const first = show(<WidgetTile spec={glance({ kind: "line", title: "Signups" })} status="ready" payload={{ kind: "line", x_type: "date", area: true, series: [{ name: "Signups", points }] }} />);
+      const area = await chart();
+      expect(area.type).toBe("area");
+      expect(area.options.chart.type).toBe("area");
+      expect(area.options.fill.opacity).toBeGreaterThan(0);
+      first.unmount();
+      show(<WidgetTile spec={glance({ kind: "line", title: "Signups" })} status="ready" payload={{ kind: "line", x_type: "date", series: [{ name: "Signups", points }] }} />);
+      const line = await chart();
+      expect(line.type).toBe("line");
+      expect(line.options.fill).toBeUndefined();
+    });
+
+    it("a bar that asks to run sideways does, with its categories and never a time axis; without the ask it stands up", async () => {
+      const series = [{ name: "Models", points: [{ x: "blog", y: 3 }, { x: "auth", y: 5 }] }];
+      const first = show(<WidgetTile spec={glance({ kind: "bar", title: "Models by plugin" })} status="ready" payload={{ kind: "bar", x_type: "category", horizontal: true, series }} />);
+      const sideways = await chart();
+      expect(sideways.options.plotOptions.bar.horizontal).toBe(true);
+      expect(sideways.options.xaxis.categories).toEqual(["blog", "auth"]);
+      first.unmount();
+      show(<WidgetTile spec={glance({ kind: "bar", title: "Models by plugin" })} status="ready" payload={{ kind: "bar", x_type: "category", series }} />);
+      expect((await chart()).options.plotOptions.bar.horizontal).toBeUndefined();
+    });
+
+    it("a sideways bar of dates stays categories: a time axis is for columns", async () => {
+      show(<WidgetTile spec={glance({ kind: "bar" })} status="ready" payload={{ kind: "bar", x_type: "date", horizontal: true, series: [{ name: "Orders", points }] }} />);
+      const c = await chart();
+      expect(c.options.xaxis.type).not.toBe("datetime");
+      expect(c.options.xaxis.categories).toHaveLength(3);
+    });
+  });
+
+  describe("a gauge's status line", () => {
+    const gauge = (status: RadialStatus | null): WidgetPayload => ({ kind: "radial", tracks: [{ label: "Applied", value: 100 }], ...(status ? { status } : {}) });
+    type RadialStatus = NonNullable<Extract<WidgetPayload, { kind: "radial" }>["status"]>;
+
+    it("says what the gauge adds up to under it, with a mark for how serious it is", () => {
+      const ok = show(<WidgetTile spec={glance({ kind: "radial", title: "Migrations" })} status="ready" payload={gauge({ tone: "ok", text: "All caught up" })} />);
+      expect(screen.getByText("All caught up")).toBeInTheDocument();
+      expect(ok.container.querySelector(".text-success")).not.toBeNull();
+      ok.unmount();
+
+      const warn = show(<WidgetTile spec={glance({ kind: "radial", title: "Migrations" })} status="ready" payload={gauge({ tone: "warning", text: "2 waiting" })} />);
+      expect(screen.getByRole("status")).toHaveTextContent("2 waiting");
+      expect(warn.container.querySelector(".text-warning")).not.toBeNull();
+      warn.unmount();
+
+      const bad = show(<WidgetTile spec={glance({ kind: "radial", title: "Migrations" })} status="ready" payload={gauge({ tone: "error", text: "1 missing on disk" })} />);
+      expect(screen.getByRole("status")).toHaveTextContent("1 missing on disk");
+      expect(bad.container.querySelector(".text-destructive")).not.toBeNull();
+    });
+
+    it("has no status line when the payload has none", () => {
+      show(<WidgetTile spec={glance({ kind: "radial" })} status="ready" payload={gauge(null)} />);
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+  });
+
+  it("a feed item with no actor says 'No user', in muted text, with no initials", () => {
+    show(
+      <WidgetTile
+        spec={glance({ kind: "feed", title: "Recent changes" })}
+        status="ready"
+        payload={{ kind: "feed", items: [{ actor: "", verb: "updated", object: "MBR-01042", at: "2026-12-22T10:00:00Z" }, { actor: "Mary Nyaboga", verb: "created", object: "MBR-01036", at: "2026-12-22T09:00:00Z" }] }}
+      />,
+    );
+    const nobody = screen.getByText("No user");
+    expect(nobody).toHaveClass("text-muted-foreground");
+    expect(nobody.parentElement).toHaveTextContent("No user updated MBR-01042");
+    // The one with an actor still has hers.
+    expect(screen.getByText("MN")).toBeInTheDocument();
+    expect(screen.queryByText("?")).not.toBeInTheDocument();
+  });
+});

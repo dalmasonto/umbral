@@ -25,6 +25,7 @@ The API uses the same session cookie as the rest of the admin, and only staff us
 | 404 | `not_found` | Unknown model, row or path. |
 | 409 | `conflict` | The record's current state forbids the request, for example deleting a record other records still reference. |
 | 400 | `bad_request` | A malformed body or query parameter. |
+| 413 | `payload_too_large` | A multipart upload larger than the model's file fields accept in all. |
 | 422 | `validation_failed` | The data was rejected. Adds `fields` (`{ "<column>": ["message"] }`) and `non_field` (`["message"]`). |
 | 429 | `rate_limited` | Too many sign-in attempts. Carries a `Retry-After` header with the seconds to wait. |
 | 500 | `internal` | Something failed on the server. The message never contains SQL. |
@@ -78,7 +79,7 @@ curl -b cookies.txt http://localhost:8000/admin/api/bootstrap
   "perms": { "enforced": false, "all": true, "codenames": [] },
   "capabilities": { "audit_log": true, "system": false },
   "csrf": { "token": "…", "header": "X-CSRF-Token" },
-  "prefs": { "theme": "dark", "density": "comfortable", "sidebar_collapsed": false },
+  "prefs": { "theme": "dark", "density": "comfortable", "sidebar_collapsed": false, "hidden_columns": { "post": ["summary"] } },
   "branding": { "site_title": "Acme Backoffice", "site_description": "", "brand_color": "", "version_label": "umbral v0.0.14" }
 }
 ```
@@ -87,6 +88,18 @@ curl -b cookies.txt http://localhost:8000/admin/api/bootstrap
 
 `capabilities` says which parts of the admin to draw, so a client never infers it from `is_superuser`. `audit_log` is `true` when the user may open the audit log: they hold `view` on the audit trail (`app.view_umbral_audit`), or they are a superuser, or `PermissionsPlugin` is not installed. `system` is `true` for a superuser: the System screens (plugins, migrations, databases) are superuser-only. A control the user cannot use is not drawn.
 
+## `PATCH /api/prefs`
+
+Changes the signed-in person's own preferences, so the theme, the density, the sidebar and the columns they turned off follow them across devices instead of living in one browser. The body is any subset of:
+
+```json
+{ "theme": "dark", "density": "compact", "sidebar_collapsed": true, "hidden_columns": { "post": ["summary"] } }
+```
+
+`theme` is `light`, `dark` or `system`; `density` is `comfortable` or `compact`; `sidebar_collapsed` is a boolean. `hidden_columns` maps a table to the columns this person hid on its list: a table you name has its list **replaced** (`[]` shows every column again) and tables you do not name are left alone. A column must be one the list shows (a secret or private column is not), and a table must be one the person may open.
+
+Everything is checked before anything is saved, so one bad value is a `422` that changes nothing, with every problem named at once (`fields.theme`, `fields["hidden_columns.post"]`, an unknown key as `"Unknown field."`). A table that does not exist and one the person may not open are both `"Unknown model."`, so the answer cannot be used to find a model that is hidden from them. The answer is the preferences as they are now, in the bootstrap's own shape (`theme`, `density`, `sidebar_collapsed`, `hidden_columns`); it needs a session and the CSRF header like every mutation. The columns are read from, and written to, the per-table preferences the older admin already stored (`hidden_cols`), and a write keeps everything else saved for the table (its filters, search and page size).
+
 ## `GET /api/nav`
 
 The sidebar tree: models grouped under the plugin that owns them, then your custom views grouped by their `.with_group(..)`. Models the user may not view are left out entirely, and each model carries what the user may do with it.
@@ -94,7 +107,7 @@ The sidebar tree: models grouped under the plugin that owns them, then your cust
 ```json
 {
   "apps": [
-    { "plugin": "blog", "label": "blog", "models": [
+    { "plugin": "blog", "label": "Blog", "models": [
       { "table": "post", "label": "Posts", "icon": "file-text", "perms": { "view": true, "add": true, "change": true, "delete": false } }
     ] }
   ],
@@ -103,6 +116,8 @@ The sidebar tree: models grouped under the plugin that owns them, then your cust
   ]
 }
 ```
+
+A group's `label` is the plugin's key as a title (`blog` is "Blog", `plugin_directory` is "Plugin Directory"), with the acronyms spelled out (`oauth` is "OAuth", `rest` is "REST", `openapi` is "OpenAPI"); the System plugins page names each plugin with the same function. A model's `label` is the one you gave `AdminModel::label(..)`, else its display name as a plural in sentence case (`CouponCategory` is "Coupon categories"; a handful of irregular words are in a table and the rest follow the usual suffix rules, so a word it gets wrong is named with `label(..)`). The default `icon` is `table`.
 
 Add `?counts=1` to include a `count` per model. Counts cost one query per model, so they are off by default.
 
@@ -142,9 +157,9 @@ An inline is a child model's rows edited on the parent (see [Inline rows](#inlin
 
 `label_singular` is the model's own display name as words (`OrderLine` becomes "Order Line"), for a button such as "New Order Line"; it is never produced by singularizing the plural label.
 
-Each entry of `actions` is `{ key, label, icon, variant, scope, confirm, requires_confirm, permission, builtin }`. `variant` is `"default"` or `"danger"` (the destructive built-ins, `delete` and `delete permanently`, and any action the developer declared dangerous); `scope` is `"row"`, `"bulk"` or `"both"`; `confirm` is the developer's own wording of the question, or `null`. **`requires_confirm`** is the server's decision that a client must ask before running the action: it is `true` for every `danger` action and every action that has a `confirm` text, so a `danger` action with no wording still asks (the client supplies its own words; the server sends none).
+Each entry of `actions` is `{ key, label, icon, variant, scope, confirm, requires_confirm, permission, builtin }`. `variant` is `"default"` or `"danger"` (the destructive built-ins, `delete` and `delete permanently`, and any action the developer declared dangerous); `scope` is `"row"`, `"bulk"` or `"both"` (the built-in `delete` is `"both"`: one row from its menu or a whole selection, run through `POST /api/models/{table}/actions/delete` with `ids`; a model that lists `Action::delete_selected()` already has a bulk delete, and keeps the built-in at `"row"` so the bulk bar does not offer two); `confirm` is the developer's own wording of the question, or `null`. **`requires_confirm`** is the server's decision that a client must ask before running the action: it is `true` for every `danger` action and every action that has a `confirm` text, so a `danger` action with no wording still asks (the client supplies its own words; the server sends none).
 
-`type` is the storage type (`text`, `bigint`, `boolean`, `datetime`, `fk`, `json`, …) and `kind` is the editor to render (`text`, `textarea`, `number`, `bool`, `select`, `markdown`, `json`, `fk`, `m2m`, …); `widget` is the `#[umbral(widget = "...")]` name if you set one. `required` follows the server's own rule (not nullable, no default, not a checkbox or upload), so the form a client draws and the server's verdict on a submit agree. A foreign key carries `relation: { "kind": "fk", "table": "authors" }`, a one-to-one `"o2o"`, and a many-to-many field appears as `kind: "m2m"`.
+`type` is the storage type (`text`, `bigint`, `boolean`, `datetime`, `fk`, `json`, …) and `kind` is the editor to render (`text`, `textarea`, `number`, `decimal`, `bool`, `select`, `markdown`, `json`, `file`, `image`, `fk`, `m2m`, …); `widget` is the `#[umbral(widget = "...")]` name if you set one. The kind comes from the declared type and never from the field's name: an explicit `widget` wins; a `String` with a `max_length` is `text` (`textarea` when the cap is over 255); an unbounded `String` is `textarea`, the `TextField` equivalent, so a short unbounded column such as a SKU says so with `#[umbral(widget = "text")]`; a `Decimal` column is `decimal` (a text input holding a string like `"19.95"`, never a JavaScript number that would round it); a file column is `file` or `image`. A choice that has no label is its stored value as words (`pending_review` is "Pending Review"; a value already in capitals, `USD`, stays as written). `required` follows the server's own rule (not nullable, no default, not a checkbox or upload), so the form a client draws and the server's verdict on a submit agree. A foreign key carries `relation: { "kind": "fk", "table": "authors" }`, a one-to-one `"o2o"`, and a many-to-many field appears as `kind: "m2m"`.
 
 ## `GET /api/models/{table}`
 
@@ -227,6 +242,35 @@ curl -b cookies.txt -X PATCH http://localhost:8000/admin/api/models/post/3 \
 - **Deleting a referenced record is a `409`.** The record stays, and the message says why.
 - **Permissions are per action.** `POST` needs `add`, `PATCH` needs `change`, `DELETE` needs `delete`, each checked on the server before anything is written. Every successful write is audit-logged with the record's id. If the user may add or change a model but not view it, the response to their write names only what was written (`table`, `pk`, `id`, `perms`) and does not hand the record back.
 
+### Files
+
+A file or image field (kind `file` or `image` in the schema) is written by uploading, in the same request as the rest of the record: send `multipart/form-data` instead of JSON. One part named `body` holds the JSON object exactly as above, and every other part is a file named after its field.
+
+```bash
+curl -b cookies.txt -X PATCH http://localhost:8000/admin/api/models/profile/3 \
+  -H 'X-CSRF-Token: <token>' \
+  -F 'body={"name": "Ada"}' \
+  -F 'avatar=@ada.png;type=image/png'
+```
+
+- **Per field:** leave it out and the stored file stays; send a file part and it replaces the file; send `"avatar": null` in `body` and the file is removed (a `422` on a field that is required, since `required` in the schema is true for a file column that is not nullable and has no default; a create without one is the same `422`, `"This file is required."`).
+- **You cannot name a key.** A JSON string for a file field is a `422` (`"Upload a file, or send null to remove it."`): a file reaches a column only by being uploaded in the same request, so a client cannot point a record at somebody else's file. The descriptor a read returned, sent back with the rest of the record, means "unchanged".
+- **What a field accepts** is in the schema: `max_size` (bytes) and `accept` (MIME types such as `image/png`, or families such as `image/*`; `[]` for any), only on file and image fields. Set them with `AdminModel::file_field("avatar", FileOptions::new().max_size(2 * 1024 * 1024).accept(&["image/png", "image/jpeg"]))`; the default is 10 MiB, and for an image field the image types (PNG, JPEG, GIF, WebP, SVG).
+- **Every file is checked before anything is stored**, so a refused request stores nothing and changes nothing. A problem is a `422` on the file's field: `"The file is larger than 2 MB."`, `"This file type is not allowed. Accepted: PNG, JPEG."`, `"This file does not look like a PNG."` (a file that claims to be an image has its first bytes checked, whatever the field accepts), `"The file is empty."`. A file for a field that takes none is `"This field does not take a file."`, and a file plus `null` for the same field is refused. A request over everything the model's file fields accept, plus room for the JSON, is a `413 payload_too_large`. With no storage backend (no `StoragePlugin`) an upload is a `409 conflict`.
+- **Storage.** The bytes go through the same storage `umbral-storage` wraps for every other upload, so the key is minted there, the active-content guard applies, and the file gets its `media_file` row. The admin then binds that row's `owner` to the signed-in user, which is what an owner-gated media mount compares: the person who uploaded it is served, anyone else is refused. A replaced or removed file is deleted once the record has saved, unless some other record still names its key.
+
+A file column is `null` or a descriptor when read (in a record, a list row, and the write's own answer):
+
+```json
+{ "key": "2026/12/9f2c-ada.png", "filename": "ada.png", "mime": "image/png", "size": 212044,
+  "preview_kind": "image", "url": "/media/2026/12/9f2c-ada.png", "thumbnail_url": null,
+  "language": null, "width": null, "height": null }
+```
+
+`filename`, `mime` and `size` come from the file's `media_file` row (one lookup for a whole page); a file with no row (no `StoragePlugin`, or stored before it was installed) is described from its key and extension, with `size: null`. `url` is the storage's own URL: with `umbral-storage` it is the media mount, which decides who may fetch it. **`width` and `height` are `null` on a read** (nothing stores them); a write's answer carries `uploaded: { "avatar": { …descriptor… } }` for the files it just stored, with the dimensions of a PNG, JPEG or GIF.
+
+`POST /api/uploads` stores one image for an editor to embed (a markdown or rich-text field), outside any record. It is staff-only, needs the CSRF header, takes `multipart/form-data` with the file as the part named `file`, accepts images up to 10 MiB, and answers `201` with the same descriptor, dimensions included.
+
 ### Inline rows
 
 When a model's `AdminModel` declares inlines, the record document carries each one with its rows, and the same `POST` / `PATCH` writes them, all in the parent's one transaction.
@@ -257,6 +301,37 @@ Send rows under `inlines`, keyed by the child table. A row with an `id` is an up
 - **Child permissions apply.** An insert needs `add` on the child model, an update `change`, a delete `delete`, on top of the parent's own. One missing permission is a `403` for the whole request, with nothing written.
 - **Errors are per row**, keyed by the row's position in the array you sent: `error.fields["inlines.comment.2.text"]` for a field and `error.fields["inlines.comment.2"]` for the row itself. Any error rolls back the parent and every other row. A database-level failure on a row that passes these checks (a race on a unique column, say) comes back as a `non_field` message that names the inline and the row.
 - **Bounds.** At most 500 rows per inline per request, and `rows` in a document stops at 500 (`truncated: true`). A new row with nothing in it is skipped, an empty list changes nothing, and an inline you do not name is untouched.
+
+## Setting a password
+
+A model that configures `AdminModel::password_field("password_hash")` keeps a password hash in a column the API never describes or returns. Its schema lists one write-only field in its place, and the password is set in the same `POST` or `PATCH` as the other fields: no separate endpoint.
+
+```json
+{ "name": "password", "label": "Password", "kind": "password", "type": "text",
+  "write_only": true, "in_form": true, "readonly": false, "required": true }
+```
+
+`required` is true only when the stored column is not nullable, and only a create ever requires it. `write_only` appears only on this entry.
+
+```http
+PATCH /admin/api/models/auth_user/7
+{ "password": "Correct-Horse-9-Battery!", "password_confirm": "Correct-Horse-9-Battery!" }
+```
+
+- `password` is a string. `password_confirm` is optional and, when sent, must match. An empty `password` is a `422` on `password`; an absent one leaves the password alone; one the account's password policy refuses (the same `validate_password` the register and reset paths use, checked against the account's own username and email) is a `422` on `password` listing the policy's reasons. A `password_confirm` that does not match is a `422` on `password_confirm`.
+- It needs `change` on the model (`add` for a create), like any other field. It is hashed with the same argon2 path as the template admin's change-password.
+- **It is never in any answer, never in the audit entry** (which says only that the password changed, `updated User #7 (via api; password changed)`), and never in a log.
+- On a model without a password field, `password` is an unknown field like any other.
+
+**What the answer says.** When a body set a password, the record document (or the `{ table, pk, id, perms }` stub for a viewer who may not view it) gains a top-level `password`:
+
+```json
+"password": { "changed": true, "sessions_revoked": 3, "tokens_revoked": 1 }
+```
+
+On the user model, after a change to an existing account, `sessions_revoked` and `tokens_revoked` are the numbers of sessions and bearer tokens that were ended, so a client can say what happened. They are **`null` when nothing was ended and the client must say so**: the session store cannot end a user's sessions (a cookie-only or custom store; a warning is logged), the app turned revocation off for a change of one's own password, or ending them failed (logged at error level). Changing **another** user's password ends all of that user's sessions and tokens and ignores the app's opt-out (an admin reset); changing **your own** ends the others and keeps the session you are using. A create, and any model that is not the user model, answers just `{ "changed": true }`.
+
+The `PATCH` saves the record's other fields first and sets the password after, so a failure of the password step itself (the database, hashing) is a `500` that leaves those fields saved.
 
 ## Relation options
 
@@ -347,13 +422,14 @@ Four endpoints under `/api/dashboard` serve the dashboard widgets. They answer i
 
 ### `GET /api/dashboard/catalog`
 
-The widgets this viewer may see, in the order and at the size they arranged them, each with the filters it declares, so a client can draw the controls and the grid before it has fetched a payload:
+The widgets this viewer may see, section by section, in the order and at the size they arranged them, each with the section it sits in and the filters it declares, so a client can draw the headings, the controls and the grid before it has fetched a payload:
 
 ```json
 [{
   "key": "orders_by_status", "title": "Orders", "kind": "bar",
   "default_span": { "cols": 6, "rows": 2 },
   "span": { "cols": 12, "rows": 2 },
+  "section": { "index": 0, "title": "Key figures", "subtitle": "What happened this month" },
   "filters": [
     { "key": "period", "label": "Period", "kind": "period", "default": "30d",
       "presets": [{ "value": "7d", "label": "7d" }, { "value": "30d", "label": "30d" }] },
@@ -363,7 +439,7 @@ The widgets this viewer may see, in the order and at the size they arranged them
 }]
 ```
 
-`default_span` is the size the widget was registered with and never carries a saved size (a client resets an arrangement to it); `span` is the size in force for this viewer: the span they saved for the widget, otherwise `default_span`. Always draw the tile from `span`. The order of the list is the viewer's saved order: widgets they placed come first, in their order and at their size, then every other widget in registration order, so a newly installed plugin's widget appears rather than vanishing. A saved entry for a widget that no longer exists, or that the viewer may not see, is ignored, and a saved size that `PUT /dashboard/layout` would refuse (off the 12-column grid, or no rows) is not drawn: that widget keeps its default size at its saved position, a warning names the user and the widget, and the viewer's next save replaces it, so old data never fails the dashboard and the read side only hands out spans the write side accepts. The template dashboard applies the same saved layout through the same function, so the two admins agree.
+`default_span` is the size the widget was registered with and never carries a saved size (a client resets an arrangement to it); `span` is the size in force for this viewer: the span they saved for the widget, otherwise `default_span`. Always draw the tile from `span`. **`section`** says which dashboard section the widget was declared in (`AdminPlugin::dashboard_section(..)`; widgets from `register_widget` share the implicit last section titled `Widgets`). `index` is the section's position as the developer declared them, the same number for every viewer, so group by `index` and not by title (two sections may share a title), and expect gaps: a section whose every widget the viewer may not see is absent. `subtitle` is `null` when the section has none. Draw a heading over each run of the same `index`, and none at all when the whole list is one group (an app that declares one section or none). The list runs section by section in declaration order. The widgets a custom view declares are not on the dashboard: they are listed by that view's own endpoint, and `GET /api/dashboard/widgets/{key}/data` still serves them by key. Inside a section the order is the viewer's saved order: widgets they placed come first, in their order and at their size, then every other widget in registration order, so a newly installed plugin's widget appears rather than vanishing. A saved entry for a widget that no longer exists, or that the viewer may not see, is ignored, and a saved size that `PUT /dashboard/layout` would refuse (off the 12-column grid, or no rows) is not drawn: that widget keeps its default size at its saved position, a warning names the user and the widget, and the viewer's next save replaces it, so old data never fails the dashboard and the read side only hands out spans the write side accepts. The template dashboard applies the same saved layout through the same function, so the two admins agree.
 
 | Filter `kind` | Query it writes | Notes |
 |---|---|---|
@@ -401,7 +477,7 @@ The file itself, computed from the same resolved filters as the data answer, so 
 
 The viewer's saved layout: `GET` returns the stored JSON array (`[]` until they save one) and `PUT` replaces it. `PUT` needs the CSRF token like every mutation.
 
-A layout is an array of `{ "key": "orders_by_status", "span": { "cols": 6, "rows": 2 } }`, in the order the widgets should appear: `cols` is a whole number from 1 to 12 (the grid is 12 columns wide) and `rows` from 1 to 255. A body that is not JSON is a `400`. Anything else wrong is the usual `422`, every problem reported at once, keyed by the entry's position: `{ "error": { "code": "validation_failed", "fields": { "layout[1]": ["`span.cols` must be a whole number from 1 to 12."] } } }`. That covers an entry without a `key` or a `span`, a `span` off the grid, a widget named twice, and a `key` that names no widget **or** a widget the viewer may not see (both are `"Unknown widget."`, so the answer does not reveal which hidden widgets exist). Writing is stricter than reading: a stored entry for a widget that has since gone is ignored when the dashboard is drawn, but is never accepted. Nothing is saved when anything is refused, and what is stored is the validated layout, not the bytes sent. `[]` is valid and resets the viewer to the default arrangement.
+A layout is an array of `{ "key": "orders_by_status", "span": { "cols": 6, "rows": 2 } }`, in the order the widgets should appear, **section by section in the order the catalog lists the sections**: `cols` is a whole number from 1 to 12 (the grid is 12 columns wide) and `rows` from 1 to 255. A body that is not JSON is a `400`. Anything else wrong is the usual `422`, every problem reported at once, keyed by the entry's position: `{ "error": { "code": "validation_failed", "fields": { "layout[1]": ["`span.cols` must be a whole number from 1 to 12."] } } }`. That covers an entry without a `key` or a `span`, a `span` off the grid, a widget named twice, a widget placed after one from a later section (`"A widget stays in its section."`, keyed by the entry that breaks the order: a widget never moves between sections), and a `key` that names no widget **or** a widget the viewer may not see (both are `"Unknown widget."`, so the answer does not reveal which hidden widgets exist). Writing is stricter than reading: a stored entry for a widget that has since gone, or one stored out of its section's order, is ignored (or arranged inside its own section) when the dashboard is drawn, but is never accepted. The layout need not name every widget, only keep that order. Nothing is saved when anything is refused, and what is stored is the validated layout, not the bytes sent. `[]` is valid and resets the viewer to the default arrangement.
 
 ## See also
 
