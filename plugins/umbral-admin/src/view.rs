@@ -1407,9 +1407,9 @@ mod tests {
         assert_eq!(input_kind(&c), "select");
     }
 
-    /// The API's editor kinds: Django's rule, and no guessing from names.
+    /// The API's editor kinds: the declared type, and one short list of prose names.
     #[test]
-    fn the_api_editor_kind_follows_the_declared_type_and_never_the_name() {
+    fn the_api_editor_kind_follows_the_declared_type_and_a_short_list_of_prose_names() {
         let text = |name: &str, max_length: u32, widget: Option<&str>| {
             let mut c = col(name, false, false, false);
             c.ty = SqlType::Text;
@@ -1421,11 +1421,32 @@ mod tests {
         assert_eq!(editor_kind(&text("sku", 40, None)), "text");
         assert_eq!(editor_kind(&text("sku", 255, None)), "text");
         assert_eq!(editor_kind(&text("blurb", 256, None)), "textarea");
-        // An unbounded string is long text, however short its name sounds.
-        assert_eq!(editor_kind(&text("sku", 0, None)), "textarea");
-        assert_eq!(editor_kind(&text("title", 0, None)), "textarea");
+        // An unbounded string is one line: SQL `TEXT` has no cap, so "no max_length"
+        // says nothing about length.
+        assert_eq!(editor_kind(&text("sku", 0, None)), "text");
+        assert_eq!(editor_kind(&text("title", 0, None)), "text");
+        assert_eq!(editor_kind(&text("username", 0, None)), "text");
+        // It is long text only when its column is named like prose (a short list of
+        // exact names, in any case) ...
+        for prose in [
+            "description",
+            "body",
+            "content",
+            "notes",
+            "message",
+            "bio",
+            "summary",
+        ] {
+            assert_eq!(editor_kind(&text(prose, 0, None)), "textarea", "{prose}");
+        }
+        assert_eq!(editor_kind(&text("Description", 0, None)), "textarea");
+        // ... not a name that merely contains one,
+        assert_eq!(editor_kind(&text("short_description", 0, None)), "text");
+        // and a prose name with a cap is still capped, up to 255.
+        assert_eq!(editor_kind(&text("description", 40, None)), "text");
         // An explicit widget wins, in both directions.
         assert_eq!(editor_kind(&text("sku", 0, Some("text"))), "text");
+        assert_eq!(editor_kind(&text("description", 0, Some("text"))), "text");
         assert_eq!(editor_kind(&text("sku", 400, Some("text"))), "text");
         assert_eq!(editor_kind(&text("note", 40, Some("textarea"))), "textarea");
         assert_eq!(editor_kind(&text("body", 0, Some("markdown"))), "markdown");
