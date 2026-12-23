@@ -65,6 +65,9 @@ export default defineConfig(({ mode }) => {
       environment: "jsdom",
       include: ["src/**/*.test.{ts,tsx}"],
       setupFiles: ["src/__tests__/setup.ts"],
+      // These tests drive whole screens through real popovers and calendars, in parallel workers: a few seconds each
+      // is ordinary, and vitest's five-second default fails them for being slow, not for being wrong.
+      testTimeout: 20_000,
     },
   };
 });

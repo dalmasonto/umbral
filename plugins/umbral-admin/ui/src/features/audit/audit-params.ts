@@ -3,14 +3,21 @@ import { paths } from "@/lib/links";
 
 /**
  * The audit list's state lives in the URL, like a model list's: the exact-match filters the API takes (`model`, `row`,
- * `actor`, `action`, `source`), the page, and which entry is open in the detail panel (`entry`). There is no date
- * filter because the API has none yet (gaps8 #66), so none is drawn.
+ * `actor`, `action`, `source`), a date-and-time range (`start`, `end`: ISO-8601 with the viewer's offset, start
+ * inclusive and end exclusive), the page, and which entry is open in the detail panel (`entry`).
  */
 export const AUDIT_FILTERS = ["model", "row", "actor", "action", "source"] as const;
 export type AuditFilterKey = (typeof AUDIT_FILTERS)[number];
 
+export interface AuditRange {
+  start?: string;
+  end?: string;
+}
+
 export interface AuditParams {
   filters: Partial<Record<AuditFilterKey, string>>;
+  /** Both ends or neither: half a range is not a range. */
+  range: AuditRange;
   page: number;
   pageSize: number;
   entry: string | null;
@@ -30,8 +37,11 @@ export function parseAuditParams(search: URLSearchParams): AuditParams {
     const value = search.get(key);
     if (value) filters[key] = value;
   }
+  const start = search.get("start");
+  const end = search.get("end");
   return {
     filters,
+    range: start && end ? { start, end } : {},
     page: Math.max(1, whole(search.get("page"), 1)),
     pageSize: Math.min(MAX_PAGE_SIZE, Math.max(1, whole(search.get("page_size"), DEFAULT_PAGE_SIZE))),
     entry: search.get("entry") || null,
@@ -39,15 +49,25 @@ export function parseAuditParams(search: URLSearchParams): AuditParams {
 }
 
 export function toAuditQuery(params: AuditParams): Query {
-  return { ...params.filters, page: params.page, page_size: params.pageSize };
+  return { ...params.filters, ...params.range, page: params.page, page_size: params.pageSize };
 }
 
 /** The URL's parameters with a change applied. Changing a filter or the page size goes back to page 1 and closes the panel. */
-export function withAuditChange(current: URLSearchParams, change: Partial<{ filters: AuditParams["filters"]; page: number; pageSize: number; entry: string | null }>): URLSearchParams {
+export function withAuditChange(current: URLSearchParams, change: Partial<{ filters: AuditParams["filters"]; range: AuditRange; page: number; pageSize: number; entry: string | null }>): URLSearchParams {
   const next = new URLSearchParams(current);
   if (change.filters !== undefined) {
     for (const key of AUDIT_FILTERS) next.delete(key);
     for (const [key, value] of Object.entries(change.filters)) if (value) next.set(key, value);
+    next.delete("page");
+    next.delete("entry");
+  }
+  if (change.range !== undefined) {
+    next.delete("start");
+    next.delete("end");
+    if (change.range.start && change.range.end) {
+      next.set("start", change.range.start);
+      next.set("end", change.range.end);
+    }
     next.delete("page");
     next.delete("entry");
   }

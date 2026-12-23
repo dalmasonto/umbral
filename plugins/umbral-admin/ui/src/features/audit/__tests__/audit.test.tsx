@@ -181,3 +181,55 @@ describe("one entry", () => {
     expect(await screen.findByText("Not found")).toBeInTheDocument();
   });
 });
+
+describe("the date and time range", () => {
+  it("the list says it runs newest first, in the When header", async () => {
+    renderApp({ api: server(), entries: open });
+    await screen.findByRole("table", { name: "Audit log" });
+    const header = screen.getByRole("columnheader", { name: /When/ });
+    expect(header).toHaveAttribute("aria-sort", "descending");
+    expect(within(header).getByRole("img", { name: "newest first" })).toBeInTheDocument();
+  });
+
+  it("choosing a range puts both ends in the URL and the request, shows it as a filter, and removing it clears both", async () => {
+    const api = server();
+    const { router } = renderApp({ api, entries: open });
+    await screen.findByRole("table", { name: "Audit log" });
+
+    await userEvent.click(screen.getByRole("button", { name: "When" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Last 24 hours" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+
+    await waitFor(() => expect(router.state.location.search).toMatch(/start=.+&end=.+/));
+    // The request follows the URL a moment later.
+    await waitFor(() => expect(auditRequests(api).at(-1)!.get("start")).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/));
+    const sent = auditRequests(api).at(-1)!;
+    expect(new Date(sent.get("end")!).getTime()).toBeGreaterThan(new Date(sent.get("start")!).getTime());
+
+    const chips = await screen.findByRole("group", { name: "Active filters" });
+    await userEvent.click(within(chips).getByRole("button", { name: "Remove the When filter" }));
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    expect(screen.queryByRole("group", { name: "Active filters" })).not.toBeInTheDocument();
+  });
+
+  it("a range in the URL is sent as it is, and half a range is not a range", async () => {
+    const start = "2026-12-18T08:00:00+03:00";
+    const end = "2026-12-19T20:00:00+03:00";
+    const first = server();
+    const a = renderApp({ api: first, entries: [`/staff/app/system/audit?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`] });
+    await screen.findByRole("table", { name: "Audit log" });
+    expect([auditRequests(first)[0]!.get("start"), auditRequests(first)[0]!.get("end")]).toEqual([start, end]);
+    a.unmount();
+
+    const second = server();
+    renderApp({ api: second, entries: [`/staff/app/system/audit?start=${encodeURIComponent(start)}`] });
+    await screen.findByRole("table", { name: "Audit log" });
+    expect(auditRequests(second)[0]!.has("start")).toBe(false);
+  });
+
+  it("how many entries there are stays visible beside the pager", async () => {
+    renderApp({ api: server([row()], { "1": entry() }, { page: { page: 1, page_size: 25, total: 6706, total_pages: 269 } }), entries: open });
+    expect(await screen.findByText(/of 6,706/)).toBeInTheDocument();
+  });
+});

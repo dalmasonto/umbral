@@ -12,6 +12,8 @@ import { parseAuditParams, withAuditChange, AUDIT_FILTERS, type AuditFilterKey }
 import { ActionBadge } from "@/features/audit/audit-view";
 import { useAuditList } from "@/features/audit/api";
 import { Pager } from "@/features/models/pager";
+import { WidgetFilter } from "@/features/widgets/widget-filter";
+import { describeRange } from "@/features/widgets/widget-filters";
 import type { AuditRow } from "@/lib/api-types";
 import { formatDate, formatNumber, formatRelative, parseTemporal } from "@/lib/format";
 import { useMediaQuery } from "@/lib/use-media-query";
@@ -56,6 +58,8 @@ export function AuditPage() {
   const showChanges = useMediaQuery("(min-width: 1536px)");
   const change = (next: Parameters<typeof withAuditChange>[1], replace = false) => setSearch((current) => withAuditChange(current, next), { replace });
   const active = AUDIT_FILTERS.filter((key) => params.filters[key]);
+  const ranged = !!params.range.start && !!params.range.end;
+  const filtering = active.length > 0 || ranged;
   const open = (id: string | number) => change({ entry: String(id) });
 
   const detail = params.entry && (
@@ -71,8 +75,27 @@ export function AuditPage() {
         <p className="max-w-2xl text-sm text-muted-foreground">Who changed what, and when. Before and after values are kept for models marked as audited.</p>
       </header>
 
-      {active.length > 0 && (
+      <div className="flex flex-wrap items-center gap-2">
+        {/* The same date-and-time range control the widgets use: end after start, the viewer's zone stated. */}
+        <WidgetFilter spec={{ key: "when", label: "When", kind: "datetime_range" }} state={params.range} onChange={(range) => change({ range })} />
+      </div>
+
+      {filtering && (
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Active filters">
+          {ranged && (
+            <span className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-muted pl-2.5 pr-1 text-sm">
+              <span className="text-muted-foreground">When</span>
+              <span className="font-medium tabular-nums">{describeRange("datetime_range", params.range)}</span>
+              <button
+                type="button"
+                aria-label="Remove the When filter"
+                onClick={() => change({ range: {} })}
+                className="inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <Icon name="x" className="size-3" />
+              </button>
+            </span>
+          )}
           {active.map((key) => (
             <span key={key} className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-muted pl-2.5 pr-1 text-sm">
               <span className="text-muted-foreground">{FILTER_LABELS[key]}</span>
@@ -87,7 +110,7 @@ export function AuditPage() {
               </button>
             </span>
           ))}
-          <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" onClick={() => change({ filters: {} })}>
+          <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" onClick={() => change({ filters: {}, range: {} })}>
             Clear
           </Button>
         </div>
@@ -101,13 +124,13 @@ export function AuditPage() {
             empty={
               list.data && !list.data.enabled ? (
                 <EmptyState icon="history" title="Nothing is being audited" description="Mark a model #[umbral(audited)] to record who changed what, with before and after values." />
-              ) : active.length > 0 ? (
+              ) : filtering ? (
                 <EmptyState
                   icon="search"
                   title="No entries match"
                   description="Remove a filter to see more."
                   action={
-                    <Button variant="outline" size="sm" onClick={() => change({ filters: {} })}>
+                    <Button variant="outline" size="sm" onClick={() => change({ filters: {}, range: {} })}>
                       Clear filters
                     </Button>
                   }
@@ -124,7 +147,13 @@ export function AuditPage() {
                     <caption className="sr-only">Audit log</caption>
                     <TableHeader>
                       <TableRow className="hover:bg-transparent">
-                        <TableHead>When</TableHead>
+                        {/* Newest first: said in the header, so nobody has to guess how the pages run. */}
+                        <TableHead aria-sort="descending">
+                          <span className="inline-flex items-center gap-1">
+                            When
+                            <Icon name="arrow-down" className="size-3" aria-label="newest first" role="img" />
+                          </span>
+                        </TableHead>
                         <TableHead>Actor</TableHead>
                         <TableHead>Action</TableHead>
                         <TableHead>Model</TableHead>

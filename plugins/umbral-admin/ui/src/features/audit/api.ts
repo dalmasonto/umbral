@@ -4,7 +4,7 @@ import type { AuditEntry, AuditList } from "@/lib/api-types";
 import { toAuditQuery, type AuditParams } from "@/features/audit/audit-params";
 
 export const auditKeys = {
-  list: (params: AuditParams) => ["audit", "list", params.filters, params.page, params.pageSize] as const,
+  list: (params: AuditParams) => ["audit", "list", params.filters, params.range, params.page, params.pageSize] as const,
   entry: (id: string) => ["audit", "entry", id] as const,
 };
 
