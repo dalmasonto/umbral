@@ -38,6 +38,10 @@ function base(theme: ChartTheme, height: number): NonNullable<ApexOptions["chart
     zoom: { enabled: false },
     animations: { enabled: false },
     parentHeightOffset: 0,
+    // ApexCharts appends inline <style> elements (its base stylesheet, and legend styles for every chart) unless told not to, and the
+    // production policy blocks those. Its stylesheet ships with the app instead (`apexcharts/dist/apexcharts.css` in apex-chart.tsx),
+    // and the built-in legend is off (the tile draws its own), so nothing is lost.
+    injectStyleSheet: false,
   };
 }
 
@@ -177,7 +181,7 @@ export function sparkline(points: number[], theme: ChartTheme): ChartConfig {
     type: "area",
     series: [{ data: points }],
     options: {
-      chart: { type: "area", height: 32, width: 96, sparkline: { enabled: true }, animations: { enabled: false } },
+      chart: { type: "area", height: 32, width: 96, sparkline: { enabled: true }, animations: { enabled: false }, injectStyleSheet: false },
       colors: [theme.ink],
       stroke: { curve: "straight", width: 1.5 },
       fill: { type: "solid", opacity: 0.12 },
