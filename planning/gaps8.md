@@ -66,3 +66,27 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 28. [x] **[FEATURE] umbral-logs / umbral-admin — pre-designed operational widgets bundled behind `umbral-logs`'s `admin` feature** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
 
 29. [x] **[FEATURE] umbral-admin — declarative user avatar field binding on `AdminBranding`** — archived in `planning/archive/gaps8-done.md` (2026-12-20).
+
+<!-- Numbers 30-50 are reserved by other branches (see room #16296); Codex's block is 51-55. -->
+
+51. [ ] **[MEDIUM] umbral-core (api_error) / umbral-rest / umbral-admin — two JSON error envelopes in one framework**
+    - Core's `ApiError` (`crates/umbral-core/src/api_error.rs:151-155`, `:178-181`) answers with a FLAT body: `{"error": "…", "code": "…"}` for a single message and `{"code", "field_errors", "non_field_errors"}` for validation. `umbral-rest` (documented at `plugins/umbral-rest/src/lib.rs:76`), the admin Data API (`plugins/umbral-admin/src/api/error.rs`) and `umbral-security`'s CSRF rejection for JSON clients all use the NESTED `{"error": {"code", "message", "fields", "non_field"}}`. A client talking to a user handler that returns core `ApiError` and to the admin or REST gets two different shapes for the same kind of failure.
+    - Not fixed in 0.0.14: changing core's body shape breaks every user handler that returns `ApiError` and every client parsing it.
+    - Fix (after 0.0.14): emit the nested envelope from core `ApiError`, keep the flat keys alongside it for one release with a deprecation note, then drop them. Test: one request per surface asserts the same `error.code` / `error.message` path.
+    - *(src: Builder, room #16296, decision to defer; found while building the admin Data API)*
+
+52. [ ] **[LOW] umbral-admin — logic duplicated between the template admin and the Data API; collapse it when the templates are removed at parity**
+    - The JSON API reuses the template admin's helpers where it could, and adds sibling copies where editing the template-side symbol was too risky for the rollout (GitNexus: `require_staff` CRITICAL with 36 callers, `save_parent_and_inlines` HIGH, `dispatch_action` has inline gates). When the template handlers are deleted at parity, the API modules must become the single copies. Pairs to collapse:
+        - `auth::require_staff` (`plugins/umbral-admin/src/auth.rs`) and `api::gate::staff` (`src/api/gate.rs`);
+        - the viewer-codename loading inline in `view::sidebar_apps` (`src/view.rs:55`) and `permcheck::viewer_codenames` (`src/permcheck.rs`);
+        - the three inline action gates in `handlers::actions::dispatch_action` (`src/handlers/actions.rs:162`) and `api::actions::permitted` (`src/api/actions.rs`), plus `descriptors_for` and `api::actions::descriptor`;
+        - `handlers::list::resolve_fk_label` (`src/handlers/list.rs:31`) and `api::labels::label_for_row` (`src/api/labels.rs`);
+        - `rows::count_rows_filtered` / `fetch_rows_paged` and `rows::list_queryset` (they share `apply_active_filters`, so the column gating is not duplicated).
+    - Also check `registry::AdminRegistry::apps` (`src/registry.rs:116`): an explicit `AdminPlugin::register(..)` records the plugin as `"admin"` (`:78-93`), and `apps()` then groups the model under an `admin` app and filters on `admin.view_<table>`, while the CRUD handlers enforce `<owning plugin>.view_<table>` from `discovery::find_model`. From reading the code (not executed): with `PermissionsPlugin` installed, a non-superuser holding `app.view_post` would not see an explicitly registered `post` in the template sidebar. The Data API's `nav` derives its flags from the owning plugin so it is not affected.
+    - Fix: at the parity flip, delete the template-side copies in the same change and keep one implementation per row above; add a template-sidebar test for the explicit-registration case if the template admin outlives the flip.
+    - *(src: admin Data API work, #1692)*
+
+53. [ ] **[MEDIUM] umbral-admin — the older JSON routes do not speak the Data API envelope**
+    - `GET/PUT /api/prefs`, `/api/dashboard/{catalog,layout,widgets/{key}/data,widgets/{key}/export.csv}`, `/api/palette`, `/api/palette/search` and `/api/{table}/{field}/options[/resolve]` answer an unauthenticated request with a 303 to the HTML login page and a non-staff one with plain text, because they use `auth::require_staff`. A `fetch()` from the single-page admin cannot act on either. `handlers::prefs` also hard-codes `"/admin/api/prefs"` as the `next` path (`src/handlers/prefs.rs`), which is wrong under `AdminPlugin::at(..)`.
+    - Fix: move each onto `api::gate::staff` and the `ApiError` envelope (one handler per commit, GitNexus impact first, existing tests updated to the new status/body), keep the old paths as aliases, and align the options routes to `/api/models/{table}/{field}/options[/resolve]`.
+    - *(src: admin Data API work, #1692, slice 11 of the plan)*
