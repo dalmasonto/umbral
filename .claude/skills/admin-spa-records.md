@@ -1,0 +1,38 @@
+---
+name: admin-spa-records
+description: Use when changing how the admin SPA shows or edits ONE record (the Sheet, the full-page record, field editors/displays, the save payload, the unsaved-changes guard) or adding a field renderer / widget name.
+---
+
+# The admin SPA's record surface
+
+## Context
+
+A record opens in a wide right Sheet over its model's list (`?record=7`, `&mode=edit`, `?mode=create`) and also as a full page (`/models/:table/:id`, `?mode=edit`). Both render ONE component, `RecordSurface` (`ui/src/features/records/record-surface.tsx`); they differ only in the `RecordNav` they pass (what Close / Edit / Cancel navigate to) and the elements that name them (`SheetTitle` vs `h1`). Fields come from `GET /models/{t}/schema`; the record from `GET /models/{t}/{id}`; writes are `PATCH`/`POST` with `{field: value}`.
+
+## Approach
+
+1. **Add or change an editor** in `fields/registry.ts`: `FIELD_RENDERERS[kind or widget name] = { Edit, Display, wide? }`. `rendererFor(field)` looks up `field.widget` first, then `field.kind`, then falls back to text and `console.warn`s once. `Display` receives the API value (for m2m, the doc's link list); `Edit` receives the FORM value and `onChange`. `Cell` (the table cell) is reused by `CellDisplay` for compact kinds, so a new kind usually needs one `Cell` case and one registry line.
+2. **Form values are not API values.** `field-codecs.ts` converts per kind, as pure functions: a number is text while typed, a relation keeps the link the server named, a datetime is the viewer's local `YYYY-MM-DDTHH:mm`, JSON is text. `toApiValue` returns `{ok:false,message}` (invalid JSON, a date that is not one) and `value: undefined` meaning "leave this field out". Add a kind in BOTH directions plus a codec test.
+3. **What gets sent** is `form-state.ts::buildPayload`: an existing record sends only changed fields (so an untouched field is never rewritten); a new one sends every field with a value. `sortServerErrors` puts a 422's `fields.<name>` under that control and everything else (unknown names, `non_field`) in the top alert, so nothing the server said is dropped.
+4. **The unsaved-changes guard** is a router blocker (`use-leave-guard.ts`), not a close handler: closing, Esc, another record, a breadcrumb/sidebar link and Back all become navigations and are held while the form is dirty (`DiscardDialog`); `beforeunload` covers the tab. After a successful save or delete call `guard.allow()` BEFORE the navigation so it does not ask about work it just finished. Do not call `allow()` when no navigation follows ("save and continue editing"): the flag would let the next unrelated navigation through.
+5. **Relations** are searched on the server (`/models/{t}/{field}/options?search=`), debounced 200 ms; `cmdk` runs with `shouldFilter={false}` so it does not filter the server's answer a second time. A link with `label: null` is "Restricted", never a bare id.
+
+## Why
+
+One surface, two shells: the Sheet is the primary place to act on a record, but a deep link and "open in full page" need the same fields, guard and actions without a second implementation. The guard lives in the router because that is the one place every way of leaving passes through.
+
+## Pitfalls
+
+- **Strict CSP (`default-src 'self'`, no `'unsafe-inline'`) blocks `<style>` elements and `style=""` in markup.** CodeMirror (style-mod) injects `<style>`; that is why the JSON and markdown editors are plain textareas (line-number gutter, live parse line). React's `style={{...}}` prop is set through the CSSOM and is allowed. Radix's body scroll lock (`react-remove-scroll`) also injects a `<style>`; still to be checked in a real browser (the batched CSP check).
+- Radix makes everything outside an open Sheet `aria-hidden`: in tests, query the list behind it with `{ hidden: true }`.
+- The Sheet has two buttons named "Close" (header X, footer): query `getAllByRole(...)`.
+- Test mock: the handler gets `request.clone()` so reading the body to answer never uses up the body a test reads afterwards (a race otherwise: "Body is unusable").
+- A write can answer without a `record` (viewer may change but not view): `useSaveRecord` only caches a full record; check `isFullRecord`.
+- `rte` fields are edited as HTML source (gaps8 #56). Files are shown, never rewritten: uploads are not in the JSON record contract yet.
+- History and inline children are NOT built yet: they wait for Codex's pinned `history` endpoint and `inlines` document (room 194). Do not invent their shape.
+
+## See also
+
+- `docs/superpowers/specs/2026-12-23-admin-spa-design.md`
+- `.claude/skills/admin-spa-embed.md` (embed, dist, CSP posture)
+- `plugins/umbral-admin/ui/src/features/records/` and its `__tests__`; user page `documentation/docs/v0.0.1/admin/spa.mdx`

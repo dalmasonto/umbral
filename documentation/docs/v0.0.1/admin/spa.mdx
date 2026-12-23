@@ -30,6 +30,17 @@ Everything follows the admin's base path. With `AdminPlugin::default().at("/staf
 The page shell and its assets are public, because the sign-in screen has to load before there is a session. They contain no data. Every `/api/*` endpoint checks the session, the staff flag and the per-model permissions itself, and answers with a JSON error envelope (`unauthenticated`, `forbidden`, `csrf_failed`, `validation_failed`, ...).
 </Callout>
 
+## Working with records
+
+Click a row (or press Enter on it) and the record opens in a wide panel beside the list. The address bar follows it (`?record=7`, `&mode=edit`), so Back, refresh and a pasted link all land on the same record, and the list behind keeps its search, filters, sort and page. **Open full page** in the panel's header leads to the same record on a page of its own, at `<admin base>/app/models/<table>/<id>`.
+
+- **Preview** shows every value the way its field is meant to be read: dates in your time zone with the relative time on hover, choices as badges, JSON as a collapsible tree, markdown rendered, files as cards. Every related record is a link, and related lists open filtered to this record. Press `e` to edit.
+- **Edit and New** are generated from the model's fields, in declared order. Foreign keys and many-to-many fields are chosen by searching the server, so large tables are never loaded into a dropdown. `Save` sends only the fields you changed; the menu beside it saves and continues, or saves and starts another. `Ctrl+S` / `Cmd+S` saves.
+- **Unsaved changes are never lost silently.** Closing the panel, pressing Esc, opening another record, following a link or pressing Back asks first; reloading the tab uses the browser's own prompt.
+- **Validation** messages appear under the field they are about. JSON that does not parse is flagged as you type and is never sent.
+
+The JSON and markdown editors are plain text areas with a live check and preview, so they work under a strict content security policy.
+
 ## Content Security Policy
 
 The app is designed for a strict policy such as `SecurityConfig::production_hardened()` (`default-src 'self'`): its page has no inline scripts, it loads nothing from a CDN, and it bundles its own fonts and icons. The page bootstrap is a `<meta>` tag, not a script, and the build fails if an inline `<script>` ever appears in the shell.
