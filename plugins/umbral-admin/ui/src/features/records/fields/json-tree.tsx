@@ -22,7 +22,7 @@ function containerPaths(value: unknown, path = "", out: string[] = []): string[]
 
 function Scalar({ value }: { value: unknown }) {
   if (value === null) return <span className="font-sans text-muted-foreground">null</span>;
-  if (typeof value === "string") return <span className="break-all text-info">{JSON.stringify(value)}</span>;
+  if (typeof value === "string") return <span className="break-all text-syntax-string">{JSON.stringify(value)}</span>;
   return <span>{String(value)}</span>;
 }
 
