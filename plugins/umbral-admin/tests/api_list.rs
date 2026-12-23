@@ -288,7 +288,7 @@ async fn list_filters_by_field_with_one_or_many_values() {
 }
 
 #[tokio::test]
-async fn list_sorts_by_a_column_and_ignores_an_unsortable_one() {
+async fn list_sorts_by_a_column() {
     let asc = list("?sort=title&order=asc&page_size=50").await;
     assert_eq!(titles(&asc), vec!["alpha", "beta", "delta", "eps", "gamma"]);
 
@@ -297,14 +297,36 @@ async fn list_sorts_by_a_column_and_ignores_an_unsortable_one() {
         titles(&desc),
         vec!["gamma", "eps", "delta", "beta", "alpha"]
     );
+}
 
-    // A secret column must not become a sort oracle: the request still
-    // succeeds and the configured ordering (-views) is what applies.
-    let secret = list("?sort=api_token&page_size=50").await;
-    assert_eq!(
-        titles(&secret),
-        vec!["eps", "delta", "gamma", "beta", "alpha"]
-    );
+#[tokio::test]
+async fn list_refuses_a_sort_it_cannot_honour_in_one_message_for_unknown_and_hidden_columns() {
+    let f = boot().await;
+    // A secret column must not become a sort oracle, and a sort that is silently
+    // ignored shows rows in an order nobody asked for: both are refused, in the
+    // same words, so a hidden column cannot be told from a missing one.
+    let mut messages = Vec::new();
+    for column in ["api_token", "nosuch"] {
+        let r = get(
+            &f.router,
+            &format!("/admin/api/models/lstpost?sort={column}"),
+            Some(&f.staff),
+        )
+        .await;
+        assert_eq!(r.status.as_u16(), 422, "{column}: {}", r.raw);
+        assert_eq!(r.body["error"]["code"], "validation_failed", "{}", r.raw);
+        assert!(r.body.get("rows").is_none(), "no rows: {}", r.raw);
+        messages.push(r.body["error"]["fields"]["sort"].clone());
+    }
+    assert_eq!(messages[0], messages[1]);
+    assert_eq!(messages[0], serde_json::json!(["Unknown field."]));
+}
+
+#[tokio::test]
+async fn list_says_whether_it_can_be_searched() {
+    let r = list("").await;
+
+    assert_eq!(r.body["searchable"], true, "{}", r.raw);
 }
 
 #[tokio::test]

@@ -785,7 +785,7 @@ fn write_failure(e: AdminError) -> ApiError {
 
 /// A failed delete. A record that other records still reference is a conflict
 /// the client can explain, not a server error.
-fn delete_failure(e: DynError) -> ApiError {
+pub(super) fn delete_failure(e: DynError) -> ApiError {
     match e {
         DynError::Write(WriteError::ForeignKeyViolation { .. }) => referenced(),
         DynError::Sqlx(err) if is_foreign_key_violation(&err.to_string()) => referenced(),

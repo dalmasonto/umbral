@@ -101,6 +101,12 @@ discovers every model every plugin declared via `Plugin::models()`. You do not
 register models explicitly with the admin. Add a plugin, its models appear in the
 admin automatically.
 
+The two audit trails are the exception: core's `umbral_audit` and the admin's own
+`admin_audit_log` are tables the framework records into, so the admin never lists or
+serves them as models (every `/admin/{table}/…` route and every `/admin/api/models/…`
+endpoint answers 404 for them, for a superuser too), and registering one explicitly
+is ignored with a warning. They are read through a record's History and the audit log.
+
 ## Auth gating
 
 Every admin route requires a valid session cookie carrying an `is_staff = true` user. Missing or expired sessions redirect to `/admin/login?next=<path>`. Non-staff authenticated sessions receive `403 Forbidden`.
@@ -432,7 +438,8 @@ AdminModel::new("post")
 |---|---|
 | `Toast { message, level }` | `HX-Trigger: {"showToast": {...}}` header |
 | `RefreshTable` | `HX-Trigger: {"refreshTable": {}}` - JS refreshes `#table-body` |
-| `OpenSheet { table, id }` | `HX-Trigger: {"openSheet": {...}}` header |
+| `OpenRecord { table, id }` | `HX-Trigger: {"openSheet": {...}}` header. `id` is a string, so integer, `String` and `Uuid` primary keys all work. |
+| `OpenSheet { table, id }` | Same trigger, with an integer `id`. **Deprecated:** an `i64` cannot name a record of a `String`/`Uuid`-keyed model. Use `OpenRecord`; this variant keeps working. |
 | `Download { filename, content_type, bytes }` | `Content-Disposition: attachment` response |
 | `Redirect { url }` | `HX-Redirect` header |
 

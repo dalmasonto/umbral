@@ -76,6 +76,7 @@ curl -b cookies.txt http://localhost:8000/admin/api/bootstrap
   "api_base": "/admin/api",
   "user": { "id": 1, "username": "alice", "email": "alice@example.com", "is_staff": true, "is_superuser": false, "avatar": { "url": null, "monogram": "AL" } },
   "perms": { "enforced": false, "all": true, "codenames": [] },
+  "capabilities": { "audit_log": true, "system": false },
   "csrf": { "token": "…", "header": "X-CSRF-Token" },
   "prefs": { "theme": "dark", "density": "comfortable", "sidebar_collapsed": false },
   "branding": { "site_title": "Acme Backoffice", "site_description": "", "brand_color": "", "version_label": "umbral v0.0.14" }
@@ -83,6 +84,8 @@ curl -b cookies.txt http://localhost:8000/admin/api/bootstrap
 ```
 
 `perms.all` is `true` when the user is a superuser or `PermissionsPlugin` is not installed. Otherwise `perms.codenames` lists the permissions the user holds, such as `blog.view_post`.
+
+`capabilities` says which parts of the admin to draw, so a client never infers it from `is_superuser`. `audit_log` is `true` when the user may open the audit log: they hold `view` on the audit trail (`app.view_umbral_audit`), or they are a superuser, or `PermissionsPlugin` is not installed. `system` is `true` for a superuser: the System screens (plugins, migrations, databases) are superuser-only. A control the user cannot use is not drawn.
 
 ## `GET /api/nav`
 
@@ -106,6 +109,12 @@ Add `?counts=1` to include a `count` per model. Counts cost one query per model,
 ## Record links
 
 Every response that names a related record carries what a client needs to link to it, so no client has to guess a URL: a record is `{ "id": 7, "table": "authors", "label": "Ada" }` and a model is its `table`. A foreign-key cell in a list is a record link, and a `null` foreign key stays `null`. The `label` is only filled in when the signed-in user may view the related model; otherwise it is `null` and the client shows the id as a plain, non-link value, so a list can never reveal a name the sidebar hides.
+
+## The audit trails are not models
+
+Two tables record what happened: core's `umbral_audit` (every write to an `#[umbral(audited)]` model, with the changed values) and the admin's own `admin_audit_log`. Neither is a model the generic endpoints serve. `models/umbral_audit` and `models/admin_audit_log` answer `404 not_found` for every verb, to everyone (a superuser included), exactly as a table that does not exist would, and neither appears in `/api/nav` or in the palette. Registering one with `AdminPlugin::register(..)` is ignored, with a warning in the log at startup.
+
+The reason is that a generic admin could edit or delete the evidence, and its list would show whatever older releases recorded in plaintext. Staff read the trails through the admin's own read-only screens (a record's History, and the audit log), never through the generic model endpoints. The same rule holds for the template admin's `/admin/{table}/…` routes.
 
 ## `GET /api/models/{table}/schema`
 
@@ -140,7 +149,11 @@ An inline is a child model's rows edited on the parent (see [Inline rows](#inlin
 The changelist in one response: the columns, a page of rows as typed JSON (numbers stay numbers, booleans stay booleans, and the primary key is always present), the filter facets, the pager, and the actions each row offers.
 
 ```bash
-curl -b cookies.txt 'http://localhost:8000/admin/api/models/post?search=rust&filter_status=live,draft&sort=title&order=asc&page=2&page_size=25'
+curl -b cookies.txt -G 'http://localhost:8000/admin/api/models/post' \
+  --data-urlencode 'search=rust' \
+  --data-urlencode 'filter_status[]=live' --data-urlencode 'filter_status[]=draft' \
+  --data-urlencode 'sort=title' --data-urlencode 'order=asc' \
+  --data-urlencode 'page=2' --data-urlencode 'page_size=25'
 ```
 
 ```json
@@ -157,12 +170,15 @@ curl -b cookies.txt 'http://localhost:8000/admin/api/models/post?search=rust&fil
 | Parameter | Meaning |
 |---|---|
 | `search` (or `q`) | Substring match over the model's search fields. |
-| `filter_<field>=a,b` | Keep rows where the field equals any of the comma-separated values. |
+| `filter_<field>[]=a` | Keep rows where the field equals any of the values. Send one parameter per value (`filter_status[]=live&filter_status[]=draft`; in a browser, `params.append("filter_status[]", value)`). **Every value is taken exactly as sent**, so a value that contains a comma, such as a `String` key like `east,01`, is named exactly. It works on any column the API may expose, a foreign key included. |
+| `filter_<field>=a,b` | The older spelling: a single plain parameter is a comma list, "a or b". A plain parameter that appears twice or more is read as the bracket form (verbatim, no comma splitting). |
 | `sort`, `order` | Sort by a column, `asc` (default) or `desc`. Without them the model's configured ordering applies. |
 | `page`, `page_size` | Page number (clamped to the last page) and size (1 to 200). |
 | `trash=1` | A soft-delete model's trash instead of its live rows. |
 
-This is a stateless read: it never redirects to a saved view and never stores your preferences. Search, filter and sort only ever apply to columns the API may expose, so a secret column cannot be probed through them. A foreign-key or many-to-many facet carries a `relation` instead of values, so the client fetches options on demand.
+This is a stateless read: it never redirects to a saved view and never stores your preferences. Search, filter and sort only ever apply to columns the API may expose, so a secret column cannot be probed through them.
+
+A part of the query the API cannot honour is **refused with a `422`, never dropped**: a `filter_<field>` on a field that does not exist or is not exposed, a `sort` that is not a sortable column (each answers `error.fields.filter_<field>` or `error.fields.sort` with `["Unknown field."]`, the same words for a missing column and a hidden one, so a hidden column cannot be probed), and a `search` on a model with nothing searchable (`error.fields.search`: `["This list cannot be searched."]`). A dropped filter would show rows that ignore what the URL asks for, and "everything the list matches" would then mean every row. The answer carries `searchable`, and so does the schema, so a client leaves the search box out of a model that has nothing to search. A foreign-key or many-to-many facet carries a `relation` instead of values, so the client fetches options on demand.
 
 ## `GET /api/models/{table}/{id}`
 
@@ -240,9 +256,56 @@ Send rows under `inlines`, keyed by the child table. A row with an `id` is an up
 - **Errors are per row**, keyed by the row's position in the array you sent: `error.fields["inlines.comment.2.text"]` for a field and `error.fields["inlines.comment.2"]` for the row itself. Any error rolls back the parent and every other row. A database-level failure on a row that passes these checks (a race on a unique column, say) comes back as a `non_field` message that names the inline and the row.
 - **Bounds.** At most 500 rows per inline per request, and `rows` in a document stops at 500 (`truncated: true`). A new row with nothing in it is skipped, an empty list changes nothing, and an inline you do not name is untouched.
 
+## `GET /api/models/{table}/{id}/history`
+
+One record's trail: what the admin did to it, newest first and paged. It reads the admin's own audit table, where every write made through the admin is recorded (`create`, `update`, `delete`, and `action:<key>`).
+
+```json
+{
+  "table": "post", "id": "3",
+  "entries": [
+    { "id": 41, "action": "update", "summary": "updated Post #3 (via api)", "at": "2026-12-23T05:41:00+00:00",
+      "actor": { "id": 1, "table": "auth_user", "label": "alice" } }
+  ],
+  "page": { "page": 1, "page_size": 25, "total": 3, "total_pages": 1 }
+}
+```
+
+`page` and `page_size` work as in the list (`page_size` 1 to 100, default 25; a page past the end is the last page). It needs `view` on the model and nothing more: the admin has no object-level permission hook, so whoever may view the model may read its records' history. An entry names its `actor` as a record link, and the `label` is `null` unless the viewer may view users, so a history cannot reveal a name the sidebar hides.
+
+History is keyed by the table and the id, not by the row, so the history of a record that has been deleted still reads, and a record nobody ever wrote to has an empty list, not an error. The audit tables themselves are not models here; asking for the history of one is a `404`.
+
 ## Actions
 
 The `actions` list in the schema, and `row_actions` in the list, name what the signed-in user may do. The built-in `view`, `edit` and `delete` appear first, then your custom actions. An action the user lacks permission for is absent, not disabled: any action needs `change` on the model, the delete actions also need `delete`, and an action's own `permission` codename must be held.
+
+### Running an action
+
+`POST /api/models/{table}/actions/{key}` runs any action in the catalog: yours, the soft-delete trash built-ins, and the built-in `delete` (`key: "delete"`). `view` and `edit` are navigation, not actions, and are a `404` if posted. Select the rows with exactly one of:
+
+```json
+{ "ids": ["1", 2] }
+{ "all_matching": { "search": "", "filters": { "status": ["draft", "review"] }, "trash": false } }
+```
+
+`ids` that name no row are dropped. In `all_matching`, a filter value is an array (each element taken exactly as sent, so a key with a comma is exact) or a single string (a comma list, as in the list's older spelling). It is resolved on the server with the list's own search, filters and queryable-column rules, and a filter on a field that is unknown or not exposed, or a search on a model with nothing searchable, is a `422` (`error.fields."all_matching.filters.<field>"` / `"all_matching.search"`) and nothing runs, never a selection that ignores it. At most 10,000 rows; more than that is a `422` with a `non_field` message and the action does not run. If nothing matches, the action is not run.
+
+```json
+{ "result": { "kind": "toast", "level": "success", "message": "Published 2." }, "matched": 2 }
+```
+
+`matched` is how many rows the action was run against: a handler returns a result and never a count, so the toast text is where it says what it did. `result.kind` is one of:
+
+| `kind` | Fields | Meaning |
+|---|---|---|
+| `toast` | `level` (`info`, `success`, `warning`, `error`), `message` | Show a message. |
+| `refresh` | none | Reload the list. |
+| `open_record` | `table`, `id` (a string, whatever the key type) | Open that record. |
+| `redirect` | `url` | Go there. Only a same-origin path is ever returned: a handler that redirects anywhere else gets a `warning` toast instead and an error in the server log, because the action has already run. |
+
+A download is the one answer that is not JSON: the response is the file itself (its `Content-Type`, and `Content-Disposition: attachment; filename=…`), so a client branches on the response `Content-Type`.
+
+Permissions are decided before the body is read and apply to the whole request, never a partial run: any custom action needs `change` on the model, an action's own `permission` codename must be held, the destructive built-ins also need `delete`, and `delete` needs `delete` alone (a `403` otherwise). An action that refuses (its handler returns an error) is a `422` whose `non_field` carries its message. Deleting rows that other records reference is a `409`, and none of the selected rows is deleted. Each run is audit-logged as `action:<key>`.
 
 ## See also
 

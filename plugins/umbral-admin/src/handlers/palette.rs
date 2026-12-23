@@ -15,7 +15,7 @@ use umbral::web::{HeaderMap, IntoResponse, Response, StatusCode};
 
 use crate::AdminState;
 use crate::auth::require_staff;
-use crate::discovery::{discover_models, pk_column};
+use crate::discovery::{browsable_models, pk_column};
 use crate::engine::render;
 use crate::util::html_escape;
 use crate::view::sidebar_apps;
@@ -90,7 +90,7 @@ pub(crate) async fn palette_search(
     let mut total_found = 0usize;
     const MAX_RESULTS: usize = 10;
 
-    for (plugin_name, model) in discover_models() {
+    for (plugin_name, model) in browsable_models() {
         if total_found >= MAX_RESULTS {
             break;
         }

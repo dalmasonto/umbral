@@ -41,6 +41,7 @@
 //! - **Docs**: a section per endpoint in
 //!   `documentation/docs/v0.0.1/admin/data-api.mdx`.
 
+mod action_runner;
 mod actions;
 mod audit;
 mod bootstrap;
@@ -48,6 +49,7 @@ mod catalog;
 mod csrf;
 mod error;
 mod gate;
+mod history;
 mod inline_rows;
 mod labels;
 mod list;
@@ -83,9 +85,17 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
             &format!("{base}/api/models/{{table}}/schema"),
             get(schema::schema),
         )
-        // A static segment (`schema`, `typescript`) wins over the `{id}`
-        // parameter, so a record whose key is literally one of those is not
-        // reachable here.
+        .route(
+            &format!("{base}/api/models/{{table}}/actions/{{key}}"),
+            post(action_runner::run),
+        )
+        .route(
+            &format!("{base}/api/models/{{table}}/{{id}}/history"),
+            get(history::history),
+        )
+        // A static segment (`schema`, `typescript`, `history`) wins over the
+        // `{id}` parameter, so a record whose key is literally one of those is
+        // not reachable here.
         .route(
             &format!("{base}/api/models/{{table}}/{{id}}"),
             get(records::detail)
@@ -110,6 +120,8 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
         RouteSpec::new(at("/nav"), vec!["GET"]),
         RouteSpec::new(at("/models/{table}"), vec!["GET", "POST"]),
         RouteSpec::new(at("/models/{table}/schema"), vec!["GET"]),
+        RouteSpec::new(at("/models/{table}/actions/{key}"), vec!["POST"]),
+        RouteSpec::new(at("/models/{table}/{id}/history"), vec!["GET"]),
         RouteSpec::new(at("/models/{table}/{id}"), vec!["GET", "PATCH", "DELETE"]),
     ];
     specs.extend(catalog::route_specs(base));

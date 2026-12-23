@@ -505,6 +505,35 @@ pub async fn audit_for_object(
     Ok(rows.into_iter().map(AuditEntry::from).collect())
 }
 
+/// How many trail entries one record has.
+pub async fn audit_count(model: &str, object_id: &str) -> Result<i64, sqlx::Error> {
+    AdminAuditLog::objects()
+        .filter(admin_audit_log::MODEL.eq(model.to_string()))
+        .filter(admin_audit_log::OBJECT_ID.eq(object_id.to_string()))
+        .count()
+        .await
+}
+
+/// One page of a record's trail, newest first. Entries written in the same
+/// instant keep their insertion order (newest id first), so a page boundary
+/// never reshuffles them.
+pub async fn audit_page(
+    model: &str,
+    object_id: &str,
+    limit: u64,
+    offset: u64,
+) -> Result<Vec<AdminAuditLog>, sqlx::Error> {
+    AdminAuditLog::objects()
+        .filter(admin_audit_log::MODEL.eq(model.to_string()))
+        .filter(admin_audit_log::OBJECT_ID.eq(object_id.to_string()))
+        .order_by(admin_audit_log::CREATED_AT.desc())
+        .order_by(admin_audit_log::ID.desc())
+        .limit(limit)
+        .offset(offset)
+        .fetch()
+        .await
+}
+
 /// Template-friendly audit entry — `created_at` rendered as RFC 3339
 /// for minijinja, which has no `DateTime` codec.
 #[derive(Debug, Clone, Serialize)]

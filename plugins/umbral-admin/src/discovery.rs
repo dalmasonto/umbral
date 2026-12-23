@@ -19,9 +19,45 @@ pub(crate) fn discover_models() -> Vec<(String, ModelMeta)> {
     out
 }
 
-/// Look up one model by SQL table name. Returns `None` for unknown
-/// tables — callers map that to a 404.
+/// The audit trails: tables the admin and the framework RECORD INTO.
+///
+/// Core's `umbral_audit` holds every write to an `#[umbral(audited)]` model with
+/// the changed values; the admin's own `admin_audit_log` holds who did what in
+/// the admin. If the generic admin served them like any other model, staff could
+/// edit or delete the evidence, and the generic list would show whatever older
+/// releases recorded in plaintext. So the generic admin treats them as not a
+/// model at all (see [`find_model`]); they are read only through their own
+/// read-only screens.
+pub(crate) const TRAIL_TABLES: [&str; 2] = [
+    umbral::orm::audit::AUDIT_TABLE,
+    <crate::models::AdminAuditLog as umbral::orm::Model>::TABLE,
+];
+
+/// Whether `table` is one of the [`TRAIL_TABLES`]. The one name for the rule,
+/// so every place that must agree on it asks the same question.
+pub(crate) fn is_trail_table(table: &str) -> bool {
+    TRAIL_TABLES.contains(&table)
+}
+
+/// The models the generic admin lists and offers: every discovered model except
+/// the audit trails. For anything that ENUMERATES models for a person to pick
+/// from (the sidebar, the command palette). Use [`discover_models`] only where
+/// the trails must still appear as what they are, such as a schema graph.
+pub(crate) fn browsable_models() -> Vec<(String, ModelMeta)> {
+    discover_models()
+        .into_iter()
+        .filter(|(_, m)| !is_trail_table(&m.table))
+        .collect()
+}
+
+/// Look up one model by SQL table name. Returns `None` for unknown tables and
+/// for the audit trails ([`TRAIL_TABLES`]): callers map that to a 404, so a
+/// trail table is indistinguishable from one that does not exist, for every
+/// per-model route in the JSON API and the template admin alike.
 pub(crate) fn find_model(table: &str) -> Option<(String, ModelMeta)> {
+    if is_trail_table(table) {
+        return None;
+    }
     discover_models()
         .into_iter()
         .find(|(_, m)| m.table == table)
@@ -113,4 +149,25 @@ pub(crate) async fn user_theme(user: &umbral_auth::AuthUser) -> String {
         .await
         .map(|p| p.theme)
         .unwrap_or_else(|_| "dark".to_string())
+}
+
+#[cfg(test)]
+mod trail_table_tests {
+    use super::{TRAIL_TABLES, is_trail_table};
+
+    #[test]
+    fn both_trails_are_trail_tables_and_ordinary_tables_are_not() {
+        assert!(is_trail_table("umbral_audit"));
+        assert!(is_trail_table("admin_audit_log"));
+        assert!(!is_trail_table("auth_user"));
+        assert!(!is_trail_table("umbral_audit_log"));
+        assert!(!is_trail_table(""));
+    }
+
+    #[test]
+    fn the_admins_own_trail_is_the_table_its_model_writes_to() {
+        // Derived from the model, so the literal below is what pins it: if the
+        // model were renamed, the rule would silently stop covering it.
+        assert_eq!(TRAIL_TABLES[1], "admin_audit_log");
+    }
 }
