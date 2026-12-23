@@ -231,7 +231,7 @@ describe("leaving", () => {
     expect(post.headers.get("X-CSRF-Token")).toBe("session-token");
   });
 
-  it("a session that ends while the app is open sends the user to sign in", async () => {
+  it("a session that ends while the app is open says so, and keeps the page behind it", async () => {
     let signedIn = true;
     const api = mockApi({
       "GET /staff/api/bootstrap": () => (signedIn ? json(200, bootstrapPayload()) : unauthenticated()),
@@ -241,6 +241,11 @@ describe("leaving", () => {
       },
     });
     renderApp({ api });
-    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    const ask = await screen.findByRole("alertdialog");
+    expect(within(ask).getByText("Your session ended")).toBeInTheDocument();
+    expect(within(ask).getByText(/the form you were editing keeps its values/)).toBeInTheDocument();
+    // Not sent to the sign-in page: the screen is still there, behind the dialog.
+    expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Overview", hidden: true })).toBeInTheDocument();
   });
 });

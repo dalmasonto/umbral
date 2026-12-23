@@ -45,6 +45,10 @@ Click a row (or press Enter on it) and the record opens in a wide panel beside t
 
 The JSON and markdown editors are plain text areas with a live check and preview, so they work under a strict content security policy.
 
+## When your session ends
+
+If the server stops recognising you while you work (the session expired, or you signed out in another tab), the page stays exactly where it is and a dialog says **Your session ended**. Sign in again in the dialog and carry on: the form you were editing keeps what you typed, and the same save goes through. Your username is kept for you. If someone else signs in there, they start from the overview and nothing of your page, unsaved edits included, carries over. Signing out on purpose goes to the sign-in page as usual.
+
 ## Audit log
 
 The sidebar's **System** group lists what you are allowed to open, and is absent when that is nothing. The audit log is for anyone who holds permission to view the audit trail (a superuser holds everything), and a model's list header then shows a **History** button that opens the log filtered to that model; Plugins, Databases, Schema and Database views are for superusers. A control you cannot use is not drawn, rather than drawn disabled. The audit log is at `<admin base>/app/system/audit`: the screen at `<admin base>/app/system/audit`: who changed what, and when, across every model marked `#[umbral(audited)]`, newest first. Open an entry to see each field's before and after beside the list. Filters (including a date-and-time range, in your time zone) and the open entry live in the address bar, so a link to "every change to this record" is just a URL. The list always runs newest first, as the When header says, and the total is shown beside the pager. If the server refuses a date range (a malformed bound in a hand-edited link, say), the When filter turns red, the reason is shown, and the list stays empty rather than quietly showing unfiltered rows; "Clear the date filter" removes only the range.

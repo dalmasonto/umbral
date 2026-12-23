@@ -12,6 +12,13 @@ export const SESSION_KEY = ["session"] as const;
 
 export type Session = { status: "authenticated"; data: BootstrapPayload } | { status: "anonymous" };
 
+/**
+ * Set when the person chose to sign out, so the gate can tell that from a session that ended under them while they
+ * worked. It is not part of the session's own value: signing out re-reads the session, and a flag inside it would be
+ * gone by the time the gate looks. It starts with the session's key so signing out does not forget it.
+ */
+export const SIGNED_OUT_KEY = [...SESSION_KEY, "signed-out"] as const;
+
 export async function fetchSession(api: ApiClient): Promise<Session> {
   try {
     const data = await api.get<BootstrapPayload>("/bootstrap");
