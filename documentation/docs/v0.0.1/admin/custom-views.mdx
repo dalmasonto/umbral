@@ -11,7 +11,7 @@ Custom views let you mount an arbitrary page inside the admin chrome - not tied 
 ```rust
 use umbral::prelude::*;
 use umbral_admin::{
-    AdminPlugin, AdminView, KpiPayload, Widget,
+    AdminPlugin, AdminView, CardPayload, Widget,
     WidgetDataFn, WidgetKind, WidgetPayload, WidgetSection,
 };
 
@@ -20,7 +20,7 @@ fn revenue_widget() -> Widget {
     Widget::new(
         "reports_revenue",
         "Total revenue",
-        WidgetKind::Kpi,
+        WidgetKind::Card,
         WidgetDataFn::new(|_user| async move {
             // `aggregate` returns a JSON object keyed by the aliases you ask for.
             let row = Order::objects()
@@ -28,15 +28,14 @@ fn revenue_widget() -> Widget {
                 .await
                 .unwrap_or_default();
             let total = row.get("total").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            WidgetPayload::Kpi(KpiPayload {
-                value: format!("${:.0}", total),
-                unit: None,
-                delta: None,
-                sparkline: None,
-            })
+            WidgetPayload::Card(
+                CardPayload::new(format!("${:.0}", total))
+                    .icon("dollar-sign")
+                    .subtitle("This month"),
+            )
         }),
     )
-    .with_span(3, 1)
+    .with_span(3, 2)
 }
 
 AdminPlugin::default()
@@ -78,7 +77,7 @@ The single-page admin draws a view from `GET /admin/api/views/{path}`, with the 
   "icon": "bar-chart", "group": "Reports",
   "sections": [
     { "index": 0, "title": "This month", "subtitle": "Revenue",
-      "widgets": [ { "key": "reports_revenue", "title": "Revenue", "kind": "card",
+      "widgets": [ { "key": "reports_revenue", "title": "Total revenue", "kind": "card",
                      "default_span": { "cols": 3, "rows": 2 }, "span": { "cols": 3, "rows": 2 },
                      "filters": [] } ] }
   ]
