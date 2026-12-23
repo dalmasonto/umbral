@@ -40,6 +40,17 @@ describe("which columns an inline edits", () => {
   it("never the key or the foreign key back to the parent, nor a read-only or listed-read-only column", () => {
     expect(editableInlineColumns(spec()).map((f) => f.name)).toEqual(["name", "phone"]);
   });
+
+  it("not a file or an image: the multipart write names a file by the record's own field, so a child row cannot carry one (gaps8 #111)", () => {
+    const withFiles = spec({
+      fields: [
+        ...spec().fields,
+        schemaField("scan", "file", "file", { nullable: true }),
+        schemaField("portrait", "image", "image", { nullable: true }),
+      ],
+    });
+    expect(editableInlineColumns(withFiles).map((f) => f.name)).toEqual(["name", "phone"]);
+  });
 });
 
 describe("a write-once column in a child row", () => {
