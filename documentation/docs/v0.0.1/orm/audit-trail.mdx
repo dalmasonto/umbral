@@ -112,7 +112,7 @@ A `redact` field still shows that it changed (`"national_id": "changed"`), so th
 
 ### Secret columns are redacted for you
 
-A column that is already secret never needs the annotation. A `#[umbral(secret)]` column, any `Masked<T>` column and a column named `password_hash` are recorded as `"changed"` with no old or new value, on every write path: typed `save`, `create` and `delete`, REST and admin writes (the dynamic create and update), and the bulk `update_values` and `update_expr`. The marker means "this secret was written", so writing the same value again still records `"changed"`. Two cases record nothing for a secret column: typed `bulk_create`, and a delete, which writes no secret.
+A column that is already secret never needs the annotation. A `#[umbral(secret)]` column, any `Masked<T>` column and a column named `password_hash` are recorded as `"changed"` with no old or new value, on every write path: typed `save`, `create` and `delete`, REST and admin writes (the dynamic create and update), and the bulk `update_values` and `update_expr`. The marker means "this secret was written", so writing the same value again still records `"changed"`. Typed `bulk_create` records no marker for its secret columns.
 
 ## Erasing a person's history
 
