@@ -2,16 +2,6 @@
 //!
 //! Nothing here owns state; the functions are pure and unit-testable.
 
-/// Quote a SQL identifier by doubling embedded `"` characters. The caller
-/// wraps the result in literal double quotes. We never interpolate
-/// user-supplied values into SQL — only column / table names from the
-/// model registry — so the surface area for an injection is the column
-/// name itself, and this guards against a backend-specific identifier
-/// containing a quote.
-pub(crate) fn q(name: &str) -> String {
-    name.replace('"', "\"\"")
-}
-
 /// Percent-encode the unreserved set per RFC 3986. Used for flash-message
 /// query params on post-action redirects. The full `percent-encoding`
 /// crate would be one more dep; this is 10 lines and exact.

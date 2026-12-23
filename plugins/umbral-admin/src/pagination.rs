@@ -9,7 +9,6 @@ use serde::Serialize;
 use umbral::migrate::Column;
 
 use crate::config::AdminConfig;
-use crate::q;
 use crate::rows::{ColumnFilter, split_comma_list};
 
 /// Parsed query parameters for list views.

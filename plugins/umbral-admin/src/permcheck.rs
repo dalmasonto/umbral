@@ -49,8 +49,8 @@ impl Action {
 }
 
 /// Compute the codename string the permissions plugin keys against —
-/// `"<plugin>.<verb>_<table>"`. Lives here so the templating layer and
-/// the handler layer agree on the exact key.
+/// `"<plugin>.<verb>_<table>"`. Lives here so every place that checks a
+/// model permission agrees on the exact key.
 fn codename(plugin: &str, table: &str, action: Action) -> String {
     format!("{plugin}.{verb}_{table}", verb = action.codename_verb())
 }
@@ -69,33 +69,6 @@ pub(crate) fn permissions_installed() -> bool {
     umbral::migrate::registered_plugins()
         .iter()
         .any(|p| p == "permissions")
-}
-
-/// Run one permission check for `(plugin, table, action)`. Returns
-/// `true` when:
-///   - permissions plugin isn't installed (no-op fallback);
-///   - the user is a superuser;
-///   - the user has the codename either directly or via a group.
-pub(crate) async fn check(user: &AuthUser, plugin: &str, table: &str, action: Action) -> bool {
-    if !permissions_installed() {
-        return true;
-    }
-    let perm = codename(plugin, table, action);
-    let user_id = user.id.to_string();
-    // A DB-layer error here would be the permissions tables missing or
-    // a transient pool issue. Either way the safe behaviour is "deny" —
-    // refusing a 403 over leaking write access to an unprivileged user.
-    umbral_permissions::has_perm_for_superuser(&user_id, user.is_superuser, &perm)
-        .await
-        .unwrap_or_else(|err| {
-            tracing::warn!(
-                user_id = user_id.as_str(),
-                perm = perm.as_str(),
-                error = %err,
-                "permission check failed; denying by default"
-            );
-            false
-        })
 }
 
 /// Check an arbitrary permission codename directly (not the
@@ -166,8 +139,8 @@ pub(crate) struct AdminPerms {
 impl AdminPerms {
     /// Resolve all four flags from a pre-loaded codename set.
     ///
-    /// Pure, no I/O — called by [`Self::load`] after the single
-    /// `user_perms` query and tested directly in unit tests.
+    /// Pure, no I/O — called by [`Self::for_viewer`] with the set
+    /// [`viewer_codenames`] loaded once, and tested directly in unit tests.
     fn from_codenames(
         codenames: &std::collections::HashSet<String>,
         plugin: &str,
@@ -179,38 +152,6 @@ impl AdminPerms {
             can_change: codenames.contains(&codename(plugin, table, Action::Change)),
             can_delete: codenames.contains(&codename(plugin, table, Action::Delete)),
         }
-    }
-
-    /// Probe all four standard actions for one (user, plugin, table)
-    /// tuple. Loads the user's permission set once (one DB query) and
-    /// resolves all flags in memory — no per-action queries.
-    pub(crate) async fn load(user: &AuthUser, plugin: &str, table: &str) -> Self {
-        if !permissions_installed() || user.is_superuser {
-            return Self {
-                can_view: true,
-                can_add: true,
-                can_change: true,
-                can_delete: true,
-            };
-        }
-        let user_id = user.id.to_string();
-        let perms = match umbral_permissions::user_perms(&user_id).await {
-            Ok(perms) => perms,
-            Err(err) => {
-                tracing::warn!(
-                    user_id = user_id.as_str(),
-                    error = %err,
-                    "permission set load failed; denying admin model actions by default"
-                );
-                return Self {
-                    can_view: false,
-                    can_add: false,
-                    can_change: false,
-                    can_delete: false,
-                };
-            }
-        };
-        Self::from_codenames(&perms, plugin, table)
     }
 
     /// Resolve the four flags for one model from a [`viewer_codenames`] set

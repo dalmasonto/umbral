@@ -58,7 +58,6 @@ pub mod files;
 
 pub(crate) use error::AdminError;
 pub use files::{file_descriptor, resolve_preview_kind};
-pub(crate) use util::q;
 
 pub use branding::{
     AdminBranding, avatar_monogram, avatar_tint_class, resolve_user_avatars, sanitize_avatar_url,
@@ -182,10 +181,9 @@ use umbral::prelude::*;
     since = "0.0.14",
     note = "it configured the template dashboard, which is removed; nothing reads it"
 )]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub enum DashboardModelsConfig {
     /// Default — show a card for every registered model.
-    #[default]
     All,
     /// Hide the section entirely. The dashboard becomes:
     /// greeting → quick stats → widgets, no model grid.
@@ -195,6 +193,18 @@ pub enum DashboardModelsConfig {
     /// plugin you reference is unregistered the rest still
     /// render).
     Only(Vec<String>),
+}
+
+// The type is deprecated and inert, but it stays so code that names it still
+// compiles, and it keeps its `Default`. rustc flags a deprecated enum's own
+// `#[derive(Default)]` for naming its `#[default]` variant, so the impl is
+// written out and the `deprecated` lint is allowed on this one impl, not on the
+// type or the crate.
+#[allow(deprecated)]
+impl Default for DashboardModelsConfig {
+    fn default() -> Self {
+        Self::All
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -10,8 +10,6 @@ use umbral::web::{IntoResponse, Response, StatusCode};
 
 #[derive(Debug)]
 pub(crate) enum AdminError {
-    NotFound(String),
-    Render(String),
     Sqlx(sqlx::Error),
     /// gaps2 #12: structured umbral-validator failure with per-field
     /// and non-field error accessors. Lets `sanitise_form_error`
@@ -54,8 +52,6 @@ impl From<umbral::orm::DynError> for AdminError {
 impl IntoResponse for AdminError {
     fn into_response(self) -> Response {
         match self {
-            AdminError::NotFound(msg) => (StatusCode::NOT_FOUND, msg).into_response(),
-            AdminError::Render(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg).into_response(),
             AdminError::Sqlx(e) => {
                 tracing::error!(error = %e, "admin: database error");
                 (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response()

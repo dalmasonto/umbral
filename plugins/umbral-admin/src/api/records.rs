@@ -951,15 +951,10 @@ fn write_failure(e: AdminError) -> ApiError {
             fields: BTreeMap::new(),
             non_field: vec![message],
         },
-        AdminError::NotFound(message) => ApiError::NotFound(message),
         // The shared save path's own refusal (a child-model permission, or an
         // inline that cannot delete): the API's pre-checks answer first, this
         // is the backstop.
         AdminError::Forbidden(message) => ApiError::Forbidden(message),
-        AdminError::Render(message) => {
-            tracing::error!(error = %message, "umbral-admin: api record: unexpected render error");
-            ApiError::Internal
-        }
     }
 }
 
