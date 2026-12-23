@@ -318,3 +318,42 @@ fn typescript_for_with_optional_marks_matching_fields_optional() {
     assert_contains(&opt_ts, "  cost?: string;");
     assert_contains(&opt_ts, "  id: number;");
 }
+
+/// `typescript_resolving` emits ONLY the models it is given, but resolves their
+/// foreign keys against a wider context. Serving one model's type (an admin
+/// schema screen) then types `author` as the author's real `string` key without
+/// emitting, or describing, any model the caller did not ask for.
+#[test]
+fn typescript_resolving_emits_the_subset_and_types_keys_from_the_context() {
+    let post = ModelMeta::for_::<TgPost>();
+    let context = [
+        post.clone(),
+        ModelMeta::for_::<TgAuthor>(),
+        ModelMeta::for_::<TgTag>(),
+    ];
+
+    // Alone, the author is not in the slice, so the key falls back to `number`.
+    let alone = typescript_for(std::slice::from_ref(&post));
+    assert_contains(&alone, "  author: number;");
+
+    let resolved =
+        umbral::typegen::typescript_resolving(std::slice::from_ref(&post), &context, |_, _| false);
+    assert_contains(&resolved, "  author: string;");
+    assert_contains(
+        &resolved,
+        "Foreign key: the `slug` of a TgAuthor (`tg_author`).",
+    );
+    assert_contains(&resolved, "export interface TgPost {");
+    assert!(
+        !resolved.contains("export interface TgAuthor"),
+        "only the requested model is emitted:\n{resolved}"
+    );
+    assert!(
+        !resolved.contains("export interface TgTag"),
+        "only the requested model is emitted:\n{resolved}"
+    );
+
+    // With the context equal to the models, nothing changes.
+    let same = umbral::typegen::typescript_resolving(&context, &context, |_, _| false);
+    assert_eq!(same, typescript_for(&context));
+}

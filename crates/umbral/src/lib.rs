@@ -327,7 +327,7 @@ pub mod timezone {
 pub mod typegen {
     pub use umbral_core::typegen::{
         DtoField, DtoMeta, registered_dtos, ts_base_type, typescript, typescript_for,
-        typescript_for_dtos, typescript_for_with_optional,
+        typescript_for_dtos, typescript_for_with_optional, typescript_resolving,
     };
 
     /// The `#[derive(Dto)]` proc macro — put a hand-shaped response struct into the
