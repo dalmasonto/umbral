@@ -5307,6 +5307,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "umbral",
  "umbral-rest",
  "umbral-sessions",

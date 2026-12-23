@@ -111,6 +111,16 @@ pub trait SessionStore: Send + Sync + std::fmt::Debug {
     /// used by password-change revocation so the caller stays signed in while
     /// every other session is logged out (gaps6 #26). Defaults to calling
     /// [`Self::destroy_user`] when `keep_token` is `None`.
+    ///
+    /// **A server-side store must override this** (gaps8 #32). The default answers
+    /// [`SessionError::RevocationUnsupported`] whenever `keep_token` is `Some`, which
+    /// is correct for a stateless store ([`crate::CookieStore`] has nothing to
+    /// enumerate) but means a server-side store that only implements
+    /// [`Self::destroy_user`] silently fails the "a stolen session cannot survive a
+    /// password change" guarantee. `DbStore`, `CachedDbStore` and `RedisStore`
+    /// override it; a custom store that can enumerate a user's sessions must too.
+    /// `change_password_keeping` logs a warning naming the store when it gets the
+    /// unsupported answer, so the gap is visible rather than silent.
     async fn destroy_user_except(
         &self,
         user_id: &str,

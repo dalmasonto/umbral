@@ -486,11 +486,31 @@ pub async fn change_password_keeping(
                 "change-password: failed to revoke other bearer tokens"
             );
         }
-        if let Err(e) =
-            umbral_sessions::revoke_user_sessions_except(&user.id.to_string(), keep_session_token)
-                .await
+        match umbral_sessions::revoke_user_sessions_except(&user.id.to_string(), keep_session_token)
+            .await
         {
-            if !matches!(e, umbral_sessions::SessionError::RevocationUnsupported) {
+            Ok(_) => {}
+            // gaps8 #32: a store that cannot enumerate a user's sessions (the
+            // stateless `CookieStore`, or a custom store that only implements
+            // `destroy_user`) answers "unsupported". This used to be matched and
+            // dropped without a trace, so the "a stolen credential cannot survive a
+            // password change" guarantee was silently not delivered. The password
+            // change itself has already succeeded, so this stays a warning, but it
+            // names the store so an operator can see which part of the config to fix.
+            Err(umbral_sessions::SessionError::RevocationUnsupported) => {
+                tracing::warn!(
+                    user_id = user.id,
+                    store = ?umbral_sessions::store::active_store(),
+                    concat!(
+                        "change-password: the active session store cannot revoke a user's ",
+                        "other sessions, so this user's other sessions stay signed in until ",
+                        "they expire. Use a server-side store (DbStore, RedisStore, or a ",
+                        "custom store that implements `destroy_user_except`) if a password ",
+                        "change must log other devices out"
+                    )
+                );
+            }
+            Err(e) => {
                 tracing::error!(
                     user_id = user.id,
                     error = %e,
