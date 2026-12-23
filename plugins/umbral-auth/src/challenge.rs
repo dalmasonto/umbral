@@ -27,7 +27,10 @@ pub struct AuthChallenge {
     pub user_id: ForeignKey<AuthUser>,
     #[umbral(max_length = 32)]
     pub purpose: String,
-    #[umbral(max_length = 64)]
+    /// `secret` (gaps8 #31): for an email-verification challenge this is the
+    /// SHA-256 of a 6-digit code, a space of one million values that falls to an
+    /// offline attack in milliseconds, so it must never reach a client.
+    #[umbral(max_length = 64, secret)]
     pub secret_hash: String,
     pub expires_at: DateTime<Utc>,
     pub attempts: i32,

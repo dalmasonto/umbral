@@ -86,7 +86,12 @@ pub struct AuthToken {
     /// UNIQUE constraint protects against the (cryptographically
     /// negligible) chance of two random keys hashing to the same
     /// digest, and lets the lookup path stop at the first match.
-    #[umbral(max_length = 64, unique)]
+    ///
+    /// `secret` (gaps8 #31): the digest never leaves the server. Every
+    /// serializer (REST, GraphQL, the admin data API, OpenAPI, nested writes)
+    /// strips it, and it cannot be filtered, searched or ordered on, which
+    /// would otherwise leak it one prefix at a time.
+    #[umbral(max_length = 64, unique, secret)]
     pub key_hash: String,
     /// Human label. Shown in admin listings and the management
     /// CLI; never used for lookup. Defaults to "default" when the

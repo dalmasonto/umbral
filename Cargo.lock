@@ -5307,6 +5307,7 @@ dependencies = [
  "tower",
  "tracing",
  "umbral",
+ "umbral-rest",
  "umbral-sessions",
  "uuid",
 ]
