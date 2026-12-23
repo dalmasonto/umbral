@@ -11,7 +11,7 @@ use umbral::web::{HeaderMap, IntoResponse, Redirect, Response, StatusCode};
 
 use crate::AdminState;
 use crate::auth::require_staff;
-use crate::config::{ActionInvocation, ActionResult, ActionScope, ActionVariant, AdminConfig};
+use crate::config::{ActionInvocation, ActionResult, ActionScope, ActionVariant, resolve_actions};
 use crate::error::AdminError;
 use crate::util::urlencoding_simple;
 
@@ -344,34 +344,4 @@ pub(crate) async fn dispatch_action(
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }
     }
-}
-
-/// Resolve the dispatchable action set for `table` (gaps2 #35).
-///
-/// The developer's configured actions, plus — for a `soft_delete`
-/// model — the built-in trash actions (`restore_selected`,
-/// `delete_permanently`). The built-ins are appended only when not
-/// already present so a developer who lists them explicitly doesn't get
-/// duplicates. A non-soft-delete model returns its configured set
-/// verbatim.
-pub(crate) fn resolve_actions(
-    cfg: Option<&AdminConfig>,
-    table: &str,
-) -> Vec<crate::config::Action> {
-    let mut actions: Vec<crate::config::Action> =
-        cfg.map(|c| c.actions.clone()).unwrap_or_default();
-    let soft_delete = crate::discovery::find_model(table)
-        .map(|(_, meta)| meta.soft_delete)
-        .unwrap_or(false);
-    if soft_delete {
-        for builtin in [
-            crate::config::Action::restore_selected(),
-            crate::config::Action::delete_permanently(),
-        ] {
-            if !actions.iter().any(|a| a.key() == builtin.key()) {
-                actions.push(builtin);
-            }
-        }
-    }
-    actions
 }

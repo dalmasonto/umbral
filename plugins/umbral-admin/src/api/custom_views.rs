@@ -19,7 +19,7 @@
 //! view needs a superuser, with or without `PermissionsPlugin`); inside an allowed
 //! view a widget the viewer may not see is ABSENT, not an error, and a section
 //! left with no widget is absent too. One rule decides a widget
-//! ([`crate::handlers::dashboard::can_view_widget`]), the same one the dashboard
+//! ([`crate::dashboard::can_view_widget`]), the same one the dashboard
 //! catalog, the data endpoint and the export use.
 //!
 //! A view is a fixed page: its sections and widgets come in the order and at
@@ -39,7 +39,7 @@ use umbral::web::{HeaderMap, Json};
 use super::error::ApiError;
 use super::gate;
 use crate::AdminState;
-use crate::handlers::dashboard::can_view_widget;
+use crate::dashboard::can_view_widget;
 use crate::permcheck;
 use crate::widgets::{CatalogEntry, FilterSpec, Widget};
 

@@ -60,6 +60,7 @@ pub mod widgets;
 mod api;
 mod auth;
 pub mod branding;
+mod dashboard;
 mod discovery;
 mod engine;
 mod error;
@@ -78,6 +79,7 @@ mod static_assets;
 mod urls;
 mod util;
 mod view;
+mod write;
 mod write_scope;
 
 pub mod files;
@@ -102,7 +104,7 @@ pub use registry::{AdminRegistration, AdminRegistry, App as AdminApp};
 // register them at the position they want and resize via
 // `.with_span(cols, rows)`. See `AdminPlugin::register_widget`
 // for the wiring shape.
-pub use handlers::dashboard::{builtin_recent_users_widget, builtin_total_models_widget};
+pub use dashboard::{builtin_recent_users_widget, builtin_total_models_widget};
 pub use permcheck::SUPERUSER_ONLY_PERMISSION;
 pub use views::AdminView;
 

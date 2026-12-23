@@ -46,7 +46,7 @@ mod actions;
 mod audit;
 mod bootstrap;
 mod catalog;
-mod csrf;
+pub(crate) mod csrf;
 mod custom_views;
 mod dashboard;
 mod error;

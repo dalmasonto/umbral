@@ -33,7 +33,8 @@ use super::error::ApiError;
 use super::window::{parse_day_window, parse_window};
 use super::{csrf, gate};
 use crate::AdminState;
-use crate::handlers::dashboard::{can_view_widget, resolve_widget_params, widget_fragment};
+use crate::dashboard::{can_view_widget, resolve_widget_params};
+use crate::handlers::dashboard::widget_fragment;
 use crate::models;
 use crate::util::is_htmx;
 use crate::widgets::{

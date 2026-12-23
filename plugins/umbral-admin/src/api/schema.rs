@@ -86,7 +86,7 @@ pub(crate) async fn schema(
     // create form needs before any record exists.
     let inlines = inline_rows::describe(&state, &cx);
 
-    let resolved_actions = crate::handlers::actions::resolve_actions(cfg, &table);
+    let resolved_actions = crate::config::resolve_actions(cfg, &table);
     let catalog = actions::catalog(&cx.user, &cx.perms, &resolved_actions, false).await;
 
     Ok(Json(json!({
