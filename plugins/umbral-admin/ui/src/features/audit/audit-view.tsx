@@ -76,15 +76,16 @@ const SHOWN_FIELDS = 3;
 
 /**
  * What an entry touched, for the list's Changes column: a create sets every field, so it says how many ("19 fields set"); any
- * other entry names the first three fields and counts the rest ("name, email, plan +16"), so the line says what changed without
- * opening the row. An entry with no field names is a dash, an erased one says so.
+ * other entry names the first three fields and counts the rest ("Name, Email, Plan +16"), so the line says what changed without
+ * opening the row. The names are the fields' LABELS (`field_labels`, the words the model's own screens use), never the column
+ * names in `fields`. An entry with no field names is a dash, an erased one says so.
  */
-export function changeSummary(row: Pick<AuditRow, "action" | "fields" | "erased">): string {
+export function changeSummary(row: Pick<AuditRow, "action" | "field_labels" | "erased">): string {
   if (row.erased) return "Values erased";
-  if (row.fields.length === 0) return "—";
-  if (row.action === "create") return `${plural(row.fields.length, "field")} set`;
-  const rest = row.fields.length - SHOWN_FIELDS;
-  return rest > 0 ? `${row.fields.slice(0, SHOWN_FIELDS).join(", ")} +${rest}` : row.fields.join(", ");
+  if (row.field_labels.length === 0) return "—";
+  if (row.action === "create") return `${plural(row.field_labels.length, "field")} set`;
+  const rest = row.field_labels.length - SHOWN_FIELDS;
+  return rest > 0 ? `${row.field_labels.slice(0, SHOWN_FIELDS).join(", ")} +${rest}` : row.field_labels.join(", ");
 }
 
 /**
@@ -157,11 +158,12 @@ export function ChangesTable({
   const single = action === "create" || action === "delete";
   const empty = single ? changes.filter((change) => !("redacted" in change) && singleValue(action, change).kept && singleValue(action, change).value == null) : [];
   const shown = single ? changes.filter((change) => !empty.includes(change)) : changes;
-  const named = (list: AuditChange[]) => list.map((change) => change.field).join(", ");
+  const named = (list: AuditChange[]) => list.map((change) => change.label).join(", ");
 
+  // A field is named by its label; the column name stays one hover away for someone matching the log to the database.
   const field = (change: AuditChange) => (
     <th scope="row" title={change.field} className="py-2.5 pr-4 align-top font-normal text-foreground [overflow-wrap:anywhere]">
-      {change.field}
+      {change.label}
     </th>
   );
   const valueCell = (value: unknown, change: AuditChange) => <AuditValue value={value} field={fields?.get(change.field)} table={table} />;

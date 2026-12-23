@@ -230,7 +230,7 @@ export function AuditPage() {
                           <TableCell>
                             <RecordCell row={row} />
                           </TableCell>
-                          <TableCell className="max-w-56 truncate text-muted-foreground" title={row.fields.join(", ")}>
+                          <TableCell className="max-w-56 truncate text-muted-foreground" title={row.field_labels.join(", ")}>
                             {changeSummary(row)}
                           </TableCell>
                         </TableRow>

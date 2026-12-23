@@ -333,7 +333,7 @@ describe("one entry", () => {
     const deleted = (changes: AuditEntry["changes"]) => entry({ action: "delete", record: { table: "membership", id: 1042, label: "MBR-01042", exists: false }, fields: changes.map((c) => c.field), changes });
 
     it("an update has Field, Before and After, with an emptied field a muted dash", async () => {
-      renderApp({ api: server([row()], { "1": entry({ changes: [{ field: "tier", before: "Pro", after: null }] }) }), entries: at });
+      renderApp({ api: server([row()], { "1": entry({ changes: [{ field: "tier", label: labelOf("tier"), before: "Pro", after: null }] }) }), entries: at });
       await screen.findByText("1 field changed");
       expect(headers()).toEqual(["Field", "Before", "After"]);
       expect(screen.getByText("—")).toHaveClass("text-muted-foreground");
@@ -341,10 +341,10 @@ describe("one entry", () => {
 
     it("a create has Field and Value, no row for a field left empty, and one line naming those, while the header still counts them", async () => {
       const changes: AuditEntry["changes"] = [
-        { field: "number", before: null, after: "CANCEL-005" },
-        { field: "coupon", before: null, after: null },
-        { field: "invoice", before: null, after: null },
-        { field: "payment_token", redacted: true },
+        { field: "number", label: labelOf("number"), before: null, after: "CANCEL-005" },
+        { field: "coupon", label: labelOf("coupon"), before: null, after: null },
+        { field: "invoice", label: labelOf("invoice"), before: null, after: null },
+        { field: "payment_token", label: labelOf("payment_token"), redacted: true },
       ];
       renderApp({ api: server([row({ action: "create" })], { "1": created(changes) }), entries: at });
       expect(await screen.findByText("4 fields set")).toBeInTheDocument();
@@ -363,9 +363,9 @@ describe("one entry", () => {
 
     it("a delete has Field and Value, the values the record had, says the record is gone, and names the fields that were empty", async () => {
       const changes: AuditEntry["changes"] = [
-        { field: "code", before: "INV-00318", after: null },
-        { field: "email", before: "peter@riftvalley.example", after: null },
-        { field: "accepted_at", before: null, after: null },
+        { field: "code", label: labelOf("code"), before: "INV-00318", after: null },
+        { field: "email", label: labelOf("email"), before: "peter@riftvalley.example", after: null },
+        { field: "accepted_at", label: labelOf("accepted_at"), before: null, after: null },
       ];
       renderApp({ api: server([row({ action: "delete" })], { "1": deleted(changes) }), entries: at });
       expect(await screen.findByText("3 fields removed")).toBeInTheDocument();
@@ -378,9 +378,9 @@ describe("one entry", () => {
 
     it("says 'were' for several empty fields of a delete and 'was' for one", async () => {
       const two: AuditEntry["changes"] = [
-        { field: "code", before: "INV-00318", after: null },
-        { field: "accepted_at", before: null, after: null },
-        { field: "note", before: null, after: null },
+        { field: "code", label: labelOf("code"), before: "INV-00318", after: null },
+        { field: "accepted_at", label: labelOf("accepted_at"), before: null, after: null },
+        { field: "note", label: labelOf("note"), before: null, after: null },
       ];
       renderApp({ api: server([row({ action: "delete" })], { "1": deleted(two) }), entries: at });
       expect((await screen.findByText("2 fields were empty:")).closest("p")).toHaveTextContent("2 fields were empty: accepted_at, note.");
@@ -394,7 +394,7 @@ describe("one entry", () => {
           schemaField("tier", "text", "select", { choices: [{ value: "pro", label: "Professional" }, { value: "prem", label: "Premium" }] }),
         ],
       });
-      const api = server([row()], { "1": entry({ changes: [{ field: "tier", before: "pro", after: "prem" }, { field: "renews_on", before: "2027-01-20", after: "2027-12-20" }] }) });
+      const api = server([row()], { "1": entry({ changes: [{ field: "tier", label: labelOf("tier"), before: "pro", after: "prem" }, { field: "renews_on", label: labelOf("renews_on"), before: "2027-01-20", after: "2027-12-20" }] }) });
       api.handlers["GET /staff/api/models/membership/schema"] = () => json(200, schema);
       renderApp({ api, entries: at });
 
@@ -409,7 +409,7 @@ describe("one entry", () => {
       const schema = modelSchema({
         fields: [schemaField("id", "integer", "number", { primary_key: true }), schemaField("owner", "integer", "fk", { relation: { kind: "fk", table: "auth_user" } })],
       });
-      const api = server([row()], { "1": entry({ changes: [{ field: "owner", before: 3, after: 8 }] }) });
+      const api = server([row()], { "1": entry({ changes: [{ field: "owner", label: labelOf("owner"), before: 3, after: 8 }] }) });
       api.handlers["GET /staff/api/models/membership/schema"] = () => json(200, schema);
       // Only the new owner can be named: the old one's row is gone, which the server says by leaving it out.
       api.handlers["GET /staff/api/models/membership/owner/options/resolve"] = (request) => {
