@@ -81,8 +81,9 @@ function CardBody({ payload }: { payload: CardPayload | KpiPayload }) {
     <div className="space-y-2">
       <div className="flex items-end justify-between gap-3">
         <div className="flex shrink-0 items-baseline gap-2 whitespace-nowrap">
-          {payload.unit && <span className="text-sm text-muted-foreground">{payload.unit}</span>}
           <span className="whitespace-nowrap text-3xl font-semibold tabular-nums tracking-tight">{payload.value}</span>
+          {/* The figure first, then what it is a figure of ("811.22 USD", "3.49M KES"): the unit never leads. */}
+          {payload.unit && <span className="text-sm font-medium text-muted-foreground">{payload.unit}</span>}
         </div>
         {payload.sparkline && <Spark points={payload.sparkline} />}
       </div>

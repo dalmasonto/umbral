@@ -59,6 +59,15 @@ describe("a card", () => {
     expect(delta.querySelector(".text-success, .text-destructive")).toBeNull();
   });
 
+  it("reads the figure first and its unit after it, as '6,706 KES', with the unit quieter than the figure", () => {
+    show(<WidgetTile spec={spec()} status="ready" payload={card} />);
+    const value = screen.getByText("6,706");
+    const unit = screen.getByText("KES");
+    expect(value.compareDocumentPosition(unit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(unit).toHaveClass("text-sm", "font-medium", "text-muted-foreground");
+    expect(value).toHaveClass("text-3xl", "font-semibold");
+  });
+
   it("the value and its unit sit on one line, never wrapped apart", () => {
     show(<WidgetTile spec={spec()} status="ready" payload={card} />);
     expect(screen.getByText("6,706").parentElement).toHaveClass("whitespace-nowrap");
