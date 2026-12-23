@@ -47,6 +47,7 @@ mod audit;
 mod bootstrap;
 mod catalog;
 mod csrf;
+mod custom_views;
 mod dashboard;
 mod error;
 mod gate;
@@ -135,6 +136,7 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
     let router = catalog::mount(router, base);
     let router = audit::mount(router, base);
     let router = palette::mount(router, base);
+    let router = custom_views::mount(router, base);
     system::mount(router, base)
 }
 
@@ -162,6 +164,7 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
     specs.extend(catalog::route_specs(base));
     specs.extend(audit::route_specs(base));
     specs.extend(palette::route_specs(base));
+    specs.extend(custom_views::route_specs(base));
     specs.extend(system::route_specs(base));
     specs
 }
