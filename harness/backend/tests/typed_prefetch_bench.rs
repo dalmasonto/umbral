@@ -57,7 +57,7 @@ async fn typed_vs_json_decode_breakdown() {
     let sql = format!("SELECT * FROM auth_user WHERE id IN ({placeholders})");
     let t = Instant::now();
     for _ in 0..REPS {
-        let mut q = umbral::sqlx::query(&sql);
+        let mut q = umbral::sqlx::query(umbral::sqlx::AssertSqlSafe(sql.as_str()));
         for id in &ids {
             q = q.bind(id.as_i64().expect("i64 id"));
         }
@@ -159,7 +159,7 @@ async fn row_field_decode_breakdown() {
         .fetch_all(pool)
         .await
         .expect("sample ids");
-    let mut q = umbral::sqlx::query(&sql);
+    let mut q = umbral::sqlx::query(umbral::sqlx::AssertSqlSafe(sql.as_str()));
     for id in &ids {
         q = q.bind(*id);
     }

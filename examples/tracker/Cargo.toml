@@ -47,7 +47,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 serde = { version = "1", features = ["derive"] }
 tracing = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
-sqlx = { version = "0.8", features = ["macros", "sqlite", "postgres", "chrono", "runtime-tokio"] }
+sqlx = { version = "0.9", features = ["macros", "sqlite", "postgres", "chrono", "runtime-tokio"] }
 
 # Once you `umbral startapp <plugin>` or `umbral startplugin <plugin>`, add
 # the plugin crate here:

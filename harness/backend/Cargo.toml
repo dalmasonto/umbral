@@ -81,7 +81,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }
 # Models use `#[derive(sqlx::FromRow)]`; the derive needs the macros feature.
-sqlx = { version = "0.8", default-features = false, features = ["macros", "runtime-tokio"] }
+sqlx = { version = "0.9", default-features = false, features = ["macros", "runtime-tokio"] }
 
 # Disk discipline: without this the debug build embeds full DWARF and the
 # harness target dir balloons (see the workspace Cargo.toml's profile note).
