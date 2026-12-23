@@ -339,3 +339,42 @@ describe("the System screens on the server's real answers", () => {
     expect(await screen.findByText("You don't have access to this")).toBeInTheDocument();
   });
 });
+
+describe("the search dialog on the server's real search answers", () => {
+  const SEARCH = "GET /staff/api/search";
+  const searched = body<{ results: Array<{ table: string; id: string; label: string; model_label: string }> }>("search.results").results;
+
+  const open = async () => {
+    await screen.findByRole("heading", { name: "Dashboard" });
+    await userEvent.keyboard("{Control>}k{/Control}");
+    return screen.findByRole("dialog");
+  };
+
+  it("shows the record the server found, named by its model, and opens it in its model's sheet", async () => {
+    const api = signedInServer({ [SEARCH]: () => reply("search.results"), [CATALOG]: () => json(200, []) });
+    const { router } = renderApp({ api, entries: ["/staff/app/"] });
+    const dialog = await open();
+    await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "launch");
+
+    const [record] = searched;
+    const row = await within(dialog).findByRole("option", { name: new RegExp(record!.label) });
+    expect(row).toHaveTextContent(record!.model_label);
+    expect(api.requests.filter((r) => new URL(r.url).pathname === "/staff/api/search").map((r) => new URL(r.url).searchParams.get("q"))).toEqual(["launch"]);
+
+    await userEvent.click(row);
+    // The id is a string on the wire, whatever the key's type: it goes into the address as it is.
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/staff/app/models/${record!.table}`));
+    expect(new URLSearchParams(router.state.location.search).get("record")).toBe(record!.id);
+  });
+
+  it("an answer with no records is 'nothing found' and not an error", async () => {
+    const api = signedInServer({ [SEARCH]: () => reply("search.too_short"), [CATALOG]: () => json(200, []) });
+    renderApp({ api, entries: ["/staff/app/"] });
+    const dialog = await open();
+    await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "zq");
+
+    expect(await within(dialog).findByText("Nothing matches “zq”")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Records could not be searched.")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Records")).not.toBeInTheDocument();
+  });
+});

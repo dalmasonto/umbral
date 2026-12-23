@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useNav } from "@/app/nav";
 import { findTargets, goToTargets, highlight, paletteTargets, usableRecents, type PaletteTarget } from "@/app/palette-model";
 import { readMemory, remember, rememberModelOpened, type PaletteMemory } from "@/app/palette-store";
+import { useRecordSearch } from "@/app/record-search";
 import { useApi } from "@/app/services";
 import { useBootstrapData } from "@/app/session";
 import { modelKeys } from "@/features/models/api";
@@ -135,10 +136,24 @@ function useSearchableModels(targets: PaletteTarget[], uses: Record<string, numb
   }, [candidates, schemas, byTable, current]);
 }
 
+/** Two rows that hold the Records group's place while the server answers, so nothing jumps when it does. */
+function RecordsPlaceholder() {
+  return (
+    <CommandGroup heading="Records" className={GROUP} aria-busy="true">
+      {[0, 1].map((n) => (
+        <div key={n} aria-hidden="true" className="flex h-11 items-center gap-2.5 px-2 sm:h-9">
+          <span className="size-4 shrink-0 animate-pulse rounded bg-muted" />
+          <span className={cn("h-3 animate-pulse rounded bg-muted", n ? "w-40" : "w-56")} />
+        </div>
+      ))}
+    </CommandGroup>
+  );
+}
+
 /**
  * Finds a record, a model or a page. Before anything is typed it opens on what this person had open last and the places
- * they go most (never the whole model list: that is the sidebar's job); typing matches the start of a word in a label.
- * Records join the answer when `GET /api/search` does (Atlas, room 194 #17055): until then the dialog says "model or page".
+ * they go most (never the whole model list: that is the sidebar's job); typing matches the start of a word in a label,
+ * and, past two characters and a pause, asks the server for records (`GET /search`). The other groups never wait for it.
  */
 function CommandPalette() {
   const { open, setOpen } = usePalette();
@@ -154,6 +169,8 @@ function CommandPalette() {
   const current = /^\/models\/([^/]+)/.exec(pathname)?.[1];
   const currentTable = current ? decodeURIComponent(current) : undefined;
   const searchIn = useSearchableModels(targets, memory.uses, currentTable, open && typed.length > 0);
+  const records = useRecordSearch(typed, open);
+  const iconOf = useMemo(() => new Map(targets.flatMap((target) => (target.table ? [[target.table, target.icon] as const] : []))), [targets]);
 
   const go = (to: string) => {
     setOpen(false);
@@ -170,9 +187,19 @@ function CommandPalette() {
 
   const models = targets.filter((target) => target.kind === "model").length;
   const pages = targets.length - models;
-  const resultCount = hits.length + searchIn.length;
-  const nothing = typed.length > 0 && resultCount === 0;
-  const hint = !nav.data ? "" : typed ? (nothing ? "No results" : `${resultCount} result${resultCount === 1 ? "" : "s"}`) : `${nav.data.apps.length} plugins, ${models} models, ${pages} pages`;
+  const found = records.state === "done" ? records.results : [];
+  const resultCount = hits.length + found.length + searchIn.length;
+  const waiting = records.state === "pending";
+  const nothing = typed.length > 0 && resultCount === 0 && !waiting;
+  const hint = !nav.data
+    ? ""
+    : typed
+      ? waiting
+        ? "Searching records"
+        : nothing
+          ? "No results"
+          : `${resultCount} result${resultCount === 1 ? "" : "s"}`
+      : `${nav.data.apps.length} plugins, ${models} models, ${pages} pages`;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -232,6 +259,28 @@ function CommandPalette() {
                     ))}
                   </CommandGroup>
                 )}
+                {waiting && <RecordsPlaceholder />}
+                {records.state === "error" && (
+                  <CommandGroup heading="Records" className={GROUP}>
+                    <p role="alert" className="px-2 py-1.5 text-sm text-muted-foreground">
+                      Records could not be searched.
+                    </p>
+                  </CommandGroup>
+                )}
+                {found.length > 0 && (
+                  <CommandGroup heading="Records" className={GROUP}>
+                    {found.map((hit) => (
+                      <Row
+                        key={`${hit.table}:${hit.id}`}
+                        value={`record ${hit.table} ${hit.id}`}
+                        icon={iconOf.get(hit.table) ?? null}
+                        title={hit.label}
+                        kind={hit.model_label}
+                        onSelect={() => go(paths.record(hit.table, hit.id))}
+                      />
+                    ))}
+                  </CommandGroup>
+                )}
                 {searchIn.length > 0 && (
                   <CommandGroup heading="Search in" className={GROUP}>
                     {searchIn.map((target) => (
@@ -249,7 +298,7 @@ function CommandPalette() {
                 {nothing && (
                   <div className="px-4 py-10 text-center">
                     <p className="text-sm font-medium text-foreground">Nothing matches “{typed}”</p>
-                    <p className="mt-1 text-sm text-muted-foreground">Try a model or a page.</p>
+                    <p className="mt-1 text-sm text-muted-foreground">Try a record's name, a model or a page.</p>
                   </div>
                 )}
               </>
