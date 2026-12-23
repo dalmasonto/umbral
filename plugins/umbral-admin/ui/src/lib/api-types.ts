@@ -481,6 +481,13 @@ export interface CardPayload {
   delta_percent?: number | null;
   delta_label?: string | null;
   sparkline?: number[] | null;
+  /** Where the card's title leads (a local path). Absent for a viewer who cannot open the target, and then the title is plain text. */
+  href?: string | null;
+  /**
+   * The figure could not be had: `unreadable` (its source failed) or `uncountable` (the source cannot count, such as a cookie session store).
+   * `value` is then a placeholder and is not shown; the card says why in its own words.
+   */
+  state?: "unreadable" | "uncountable" | null;
 }
 export interface KpiPayload {
   kind: "kpi";
@@ -493,11 +500,17 @@ export interface LinePayload {
   kind: "line";
   series: Series[];
   x_type: string;
+  /** Draw it as an area: the line with its fill. */
+  area?: boolean;
 }
 export interface BarPayload {
   kind: "bar";
   series: Series[];
   x_type: string;
+  /** Bars run left to right, one per category, instead of up from the axis. */
+  horizontal?: boolean;
+  view_all_url?: string | null;
+  view_all_label?: string | null;
 }
 export interface DonutPayload {
   kind: "donut";
@@ -506,6 +519,10 @@ export interface DonutPayload {
 export interface RadialPayload {
   kind: "radial";
   tracks: Array<{ label: string; value: number; color?: string | null }>;
+  /** One line under the gauge saying what it adds up to, with a mark for how serious it is (a check, a warning, an alert). */
+  status?: { tone: "ok" | "warning" | "error"; text: string } | null;
+  view_all_url?: string | null;
+  view_all_label?: string | null;
 }
 export interface HeatmapPayload {
   kind: "heatmap";
@@ -520,11 +537,15 @@ export interface TablePayload {
   columns: Array<{ key: string; label: string }>;
   rows: Array<Record<string, unknown>>;
   view_all_url?: string | null;
+  /** The link's words ("View all users"); "View all" when absent. */
+  view_all_label?: string | null;
 }
 export interface FeedPayload {
   kind: "feed";
+  /** `actor` is an empty string when nobody acted (a job, the command line): drawn as "No user". */
   items: Array<{ actor: string; verb: string; object: string; object_link?: string | null; at: string }>;
   view_all_url?: string | null;
+  view_all_label?: string | null;
 }
 export type WidgetPayload =
   | CardPayload

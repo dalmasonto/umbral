@@ -16,7 +16,12 @@ import type {
   BootstrapPayload,
   Branding,
   Capabilities,
+  BarPayload,
   CardPayload,
+  FeedPayload,
+  LinePayload,
+  RadialPayload,
+  TablePayload,
   DatabaseInfo,
   DatabasesPayload,
   ChartPoint,
@@ -335,14 +340,34 @@ const widgetKind = members<WidgetPayload["kind"]>(WIDGET_KINDS);
 
 export const widgetPayload: Check = tagged("kind", {
   card: obj<CardPayload>(
-    { kind: lit("card"), value: str, unit: nullable(str), icon: nullable(str), subtitle: nullable(str), delta_percent: nullable(num), delta_label: nullable(str), sparkline: nullable(arr(num)) },
-    ["unit", "icon", "subtitle", "delta_percent", "delta_label", "sparkline"],
+    {
+      kind: lit("card"),
+      value: str,
+      unit: nullable(str),
+      icon: nullable(str),
+      subtitle: nullable(str),
+      delta_percent: nullable(num),
+      delta_label: nullable(str),
+      sparkline: nullable(arr(num)),
+      href: nullable(str),
+      state: nullable(lit("unreadable", "uncountable")),
+    },
+    ["unit", "icon", "subtitle", "delta_percent", "delta_label", "sparkline", "href", "state"],
   ),
   kpi: obj<KpiPayload>({ kind: lit("kpi"), value: str, unit: nullable(str), delta: nullable(num), sparkline: nullable(arr(num)) }, ["unit", "delta", "sparkline"]),
-  line: obj<{ kind: "line"; series: Series[]; x_type: string }>({ kind: lit("line"), series: arr(series), x_type: str }),
-  bar: obj<{ kind: "bar"; series: Series[]; x_type: string }>({ kind: lit("bar"), series: arr(series), x_type: str }),
+  line: obj<LinePayload>({ kind: lit("line"), series: arr(series), x_type: str, area: bool }, ["area"]),
+  bar: obj<BarPayload>({ kind: lit("bar"), series: arr(series), x_type: str, horizontal: bool, view_all_url: nullable(str), view_all_label: nullable(str) }, ["horizontal", "view_all_url", "view_all_label"]),
   donut: obj<{ kind: "donut"; slices: Array<{ label: string; value: number; color?: string | null }> }>({ kind: lit("donut"), slices: arr(slice) }),
-  radial: obj<{ kind: "radial"; tracks: Array<{ label: string; value: number; color?: string | null }> }>({ kind: lit("radial"), tracks: arr(slice) }),
+  radial: obj<RadialPayload>(
+    {
+      kind: lit("radial"),
+      tracks: arr(slice),
+      status: nullable(obj<{ tone: "ok" | "warning" | "error"; text: string }>({ tone: lit("ok", "warning", "error"), text: str })),
+      view_all_url: nullable(str),
+      view_all_label: nullable(str),
+    },
+    ["status", "view_all_url", "view_all_label"],
+  ),
   heatmap: obj<{ kind: "heatmap"; rows: Array<{ name: string; cells: Array<{ x: string; y: number }> }> }>({
     kind: lit("heatmap"),
     rows: arr(obj<{ name: string; cells: Array<{ x: string; y: number }> }>({ name: str, cells: arr(obj<{ x: string; y: number }>({ x: str, y: num })) })),
@@ -351,17 +376,18 @@ export const widgetPayload: Check = tagged("kind", {
     kind: lit("progress"),
     items: arr(obj<{ label: string; display: string; percent: number; color?: string | null }>({ label: str, display: str, percent: num, color: nullable(str) }, ["color"])),
   }),
-  table: obj<{ kind: "table"; columns: Array<{ key: string; label: string }>; rows: Array<Record<string, unknown>>; view_all_url?: string | null }>(
-    { kind: lit("table"), columns: arr(obj<{ key: string; label: string }>({ key: str, label: str })), rows: arr(dict(any)), view_all_url: nullable(str) },
-    ["view_all_url"],
+  table: obj<TablePayload>(
+    { kind: lit("table"), columns: arr(obj<{ key: string; label: string }>({ key: str, label: str })), rows: arr(dict(any)), view_all_url: nullable(str), view_all_label: nullable(str) },
+    ["view_all_url", "view_all_label"],
   ),
-  feed: obj<{ kind: "feed"; items: Array<{ actor: string; verb: string; object: string; object_link?: string | null; at: string }>; view_all_url?: string | null }>(
+  feed: obj<FeedPayload>(
     {
       kind: lit("feed"),
       items: arr(obj<{ actor: string; verb: string; object: string; object_link?: string | null; at: string }>({ actor: str, verb: str, object: str, object_link: nullable(str), at: str }, ["object_link"])),
       view_all_url: nullable(str),
+      view_all_label: nullable(str),
     },
-    ["view_all_url"],
+    ["view_all_url", "view_all_label"],
   ),
 });
 

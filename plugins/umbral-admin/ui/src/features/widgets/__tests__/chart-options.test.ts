@@ -100,3 +100,22 @@ describe("sparkline", () => {
     expect(config.series).toEqual([{ data: [1, 3, 2] }]);
   });
 });
+
+describe("a bar that runs sideways", () => {
+  const payload = { kind: "bar" as const, x_type: "category", horizontal: true, series: [{ name: "Models", points: [{ x: "auth", y: 1200 }, { x: "blog", y: 3 }] }] };
+
+  it("formats the figures on the horizontal axis and leaves the category names on the vertical one alone", () => {
+    const { options } = cartesian("bar", payload, theme);
+    // Its vertical axis holds the category names: a number formatter there prints every one of them as "NaN".
+    expect((options.yaxis as { labels: { formatter?: unknown } }).labels.formatter).toBeUndefined();
+    const formatter = (options.xaxis as { labels: { formatter: (value: string) => string } }).labels.formatter;
+    expect(formatter("1200")).toBe("1.2k");
+    expect(formatter("3")).toBe("3");
+  });
+
+  it("keeps the number formatter on the value axis of a column chart, as before", () => {
+    const { options } = cartesian("bar", { ...payload, horizontal: false }, theme);
+    const labels = (options.yaxis as { labels: { formatter: (value: number) => string } }).labels;
+    expect(labels.formatter(1200)).toBe("1.2k");
+  });
+});
