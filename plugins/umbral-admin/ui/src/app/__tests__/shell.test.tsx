@@ -51,23 +51,58 @@ describe("the sidebar", () => {
     expect(posts).not.toHaveAttribute("aria-current");
   });
 
-  it("folds models beyond the first eight behind an expander that says how many", async () => {
-    const models = Array.from({ length: 10 }, (_, i) => ({
-      table: `t${i + 1}`,
-      label: `Model ${i + 1}`,
-      icon: null,
-      perms: { view: true, add: true, change: true, delete: true },
-    }));
-    const nav: NavPayload = { apps: [{ plugin: "big", label: "Big", models }], views: [] };
-    renderApp({ api: signedInServer({}, nav) });
+  const twoPlugins = (): NavPayload => {
+    const perms = { view: true, add: true, change: true, delete: true };
+    return {
+      apps: [
+        { plugin: "club", label: "Club", models: [{ table: "account", label: "Accounts", icon: "users", perms }, { table: "invoice", label: "Invoices", icon: "file-text", perms }] },
+        { plugin: "auth", label: "Auth", models: [{ table: "user", label: "Users", icon: "user", perms }] },
+        { plugin: "tasks", label: "Tasks", models: [{ table: "task", label: "Tasks", icon: "zap", perms }] },
+      ],
+      views: [],
+    };
+  };
 
-    expect(await within(await findSidebar()).findByRole("link", { name: "Model 8" })).toBeInTheDocument();
-    expect(within(await findSidebar()).queryByRole("link", { name: "Model 9" })).not.toBeInTheDocument();
+  it("groups models by plugin: the first group is open, the others open when asked, and none is cut off", async () => {
+    renderApp({ api: signedInServer({}, twoPlugins()) });
+    const sidebar = await findSidebar();
+    expect(await within(sidebar).findByRole("link", { name: "Accounts" })).toBeInTheDocument();
+    expect(within(sidebar).queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
 
-    await userEvent.click(within(await findSidebar()).getByRole("button", { name: "2 more models…" }));
-    expect(within(await findSidebar()).getByRole("link", { name: "Model 10" })).toBeInTheDocument();
-    await userEvent.click(within(await findSidebar()).getByRole("button", { name: "Show fewer models" }));
-    expect(within(await findSidebar()).queryByRole("link", { name: "Model 9" })).not.toBeInTheDocument();
+    await userEvent.click(within(sidebar).getByRole("button", { name: "Auth" }));
+    expect(within(sidebar).getByRole("link", { name: "Users" })).toHaveAttribute("href", "/staff/app/models/user");
+    await userEvent.click(within(sidebar).getByRole("button", { name: "Auth" }));
+    expect(within(sidebar).queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
+  });
+
+  it("opens the group that holds the page you are on", async () => {
+    renderApp({ api: signedInServer({}, twoPlugins()), entries: ["/staff/app/models/user"] });
+    const users = await within(await findSidebar()).findByRole("link", { name: "Users" });
+    expect(users).toHaveAttribute("aria-current", "page");
+  });
+
+  it("'Filter models' narrows the list across every group, opening what it finds, and says when nothing matches", async () => {
+    renderApp({ api: signedInServer({}, twoPlugins()) });
+    const sidebar = await findSidebar();
+    await within(sidebar).findByRole("link", { name: "Accounts" });
+
+    await userEvent.type(within(sidebar).getByRole("textbox", { name: "Filter models" }), "task");
+    expect(within(sidebar).getByRole("link", { name: "Tasks" })).toBeInTheDocument();
+    expect(within(sidebar).queryByRole("link", { name: "Accounts" })).not.toBeInTheDocument();
+    expect(within(sidebar).queryByRole("button", { name: "Club" })).not.toBeInTheDocument();
+
+    await userEvent.clear(within(sidebar).getByRole("textbox", { name: "Filter models" }));
+    await userEvent.type(within(sidebar).getByRole("textbox", { name: "Filter models" }), "zzz");
+    expect(within(sidebar).getByText("No model matches.")).toBeInTheDocument();
+  });
+
+  it("asks the server for the nav without counts, which cost a COUNT per model", async () => {
+    const api = signedInServer({}, twoPlugins());
+    renderApp({ api });
+    await within(await findSidebar()).findByRole("link", { name: "Accounts" });
+    const navRequests = api.requests.filter((r) => new URL(r.url).pathname === "/staff/api/nav");
+    expect(navRequests.length).toBeGreaterThan(0);
+    for (const request of navRequests) expect(new URL(request.url).searchParams.has("counts")).toBe(false);
   });
 
   it("says so, instead of showing an empty menu, when the user can open nothing", async () => {
@@ -108,21 +143,23 @@ describe("the ⌘K palette", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
-  it("reaches models the sidebar folds away", async () => {
-    const models = Array.from({ length: 10 }, (_, i) => ({
-      table: `t${i + 1}`,
-      label: `Model ${i + 1}`,
-      icon: null,
-      perms: { view: true, add: true, change: true, delete: true },
-    }));
-    const nav: NavPayload = { apps: [{ plugin: "big", label: "Big", models }], views: [] };
+  it("reaches a model in a group that is collapsed", async () => {
+    const perms = { view: true, add: true, change: true, delete: true };
+    const nav: NavPayload = {
+      apps: [
+        { plugin: "club", label: "Club", models: [{ table: "account", label: "Accounts", icon: null, perms }] },
+        { plugin: "auth", label: "Auth", models: [{ table: "user", label: "Users", icon: null, perms }] },
+      ],
+      views: [],
+    };
     const { router } = renderApp({ api: signedInServer({}, nav) });
-    await within(await findSidebar()).findByRole("link", { name: "Model 1" });
+    await within(await findSidebar()).findByRole("link", { name: "Accounts" });
+    expect(within(await findSidebar()).queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
 
     const dialog = await openPalette();
-    await userEvent.type(within(dialog).getByPlaceholderText(/jump to/i), "Model 10");
-    await userEvent.click(await within(dialog).findByRole("option", { name: /model 10/i }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app/models/t10"));
+    await userEvent.type(within(dialog).getByPlaceholderText(/jump to/i), "Users");
+    await userEvent.click(await within(dialog).findByRole("option", { name: /users/i }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app/models/user"));
   });
 
   it("says when nothing matches", async () => {
@@ -133,9 +170,9 @@ describe("the ⌘K palette", () => {
     expect(await within(dialog).findByText("No models or views match.")).toBeInTheDocument();
   });
 
-  it("the sidebar's search button opens it too", async () => {
+  it("the top bar's Search button opens it too", async () => {
     renderApp({ api: signedInServer() });
-    await userEvent.click(await screen.findByRole("button", { name: /search…/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Search" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 });
@@ -162,6 +199,16 @@ describe("the top bar", () => {
   });
 });
 
+describe("the account menu", () => {
+  it("holds the appearance choice", async () => {
+    renderApp({ api: signedInServer() });
+    await userEvent.click(await screen.findByRole("button", { name: "Account menu for alice" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Appearance" }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: "Dark" }));
+    expect(document.documentElement).toHaveClass("dark");
+  });
+});
+
 describe("leaving", () => {
   it("signing out posts to /logout with the session's CSRF token and returns to the sign-in screen", async () => {
     let signedIn = true;
@@ -175,7 +222,9 @@ describe("leaving", () => {
     });
     renderApp({ api });
 
-    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Account menu for alice" }));
+    expect(await screen.findByText("alice@example.com")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
 
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     const post = api.requests.find((r) => r.method === "POST")!;

@@ -15,8 +15,17 @@ function TopBar() {
       <SidebarTrigger className="-ml-1" />
       <Breadcrumbs />
       <div className="ml-auto flex items-center gap-2">
-        <Button variant="outline" size="icon" className="lg:hidden" aria-label="Search" onClick={() => setOpen(true)}>
-          <Icon name="search" className="size-4" />
+        <Button
+          variant="outline"
+          aria-label="Search"
+          onClick={() => setOpen(true)}
+          className="h-8 gap-2 px-2 text-muted-foreground max-md:w-8 max-md:px-0 md:w-56 md:justify-between"
+        >
+          <span className="flex items-center gap-2">
+            <Icon name="search" className="size-3.5" />
+            <span className="hidden md:inline">Search</span>
+          </span>
+          <kbd className="hidden rounded border border-border bg-muted px-1.5 font-sans text-xs md:inline">⌘K</kbd>
         </Button>
         <ThemeMenu />
       </div>

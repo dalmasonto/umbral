@@ -4,6 +4,13 @@ import { Badge } from "@/components/ui/badge";
 import { entityPath, type EntityRef } from "@/lib/links";
 import { cn } from "@/lib/utils";
 
+/**
+ * The one text-link style (Designer's `admin-shell`): underlined at rest with a quiet hairline that turns to full
+ * ink on hover. Colour and weight are inherited, so the rule holds under any theme and a link is never told apart
+ * by colour alone.
+ */
+export const TEXT_LINK = "underline decoration-1 underline-offset-4 decoration-muted-foreground/50 hover:decoration-foreground";
+
 interface EntityLinkProps extends Omit<ComponentProps<typeof Link>, "to"> {
   to: EntityRef;
   /** The record this names was deleted: there is nowhere to go, so say so instead of linking. */
@@ -26,7 +33,7 @@ export function EntityLink({ to, deleted = false, className, children, ...props 
   return (
     <Link
       to={entityPath(to)}
-      className={cn("rounded-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring", className)}
+      className={cn(TEXT_LINK, "rounded-sm focus-visible:outline-2 focus-visible:outline-ring", className)}
       {...props}
     >
       {children}

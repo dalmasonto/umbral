@@ -69,7 +69,7 @@ export function ManyToManyDisplay({ value }: DisplayProps) {
           <RecordLink
             key={String(item.id)}
             record={item}
-            className="rounded-md border border-border px-1.5 py-0.5 text-xs text-foreground hover:bg-accent hover:no-underline"
+            className="rounded-md border border-border px-1.5 py-0.5 text-xs text-foreground no-underline hover:bg-accent"
           />
         ),
       )}
