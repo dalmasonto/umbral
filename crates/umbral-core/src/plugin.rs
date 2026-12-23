@@ -61,19 +61,22 @@ use crate::settings::Settings;
 /// | Caller context | Bridge used |
 /// |---|---|
 /// | Multi-thread tokio runtime (`#[tokio::main]`, prod binaries) | `tokio::task::block_in_place` + `Handle::block_on` — parks the OS thread, doesn't block the executor |
-/// | Current-thread tokio runtime (`#[tokio::test]` default) | Spawns a dedicated OS thread with its own `Runtime`; `block_in_place` would panic here. **Not usable when a Postgres pool is configured**: see below |
+/// | Current-thread tokio runtime (`#[tokio::test]` default) | Spawns a dedicated OS thread with its own `Runtime`; `block_in_place` would panic here. A future that uses a **Postgres pool** stalls: see below |
 /// | No ambient runtime (bare `main`, exotic callers) | Creates a temporary `Runtime` and `block_on`s |
 ///
-/// ## Current-thread runtimes and Postgres
+/// ## Current-thread runtimes and Postgres pools
 ///
 /// On a current-thread runtime the future runs on a *different* thread with its own runtime, while the
 /// calling thread blocks. A Postgres pool's connections are driven by the reactor of the runtime that
-/// created them, and that is the very thread now blocked, so any query on such a pool would sit until
-/// sqlx's 30 s acquire timeout and then fail with `PoolTimedOut`. SQLite is unaffected (its sqlx driver
-/// does its I/O on its own worker threads). Rather than hang, this returns
-/// [`BlockOnReadyError::CurrentThreadWithPostgres`] (or panics with the same message from
-/// [`block_on_ready`]) whenever a Postgres pool is configured and the caller is on a current-thread
-/// runtime. Use `#[tokio::main]` or `#[tokio::test(flavor = "multi_thread")]`.
+/// created them, and that is the very thread now blocked, so a future that **uses** such a pool sits
+/// until sqlx's acquire timeout (30 s by default) and then fails with `PoolTimedOut`. A future that never
+/// touches the pool is unaffected, and so is SQLite (its sqlx driver does its I/O on its own worker
+/// threads). `block_on_ready` therefore always runs the future, exactly as before.
+///
+/// For a fallible future in `on_ready`, prefer [`block_on_ready_checked`]: when this very situation
+/// produces the `PoolTimedOut`, it replaces the bare timeout with
+/// [`BlockOnReadyError::CurrentThreadWithPostgres`], which says what to change (use
+/// `#[tokio::main]` or `#[tokio::test(flavor = "multi_thread")]`).
 ///
 /// The proper fix is an async plugin lifecycle (`App::build_async` / async `on_ready`) so no bridge is
 /// needed at all: gaps8 #42.
@@ -90,50 +93,11 @@ use crate::settings::Settings;
 ///
 /// ```rust,ignore
 /// fn on_ready(&self, ctx: &AppContext) -> Result<(), PluginError> {
-///     umbral::plugin::block_on_ready(self.do_async_setup(&ctx.pool))?;
+///     umbral::plugin::block_on_ready_checked(self.do_async_setup(&ctx.pool))?;
 ///     Ok(())
 /// }
 /// ```
-///
-/// Prefer [`try_block_on_ready`] in `on_ready`: it hands the runtime error back as a `PluginError`, so
-/// `App::build()` returns a clear `Err` instead of panicking.
 pub fn block_on_ready<F>(fut: F) -> F::Output
-where
-    F: std::future::Future + Send,
-    F::Output: Send,
-{
-    try_block_on_ready(fut).unwrap_or_else(|e| panic!("{e}"))
-}
-
-/// Why [`try_block_on_ready`] refused to run a future.
-#[derive(Debug)]
-pub enum BlockOnReadyError {
-    /// A Postgres pool is configured and the caller is on a current-thread tokio runtime, where the
-    /// pool's connections cannot make progress while this call blocks the thread (gaps8 #42).
-    CurrentThreadWithPostgres,
-}
-
-impl std::fmt::Display for BlockOnReadyError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::CurrentThreadWithPostgres => write!(
-                f,
-                "App::build needs a multi-thread tokio runtime when a Postgres pool is configured: this \
-                 runtime is current-thread, so the pool's connections are driven by the thread this call \
-                 blocks and every query would time out. Use #[tokio::main] or \
-                 #[tokio::test(flavor = \"multi_thread\")]"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for BlockOnReadyError {}
-
-/// [`block_on_ready`] that reports an unsupported runtime as a value instead of panicking.
-///
-/// Returns `Err(BlockOnReadyError::CurrentThreadWithPostgres)` on a current-thread runtime when a
-/// Postgres pool is configured (see [`block_on_ready`]); otherwise runs `fut` and returns `Ok`.
-pub fn try_block_on_ready<F>(fut: F) -> Result<F::Output, BlockOnReadyError>
 where
     F: std::future::Future + Send,
     F::Output: Send,
@@ -158,17 +122,11 @@ where
             //   boundary safely — the scope join guarantees the
             //   spawned thread exits before the frame does.
             if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
-                Ok(tokio::task::block_in_place(|| handle.block_on(fut)))
+                tokio::task::block_in_place(|| handle.block_on(fut))
             } else {
-                // A Postgres pool created on THIS runtime is driven by the thread we are about
-                // to block, so it could never answer the future below (gaps8 #42): refuse
-                // instead of hanging until sqlx's acquire timeout.
-                if crate::db::has_postgres_pool() {
-                    return Err(BlockOnReadyError::CurrentThreadWithPostgres);
-                }
                 // Current-thread (or unknown flavor): escape to a
                 // scoped thread with its own single-thread runtime.
-                Ok(std::thread::scope(|s| {
+                std::thread::scope(|s| {
                     s.spawn(|| {
                         tokio::runtime::Builder::new_current_thread()
                             .enable_all()
@@ -178,18 +136,93 @@ where
                     })
                     .join()
                     .expect("block_on_ready: scoped thread panicked")
-                }))
+                })
             }
         }
         Err(_) => {
             // No ambient runtime. Build a temporary one for this call.
-            Ok(tokio::runtime::Builder::new_current_thread()
+            tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .expect("block_on_ready: failed to build runtime")
-                .block_on(fut))
+                .block_on(fut)
         }
     }
+}
+
+/// What [`block_on_ready_checked`] reports instead of a bare Postgres pool timeout.
+#[derive(Debug)]
+pub enum BlockOnReadyError {
+    /// The bridged future failed with a pool-acquire timeout while the caller was on a current-thread
+    /// tokio runtime with a Postgres pool configured. On that runtime the pool's connections are driven
+    /// by the thread the bridge blocks, so the pool could never answer (gaps8 #42). The same
+    /// `PoolTimedOut` is also what sqlx reports for an unreachable database (it retries a refused
+    /// connection until the acquire deadline), so the error cannot tell the two apart: the message
+    /// names both causes.
+    CurrentThreadWithPostgres {
+        /// The original error, rendered, so the underlying timeout is not lost.
+        cause: String,
+    },
+}
+
+impl std::fmt::Display for BlockOnReadyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CurrentThreadWithPostgres { cause } => write!(
+                f,
+                "App::build timed out waiting for a Postgres connection on a current-thread tokio runtime \
+                 ({cause}). If the database is reachable, the runtime is the problem: a current-thread \
+                 runtime cannot serve the pool while on_ready blocks its only thread, so App::build needs a \
+                 multi-thread tokio runtime when on_ready uses a Postgres pool (use #[tokio::main] or \
+                 #[tokio::test(flavor = \"multi_thread\")]). If the database is not reachable, fix the \
+                 connection instead: sqlx reports a refused connection the same way."
+            ),
+        }
+    }
+}
+
+impl std::error::Error for BlockOnReadyError {}
+
+/// [`block_on_ready`] for a fallible future inside `Plugin::on_ready`, returning a [`PluginError`].
+///
+/// It runs the future exactly like [`block_on_ready`]. The only difference is on failure: when the
+/// caller is on a current-thread tokio runtime, a Postgres pool is configured, and the error is (or has
+/// in its `source()` chain) a sqlx `PoolTimedOut`, that is the stall described on [`block_on_ready`], and
+/// the error becomes [`BlockOnReadyError::CurrentThreadWithPostgres`] with the original error's text as
+/// its `cause`. Every other error, and every error on a multi-thread runtime, is passed through
+/// unchanged. A future that never touches the pool is not affected at all.
+pub fn block_on_ready_checked<T, E, F>(fut: F) -> Result<T, PluginError>
+where
+    F: std::future::Future<Output = Result<T, E>> + Send,
+    T: Send,
+    E: std::error::Error + Send + Sync + 'static,
+{
+    let on_current_thread = tokio::runtime::Handle::try_current()
+        .is_ok_and(|h| h.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread);
+    match block_on_ready(fut) {
+        Ok(value) => Ok(value),
+        Err(e) if on_current_thread && crate::db::has_postgres_pool() && is_pool_timeout(&e) => {
+            Err(Box::new(BlockOnReadyError::CurrentThreadWithPostgres {
+                cause: e.to_string(),
+            }))
+        }
+        Err(e) => Err(Box::new(e)),
+    }
+}
+
+/// Whether `err`, or anything in its `source()` chain, is sqlx's `PoolTimedOut`.
+fn is_pool_timeout(err: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = cur {
+        if matches!(
+            e.downcast_ref::<sqlx::Error>(),
+            Some(sqlx::Error::PoolTimedOut)
+        ) {
+            return true;
+        }
+        cur = e.source();
+    }
+    false
 }
 
 /// The contract every umbral extension implements.
