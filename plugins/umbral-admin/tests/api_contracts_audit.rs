@@ -1,4 +1,4 @@
-//! Contract fixtures for the audit, system and schema endpoints: the real
+//! Contract fixtures for the audit, system, schema and search endpoints: the real
 //! answers the single-page admin's Audit log, System and Schema screens depend
 //! on, written to `ui/src/__contracts__/` next to the Data API's own and compared
 //! on every run. See `api_contracts.rs` for what a fixture is and why it exists;
@@ -413,6 +413,19 @@ async fn the_audit_system_and_schema_fixtures_match_the_api() {
             &format!("GET {path}"),
             200,
             &root.get(&router, path).await,
+        );
+    }
+
+    // ---- Search (the palette and the Search page) ---------------------------
+    for (name, uri) in [
+        ("search.results", "/admin/api/search?q=launch"),
+        ("search.too_short", "/admin/api/search?q=a"),
+    ] {
+        c.record(
+            name,
+            &format!("GET {uri}"),
+            200,
+            &root.get(&router, uri).await,
         );
     }
 
