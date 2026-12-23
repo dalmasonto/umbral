@@ -1879,6 +1879,19 @@ pub(crate) fn push_typed_column(
     }
 }
 
+/// [`push_typed_column`] for a select list that builds its own column expression, such as a
+/// column qualified by a JOIN alias (gaps8 #45): the expression, wrapped in
+/// `CAST(.. AS text)` for an `xml`, `ltree` or `bit varying` column and returned unchanged
+/// for every other type. The caller aliases it back to the column's name, so the decoder
+/// that reads it by name still finds it.
+pub(crate) fn typed_column_expr(col: Expr, ty: crate::orm::SqlType) -> sea_query::SimpleExpr {
+    if crate::orm::write::is_text_backed_pg_type(ty) {
+        col.cast_as(Alias::new("text"))
+    } else {
+        col.into()
+    }
+}
+
 /// Terminal methods for every `QuerySet<T>` where `T: Model`.
 ///
 /// Each terminal that materializes `T` carries a FromRow bound on the
@@ -2259,8 +2272,13 @@ impl<T: Model> QuerySet<T> {
                     let col_prefix = segs[..=idx].join("__");
                     for col in &meta.fields {
                         let alias = format!("{col_prefix}__{}", col.name);
+                        // gaps8 #45: the joined row's xml / ltree / bit varying columns are
+                        // read as text, like every other typed select list.
                         outer.expr_as(
-                            Expr::col((far_alias.clone(), Alias::new(col.name.as_str()))),
+                            typed_column_expr(
+                                Expr::col((far_alias.clone(), Alias::new(col.name.as_str()))),
+                                col.ty,
+                            ),
                             Alias::new(alias),
                         );
                     }
