@@ -1117,8 +1117,20 @@ where
     }
 
     let mut q = sea_query::Query::select();
-    q.column(sea_query::Asterisk)
-        .from(crate::db::router::schema_qualified_table(T::TABLE));
+    // gaps8 #45: `T` decodes through its own `FromRow`, and sqlx refuses a `String` for an
+    // xml / ltree / bit varying column, so a model that has one lists its columns with those
+    // cast to text. Every other model keeps `SELECT *`.
+    if T::FIELDS
+        .iter()
+        .any(|f| crate::orm::write::is_text_backed_pg_type(f.ty))
+    {
+        for f in T::FIELDS {
+            super::push_typed_column(&mut q, f.name, f.ty);
+        }
+    } else {
+        q.column(sea_query::Asterisk);
+    }
+    q.from(crate::db::router::schema_qualified_table(T::TABLE));
     if soft_delete {
         q.and_where(sea_query::Expr::col(sea_query::Alias::new("deleted_at")).is_null());
     }

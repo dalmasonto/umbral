@@ -43,7 +43,9 @@
 
 mod action_runner;
 mod actions;
+mod audit;
 mod bootstrap;
+mod catalog;
 mod csrf;
 mod dashboard;
 mod error;
@@ -59,6 +61,7 @@ pub(crate) mod password;
 mod records;
 mod schema;
 mod session;
+mod system;
 pub(crate) mod window;
 
 use axum::Router;
@@ -73,7 +76,7 @@ use crate::AdminState;
 /// so every route honours `AdminPlugin::at(..)` exactly like the template
 /// routes do.
 pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState> {
-    router
+    let router = router
         .route(&format!("{base}/api/bootstrap"), get(bootstrap::bootstrap))
         .route(&format!("{base}/api/login"), post(session::login))
         .route(&format!("{base}/api/logout"), post(session::logout))
@@ -118,21 +121,27 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
             &format!("{base}/api/models/{{table}}/{{field}}/options/resolve"),
             get(options::resolve),
         )
-        // A static `schema` segment wins over the `{id}` parameter, so a record
-        // whose key is literally `schema` is not reachable here.
+        // A static segment (`schema`, `typescript`, `history`) wins over the
+        // `{id}` parameter, so a record whose key is literally one of those is
+        // not reachable here.
         .route(
             &format!("{base}/api/models/{{table}}/{{id}}"),
             get(records::detail)
                 .patch(records::update)
                 .delete(records::delete),
-        )
+        );
+    // The read-only schema, audit and system endpoints mount from their own
+    // modules, one line each.
+    let router = catalog::mount(router, base);
+    let router = audit::mount(router, base);
+    system::mount(router, base)
 }
 
 /// The API's routes for the dev-mode route list (the companion of [`mount`]).
 /// Keep it in step with the `.route(..)` calls above.
 pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
     let at = |suffix: &str| format!("{base}/api{suffix}");
-    vec![
+    let mut specs = vec![
         RouteSpec::new(at("/bootstrap"), vec!["GET"]),
         RouteSpec::new(at("/login"), vec!["POST"]),
         RouteSpec::new(at("/logout"), vec!["POST"]),
@@ -148,5 +157,9 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
         RouteSpec::new(at("/models/{table}/{field}/options"), vec!["GET"]),
         RouteSpec::new(at("/models/{table}/{field}/options/resolve"), vec!["GET"]),
         RouteSpec::new(at("/models/{table}/{id}"), vec!["GET", "PATCH", "DELETE"]),
-    ]
+    ];
+    specs.extend(catalog::route_specs(base));
+    specs.extend(audit::route_specs(base));
+    specs.extend(system::route_specs(base));
+    specs
 }

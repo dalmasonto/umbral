@@ -495,6 +495,57 @@ async fn createsuperuser_rejects_an_invalid_email() {
     assert_eq!(count, 0, "the invalid-email run must not create a user");
 }
 
+/// gaps8 #86: `createsuperuser` applies the password policy like every other password
+/// path. `--noinput` with a weak `UMBRAL_SUPERUSER_PASSWORD` fails the command with the
+/// policy's reason and creates no user. (The interactive confirm-to-bypass branch needs a
+/// terminal; it is covered by the unit tests on `check_superuser_password`.)
+#[tokio::test]
+async fn createsuperuser_noinput_rejects_a_password_that_fails_the_policy() {
+    boot().await;
+    let _env_guard = SUPERUSER_ENV_LOCK.lock().await;
+
+    unsafe {
+        std::env::set_var("UMBRAL_SUPERUSER_PASSWORD", "password1");
+    }
+
+    let plugins: Vec<Box<dyn umbral::prelude::Plugin>> = vec![Box::new(umbral_auth::AuthPlugin::<
+        umbral_auth::AuthUser,
+    >::default())];
+    let result = umbral::cli::dispatch(
+        &plugins,
+        vec![
+            "umbral-cli",
+            "createsuperuser",
+            "--username",
+            "weakpwadmin",
+            "--email",
+            "weakpwadmin@example.com",
+            "--noinput",
+        ],
+    )
+    .await;
+
+    unsafe {
+        std::env::remove_var("UMBRAL_SUPERUSER_PASSWORD");
+    }
+
+    let err = result.expect_err("a password that fails the policy must fail the command");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("password policy") && msg.contains("too common"),
+        "the error must name the policy and its reason; got: {msg}"
+    );
+
+    // And no user row.
+    let pool = umbral::db::pool();
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM auth_user WHERE username = 'weakpwadmin'")
+            .fetch_one(&pool)
+            .await
+            .expect("count query");
+    assert_eq!(count, 0, "the rejected run must not create a user");
+}
+
 // =========================================================================
 // Case-insensitive identifiers: usernames + emails are stored and matched
 // in a canonical (trimmed + lowercased) form, so `Dalmasonto` and

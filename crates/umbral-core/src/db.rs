@@ -120,6 +120,82 @@ impl DbPool {
             DbPool::Postgres(_) => "postgres",
         }
     }
+
+    /// Connection counts for this pool: connections currently open, how many of
+    /// those are idle, and the configured maximum. Read from the pool itself, so
+    /// it runs no query and cannot fail.
+    pub fn stats(&self) -> PoolStats {
+        let (size, idle, max) = match self {
+            DbPool::Sqlite(p) => (p.size(), p.num_idle(), p.options().get_max_connections()),
+            DbPool::Postgres(p) => (p.size(), p.num_idle(), p.options().get_max_connections()),
+        };
+        PoolStats {
+            size,
+            idle: u32::try_from(idle).unwrap_or(u32::MAX),
+            max,
+        }
+    }
+
+    /// The database server's own version string: `sqlite_version()` for SQLite,
+    /// the `server_version` setting for Postgres (e.g. `"16.3 (Debian 16.3-1)"`).
+    ///
+    /// One fixed, parameterless, read-only statement. A pool that cannot be
+    /// reached is an `Err`, never a made-up version.
+    pub async fn server_version(&self) -> Result<String, sqlx::Error> {
+        match self {
+            DbPool::Sqlite(p) => {
+                sqlx::query_scalar::<_, String>("SELECT sqlite_version()")
+                    .fetch_one(p)
+                    .await
+            }
+            DbPool::Postgres(p) => {
+                sqlx::query_scalar::<_, String>("SELECT current_setting('server_version')")
+                    .fetch_one(p)
+                    .await
+            }
+        }
+    }
+
+    /// The extensions installed in the database, ordered by name.
+    ///
+    /// Postgres reads its `pg_extension` catalogue. SQLite has no such
+    /// catalogue (a loaded extension is not listed by the engine), so it
+    /// reports none: an empty list is the true answer for SQLite, not a
+    /// failure to ask.
+    pub async fn installed_extensions(&self) -> Result<Vec<DbExtension>, sqlx::Error> {
+        match self {
+            DbPool::Sqlite(_) => Ok(Vec::new()),
+            DbPool::Postgres(p) => {
+                let rows = sqlx::query_as::<_, (String, String)>(
+                    "SELECT extname::text, extversion::text FROM pg_extension ORDER BY extname",
+                )
+                .fetch_all(p)
+                .await?;
+                Ok(rows
+                    .into_iter()
+                    .map(|(name, version)| DbExtension { name, version })
+                    .collect())
+            }
+        }
+    }
+}
+
+/// Connection counts for one pool; see [`DbPool::stats`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PoolStats {
+    /// Connections currently open (in use plus idle).
+    pub size: u32,
+    /// Open connections not currently in use.
+    pub idle: u32,
+    /// The most connections the pool will open.
+    pub max: u32,
+}
+
+/// One extension installed in a database; see [`DbPool::installed_extensions`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DbExtension {
+    pub name: String,
+    pub version: String,
 }
 
 impl From<SqlitePool> for DbPool {

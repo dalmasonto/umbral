@@ -1,0 +1,29 @@
+{
+  "body": {
+    "views": [
+      {
+        "database": "default",
+        "definition": "SELECT slug, name FROM ctauthor",
+        "fields": [
+          {
+            "name": "slug",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "name",
+            "nullable": false,
+            "type": "text"
+          }
+        ],
+        "label": "CtAuthorStats",
+        "materialized": false,
+        "plugin": "app",
+        "table": "ctauthorstats",
+        "target": "model"
+      }
+    ]
+  },
+  "request": "GET /admin/api/schema/views",
+  "status": 200
+}

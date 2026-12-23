@@ -223,6 +223,41 @@ async fn cross_plugin_fk_orders_target_before_dependent() {
         "`db_constraint = false` renders no REFERENCES clause and must not \
          constrain ordering; got {order:?}",
     );
+
+    // The order `plugin_order()` REPORTS is only worth anything if it is the
+    // order migrations are APPLIED in. SQLite creates a table that REFERENCES a
+    // missing one without complaint, so a wrong applied order would pass here
+    // and only fail on a fresh Postgres. The tracking table records the order
+    // (one row per applied migration, in insertion order), so read it back after
+    // a real makemigrations-then-migrate round.
+    let dir = tempfile::tempdir().expect("migration dir");
+    umbral::migrate::make_in(dir.path())
+        .await
+        .expect("makemigrations");
+    umbral::migrate::run_in(dir.path()).await.expect("migrate");
+
+    let mut applied: Vec<String> =
+        sqlx::query_scalar("SELECT plugin FROM umbral_migrations ORDER BY rowid")
+            .fetch_all(&umbral::db::pool())
+            .await
+            .expect("read the tracking table");
+    // Every plugin's migrations are applied together, so collapse each run.
+    applied.dedup();
+    let expected: Vec<String> = order
+        .iter()
+        .filter(|plugin| applied.contains(plugin))
+        .cloned()
+        .collect();
+    assert_eq!(
+        applied, expected,
+        "migrations must be applied in plugin_order() order; applied {applied:?}, \
+         plugin_order() {order:?}",
+    );
+    assert!(
+        position(&applied, "fkorder_auth") < position(&applied, "fkorder_accounts"),
+        "the referenced table's migration must be applied before the one that \
+         REFERENCES it; applied {applied:?}",
+    );
 }
 
 // ---------------------------------------------------------------------------

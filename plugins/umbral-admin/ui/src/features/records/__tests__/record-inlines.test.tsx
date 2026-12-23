@@ -1,0 +1,125 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { InlineSpec, RecordDoc } from "@/lib/api-types";
+import { envelope, json, modelSchema, postServer, recordDoc, renderApp, schemaField } from "@/__tests__/harness";
+
+const DOC = "/staff/api/models/post/1";
+
+const contacts = (over: Partial<InlineSpec> = {}): InlineSpec => ({
+  model: "contact",
+  fk_field: "post",
+  label: "Contacts",
+  label_singular: "Contact",
+  kind: "tabular",
+  extra: 1,
+  can_delete: true,
+  readonly_fields: [],
+  perms: { add: true, change: true, delete: true },
+  fields: [
+    schemaField("id", "integer", "number", { primary_key: true, readonly: true }),
+    schemaField("post", "fk", "fk", { relation: { kind: "fk", table: "post" } }),
+    schemaField("name", "text", "text", { required: true }),
+    schemaField("phone", "text", "text", { nullable: true }),
+  ],
+  rows: [
+    { id: 7, name: "Beatrice", phone: "0712" },
+    { id: 9, name: "Brian", phone: null },
+  ],
+  ...over,
+});
+
+function server(opts: { inline?: InlineSpec; patch?: (body: Record<string, unknown>) => Response | undefined } = {}) {
+  const doc: RecordDoc = recordDoc({ inlines: [opts.inline ?? contacts()], reverse: [{ table: "contact", field: "post", label: "Contacts", count: 2 }, { table: "comment", field: "post", label: "Comments", count: 3 }] });
+  const api = postServer(undefined, modelSchema({ label_singular: "Post" }));
+  api.handlers[`GET ${DOC}`] = () => json(200, doc);
+  api.handlers[`PATCH ${DOC}`] = async (request) => {
+    const body = (await request.json()) as Record<string, unknown>;
+    return opts.patch?.(body) ?? json(200, doc);
+  };
+  return api;
+}
+const patches = (api: ReturnType<typeof server>) => api.requests.filter((r) => r.method === "PATCH");
+
+beforeEach(() => window.localStorage.clear());
+
+describe("inline rows in the preview", () => {
+  it("are a table under Related, each row a link, with a way to open them as a list; the same relation is not listed twice", async () => {
+    renderApp({ api: server(), entries: ["/staff/app/models/post?record=1"] });
+    const dialog = await screen.findByRole("dialog");
+    const table = await within(dialog).findByRole("table", { name: "Contacts" });
+    expect(within(table).getByRole("link", { name: "Beatrice" })).toHaveAttribute("href", "/staff/app/models/contact?record=7");
+    expect(within(table).getByText("0712")).toBeInTheDocument();
+    const openAsList = within(dialog).getByRole("link", { name: "Open as a list" });
+    expect(openAsList).toHaveAttribute("href", "/staff/app/models/contact?filter_post%5B%5D=1");
+    // Comments is a plain reverse relation; Contacts is already the table above, so it is not also a link row.
+    expect(within(dialog).getByRole("link", { name: /Comments/ })).toBeInTheDocument();
+    expect(within(dialog).queryAllByRole("link", { name: /Contacts/ })).toHaveLength(0);
+  });
+});
+
+describe("editing inline rows", () => {
+  const edit = ["/staff/app/models/post?record=1&mode=edit"];
+
+  it("sends only the rows that changed, with their id as the server gave it", async () => {
+    const api = server();
+    renderApp({ api, entries: edit });
+    const phone = await screen.findByLabelText("Phone, Contact 1");
+    expect(phone).toHaveValue("0712");
+    await userEvent.clear(phone);
+    await userEvent.type(phone, "0799");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(patches(api)).toHaveLength(1));
+    expect(await patches(api)[0]!.json()).toEqual({ inlines: { contact: [{ id: 7, phone: "0799" }] } });
+  });
+
+  it("adds a row with the button, removes a saved row (undoable), and an untouched blank row is not sent", async () => {
+    const api = server();
+    renderApp({ api, entries: edit });
+    await screen.findByLabelText("Name, Contact 1");
+    // `extra: 1` offers one blank row: Contact 3. Add a second, fill it, and remove Brian.
+    await userEvent.click(screen.getByRole("button", { name: "Add contact" }));
+    await userEvent.type(screen.getByLabelText("Name, Contact 4"), "Carol");
+    await userEvent.click(screen.getByRole("button", { name: "Remove Contact 2" }));
+    expect(screen.getByText("Contact 2 will be removed when you save.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.queryByText(/will be removed/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Remove Contact 2" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(patches(api)).toHaveLength(1));
+    expect(await patches(api)[0]!.json()).toEqual({ inlines: { contact: [{ id: 9, _delete: true }, { name: "Carol", phone: null }] } });
+  });
+
+  it("puts the server's error on the cell it names, and on the row when it is about the row", async () => {
+    const api = server({
+      patch: () =>
+        envelope(422, "validation_failed", "Fix.", { fields: { "inlines.contact.0.phone": ["Not a phone number."], "inlines.contact.1": ["This row belongs to another record."] } }),
+    });
+    renderApp({ api, entries: edit });
+    await userEvent.type(await screen.findByLabelText("Phone, Contact 1"), "x");
+    await userEvent.type(screen.getByLabelText("Name, Contact 2"), "!");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const cellError = await screen.findByText("Not a phone number.");
+    expect(screen.getByLabelText("Phone, Contact 1")).toHaveAccessibleDescription(/Not a phone number/);
+    expect(cellError).toHaveAttribute("role", "alert");
+    expect(screen.getByText(/Contact 2: This row belongs to another record\./)).toBeInTheDocument();
+  });
+
+  it("a viewer who may not delete is offered no Remove on saved rows, and one who may not add gets no Add button", async () => {
+    const api = server({ inline: contacts({ can_delete: false, perms: { add: false, change: true, delete: false } }) });
+    renderApp({ api, entries: edit });
+    await screen.findByLabelText("Phone, Contact 1");
+    expect(screen.queryByRole("button", { name: /Remove Contact/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add contact" })).not.toBeInTheDocument();
+  });
+
+  it("leaving with an inline edit unsaved asks first", async () => {
+    renderApp({ api: server(), entries: edit });
+    await userEvent.type(await screen.findByLabelText("Phone, Contact 1"), "5");
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Close" }));
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+  });
+});
