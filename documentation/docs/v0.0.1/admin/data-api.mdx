@@ -325,6 +325,63 @@ A download is the one answer that is not JSON: the response is the file itself (
 
 Permissions are decided before the body is read and apply to the whole request, never a partial run: any custom action needs `change` on the model, an action's own `permission` codename must be held, the destructive built-ins also need `delete`, and `delete` needs `delete` alone (a `403` otherwise). An action that refuses (its handler returns an error) is a `422` whose `non_field` carries its message. Deleting rows that other records reference is a `409`, and none of the selected rows is deleted. Each run is audit-logged as `action:<key>`.
 
+## Dashboard
+
+Four endpoints under `/api/dashboard` serve the dashboard widgets. The template admin's HTMX dashboard calls the same four, so a request carrying `HX-Request: true` is still answered with the widget's HTML fragment; everything below is what a client without that header gets. Every failure is the error envelope above (a `401` for no session, a `403` for a widget the viewer may not see, a `404` for an unknown one).
+
+### `GET /api/dashboard/catalog`
+
+The widgets this viewer may see, each with the filters it declares, so a client can draw the controls before it has fetched a payload:
+
+```json
+[{
+  "key": "orders_by_status", "title": "Orders", "kind": "bar",
+  "default_span": { "cols": 6, "rows": 2 },
+  "filters": [
+    { "key": "period", "label": "Period", "kind": "period", "default": "30d",
+      "presets": [{ "value": "7d", "label": "7d" }, { "value": "30d", "label": "30d" }] },
+    { "key": "status", "label": "Status", "kind": "choice", "default": null,
+      "options": [{ "value": "open", "label": "Open" }, { "value": "paid", "label": "Paid" }] }
+  ]
+}]
+```
+
+| Filter `kind` | Query it writes | Notes |
+|---|---|---|
+| `period` | `?period=7d` | `presets` lists the chips. |
+| `date_range` | `?start=2026-01-01&end=2026-01-31` | Whole days. Both ends or neither; half a range is no range. |
+| `datetime_range` | `?from=2026-03-01T08:00:00%2B03:00&to=2026-03-01T17:30:00%2B03:00` | RFC 3339 instants (the offset is honoured), or a naive `YYYY-MM-DDTHH:MM[:SS]` read as **UTC**: the server does not know the browser's time zone, so send an offset if it matters. A missing, unparseable or backwards pair is no window. |
+| `choice` | `?<key>=<value>` | `options` lists the values. |
+
+A line chart that declares no filters of its own still advertises the historic period strip.
+
+### `GET /api/dashboard/widgets/{key}/data`
+
+Computes one widget. Each filter is read from the query string, else from what this user last picked (the pick is remembered per user and widget), else its default.
+
+```json
+{
+  "key": "orders_by_status", "kind": "bar", "title": "Orders",
+  "payload": { "series": [], "x_type": "t" },
+  "exportable": true,
+  "filters": [
+    { "key": "period", "label": "Period", "kind": "period", "default": "30d", "presets": [], "active": "7d" },
+    { "key": "window", "label": "Date and time range", "kind": "datetime_range", "default": null,
+      "active_start": "2026-03-01T08:00:00+03:00", "active_end": "2026-03-01T17:30:00+03:00" }
+  ]
+}
+```
+
+`filters` is what is in force for this request, so a client draws the controls from the answer rather than guessing which default won: `active` for a period or a choice, `active_start` / `active_end` for a range (as the client sent them). A field with nothing in force is absent. `exportable` says whether the widget has rows to export (a KPI, a card and a feed do not). The `payload` shape depends on the widget's `kind`; see [Dashboard widgets](/docs/v0.0.1/admin/widgets).
+
+### `GET /api/dashboard/widgets/{key}/export.csv`
+
+The file itself, computed from the same resolved filters as the data answer, so the download is the chart you are looking at. A widget with no rows to export is a `404`.
+
+### `GET` and `PUT /api/dashboard/layout`
+
+The viewer's saved layout: `GET` returns the stored JSON (`[]` until they save one) and `PUT` replaces it with the request body, which must be valid JSON (a `400` otherwise). `PUT` needs the CSRF token like every mutation.
+
 ## See also
 
 - Design: `docs/superpowers/specs/2026-12-23-admin-spa-design.md` and `docs/admin-backend/backend-prd.md` (sections 5 to 9).

@@ -45,6 +45,7 @@ mod action_runner;
 mod actions;
 mod bootstrap;
 mod csrf;
+mod dashboard;
 mod error;
 mod gate;
 mod history;
@@ -75,6 +76,22 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
         .route(&format!("{base}/api/login"), post(session::login))
         .route(&format!("{base}/api/logout"), post(session::logout))
         .route(&format!("{base}/api/nav"), get(nav::nav))
+        .route(
+            &format!("{base}/api/dashboard/catalog"),
+            get(dashboard::catalog),
+        )
+        .route(
+            &format!("{base}/api/dashboard/layout"),
+            get(dashboard::layout).put(dashboard::save_layout),
+        )
+        .route(
+            &format!("{base}/api/dashboard/widgets/{{key}}/data"),
+            get(dashboard::data),
+        )
+        .route(
+            &format!("{base}/api/dashboard/widgets/{{key}}/export.csv"),
+            get(dashboard::export),
+        )
         .route(
             &format!("{base}/api/models/{{table}}"),
             get(list::list).post(records::create),
@@ -118,6 +135,10 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
         RouteSpec::new(at("/login"), vec!["POST"]),
         RouteSpec::new(at("/logout"), vec!["POST"]),
         RouteSpec::new(at("/nav"), vec!["GET"]),
+        RouteSpec::new(at("/dashboard/catalog"), vec!["GET"]),
+        RouteSpec::new(at("/dashboard/layout"), vec!["GET", "PUT"]),
+        RouteSpec::new(at("/dashboard/widgets/{key}/data"), vec!["GET"]),
+        RouteSpec::new(at("/dashboard/widgets/{key}/export.csv"), vec!["GET"]),
         RouteSpec::new(at("/models/{table}"), vec!["GET", "POST"]),
         RouteSpec::new(at("/models/{table}/schema"), vec!["GET"]),
         RouteSpec::new(at("/models/{table}/actions/{key}"), vec!["POST"]),

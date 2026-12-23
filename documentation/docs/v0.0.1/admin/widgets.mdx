@@ -472,18 +472,20 @@ Widget::new("orders_by_status", "Orders", WidgetKind::Bar, WidgetDataFn::with_pa
 ))
 .filter(WidgetFilter::period_default())                    // [7d] [30d] [90d]
 .filter(WidgetFilter::date_range())                       // start → end
+.filter(WidgetFilter::datetime_range())                   // from → to, with a time of day
 .filter(WidgetFilter::choice("status", "Status", [        // a <select>
     ("open", "Open"),
     ("paid", "Paid"),
 ]))
 ```
 
-Three kinds, because each reaches the closure by a different route:
+Four kinds, because each reaches the closure by a different route:
 
 | Filter | Control | Read it with |
 |---|---|---|
 | `WidgetFilter::period([...])` | chip strip | `params.period_days()` |
 | `WidgetFilter::date_range()` | two date inputs | `params.date_range()` → `Some((start, end))` |
+| `WidgetFilter::datetime_range()` | the single-page admin only | `params.datetime_range()` → `Some((from, to))`, two UTC `DateTime`s |
 | `WidgetFilter::choice(key, label, [...])` | `<select>` | `params.choice(key)` |
 
 `WidgetFilter::period_default()` is the conventional `7d / 30d / 90d` strip. Give any filter a first-paint value with `.with_default("paid")`.
@@ -491,6 +493,8 @@ Three kinds, because each reaches the closure by a different route:
 <Callout type="info">
 **Filters are sticky.** The value a user picks is saved to their admin preferences and restored on the next visit — a dashboard you re-open every morning shouldn't make you re-pick "status = paid" every time. Selecting one control also preserves the others, so choosing a status doesn't silently reset the period.
 </Callout>
+
+`datetime_range()` writes `?from=` and `?to=`, so a `choice` filter must not use those keys. Each end is an RFC 3339 instant (its offset is honoured) or a naive `YYYY-MM-DDTHH:MM[:SS]`, which is read as UTC because the server does not know the browser's time zone. The template admin has no input for it yet; only the single-page admin draws the control.
 
 A **half-specified date range is ignored**: "from March" with no end date is not a window, and guessing an end would show data nobody asked for. Fill both boxes.
 

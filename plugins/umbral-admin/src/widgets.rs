@@ -27,7 +27,7 @@
 //!
 //! ## Endpoint contract
 //!
-//! - `GET /admin/api/dashboard/catalog` — `[{key, title, kind, default_span}]`
+//! - `GET /admin/api/dashboard/catalog` — `[{key, title, kind, default_span, filters}]`
 //! - `GET /admin/api/dashboard/layout`  — user's saved layout or default
 //! - `PUT /admin/api/dashboard/layout`  — save user's layout
 //! - `GET /admin/api/dashboard/widgets/{key}/data` — typed payload JSON
@@ -981,6 +981,38 @@ impl WidgetParams {
             _ => None,
         }
     }
+
+    /// The window a [`WidgetFilter::datetime_range`] supplied, as two UTC
+    /// instants.
+    ///
+    /// Each end is an RFC 3339 instant (its offset is honoured and converted) or
+    /// a naive `YYYY-MM-DDTHH:MM[:SS[.f]]`, which is read as UTC because the
+    /// server does not know the browser's time zone; a client that cares sends an
+    /// offset. A missing end, an unparseable end, or an end before the start is
+    /// `None`: no window, never a guess.
+    pub fn datetime_range(
+        &self,
+    ) -> Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> {
+        let from = parse_instant(self.raw.get("from")?)?;
+        let to = parse_instant(self.raw.get("to")?)?;
+        (from <= to).then_some((from, to))
+    }
+}
+
+/// An RFC 3339 instant, or a naive date-time read as UTC.
+fn parse_instant(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let text = text.trim();
+    if let Ok(instant) = chrono::DateTime::parse_from_rfc3339(text) {
+        return Some(instant.with_timezone(&chrono::Utc));
+    }
+    [
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+    ]
+    .iter()
+    .find_map(|format| chrono::NaiveDateTime::parse_from_str(text, format).ok())
+    .map(|naive| naive.and_utc())
 }
 
 /// Minimal `%XX` → byte decoder; avoids pulling a query-string
@@ -1033,6 +1065,14 @@ pub enum WidgetFilterKind {
     Period { presets: Vec<FilterOption> },
     /// Two `<input type="date">` boxes. Writes `?start=` and `?end=`.
     DateRange,
+    /// A window with a time of day. Writes `?from=` and `?to=` (RFC 3339, or a
+    /// naive `YYYY-MM-DDTHH:MM[:SS]` read as UTC), which reach the data closure
+    /// typed through [`WidgetParams::datetime_range`].
+    ///
+    /// Only the single-page admin draws this control; the template admin's
+    /// filter strip has no input for it (gaps8 #80).
+    #[serde(rename = "datetime_range")]
+    DateTimeRange,
     /// A `<select>`. Writes `?<key>=`, readable via `params.choice(key)`.
     Choice { options: Vec<FilterOption> },
 }
@@ -1088,7 +1128,9 @@ pub struct WidgetFilter {
     /// else `default`. Filled in by the handler; ignored at registration.
     #[serde(default)]
     pub active: Option<String>,
-    /// Resolved range ends, for a [`WidgetFilterKind::DateRange`] only.
+    /// Resolved range ends, for a [`WidgetFilterKind::DateRange`] or a
+    /// [`WidgetFilterKind::DateTimeRange`] only (the latter's are the `from` /
+    /// `to` exactly as the client sent them).
     /// Filled in by the handler; ignored at registration.
     #[serde(default)]
     pub active_start: Option<String>,
@@ -1147,6 +1189,24 @@ impl WidgetFilter {
             key: "range".to_string(),
             label: "Date range".to_string(),
             kind: WidgetFilterKind::DateRange,
+            default: None,
+            active: None,
+            active_start: None,
+            active_end: None,
+            carry: String::new(),
+            carry_lead: String::new(),
+        }
+    }
+
+    /// A start/end pair with a time of day. Reaches the closure through
+    /// [`WidgetParams::datetime_range`] as two UTC instants; `from` / `to` are
+    /// the query parameters it writes, so a `choice` filter must not use those
+    /// keys.
+    pub fn datetime_range() -> Self {
+        Self {
+            key: "window".to_string(),
+            label: "Date and time range".to_string(),
+            kind: WidgetFilterKind::DateTimeRange,
             default: None,
             active: None,
             active_start: None,
@@ -1408,6 +1468,32 @@ pub struct CatalogEntry {
     pub title: String,
     pub kind: String,
     pub default_span: Span,
+    /// The controls the widget declares, so a client can draw them before it
+    /// has fetched a payload.
+    pub filters: Vec<FilterSpec>,
+}
+
+/// A widget filter as the catalog declares it: what the control IS, never what
+/// is selected right now. The selection is per request (and per user), so it
+/// travels with the data answer, not the catalog.
+#[derive(Debug, Clone, Serialize)]
+pub struct FilterSpec {
+    pub key: String,
+    pub label: String,
+    #[serde(flatten)]
+    pub kind: WidgetFilterKind,
+    pub default: Option<String>,
+}
+
+impl From<&WidgetFilter> for FilterSpec {
+    fn from(f: &WidgetFilter) -> Self {
+        Self {
+            key: f.key.clone(),
+            label: f.label.clone(),
+            kind: f.kind.clone(),
+            default: f.default.clone(),
+        }
+    }
 }
 
 // =========================================================================

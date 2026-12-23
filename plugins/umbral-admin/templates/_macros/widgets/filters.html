@@ -14,6 +14,11 @@
   filters' current values, computed in Rust — so picking a status does not
   silently reset the period.
 
+  A `datetime_range` filter (`?from=` / `?to=`, with a time of day) is not drawn
+  here: a plain datetime-local input sends a naive local time that the server
+  reads as UTC, which would silently shift the window for anyone not on UTC. Only
+  the single-page admin draws it (gaps8 #81).
+
   Params:
     widget_key — the widget's key; the strip is skipped without it.
     filters    — resolved filters from the handler. Each carries `key`, `label`,

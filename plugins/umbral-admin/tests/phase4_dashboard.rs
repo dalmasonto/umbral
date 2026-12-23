@@ -196,6 +196,24 @@ async fn staff_cookie() -> String {
     format!("umbral_session={tok}")
 }
 
+/// A `PUT` of the dashboard layout as the admin's own script sends it. Saving a
+/// layout is a mutation, so it carries the CSRF token (header and cookie holding
+/// the same value).
+fn put_layout(cookie: &str, layout: &'static str) -> Request<Body> {
+    let token = umbral_security::generate_token();
+    Request::builder()
+        .method("PUT")
+        .uri("/admin/api/dashboard/layout")
+        .header(
+            header::COOKIE,
+            format!("{cookie}; umbral_csrf_token={token}"),
+        )
+        .header("X-CSRF-Token", token)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(layout))
+        .unwrap()
+}
+
 // =========================================================================
 // Tests
 // =========================================================================
@@ -459,13 +477,7 @@ async fn dashboard_layout_round_trips() {
 
     let layout = r#"[{"key":"test_kpi","span":{"cols":6,"rows":2}}]"#;
 
-    let put_req = Request::builder()
-        .method("PUT")
-        .uri("/admin/api/dashboard/layout")
-        .header(header::COOKIE, cookie.clone())
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(layout))
-        .unwrap();
+    let put_req = put_layout(&cookie, layout);
     let put_resp = router.clone().oneshot(put_req).await.unwrap();
     assert_eq!(put_resp.status(), StatusCode::OK);
 
@@ -855,13 +867,7 @@ async fn a_saved_layout_reorders_the_dashboard() {
         {"key":"test_progress","span":{"cols":6,"rows":2}},
         {"key":"test_kpi","span":{"cols":3,"rows":1}}
     ]"#;
-    let req = Request::builder()
-        .method("PUT")
-        .uri("/admin/api/dashboard/layout")
-        .header(header::COOKIE, cookie.clone())
-        .header("Content-Type", "application/json")
-        .body(Body::from(layout))
-        .unwrap();
+    let req = put_layout(&cookie, layout);
     let resp = router.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
@@ -904,13 +910,7 @@ async fn a_layout_entry_for_an_unknown_widget_is_ignored() {
     let cookie = staff_cookie().await;
 
     let layout = r#"[{"key":"widget_that_does_not_exist","span":{"cols":12,"rows":4}}]"#;
-    let req = Request::builder()
-        .method("PUT")
-        .uri("/admin/api/dashboard/layout")
-        .header(header::COOKIE, cookie.clone())
-        .header("Content-Type", "application/json")
-        .body(Body::from(layout))
-        .unwrap();
+    let req = put_layout(&cookie, layout);
     assert_eq!(
         router.clone().oneshot(req).await.unwrap().status(),
         StatusCode::OK

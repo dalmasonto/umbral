@@ -106,10 +106,11 @@ pub fn admin_base_path() -> String {
 }
 pub use widgets::{
     BarPayload, CardPayload, CatalogEntry, ChartPoint, DonutPayload, DonutSlice, FeedItem,
-    FeedPayload, FilterOption, HeatmapCell, HeatmapPayload, HeatmapRow, KpiPayload, LinePayload,
-    ProgressItem, ProgressPayload, RadialPayload, RadialTrack, Series, Span, TableColumn,
-    TablePayload, Widget, WidgetDataFn, WidgetFilter, WidgetFilterKind, WidgetInstance, WidgetKind,
-    WidgetParams, WidgetPayload, WidgetSection, format_thousands, humanize_number,
+    FeedPayload, FilterOption, FilterSpec, HeatmapCell, HeatmapPayload, HeatmapRow, KpiPayload,
+    LinePayload, ProgressItem, ProgressPayload, RadialPayload, RadialTrack, Series, Span,
+    TableColumn, TablePayload, Widget, WidgetDataFn, WidgetFilter, WidgetFilterKind,
+    WidgetInstance, WidgetKind, WidgetParams, WidgetPayload, WidgetSection, format_thousands,
+    humanize_number,
 };
 
 use std::sync::Arc;
@@ -918,29 +919,8 @@ impl Plugin for AdminPlugin {
                 &route("/{table}/{id}/history", &self.base_path),
                 axum::routing::get(handlers::history::history_handler),
             )
-            // Phase 4: dashboard
-            .route(
-                &route("/api/dashboard/catalog", &self.base_path),
-                axum::routing::get(handlers::dashboard::dashboard_catalog),
-            )
-            .route(
-                &route("/api/dashboard/layout", &self.base_path),
-                axum::routing::get(handlers::dashboard::dashboard_layout_get)
-                    .put(handlers::dashboard::dashboard_layout_put),
-            )
-            .route(
-                &route("/api/dashboard/widgets/{key}/data", &self.base_path),
-                axum::routing::get(handlers::dashboard::dashboard_widget_data),
-            )
-            // CSV export of a widget's own payload, computed from the SAME
-            // resolved filters the dashboard is showing — so the file matches
-            // the chart you exported it from. Shares `gate_widget` with the data
-            // endpoint, so it cannot become a way to read numbers you are not
-            // allowed to see.
-            .route(
-                &route("/api/dashboard/widgets/{key}/export.csv", &self.base_path),
-                axum::routing::get(handlers::dashboard::dashboard_widget_export),
-            )
+            // The dashboard's catalog, layout, widget data and CSV export are
+            // mounted by `api::mount` (they answer in the Data API's envelope).
             // gaps2 #36: EasyMDE markdown-editor image upload. Staff-gated
             // (no `{table}` — a media upload isn't scoped to one model), and
             // stores through the ambient `umbral::storage` seam. Returns
@@ -1042,12 +1022,6 @@ impl Plugin for AdminPlugin {
             RouteSpec::new(route("/upload-image", &self.base_path), p()),
             RouteSpec::new(route("/api/palette", &self.base_path), g()),
             RouteSpec::new(route("/api/palette/search", &self.base_path), g()),
-            RouteSpec::new(route("/api/dashboard/catalog", &self.base_path), g()),
-            RouteSpec::new(route("/api/dashboard/layout", &self.base_path), gput()),
-            RouteSpec::new(
-                route("/api/dashboard/widgets/{key}/data", &self.base_path),
-                g(),
-            ),
         ];
         // The Admin Data API lists its own routes, next to where it mounts them.
         specs.extend(api::route_specs(&self.base_path));

@@ -1,20 +1,18 @@
-//! Dashboard API + the two built-in widgets.
+//! The two built-in dashboard widgets, and what the dashboard's JSON endpoints
+//! (`crate::api::dashboard`) share with the template admin's HTMX swap.
 
-use axum::extract::State;
 use minijinja::context;
 use umbral::orm::DynQuerySet;
-use umbral::web::{HeaderMap, IntoResponse, Json, Path, Response, StatusCode};
+use umbral::web::{IntoResponse, Response};
 
 use crate::AdminState;
-use crate::auth::require_staff;
 use crate::discovery::find_model;
 use crate::engine::render;
 use crate::error::AdminError;
 use crate::models;
-use crate::util::is_htmx;
 use crate::widgets::{
-    BarPayload, CatalogEntry, ChartPoint, FeedItem, FeedPayload, Series, Span, Widget,
-    WidgetDataFn, WidgetKind, WidgetPayload,
+    BarPayload, ChartPoint, FeedItem, FeedPayload, Series, Span, Widget, WidgetDataFn,
+    WidgetFilter, WidgetFilterKind, WidgetKind, WidgetParams, WidgetPayload,
 };
 
 // =========================================================================
@@ -148,15 +146,18 @@ pub fn builtin_recent_users_widget() -> Widget {
 }
 
 // =========================================================================
-// API handlers
+// Shared with the JSON API (`crate::api::dashboard`)
 // =========================================================================
 
-/// Shared visibility predicate for dashboard widgets: checks BOTH the
-/// view-level permission gate (`state.widget_gates`) and the per-widget
-/// permission (`widget.permission`) so `dashboard_catalog` never advertises
-/// a widget that `dashboard_widget_data` / `dashboard_widget_export` will
-/// reject with 403 (gaps7 #132).
-async fn can_view_widget(
+/// Who may see a widget, in one place: the view-level permission gate
+/// (`state.widget_gates`, for a widget that belongs to a permission-gated custom
+/// view) AND the widget's own permission (`widget.permission`).
+///
+/// The catalog, the data endpoint and the CSV export all ask THIS function. When
+/// they each carried their own copy, a widget could be hidden from the catalog
+/// and still readable through its export, which is the kind of drift that turns
+/// into the way round the other two (gaps7 #132).
+pub(crate) async fn can_view_widget(
     state: &AdminState,
     user: &umbral_auth::AuthUser,
     widget: &Widget,
@@ -174,240 +175,68 @@ async fn can_view_widget(
     true
 }
 
-/// `GET /admin/api/dashboard/catalog` — list widgets the user may add to
-/// the dashboard.
-pub(crate) async fn dashboard_catalog(
-    State(state): State<AdminState>,
-    headers: HeaderMap,
-) -> Response {
-    let user = match require_staff(&headers, "/admin/api/dashboard/catalog").await {
-        Ok(u) => u,
-        Err(r) => return r,
-    };
-    let mut entries: Vec<CatalogEntry> = Vec::with_capacity(state.widget_catalog.len());
-    for w in state.widget_catalog.iter() {
-        if !can_view_widget(&state, &user, w).await {
-            continue;
-        }
-        entries.push(CatalogEntry {
-            key: w.key,
-            title: w.title.clone(),
-            kind: w.kind.as_str().to_string(),
-            default_span: w.default_span.clone(),
-        });
-    }
-    Json(entries).into_response()
-}
-
-/// `GET /admin/api/dashboard/layout` — user's saved layout or default.
-/// The body is returned as raw JSON because we round-trip it through
-/// the prefs row as a string.
-pub(crate) async fn dashboard_layout_get(headers: HeaderMap) -> Response {
-    let user = match require_staff(&headers, "/admin/api/dashboard/layout").await {
-        Ok(u) => u,
-        Err(r) => return r,
-    };
-    let prefs = match models::fetch_or_default(user.id).await {
-        Ok(p) => p,
-        Err(e) => {
-            tracing::error!(error = %e, "admin: dashboard_layout_get failed");
-            return (StatusCode::INTERNAL_SERVER_ERROR, "layout error").into_response();
-        }
-    };
-    axum::response::Response::builder()
-        .status(StatusCode::OK)
-        .header("Content-Type", "application/json")
-        .body(axum::body::Body::from(prefs.dashboard_layout))
-        .unwrap_or_else(|_| (StatusCode::OK, "[]").into_response())
-}
-
-/// `PUT /admin/api/dashboard/layout` — save the user's layout. Body
-/// must be a JSON array of widget instances; non-JSON 400s. Validity
-/// of the array shape is the client's problem until we lock down a
-/// schema for it.
-pub(crate) async fn dashboard_layout_put(headers: HeaderMap, body: String) -> Response {
-    let user = match require_staff(&headers, "/admin/api/dashboard/layout").await {
-        Ok(u) => u,
-        Err(r) => return r,
-    };
-    if serde_json::from_str::<serde_json::Value>(&body).is_err() {
-        return (StatusCode::BAD_REQUEST, "invalid JSON layout").into_response();
-    }
-    let mut prefs = match models::fetch_or_default(user.id).await {
-        Ok(p) => p,
-        Err(e) => {
-            tracing::error!(error = %e, "admin: dashboard_layout_put fetch failed");
-            return (StatusCode::INTERNAL_SERVER_ERROR, "layout error").into_response();
-        }
-    };
-    prefs.dashboard_layout = body;
-    match models::upsert(prefs).await {
-        Ok(_) => Json(serde_json::json!({ "ok": true })).into_response(),
-        Err(e) => {
-            tracing::error!(error = %e, "admin: dashboard_layout_put save failed");
-            (StatusCode::INTERNAL_SERVER_ERROR, "layout save error").into_response()
-        }
-    }
-}
-
-/// `GET /admin/api/dashboard/widgets/{key}/data` — compute and return
-/// one widget's payload. Returns either JSON (API consumers) or an
-/// HTML fragment (HTMX swap).
-/// Both permission gates a widget fetch must pass, in one place.
+/// The HTML fragment an HTMX swap replaces a widget body with.
 ///
-/// The data endpoint and the CSV export endpoint MUST agree on who may see a
-/// widget. Duplicating these checks is how one of them quietly drifts and
-/// becomes the bypass — export the numbers you were forbidden to look at.
-async fn gate_widget(
-    state: &AdminState,
-    user: &umbral_auth::AuthUser,
-    key: &str,
+/// `query` is the request's raw query string: the export link in the fragment
+/// carries it, so the file matches the chart on screen.
+pub(crate) fn widget_fragment(
     widget: &Widget,
-) -> Option<Response> {
-    // If this widget belongs to a permission-gated custom view, the requesting
-    // user must hold the view's codename — the same check the page handler
-    // enforces. Without it, a staff user blocked from the page could bypass
-    // `.with_permission(...)` by calling the endpoint directly.
-    if let Some(code) = state.widget_gates.get(key) {
-        if let Err(r) = crate::permcheck::require_codename(user, code).await {
-            return Some(r);
-        }
-    }
-    // Per-widget gate, independent of any view-level gate above. Graceful no-op:
-    // `require_codename` allows all when PermissionsPlugin is absent.
-    if let Some(code) = widget.permission {
-        if let Err(r) = crate::permcheck::require_codename(user, code).await {
-            return Some(r);
-        }
-    }
-    None
-}
-
-/// `GET /admin/api/dashboard/widgets/{key}/export.csv` — the same payload the
-/// widget renders, as a CSV download.
-///
-/// It runs the widget's own data closure with the SAME resolved filters the
-/// dashboard is showing, so the file you download is the chart you are looking
-/// at. An export that silently ignored the filters would hand someone a
-/// spreadsheet that disagrees with the screen they exported it from.
-pub(crate) async fn dashboard_widget_export(
-    State(state): State<AdminState>,
-    headers: HeaderMap,
-    Path(key): Path<String>,
-    axum::extract::RawQuery(query): axum::extract::RawQuery,
+    payload: &WidgetPayload,
+    params: &WidgetParams,
+    filters: &[WidgetFilter],
+    exportable: bool,
+    query: &str,
 ) -> Response {
-    let user = match require_staff(&headers, "/admin/api/dashboard/widgets/.../export.csv").await {
-        Ok(u) => u,
-        Err(r) => return r,
+    let to_value = |what: &str, value: Result<serde_json::Value, serde_json::Error>| {
+        value.map_err(|e| {
+            AdminError::Render(format!(
+                "could not serialise the {what} of widget `{}`: {e}",
+                widget.key
+            ))
+        })
     };
-    let Some(widget) = state.widget_catalog.iter().find(|w| w.key == key.as_str()) else {
-        return AdminError::NotFound(format!("no widget `{key}`")).into_response();
+    let payload_json = match to_value("payload", serde_json::to_value(payload)) {
+        Ok(v) => v,
+        Err(e) => return e.into_response(),
     };
-    if let Some(denied) = gate_widget(&state, &user, &key, widget).await {
-        return denied;
+    let filters_json = match to_value("filters", serde_json::to_value(filters)) {
+        Ok(v) => v,
+        Err(e) => return e.into_response(),
+    };
+    // Declared vs. synthesized: a line chart with no declared filters keeps its
+    // own inline chip strip (the historic behaviour). One that declares filters
+    // hands rendering to the generic strip and suppresses its chips, so a widget
+    // never shows two competing period strips.
+    let has_declared_filters = !widget.filters.is_empty();
+    match render(
+        "admin/widget_data.html",
+        context!(
+            kind                 => widget.kind.as_str(),
+            title                => widget.title.clone(),
+            payload              => payload_json,
+            widget_key           => widget.key,
+            active_period        => params.period.clone().unwrap_or_default(),
+            filters              => filters_json,
+            has_declared_filters => has_declared_filters,
+            exportable           => exportable,
+            export_query         => query.to_string(),
+        ),
+    ) {
+        Ok(html) => html.into_response(),
+        Err(e) => e.into_response(),
     }
-
-    let (params, _filters) =
-        resolve_widget_params(&user, &key, widget, query.as_deref().unwrap_or("")).await;
-    let payload = (widget.data.0.clone())(user, params).await;
-
-    let Some(csv) = payload.to_csv() else {
-        return AdminError::NotFound(format!(
-            "widget `{key}` renders a shape that has no rows to export"
-        ))
-        .into_response();
-    };
-
-    axum::response::Response::builder()
-        .status(StatusCode::OK)
-        .header("Content-Type", "text/csv; charset=utf-8")
-        .header(
-            "Content-Disposition",
-            format!("attachment; filename=\"{key}.csv\""),
-        )
-        .body(axum::body::Body::from(csv))
-        .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, "csv error").into_response())
-}
-
-pub(crate) async fn dashboard_widget_data(
-    State(state): State<AdminState>,
-    headers: HeaderMap,
-    Path(key): Path<String>,
-    axum::extract::RawQuery(query): axum::extract::RawQuery,
-) -> Response {
-    let user = match require_staff(&headers, "/admin/api/dashboard/widgets/.../data").await {
-        Ok(u) => u,
-        Err(r) => return r,
-    };
-    let Some(widget) = state.widget_catalog.iter().find(|w| w.key == key.as_str()) else {
-        return AdminError::NotFound(format!("no widget `{key}`")).into_response();
-    };
-    if let Some(denied) = gate_widget(&state, &user, &key, widget).await {
-        return denied;
-    }
-
-    let (params, filters) =
-        resolve_widget_params(&user, &key, widget, query.as_deref().unwrap_or("")).await;
-
-    let data_fn = widget.data.0.clone();
-    let payload = data_fn(user, params.clone()).await;
-    let exportable = payload.to_csv().is_some();
-
-    if is_htmx(&headers) {
-        let kind = widget.kind.as_str().to_string();
-        let title = widget.title.clone();
-        let payload_json = serde_json::to_value(&payload).unwrap_or(serde_json::Value::Null);
-        let active_period = params.period.clone().unwrap_or_default();
-        let widget_key = widget.key.to_string();
-        let filters_json = serde_json::to_value(&filters).unwrap_or(serde_json::Value::Null);
-        // Declared vs. synthesized: a line chart with no declared filters keeps
-        // its own inline chip strip (the historic behaviour). One that declares
-        // filters hands rendering to the generic strip and suppresses its chips,
-        // so a widget never shows two competing period strips.
-        let has_declared_filters = !widget.filters.is_empty();
-        // The export link must carry the filters currently in force, so the file
-        // matches the chart on screen.
-        let export_query = query.clone().unwrap_or_default();
-        return match render(
-            "admin/widget_data.html",
-            context!(
-                kind                 => kind,
-                title                => title,
-                payload              => payload_json,
-                widget_key           => widget_key,
-                active_period        => active_period,
-                filters              => filters_json,
-                has_declared_filters => has_declared_filters,
-                exportable           => exportable,
-                export_query         => export_query,
-            ),
-        ) {
-            Ok(html) => html.into_response(),
-            Err(e) => e.into_response(),
-        };
-    }
-    Json(serde_json::json!({
-        "key": key,
-        "kind": widget.kind.as_str(),
-        "title": widget.title,
-        "payload": serde_json::to_value(&payload).unwrap_or(serde_json::Value::Null),
-    }))
-    .into_response()
 }
 
 /// Resolve a widget's per-request params + filter states.
 ///
 /// Shared by the data and export endpoints so a CSV can never be computed from
 /// different filters than the chart it came from.
-async fn resolve_widget_params(
+pub(crate) async fn resolve_widget_params(
     user: &umbral_auth::AuthUser,
     key: &str,
     widget: &Widget,
     raw_query: &str,
-) -> (
-    crate::widgets::WidgetParams,
-    Vec<crate::widgets::WidgetFilter>,
-) {
+) -> (WidgetParams, Vec<WidgetFilter>) {
     let user = user.clone();
     let key = key.to_string();
 
@@ -415,7 +244,7 @@ async fn resolve_widget_params(
     // Closures registered via `WidgetDataFn::with_params` read
     // these to vary the response (`?period=7d`, etc.); closures
     // registered via plain `::new` see them dropped.
-    let mut params = crate::widgets::WidgetParams::from_query(raw_query);
+    let mut params = WidgetParams::from_query(raw_query);
 
     // gaps2 #11 round 2 — period resolution priority:
     //
@@ -464,7 +293,7 @@ async fn resolve_widget_params(
 
     for filter in &mut filters {
         match &filter.kind {
-            crate::widgets::WidgetFilterKind::DateRange => {
+            WidgetFilterKind::DateRange => {
                 // A date range is two params, and a half-specified range is not
                 // a range — only persist and apply it when both ends are given.
                 if let (Some(s), Some(e)) = (params.start.clone(), params.end.clone()) {
@@ -481,11 +310,47 @@ async fn resolve_widget_params(
                 filter.active_start = params.start.clone();
                 filter.active_end = params.end.clone();
             }
-            crate::widgets::WidgetFilterKind::Period { .. } => {
+            WidgetFilterKind::DateTimeRange => {
+                // `from` / `to` are a pick when EITHER is in the request, and a
+                // half pick is not completed from an older one: "from 08:00"
+                // with no end is not a window, and splicing it onto yesterday's
+                // end would show data nobody asked for. Only a whole, valid
+                // window is remembered, or a deliberate clear (both ends sent
+                // empty), so a typo cannot become the sticky choice.
+                let sent = params.raw.contains_key("from") || params.raw.contains_key("to");
+                if sent {
+                    let cleared = params.choice("from").is_none() && params.choice("to").is_none();
+                    if params.datetime_range().is_some() || cleared {
+                        for end in ["from", "to"] {
+                            let value = params.raw.get(end).cloned().unwrap_or_default();
+                            if let Err(e) =
+                                models::set_widget_filter(user.id, &key, end, &value).await
+                            {
+                                tracing::warn!(
+                                    user = user.id, widget = %key, end, error = %e,
+                                    "admin: failed to persist widget filter (continuing render)"
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    for end in ["from", "to"] {
+                        if let Some(v) = saved.get(end).filter(|v| !v.is_empty()) {
+                            params.raw.insert(end.to_string(), v.clone());
+                        }
+                    }
+                }
+                // Report only a window that is actually in force.
+                if params.datetime_range().is_some() {
+                    filter.active_start = params.raw.get("from").cloned();
+                    filter.active_end = params.raw.get("to").cloned();
+                }
+            }
+            WidgetFilterKind::Period { .. } => {
                 // Resolved above; mirror it so the chip strip highlights.
                 filter.active = params.period.clone().or(filter.default.clone());
             }
-            crate::widgets::WidgetFilterKind::Choice { .. } => {
+            WidgetFilterKind::Choice { .. } => {
                 let fk = filter.key.clone();
                 if let Some(explicit) = params.raw.get(&fk).cloned() {
                     if let Err(e) = models::set_widget_filter(user.id, &key, &fk, &explicit).await {
@@ -510,35 +375,48 @@ async fn resolve_widget_params(
     // Without this, clicking "30d" on a widget filtered to status=paid would
     // navigate to `?period=30d` alone and silently drop the status — the filter
     // strip would lie about what the user is looking at.
-    #[allow(clippy::type_complexity)] // a flat tuple row; a named type wouldn't read clearer
-    let snapshot: Vec<(String, Option<String>, Option<String>, Option<String>)> = filters
+    //
+    // What a filter contributes is the query parameters that reproduce its
+    // value: its own key for a period or a choice, but TWO parameters for a
+    // range, and not the same two for every kind of range (`start`/`end` for
+    // whole days, `from`/`to` for instants). Naming them from the kind keeps one
+    // range from being carried under the other's names.
+    let contributions: Vec<(String, Vec<(String, String)>)> = filters
         .iter()
         .map(|f| {
-            (
-                f.key.clone(),
-                f.active.clone(),
-                f.active_start.clone(),
-                f.active_end.clone(),
-            )
+            let pairs = match (&f.kind, &f.active_start, &f.active_end) {
+                (WidgetFilterKind::DateRange, Some(s), Some(e)) => {
+                    vec![
+                        ("start".to_string(), s.clone()),
+                        ("end".to_string(), e.clone()),
+                    ]
+                }
+                (WidgetFilterKind::DateTimeRange, Some(s), Some(e)) => {
+                    vec![
+                        ("from".to_string(), s.clone()),
+                        ("to".to_string(), e.clone()),
+                    ]
+                }
+                _ => f
+                    .active
+                    .iter()
+                    .map(|v| (f.key.clone(), v.clone()))
+                    .collect(),
+            };
+            (f.key.clone(), pairs)
         })
         .collect();
     for filter in &mut filters {
         let mut carry = String::new();
-        for (other_key, active, start, end) in &snapshot {
+        for (other_key, pairs) in &contributions {
             if *other_key == filter.key {
                 continue;
             }
-            if let (Some(s), Some(e)) = (start, end) {
-                carry.push_str(&format!(
-                    "&start={}&end={}",
-                    crate::util::urlencoding_simple(s),
-                    crate::util::urlencoding_simple(e)
-                ));
-            } else if let Some(v) = active {
+            for (name, value) in pairs {
                 carry.push_str(&format!(
                     "&{}={}",
-                    crate::util::urlencoding_simple(other_key),
-                    crate::util::urlencoding_simple(v)
+                    crate::util::urlencoding_simple(name),
+                    crate::util::urlencoding_simple(value)
                 ));
             }
         }
