@@ -38,7 +38,7 @@ AuthPlugin::default()
 `token_lifetime(idle, max_age)` sets both limits at once, as `Option<std::time::Duration>`. `max_age` is the absolute lifetime (the same setting as `token_ttl`), and `idle` additionally rejects a token that has not been used for that long. Last use is recorded at most once a minute, so idle limits shorter than that are not meaningful.
 
 <Callout type="warning" title="Upgrading from 0.0.13">
-The `auth_token` table gains a nullable `expires_at` column, so run `umbral makemigrations` and `umbral migrate` after upgrading. **Existing tokens get `NULL` and never expire**; the 30-day default applies only to tokens minted afterwards. Revoke or re-mint old ones if you want them to age out. A seeded demo token (for example a README `curl` example) now stops working after 30 days unless you mint it with `create_for_with_ttl(.., None)`.
+The `auth_token` table gains a nullable `expires_at` column, so run `umbral makemigrations` and `umbral migrate` after upgrading. **Existing tokens get `NULL` and never expire by date**; the 30-day default applies only to tokens minted afterwards. To age them out, set an idle timeout with `token_lifetime` (below): it applies to every token, including ones that existed before the upgrade, counting from the last use or, for a token never used, from creation, and `umbral prune-tokens` then deletes them. Or revoke the old tokens so their owners mint new ones. A seeded demo token (for example a README `curl` example) now stops working after 30 days unless you mint it with `create_for_with_ttl(.., None)`.
 </Callout>
 
 ## Pruning
