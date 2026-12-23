@@ -5,6 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { isEmptyPayload } from "@/features/widgets/chart-data";
 import { footerLink, WidgetBody } from "@/features/widgets/widget-bodies";
 import { WidgetFilter } from "@/features/widgets/widget-filter";
+import { MoveRefusal, TileOptions, type Arrange } from "@/features/widgets/tile-options";
 import type { FilterState, FilterStates } from "@/features/widgets/widget-filters";
 import type { WidgetPayload, WidgetSpec } from "@/lib/api-types";
 import { cn } from "@/lib/utils";
@@ -49,6 +50,8 @@ interface Props {
   exportHref?: string | undefined;
   /** The data shown is from before the last change: a new answer is on its way. */
   stale?: boolean | undefined;
+  /** A dashboard tile can be arranged: it gets an options menu with Move earlier and Move later. */
+  arrange?: Arrange | undefined;
 }
 
 /**
@@ -56,7 +59,7 @@ interface Props {
  * It has all four states a data surface needs: loading, nothing to show for this range, failed (with a retry), and
  * the data.
  */
-export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, onFilter, refusal, onReset, exportHref, stale = false }: Props) {
+export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, onFilter, refusal, onReset, exportHref, stale = false, arrange }: Props) {
   const cols = Math.min(12, Math.max(1, Math.round(spec.span.cols)));
   const icon = payload?.kind === "card" ? payload.icon : null;
   const subtitle = payload?.kind === "card" ? null : null;
@@ -69,46 +72,53 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
       aria-busy={stale || undefined}
       className={cn(
         stale && "opacity-70 transition-opacity",
+        arrange?.ring && "ring-2 ring-ring ring-offset-2 ring-offset-background",
         // `@container` lets the tile's contents (the sparkline) answer to the tile's own width, not the window's.
         "@container col-span-12 flex min-w-0 flex-col rounded-lg border border-border bg-card text-card-foreground",
         cols <= 4 && "sm:col-span-6",
         SPAN[cols],
       )}
     >
-      <header className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 px-4 pt-4">
-        <div className="flex min-w-0 items-start gap-2">
-          {icon && <Icon name={icon} className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
-          <div className="min-w-0">
-            <h3 className="truncate text-sm font-medium">{spec.title}</h3>
-            {subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>}
-          </div>
-        </div>
-        {(spec.filters.length > 0 || exportHref) && (
-          <div className="flex flex-wrap items-center gap-2">
-            {spec.filters.map((filter) => (
-              <WidgetFilter
-                key={filter.key}
-                spec={filter}
-                state={filterStates[filter.key] ?? {}}
-                onChange={(next) => onFilter?.(filter.key, next)}
-                refused={refusal !== undefined && (filter.kind === "date_range" || filter.kind === "datetime_range")}
-              />
-            ))}
-            {exportHref && (
-              <Button asChild variant="ghost" size="icon" className="size-8 text-muted-foreground">
-                <a href={exportHref} download aria-label={`Export ${spec.title} as CSV`} title="Export CSV">
-                  <Icon name="download" className="size-4" />
-                </a>
-              </Button>
+      <header>
+        <div className="flex items-start gap-1 px-4 pt-4">
+          <div className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-3 gap-y-2">
+            <div className="flex min-w-0 items-start gap-2">
+              {icon && <Icon name={icon} className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-medium">{spec.title}</h3>
+                {subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>}
+              </div>
+            </div>
+            {(spec.filters.length > 0 || exportHref) && (
+              <div className="flex flex-wrap items-center gap-2">
+                {spec.filters.map((filter) => (
+                  <WidgetFilter
+                    key={filter.key}
+                    spec={filter}
+                    state={filterStates[filter.key] ?? {}}
+                    onChange={(next) => onFilter?.(filter.key, next)}
+                    refused={refusal !== undefined && (filter.kind === "date_range" || filter.kind === "datetime_range")}
+                  />
+                ))}
+                {exportHref && (
+                  <Button asChild variant="ghost" size="icon" className="size-8 text-muted-foreground">
+                    <a href={exportHref} download aria-label={`Export ${spec.title} as CSV`} title="Export CSV">
+                      <Icon name="download" className="size-4" />
+                    </a>
+                  </Button>
+                )}
+              </div>
+            )}
+            {refusal !== undefined && (
+              <p role="alert" className="flex basis-full items-center justify-end gap-1.5 text-xs text-destructive">
+                <Icon name="circle-alert" className="size-3.5 shrink-0" />
+                {refusal}
+              </p>
             )}
           </div>
-        )}
-        {refusal !== undefined && (
-          <p role="alert" className="flex basis-full items-center justify-end gap-1.5 text-xs text-destructive">
-            <Icon name="circle-alert" className="size-3.5 shrink-0" />
-            {refusal}
-          </p>
-        )}
+          {arrange && <TileOptions title={spec.title} arrange={arrange} withFilters={spec.filters.length > 0 || exportHref !== undefined} />}
+        </div>
+        {arrange?.refusal !== undefined && <MoveRefusal reason={arrange.refusal} onDismiss={arrange.onDismissRefusal} />}
       </header>
 
       <div className={cn("min-w-0 flex-1 pt-3", payload?.kind === "table" && status === "ready" && !empty ? "" : "px-4 pb-4")}>

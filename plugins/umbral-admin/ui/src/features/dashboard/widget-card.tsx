@@ -3,6 +3,7 @@ import { isApiError } from "@/lib/api";
 import type { WidgetCatalogEntry, WidgetData, WidgetSpec } from "@/lib/api-types";
 import { useExportHref, useWidgetData } from "@/features/dashboard/api";
 import { filterParams, statesFromAnswer, type FilterState, type FilterStates } from "@/features/widgets/widget-filters";
+import type { Arrange } from "@/features/widgets/tile-options";
 import { WidgetTile } from "@/features/widgets/widget-tile";
 
 /** The server's reason it refused this tile's window: a 422 naming `start` or `end`. Anything else is an ordinary failure. */
@@ -27,7 +28,7 @@ function unconfirmed(entry: WidgetCatalogEntry, picked: FilterStates): FilterSta
  * keeps its last good data, the control keeps naming the window that data belongs to, and the refusal is one line on the
  * control; with nothing earlier to show, the tile offers only "Reset the range", since "Try again" would repeat it.
  */
-export function WidgetCard({ entry }: { entry: WidgetCatalogEntry }) {
+export function WidgetCard({ entry, arrange }: { entry: WidgetCatalogEntry; arrange?: Arrange | undefined }) {
   // Only what the person has picked: everything else is the server's to decide (their last pick, then the default).
   const [picked, setPicked] = useState<FilterStates>({});
   const params = filterParams(entry.filters, picked);
@@ -38,7 +39,7 @@ export function WidgetCard({ entry }: { entry: WidgetCatalogEntry }) {
   const lastGood = useRef<WidgetData | null>(null);
   if (query.isSuccess && !query.isPlaceholderData) lastGood.current = query.data;
 
-  const spec: WidgetSpec = { key: entry.key, title: entry.title, kind: entry.kind, span: entry.default_span, filters: entry.filters };
+  const spec: WidgetSpec = { key: entry.key, title: entry.title, kind: entry.kind, span: entry.span, filters: entry.filters };
   const refusal = query.isError ? rangeRefusal(query.error) : null;
   const shown: WidgetData | null = query.isSuccess ? query.data : refusal !== null ? lastGood.current : null;
   // What the controls show: the answer's `active` values, filter by filter. A filter the answer does not list has nothing in
@@ -67,6 +68,7 @@ export function WidgetCard({ entry }: { entry: WidgetCatalogEntry }) {
       onReset={reset}
       exportHref={shown?.exportable ? exportHref : undefined}
       stale={query.isPlaceholderData}
+      arrange={arrange}
     />
   );
 }

@@ -2,10 +2,15 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useApi, usePage } from "@/app/services";
 import type { WidgetCatalogEntry, WidgetData } from "@/lib/api-types";
 
-/** The widgets this viewer may see, each with the filters it declares. */
+export const catalogKey = ["dashboard", "catalog"] as const;
+
+/**
+ * The widgets this viewer may see, in the order they arranged them, each with the filters it declares and the size
+ * in force (`span`; `default_span` is what it was registered with).
+ */
 export function useDashboardCatalog() {
   const api = useApi();
-  return useQuery({ queryKey: ["dashboard", "catalog"], queryFn: () => api.get<WidgetCatalogEntry[]>("/dashboard/catalog") });
+  return useQuery({ queryKey: catalogKey, queryFn: () => api.get<WidgetCatalogEntry[]>("/dashboard/catalog") });
 }
 
 /**

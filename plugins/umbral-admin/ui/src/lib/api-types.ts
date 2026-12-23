@@ -535,7 +535,10 @@ export interface WidgetCatalogEntry {
   key: string;
   title: string;
   kind: WidgetPayload["kind"];
+  /** The size the widget was registered with. Never a saved one: Reset (not built yet) goes back to it. */
   default_span: { cols: number; rows: number };
+  /** The size in force for this viewer: the span they saved, else `default_span`. Tiles are drawn from this one. */
+  span: { cols: number; rows: number };
   filters: WidgetFilterSpec[];
 }
 

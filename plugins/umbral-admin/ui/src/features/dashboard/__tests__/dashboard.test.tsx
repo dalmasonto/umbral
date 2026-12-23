@@ -15,7 +15,14 @@ const DATA = (key: string) => `GET /staff/api/dashboard/widgets/${key}/data`;
 const WHEN: WidgetFilterSpec = { key: "when", label: "When", kind: "datetime_range" };
 const PERIOD: WidgetFilterSpec = { key: "period", label: "Period", kind: "period", default: "30d", presets: [{ value: "7d", label: "7d" }, { value: "30d", label: "30d" }] };
 
-const entry = (key: string, title: string, filters: WidgetFilterSpec[] = []): WidgetCatalogEntry => ({ key, title, kind: "card", default_span: { cols: 4, rows: 1 }, filters });
+const entry = (key: string, title: string, filters: WidgetFilterSpec[] = []): WidgetCatalogEntry => ({
+  key,
+  title,
+  kind: "card",
+  default_span: { cols: 4, rows: 1 },
+  span: { cols: 4, rows: 1 },
+  filters,
+});
 const answer = (key: string, title: string, value: string, over: Partial<WidgetData> = {}): WidgetData => ({
   key,
   kind: "card",
