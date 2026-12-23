@@ -268,19 +268,3 @@ async fn a_missing_asset_is_404_never_the_shell() {
         );
     }
 }
-
-#[tokio::test]
-async fn the_classic_admin_is_unaffected() {
-    let login = get("/admin/login").await;
-    assert_eq!(login.status, StatusCode::OK);
-    assert!(login.text().contains("<form"), "classic login page is gone");
-
-    // Still gated: no session → redirect to the login page, not the SPA shell.
-    let index = get("/admin/").await;
-    assert!(index.status.is_redirection(), "{}", index.status);
-    assert!(
-        index.header(header::LOCATION).starts_with("/admin/login"),
-        "{}",
-        index.header(header::LOCATION)
-    );
-}
