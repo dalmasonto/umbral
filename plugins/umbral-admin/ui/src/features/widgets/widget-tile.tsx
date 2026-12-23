@@ -62,7 +62,8 @@ interface Props {
 export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, onFilter, refusal, onReset, exportHref, stale = false, arrange }: Props) {
   const cols = Math.min(12, Math.max(1, Math.round(spec.span.cols)));
   const icon = payload?.kind === "card" ? payload.icon : null;
-  const subtitle = payload?.kind === "card" ? null : null;
+  // A card's link is its title (a footer line would double a small card's height); every other kind keeps the footer link.
+  const titleHref = payload?.kind === "card" && payload.href && payload.href.startsWith("/") && !payload.href.startsWith("//") ? payload.href : null;
   const link = payload ? footerLink(payload) : null;
   const empty = status === "ready" && payload ? isEmptyPayload(payload as WidgetPayload & Record<string, unknown>) : false;
 
@@ -85,8 +86,15 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
             <div className="flex min-w-0 items-start gap-2">
               {icon && <Icon name={icon} className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
               <div className="min-w-0">
-                <h3 className="truncate text-sm font-medium">{spec.title}</h3>
-                {subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>}
+                <h3 className="truncate text-sm font-medium">
+                  {titleHref ? (
+                    <a href={titleHref} className={cn(TEXT_LINK, "rounded-sm focus-visible:ring-2 focus-visible:ring-ring")}>
+                      {spec.title}
+                    </a>
+                  ) : (
+                    spec.title
+                  )}
+                </h3>
               </div>
             </div>
             {(spec.filters.length > 0 || exportHref) && (
@@ -172,8 +180,8 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
 
       {status === "ready" && link && (
         <div className="border-t border-border px-4 py-2.5">
-          <a href={link} className={cn(TEXT_LINK, "rounded-sm text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring")}>
-            View all
+          <a href={link.href} className={cn(TEXT_LINK, "rounded-sm text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring")}>
+            {link.label}
           </a>
         </div>
       )}
