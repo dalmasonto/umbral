@@ -57,6 +57,11 @@ tokio = { version = "1", features = ["rt"] }
 # (was a real N+1 from the user's perspective: every additional model
 # registered added another sequential round-trip to /admin/).
 futures-util = "0.3"
+# The plural of a model's display name for the sidebar ("CouponCategory" is
+# "Coupon categories"). English inflection is not worth hand-rolling: this crate is
+# a port of the `pluralize` library's rules and tables, MIT OR Apache-2.0, and it
+# is called from exactly one function (`api::labels::plural`).
+pluralizer = "0.6"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync"] }

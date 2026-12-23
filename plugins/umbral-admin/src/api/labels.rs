@@ -82,34 +82,6 @@ pub(crate) fn display_words(display: &str) -> String {
     humanize(&spaced)
 }
 
-/// Words that name a thing and have no plural form in this sentence
-/// ("Media files" is two words; a model named `Media` stays `Media`).
-const UNCOUNTED: &[&str] = &[
-    "data",
-    "equipment",
-    "feedback",
-    "fish",
-    "information",
-    "media",
-    "metadata",
-    "sheep",
-    "software",
-    "staff",
-];
-
-/// Plurals that are not a suffix away.
-const IRREGULAR: &[(&str, &str)] = &[
-    ("child", "children"),
-    ("foot", "feet"),
-    ("goose", "geese"),
-    ("leaf", "leaves"),
-    ("man", "men"),
-    ("mouse", "mice"),
-    ("person", "people"),
-    ("tooth", "teeth"),
-    ("woman", "women"),
-];
-
 fn is_acronym(word: &str) -> bool {
     word.chars().count() >= 2
         && word
@@ -117,44 +89,20 @@ fn is_acronym(word: &str) -> bool {
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
 
-/// The plural of one English word, in the case it was given. This is a table
-/// and four suffix rules, not a grammar: a word it gets wrong is named in the
-/// admin with `AdminModel::label(..)`.
-fn pluralize(word: &str) -> String {
+/// The plural of one English word, in the case it was given. English inflection
+/// is not something to hand-roll: this is the one place the `pluralizer` crate
+/// (a port of the `pluralize` library's rules and its irregular and uncountable
+/// tables) is called, so swapping it for another is a change to this function
+/// and nothing else. An acronym is the one thing the rules do not know how to
+/// write (`SKU` is `SKUs`, not `SKUS`).
+pub(crate) fn plural(word: &str) -> String {
     if word.is_empty() {
         return String::new();
     }
     if is_acronym(word) {
         return format!("{word}s");
     }
-    let lower = word.to_lowercase();
-    if UNCOUNTED.contains(&lower.as_str()) {
-        return word.to_string();
-    }
-    if let Some((_, plural)) = IRREGULAR.iter().find(|(singular, _)| *singular == lower) {
-        return if word.chars().next().is_some_and(char::is_uppercase) {
-            capitalize(plural)
-        } else {
-            (*plural).to_string()
-        };
-    }
-    // Already plural ("Settings", "News"): `ss` and `us` end singulars
-    // ("Address", "Status"), a bare `s` ends a plural.
-    if lower.ends_with('s') && !lower.ends_with("ss") && !lower.ends_with("us") {
-        return word.to_string();
-    }
-    if ["x", "ch", "sh", "ss", "us"]
-        .iter()
-        .any(|end| lower.ends_with(end))
-    {
-        return format!("{word}es");
-    }
-    if let Some(stem) = lower.strip_suffix('y')
-        && stem.chars().last().is_some_and(|c| !"aeiou".contains(c))
-    {
-        return format!("{}ies", &word[..word.len() - 1]);
-    }
-    format!("{word}s")
+    pluralizer::pluralize(word, 2, false)
 }
 
 /// What the sidebar and the page headings call a model nobody gave a label:
@@ -178,7 +126,7 @@ pub(crate) fn model_label(display: &str) -> String {
             } else {
                 word.to_lowercase()
             };
-            if i == last { pluralize(&word) } else { word }
+            if i == last { plural(&word) } else { word }
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -282,6 +230,8 @@ mod tests {
         assert_eq!(model_label("Box"), "Boxes");
         assert_eq!(model_label("Key"), "Keys");
         assert_eq!(model_label("Person"), "People");
+        assert_eq!(model_label("Shelf"), "Shelves");
+        assert_eq!(model_label("CtShelf"), "Ct shelves");
         assert_eq!(model_label("OrderSKU"), "Order SKUs");
         assert_eq!(model_label("User preference"), "User preferences");
         // Already plural, or no plural at all.

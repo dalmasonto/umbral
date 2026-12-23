@@ -262,3 +262,8 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - The right type is a `Decimal` column. Changing it is a data migration on every existing shop database, so 0.0.14 does not: it marks the short unbounded columns of `Product` (`sku`, `slug`, `name`, `price`, `cost`, `tax_rate`, `compare_at_price`) and `ProductVariant.price_override` `#[umbral(widget = "text")]` so they draw as one-line inputs (no migration: `widget` is presentation).
     - Fix: switch the money columns to `Decimal` (or `DecimalN<10, 2>`) with a data migration that parses the stored strings, when the shop next takes a schema change.
     - *(src: Builder #17064)*
+
+90. [ ] **[LOW] umbral-core / umbral-macros / umbral-admin — a model cannot declare its plural display name, so the sidebar guesses it**
+    - `ModelMeta.display` is the singular name (the struct name unless `#[umbral(display = "...")]` sets one). The admin's sidebar lists a model by its plural, and with no declaration it derives one from the singular with the `pluralizer` crate behind `api::labels::plural` ("CouponCategory" is "Coupon categories"). The rules are good, not exhaustive, and the only override is the admin's own `AdminModel::label(..)`, which a model used by the REST layer, the OpenAPI tags or another plugin cannot share.
+    - Fix: `#[umbral(display_plural = "...")]` on the struct, carried in `ModelMeta` (presentation, not part of the migration diff), read by `labels::model_label` first and by every surface that names a model's list. Builder's wording in #17238 ("keep `verbose_name_plural` winning whenever it's declared") assumed the field exists; it does not.
+    - *(src: Builder #17238, found while moving the sidebar's plurals onto a maintained crate, #1692)*
