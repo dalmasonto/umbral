@@ -1,0 +1,10 @@
+{
+  "body": {
+    "error": {
+      "code": "not_found",
+      "message": "There is no view `no/such/view`."
+    }
+  },
+  "request": "GET /admin/api/views/no/such/view",
+  "status": 404
+}

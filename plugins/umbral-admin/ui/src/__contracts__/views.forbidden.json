@@ -1,0 +1,10 @@
+{
+  "body": {
+    "error": {
+      "code": "forbidden",
+      "message": "You do not have permission to open this page."
+    }
+  },
+  "request": "GET /admin/api/views/ops/locked",
+  "status": 403
+}

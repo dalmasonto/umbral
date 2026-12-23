@@ -5,11 +5,11 @@
 //!   - `aggregates`  — per-window helpers (sales/orders/customers
 //!                     between, daily trail vectors). Foundation
 //!                     for the cards + charts.
-//!   - `cards`       — KPI tiles: Total Sales / Orders /
-//!                     Customers / AOV.
-//!   - `charts`      — line + donut: Daily Sales, Activity
-//!                     (multi-series), Order Status.
-//!   - `tables`      — Recent Orders.
+//!   - `cards`       — KPI tiles: Total sales / Orders /
+//!                     Customers / Average order value.
+//!   - `charts`      — line + donut: Daily sales, Activity
+//!                     (multi-series), Order status.
+//!   - `tables`      — Recent orders.
 //!   - `content`     — Posts + Subscribers (content plugin).
 //!
 //! Every widget builder is re-exported at the module root, so

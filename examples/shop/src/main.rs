@@ -157,13 +157,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     ecommerce::models::Coupon,
                     content::models::Post,
                 ])
+                // Every KPI card comes first, so the cards share their rows
+                // and a small card is never stretched to the height of a
+                // table beside it. A user can still reorder any tile.
                 .dashboard_section(
-                    umbral_admin::WidgetSection::new("Sales overview")
-                        .subtitle("Daily KPIs across the storefront")
+                    umbral_admin::WidgetSection::new("Key figures")
+                        .subtitle("Totals across the storefront and the newsletter")
                         .widget(widgets::shop_total_sales_widget())
                         .widget(widgets::shop_orders_widget())
                         .widget(widgets::shop_customers_widget())
-                        .widget(widgets::shop_avg_order_value_widget()),
+                        .widget(widgets::shop_avg_order_value_widget())
+                        .widget(widgets::content_subscribers_card()),
                 )
                 .dashboard_section(
                     umbral_admin::WidgetSection::new("Trends")
@@ -185,7 +189,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .dashboard_section(
                     umbral_admin::WidgetSection::new("Content")
                         .subtitle("Editorial activity from the content plugin")
-                        .widget(widgets::content_subscribers_card())
                         .widget(widgets::content_post_status_donut())
                         .widget(widgets::content_recent_posts_table()),
                 )
