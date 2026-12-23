@@ -141,13 +141,14 @@ const AUDIT_ROW = {
   erased: false,
   after_unavailable: false,
   fields: ["created_at", "updated_at", "token"],
+  field_labels: ["Created at", "Updated at", "Token"],
 };
 const AUDIT_ENTRY = {
   ...AUDIT_ROW,
   changes: [
-    { field: "created_at", before: null, after: "2026-12-23T13:03:31.400834300Z" },
-    { field: "updated_at", before: "2026-12-22T09:00:00.123456789Z", after: "2026-12-23T13:03:31.400834300Z" },
-    { field: "token", before: null, after: "3f9a1c2e-7b4d-4e8a-9c01-5d2f6a7b8c90" },
+    { field: "created_at", label: "Created at", before: null, after: "2026-12-23T13:03:31.400834300Z" },
+    { field: "updated_at", label: "Updated at", before: "2026-12-22T09:00:00.123456789Z", after: "2026-12-23T13:03:31.400834300Z" },
+    { field: "token", label: "Token", before: null, after: "3f9a1c2e-7b4d-4e8a-9c01-5d2f6a7b8c90" },
   ],
 };
 
