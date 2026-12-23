@@ -1,5 +1,6 @@
 import type { RouteObject } from "react-router";
 import { AppShell } from "@/app/app-shell";
+import type { RouteHandle } from "@/app/route-handle";
 import { RequireAuth } from "@/app/session";
 import { DashboardPage } from "@/features/dashboard/dashboard-page";
 import { LoginPage } from "@/features/login/login-page";
@@ -18,8 +19,8 @@ export const routes: RouteObject[] = [
       </RequireAuth>
     ),
     children: [
-      { index: true, element: <DashboardPage /> },
-      { path: "*", element: <NotFoundPage /> },
+      { index: true, element: <DashboardPage />, handle: { crumb: "Overview" } satisfies RouteHandle },
+      { path: "*", element: <NotFoundPage />, handle: { crumb: "Not found" } satisfies RouteHandle },
     ],
   },
 ];

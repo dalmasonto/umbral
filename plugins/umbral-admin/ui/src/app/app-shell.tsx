@@ -1,10 +1,43 @@
 import { Outlet } from "react-router";
+import { Icon } from "@/components/icon";
+import { ThemeMenu } from "@/components/theme-menu";
+import { Button } from "@/components/ui/button";
+import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { AppSidebar } from "@/app/app-sidebar";
+import { Breadcrumbs } from "@/app/breadcrumbs";
+import { PaletteProvider, usePalette } from "@/app/palette";
+import { useBootstrapData } from "@/app/session";
 
-/** The signed-in frame. Becomes the sidebar + top bar shell next; for now it only hosts the routed screen. */
-export function AppShell() {
+function TopBar() {
+  const { setOpen } = usePalette();
   return (
-    <div className="min-h-svh">
-      <Outlet />
-    </div>
+    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-border bg-background/95 px-5 lg:px-8">
+      <SidebarTrigger className="-ml-1" />
+      <Breadcrumbs />
+      <div className="ml-auto flex items-center gap-2">
+        <Button variant="outline" size="icon" className="lg:hidden" aria-label="Search" onClick={() => setOpen(true)}>
+          <Icon name="search" className="size-4" />
+        </Button>
+        <ThemeMenu />
+      </div>
+    </header>
+  );
+}
+
+/** The signed-in frame: sidebar (from the nav), top bar (breadcrumbs, theme), the ⌘K palette, and the routed screen. */
+export function AppShell() {
+  const { prefs } = useBootstrapData();
+  return (
+    <PaletteProvider>
+      <SidebarProvider defaultOpen={!prefs.sidebar_collapsed}>
+        <AppSidebar />
+        <SidebarInset>
+          <TopBar />
+          <main className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-5 py-6 lg:px-8 lg:py-8">
+            <Outlet />
+          </main>
+        </SidebarInset>
+      </SidebarProvider>
+    </PaletteProvider>
   );
 }

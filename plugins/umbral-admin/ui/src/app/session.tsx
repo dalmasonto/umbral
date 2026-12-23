@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ErrorState, LoadingState } from "@/components/states";
@@ -18,11 +18,19 @@ export function useSession() {
   });
 }
 
-/** The signed-in user's bootstrap. Only valid below `RequireAuth`, which guarantees there is one. */
+/**
+ * The signed-in user's bootstrap, handed down by `RequireAuth`. Screens below the gate read it from here
+ * and NOT from the live session query. When the session ends, the query turns anonymous a tick before
+ * React re-renders the gate, and a child that re-renders in between (the sign-out button, whose own
+ * mutation just finished) would see a signed-out session it can never legitimately see. Through the
+ * context, a child only ever sees what the gate last approved, and the gate unmounts it when that changes.
+ */
+const BootstrapContext = createContext<BootstrapPayload | null>(null);
+
 export function useBootstrapData(): BootstrapPayload {
-  const { data } = useSession();
-  if (data?.status !== "authenticated") throw new Error("useBootstrapData needs a signed-in session (is RequireAuth missing?)");
-  return data.data;
+  const data = useContext(BootstrapContext);
+  if (!data) throw new Error("useBootstrapData must be used below <RequireAuth>");
+  return data;
 }
 
 export const useUser = (): SessionUser => useBootstrapData().user;
@@ -86,5 +94,5 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     const to = here === paths.home ? paths.login : `${paths.login}?next=${encodeURIComponent(here)}`;
     return <Navigate to={to} replace />;
   }
-  return <>{children}</>;
+  return <BootstrapContext.Provider value={session.data.data}>{children}</BootstrapContext.Provider>;
 }

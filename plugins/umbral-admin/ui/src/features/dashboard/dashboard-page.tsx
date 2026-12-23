@@ -4,7 +4,7 @@ import { useUser } from "@/app/session";
 export function DashboardPage() {
   const user = useUser();
   return (
-    <div className="space-y-1.5 p-6">
+    <div className="space-y-1.5">
       <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
       <p className="text-sm text-muted-foreground">Signed in as {user.username}.</p>
     </div>

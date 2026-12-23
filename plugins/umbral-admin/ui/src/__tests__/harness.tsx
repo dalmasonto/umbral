@@ -8,7 +8,7 @@ import { RouterProvider, createMemoryRouter } from "react-router";
 import { AppProviders, createServices } from "@/app/services";
 import { routes } from "@/app/routes";
 import type { Bootstrap } from "@/lib/bootstrap";
-import type { BootstrapPayload } from "@/lib/api-types";
+import type { BootstrapPayload, ModelPerms, NavPayload } from "@/lib/api-types";
 
 /** A deployment whose admin is mounted at `/staff`, so nothing can pass by hard-coding `/admin`. */
 export const PAGE: Bootstrap = { adminBase: "/staff", appBase: "/staff/app", apiBase: "/staff/api" };
@@ -77,4 +77,32 @@ export function renderApp({
     </AppProviders>,
   );
   return { router, services, ...view };
+}
+
+const FULL_ACCESS: ModelPerms = { view: true, add: true, change: true, delete: true };
+
+export function navPayload(overrides: Partial<NavPayload> = {}): NavPayload {
+  return {
+    apps: [
+      {
+        plugin: "blog",
+        label: "Blog",
+        models: [
+          { table: "post", label: "Posts", icon: "file-text", perms: FULL_ACCESS },
+          { table: "comment", label: "Comments", icon: "message-square", perms: FULL_ACCESS },
+        ],
+      },
+    ],
+    views: [{ label: "Reports", views: [{ path: "reports/sales", label: "Sales report", icon: "bar-chart" }] }],
+    ...overrides,
+  };
+}
+
+/** A signed-in server: bootstrap and nav answer, plus whatever the test adds. */
+export function signedInServer(extra: Record<string, Handler> = {}, nav: NavPayload = navPayload()) {
+  return mockApi({
+    "GET /staff/api/bootstrap": () => json(200, bootstrapPayload()),
+    "GET /staff/api/nav": () => json(200, nav),
+    ...extra,
+  });
 }
