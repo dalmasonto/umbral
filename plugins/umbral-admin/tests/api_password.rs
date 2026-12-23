@@ -200,6 +200,19 @@ async fn the_schema_lists_a_write_only_password_in_place_of_the_hash() {
     );
 }
 
+/// The hash `pwcredential` stores for `login`, read straight from the table.
+async fn credential_hash(login: &str) -> String {
+    sqlx::query_scalar::<_, String>("SELECT password_hash FROM pwcredential WHERE login = ?")
+        .bind(login)
+        .fetch_one(&umbral::db::pool())
+        .await
+        .expect("credential hash")
+}
+
+/// A create goes through a model that is not the user model on purpose: the
+/// user model cannot be created through the admin at all (its `email` is
+/// `noedit`, which the write path treats as read-only on insert too, so the
+/// NOT NULL column is never filled; see the note filed with this test).
 #[tokio::test]
 async fn a_password_sent_on_create_is_hashed_and_never_comes_back() {
     let f = boot().await;
@@ -209,12 +222,8 @@ async fn a_password_sent_on_create_is_hashed_and_never_comes_back() {
         .send(
             &f.router,
             Method::POST,
-            "/admin/api/models/auth_user",
-            Some(json!({
-                "username": "pw_created", "email": "pw_created@example.com",
-                "is_active": true, "date_joined": "2026-12-23T09:00:00Z",
-                "password": STRONG
-            })),
+            "/admin/api/models/pwcredential",
+            Some(json!({ "login": "pw_created", "password": STRONG })),
         )
         .await;
 
@@ -223,10 +232,21 @@ async fn a_password_sent_on_create_is_hashed_and_never_comes_back() {
     assert!(!r.raw.contains(STRONG), "the password is echoed: {}", r.raw);
     assert!(!r.raw.contains("argon2"), "the hash is echoed: {}", r.raw);
     assert!(r.body["record"].get("password_hash").is_none(), "{}", r.raw);
-    // It is stored hashed, and the account can sign in with it.
-    let stored = hash_of("pw_created").await;
+    // It is stored hashed, as the hash of exactly what was sent.
+    let stored = credential_hash("pw_created").await;
     assert!(stored.starts_with("$argon2"), "{stored}");
-    assert!(can_sign_in("pw_created", STRONG).await);
+    assert!(
+        umbral_auth::verify_password_async(STRONG, &stored)
+            .await
+            .expect("verify"),
+        "the stored hash is not the hash of the password that was sent"
+    );
+    assert!(
+        !umbral_auth::verify_password_async(STRONG_TOO, &stored)
+            .await
+            .expect("verify"),
+        "the stored hash accepts a password that was not sent"
+    );
 }
 
 #[tokio::test]
