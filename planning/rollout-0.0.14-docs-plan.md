@@ -6,6 +6,26 @@ Baseline: the tag `umbral-v0.0.13` (2026-09-24). There is no bare `v0.0.13` tag;
 
 How this was produced: six read-only verification passes (performance claims, Added/Changed, Fixed/Security, breaking changes and omissions, docs impact, examples and website), each tracing claims to commits and to code at HEAD and at the tag. The raw reports are kept next to this file in `planning/rollout-0.0.14-docs-plan-evidence/` so every verdict below can be re-checked. I spot-checked the findings that carry the most weight myself (marked "re-checked" where I did).
 
+## Progress (2026-12-23)
+
+Builder approved decisions D2 (keep the rolling `v0.0.1` docs folder) and D4 (Scribe files the gap entries), and gave a go for P1 and for the plan-2.2 extends. Everything below is docs only, one logical change per commit on `docs/rollout-0.0.14`.
+
+| Done | Commits |
+|---|---|
+| Gap entries gaps8 #31-#40 (#31 confirmed by execution and now a release blocker; #32 and #33 are release-candidate fixes) | `39ffab7e` |
+| P1 fixes: 29 `<Tab title>` and 2 invalid Callouts; wrong table names (`plugins/auth`, `plugins/rest`); storage and file-field cleanup rewrite; stale `NonI64Pk`, `Option<Choices>` and timeout claims; Redis revocation and Swagger asset claims; `startproject` vs the scaffold; version banner (D2) | `f9a9b30b`, `5252eaa1`, `6935ab93`, `d722f0f7`, `0fa3bf09`, `5d503522`, `e0451b1d` |
+| Five new pages: `rest/pagination`, `rest/nested-from-custom-views`, `graphql/nested-mutations`, `auth/bearer-tokens`, `migrations/destructive-operations` | `9694bc78`, `04e45698`, `12bc3b92`, `8e607e51`, `01f0e861` |
+| Advisory analysis for #31 (section 5.8) | `07a50948` |
+| Plan-2.2 extends: grouped counts, related-column ordering, `update_values_and_emit`, Dev unbounded-fetch warning, audit scope/source/privacy/erasure, `csrf_exempt_bearer`, OAuth link rules, signup validation and `change-password`, realtime `to_identity(ies)`, GraphQL WebSocket origin check, environment-only knobs, tasks `parallelize` and upgrade steps, `prune-tokens`, user identity cache, `AuthPlugin` builder table, REST `lookup_by`/1:1/node ceiling, embedded-relation filters, sync middleware hooks, testing helpers, tenancy `schema_name`, analytics excludes | `f5375150` .. `b883b30f` |
+
+**Deferred on purpose.** `Choices` `tone`/`icon` (what the admin does with them is being rebuilt); `plugins/rls.mdx` (`admin_card_widget`, `rls_status`) and `plugins/logs.mdx` (`admin_widgets()`), which describe admin widgets and wait for the SPA, plus the #33 install-feature edit; `UMBRAL_TYPED_PREFETCH` (the source calls it a diagnostic switch, not a user-facing setting; decide whether the notes name it).
+
+**Waiting on fixes, each to be its own commit when the fix lands.** #31 (Fixer): `plugins/rest.mdx`, `plugins/auth.mdx`, `rest/exposure.mdx`, `rest/index.mdx`, plus how a third-party plugin marks tables internal. #32: delete the "DbStore-only" paragraph in `plugins/sessions.mdx` and the matching callout in `auth/bearer-tokens.mdx`. #33: `plugins/rls.mdx` install lines. #34: the first "Know the limits" bullet in `rest/pagination.mdx`.
+
+**Release-PR additions found while writing.** The sample version outputs in `cli/management-commands.mdx:29` ("e.g. `umbral 0.0.12`") and `cli/plugin-add.mdx:16` ("Adding umbral-auth v0.0.12") are illustrative and are not covered by the version-pin test; bump them with the 13 manifest pins (section 6.1, item 1).
+
+**Corrections to the plan text above.** (a) The tenants entry in 5.3 ("now returns 500") is right for the request path (the middleware answers 500 "tenant resolution failed" for a resolved tenant with an invalid `schema_name`), and queries also fail closed through the router's sentinel schema. (b) The `exclude(..)` workaround list in 5.8 is the best-known list, not an inventory; the guard test for #31 is the authority.
+
 ## 0. Summary
 
 The human's instinct is right: `changelog/0.0.14-rc.md` is off, and not in one place. The problems cluster into six groups.
@@ -485,7 +505,7 @@ Nothing below starts until Builder says go, after the admin SPA lands and Alpha'
 
 release-plz bumps `[workspace.package].version` and the 52 sibling pins in 28 manifests, regenerates the 19 per-crate changelogs and tags `umbral-vX.Y.Z`. It does **not** touch: root `CHANGELOG.md`, `changelog/<ver>.md`, `changelog/README.md`, `STABILITY.md`, docs `.mdx`, examples, the website, `llms.txt`. In the same release PR:
 
-1. Bump the 13 pinned manifests in `examples/basic.mdx`, `examples/rest-api-service.mdx`, `examples/batteries-included.mdx` (or the version-pin test goes red), and the inline-table pins the test does not catch (2.3).
+1. Bump the 13 pinned manifests in `examples/basic.mdx`, `examples/rest-api-service.mdx`, `examples/batteries-included.mdx` (or the version-pin test goes red), the inline-table pins the test does not catch (2.3), and the sample outputs that print a version (`cli/management-commands.mdx:29`, `cli/plugin-add.mdx:16`).
 2. `git mv changelog/0.0.14-rc.md changelog/0.0.14.md` and rewrite it; update `changelog/README.md` (row, date, theme, "Upcoming").
 3. Root `CHANGELOG.md`: rename the section, add the compare links, fix the `[0.0.13]` date to 2026-09-24, strip tracker IDs.
 4. `STABILITY.md:3,17`; `llms.txt` and `documentation/static/llms.txt` (keep identical).
