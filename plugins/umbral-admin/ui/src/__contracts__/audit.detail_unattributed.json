@@ -1,0 +1,47 @@
+{
+  "body": {
+    "action": "create",
+    "actor": null,
+    "after_unavailable": false,
+    "at": "<timestamp>",
+    "changes": [
+      {
+        "after": 2,
+        "before": null,
+        "field": "id"
+      },
+      {
+        "after": "Background",
+        "before": null,
+        "field": "title"
+      },
+      {
+        "field": "token",
+        "redacted": true
+      }
+    ],
+    "erased": false,
+    "fields": [
+      "id",
+      "title",
+      "token"
+    ],
+    "id": 3,
+    "model": {
+      "label": "Notes",
+      "table": "ctnote",
+      "target": "model"
+    },
+    "record": {
+      "exists": true,
+      "id": "2",
+      "label": "Background",
+      "table": "ctnote",
+      "target": "model"
+    },
+    "scope": null,
+    "source": null
+  },
+  "request": "GET /admin/api/audit/3",
+  "status": 200
+}

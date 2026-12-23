@@ -72,6 +72,9 @@ chrono = { version = "0.4", features = ["serde"] }
 sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio", "chrono", "uuid"] }
 umbral-auth = { path = "../umbral-auth" }
 umbral-sessions = { path = "../umbral-sessions" }
+# tests/spa_dist.rs recomputes the sha256 that `ui/scripts/source-hash.mjs` records in
+# `ui/dist/.source-hash`, to fail the suite when the committed UI build is stale.
+sha2 = "0.10"
 # gaps8 #31: tests/rest_internal_default.rs boots this plugin next to a default
 # `RestPlugin` and proves, over the real HTTP path, that every model the plugin
 # registers is closed to anonymous readers. Dev-only and path-only (a versioned

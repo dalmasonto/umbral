@@ -1,0 +1,393 @@
+{
+  "body": {
+    "actions": [
+      {
+        "builtin": true,
+        "confirm": null,
+        "icon": "eye",
+        "key": "view",
+        "label": "View",
+        "permission": null,
+        "requires_confirm": false,
+        "scope": "row",
+        "variant": "default"
+      },
+      {
+        "builtin": true,
+        "confirm": null,
+        "icon": "pencil",
+        "key": "edit",
+        "label": "Edit",
+        "permission": null,
+        "requires_confirm": false,
+        "scope": "row",
+        "variant": "default"
+      },
+      {
+        "builtin": true,
+        "confirm": "Delete this record? This cannot be undone.",
+        "icon": "trash-2",
+        "key": "delete",
+        "label": "Delete",
+        "permission": null,
+        "requires_confirm": true,
+        "scope": "row",
+        "variant": "danger"
+      },
+      {
+        "builtin": false,
+        "confirm": "This will permanently delete the selected rows. Continue?",
+        "icon": "trash-2",
+        "key": "delete_selected",
+        "label": "Delete selected",
+        "permission": null,
+        "requires_confirm": true,
+        "scope": "bulk",
+        "variant": "danger"
+      },
+      {
+        "builtin": false,
+        "confirm": null,
+        "icon": "send",
+        "key": "publish",
+        "label": "Publish",
+        "permission": null,
+        "requires_confirm": false,
+        "scope": "both",
+        "variant": "default"
+      },
+      {
+        "builtin": false,
+        "confirm": null,
+        "icon": "archive",
+        "key": "archive",
+        "label": "Archive",
+        "permission": null,
+        "requires_confirm": true,
+        "scope": "both",
+        "variant": "danger"
+      },
+      {
+        "builtin": false,
+        "confirm": "Purge for good?",
+        "icon": "trash",
+        "key": "purge",
+        "label": "Purge",
+        "permission": null,
+        "requires_confirm": true,
+        "scope": "both",
+        "variant": "danger"
+      }
+    ],
+    "badges": {
+      "status": {
+        "draft": {
+          "classes": "bg-surface-container-highest text-on-surface-variant border border-outline-variant",
+          "icon": "pencil",
+          "label": "Draft",
+          "tone": "muted"
+        },
+        "live": {
+          "classes": "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30",
+          "icon": "check-circle",
+          "label": "Live",
+          "tone": "success"
+        }
+      }
+    },
+    "fields": [
+      {
+        "choices": [],
+        "default": null,
+        "filterable": false,
+        "help": "",
+        "in_form": false,
+        "kind": "number",
+        "label": "Id",
+        "max_length": null,
+        "multi": false,
+        "name": "id",
+        "nullable": false,
+        "primary_key": true,
+        "readonly": true,
+        "relation": null,
+        "required": false,
+        "searchable": false,
+        "sortable": true,
+        "type": "bigint",
+        "unique": false,
+        "widget": null
+      },
+      {
+        "choices": [],
+        "default": null,
+        "filterable": false,
+        "help": "Shown in lists",
+        "in_form": true,
+        "kind": "text",
+        "label": "Title",
+        "max_length": 120,
+        "multi": false,
+        "name": "title",
+        "nullable": false,
+        "primary_key": false,
+        "readonly": false,
+        "relation": null,
+        "required": true,
+        "searchable": true,
+        "sortable": true,
+        "type": "text",
+        "unique": false,
+        "widget": null
+      },
+      {
+        "choices": [],
+        "default": null,
+        "filterable": false,
+        "help": "",
+        "in_form": true,
+        "kind": "textarea",
+        "label": "Body",
+        "max_length": null,
+        "multi": false,
+        "name": "body",
+        "nullable": false,
+        "primary_key": false,
+        "readonly": false,
+        "relation": null,
+        "required": true,
+        "searchable": false,
+        "sortable": true,
+        "type": "text",
+        "unique": false,
+        "widget": null
+      },
+      {
+        "choices": [],
+        "default": null,
+        "filterable": false,
+        "help": "",
+        "in_form": true,
+        "kind": "textarea",
+        "label": "Subtitle",
+        "max_length": null,
+        "multi": false,
+        "name": "subtitle",
+        "nullable": true,
+        "primary_key": false,
+        "readonly": false,
+        "relation": null,
+        "required": false,
+        "searchable": false,
+        "sortable": true,
+        "type": "text",
+        "unique": false,
+        "widget": null
+      },
+      {
+        "choices": [],
+        "default": null,
+        "filterable": true,
+        "help": "",
+        "in_form": true,
+        "kind": "bool",
+        "label": "Published",
+        "max_length": null,
+        "multi": false,
+        "name": "published",
+        "nullable": false,
+        "primary_key": false,
+        "readonly": false,
+        "relation": null,
+        "required": false,
+        "searchable": false,
+        "sortable": true,
+        "type": "boolean",
+        "unique": false,
+        "widget": null
+      },
+      {
+        "choices": [],
+        "default": null,
+        "filterable": false,
+        "help": "",
+        "in_form": true,
+        "kind": "number",
+        "label": "Views",
+        "max_length": null,
+        "multi": false,
+        "name": "views",
+        "nullable": false,
+        "primary_key": false,
+        "readonly": false,
+        "relation": null,
+        "required": true,
+        "searchable": false,
+        "sortable": true,
+        "type": "bigint",
+        "unique": false,
+        "widget": null
+      },
+      {
+        "choices": [
+          {
+            "label": "Draft",
+            "value": "draft"
+          },
+          {
+            "label": "Live",
+            "value": "live"
+          }
+        ],
+        "default": null,
+        "filterable": true,
+        "help": "",
+        "in_form": true,
+        "kind": "select",
+        "label": "Status",
+        "max_length": null,
+        "multi": false,
+        "name": "status",
+        "nullable": false,
+        "primary_key": false,
+        "readonly": false,
+        "relation": null,
+        "required": true,
+        "searchable": false,
+        "sortable": true,
+        "type": "text",
+        "unique": false,
+        "widget": null
+      },
+      {
+        "choices": [],
+        "default": null,
+        "filterable": false,
+        "help": "",
+        "in_form": true,
+        "kind": "fk",
+        "label": "Author",
+        "max_length": null,
+        "multi": false,
+        "name": "author",
+        "nullable": true,
+        "primary_key": false,
+        "readonly": false,
+        "relation": {
+          "kind": "fk",
+          "table": "cauthor"
+        },
+        "required": false,
+        "searchable": false,
+        "sortable": true,
+        "type": "fk",
+        "unique": false,
+        "widget": null
+      },
+      {
+        "choices": [],
+        "default": null,
+        "filterable": false,
+        "help": "",
+        "in_form": true,
+        "kind": "m2m",
+        "label": "Tags",
+        "max_length": null,
+        "multi": true,
+        "name": "tags",
+        "nullable": true,
+        "primary_key": false,
+        "readonly": false,
+        "relation": {
+          "kind": "m2m",
+          "table": "ctag"
+        },
+        "required": false,
+        "searchable": false,
+        "sortable": false,
+        "type": "m2m",
+        "unique": false,
+        "widget": null
+      }
+    ],
+    "icon": "file-text",
+    "inlines": [
+      {
+        "can_delete": true,
+        "extra": 1,
+        "fields": [
+          {
+            "choices": [],
+            "default": null,
+            "filterable": false,
+            "help": "",
+            "in_form": true,
+            "kind": "textarea",
+            "label": "Text",
+            "max_length": null,
+            "multi": false,
+            "name": "text",
+            "nullable": false,
+            "primary_key": false,
+            "readonly": false,
+            "relation": null,
+            "required": true,
+            "searchable": false,
+            "sortable": true,
+            "type": "text",
+            "unique": false,
+            "widget": null
+          }
+        ],
+        "fk_field": "post",
+        "kind": "tabular",
+        "label": "CComment",
+        "label_singular": "CComment",
+        "model": "ccomment",
+        "perms": {
+          "add": true,
+          "change": true,
+          "delete": true
+        },
+        "readonly_fields": []
+      }
+    ],
+    "label": "Posts",
+    "label_singular": "Posts",
+    "list": {
+      "column_widths": {},
+      "display": [
+        "title",
+        "status",
+        "published",
+        "views"
+      ],
+      "filters": [
+        "status",
+        "published"
+      ],
+      "inline_edit": [],
+      "ordering": [
+        "id"
+      ],
+      "per_page": 10,
+      "search_fields": [
+        "title"
+      ]
+    },
+    "password_field": null,
+    "perms": {
+      "add": true,
+      "change": true,
+      "delete": true,
+      "view": true
+    },
+    "pk": "id",
+    "plugin": "app",
+    "searchable": true,
+    "soft_delete": false,
+    "table": "cpost"
+  },
+  "request": "GET /admin/api/models/cpost/schema",
+  "status": 200
+}

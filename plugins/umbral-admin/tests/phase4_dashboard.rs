@@ -196,6 +196,24 @@ async fn staff_cookie() -> String {
     format!("umbral_session={tok}")
 }
 
+/// A `PUT` of the dashboard layout as the admin's own script sends it. Saving a
+/// layout is a mutation, so it carries the CSRF token (header and cookie holding
+/// the same value).
+fn put_layout(cookie: &str, layout: &'static str) -> Request<Body> {
+    let token = umbral_security::generate_token();
+    Request::builder()
+        .method("PUT")
+        .uri("/admin/api/dashboard/layout")
+        .header(
+            header::COOKIE,
+            format!("{cookie}; umbral_csrf_token={token}"),
+        )
+        .header("X-CSRF-Token", token)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(layout))
+        .unwrap()
+}
+
 // =========================================================================
 // Tests
 // =========================================================================
@@ -459,13 +477,7 @@ async fn dashboard_layout_round_trips() {
 
     let layout = r#"[{"key":"test_kpi","span":{"cols":6,"rows":2}}]"#;
 
-    let put_req = Request::builder()
-        .method("PUT")
-        .uri("/admin/api/dashboard/layout")
-        .header(header::COOKIE, cookie.clone())
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(layout))
-        .unwrap();
+    let put_req = put_layout(&cookie, layout);
     let put_resp = router.clone().oneshot(put_req).await.unwrap();
     assert_eq!(put_resp.status(), StatusCode::OK);
 
@@ -855,13 +867,7 @@ async fn a_saved_layout_reorders_the_dashboard() {
         {"key":"test_progress","span":{"cols":6,"rows":2}},
         {"key":"test_kpi","span":{"cols":3,"rows":1}}
     ]"#;
-    let req = Request::builder()
-        .method("PUT")
-        .uri("/admin/api/dashboard/layout")
-        .header(header::COOKIE, cookie.clone())
-        .header("Content-Type", "application/json")
-        .body(Body::from(layout))
-        .unwrap();
+    let req = put_layout(&cookie, layout);
     let resp = router.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
@@ -897,24 +903,28 @@ async fn a_saved_layout_reorders_the_dashboard() {
 
 /// A layout is a preference, not a permission. An entry naming a widget that no
 /// longer exists must be ignored rather than rendering a ghost cell.
+///
+/// Saving such an entry is refused now (the API validates what it stores), so the
+/// stale entry is written straight into the preferences, the way a layout saved
+/// before a plugin was uninstalled is still there.
 #[tokio::test]
 async fn a_layout_entry_for_an_unknown_widget_is_ignored() {
     let _guard = LOCK.lock().await;
     let router = boot().await;
     let cookie = staff_cookie().await;
 
-    let layout = r#"[{"key":"widget_that_does_not_exist","span":{"cols":12,"rows":4}}]"#;
-    let req = Request::builder()
-        .method("PUT")
-        .uri("/admin/api/dashboard/layout")
-        .header(header::COOKIE, cookie.clone())
-        .header("Content-Type", "application/json")
-        .body(Body::from(layout))
-        .unwrap();
-    assert_eq!(
-        router.clone().oneshot(req).await.unwrap().status(),
-        StatusCode::OK
-    );
+    let user_id: i64 = sqlx::query_scalar("SELECT id FROM auth_user WHERE username = 'dash_user'")
+        .fetch_one(&umbral::db::pool())
+        .await
+        .expect("dash_user id");
+    let mut prefs = umbral_admin::models::fetch_or_default(user_id)
+        .await
+        .expect("read prefs");
+    prefs.dashboard_layout =
+        r#"[{"key":"widget_that_does_not_exist","span":{"cols":12,"rows":4}}]"#.to_string();
+    umbral_admin::models::upsert(prefs)
+        .await
+        .expect("write the stale layout");
 
     let req = Request::builder()
         .uri("/admin/")

@@ -1,0 +1,143 @@
+{
+  "body": {
+    "columns": [
+      {
+        "align": "left",
+        "key": "title",
+        "kind": "text",
+        "label": "Title",
+        "sortable": true,
+        "type": "text",
+        "width": null
+      },
+      {
+        "align": "left",
+        "key": "status",
+        "kind": "select",
+        "label": "Status",
+        "sortable": true,
+        "type": "text",
+        "width": null
+      },
+      {
+        "align": "left",
+        "key": "published",
+        "kind": "bool",
+        "label": "Published",
+        "sortable": true,
+        "type": "boolean",
+        "width": null
+      },
+      {
+        "align": "right",
+        "key": "views",
+        "kind": "number",
+        "label": "Views",
+        "sortable": true,
+        "type": "bigint",
+        "width": null
+      }
+    ],
+    "facets": [
+      {
+        "field": "status",
+        "label": "Status",
+        "truncated": false,
+        "type": "text",
+        "values": [
+          "draft",
+          "live"
+        ]
+      },
+      {
+        "field": "published",
+        "label": "Published",
+        "truncated": false,
+        "type": "boolean",
+        "values": [
+          "false",
+          "true"
+        ]
+      }
+    ],
+    "page": {
+      "page": 1,
+      "page_size": 10,
+      "total": 4,
+      "total_pages": 1
+    },
+    "row_actions": {
+      "12": [
+        "view",
+        "edit",
+        "delete",
+        "publish",
+        "archive",
+        "purge"
+      ],
+      "3": [
+        "view",
+        "edit",
+        "delete",
+        "publish",
+        "archive",
+        "purge"
+      ],
+      "6": [
+        "view",
+        "edit",
+        "delete",
+        "publish",
+        "archive",
+        "purge"
+      ],
+      "9": [
+        "view",
+        "edit",
+        "delete",
+        "publish",
+        "archive",
+        "purge"
+      ]
+    },
+    "rows": [
+      {
+        "id": 12,
+        "published": true,
+        "status": "live",
+        "tags": [],
+        "title": "Post 12",
+        "views": 120
+      },
+      {
+        "id": 9,
+        "published": false,
+        "status": "live",
+        "tags": [],
+        "title": "Post 09",
+        "views": 90
+      },
+      {
+        "id": 6,
+        "published": true,
+        "status": "live",
+        "tags": [],
+        "title": "Post 06",
+        "views": 60
+      },
+      {
+        "id": 3,
+        "published": false,
+        "status": "live",
+        "tags": [],
+        "title": "Post 03",
+        "views": 30
+      }
+    ],
+    "searchable": true,
+    "soft_delete": false,
+    "trash": false
+  },
+  "request": "GET /admin/api/models/cpost?search=Post&filter_status=live&sort=views&order=desc",
+  "status": 200
+}

@@ -163,7 +163,7 @@ pub use choices::ChoiceField;
 pub use dynamic::{
     Cmp, CsvImportReport, DirectJsonPage, DynError, DynQuerySet, InsertedPk, decode_to_string,
     import_table_rows, never_matches, typed_cmp_condition, typed_eq_condition, typed_eq_expr,
-    typed_json_value,
+    typed_json_value, typed_timestamp_window,
 };
 pub use expr::{F, FColExt, FExpr, Q};
 pub use file_field::{FileField, ImageField};

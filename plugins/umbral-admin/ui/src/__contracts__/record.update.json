@@ -1,0 +1,111 @@
+{
+  "body": {
+    "inlines": [
+      {
+        "can_delete": true,
+        "extra": 1,
+        "fields": [
+          {
+            "choices": [],
+            "default": null,
+            "filterable": false,
+            "help": "",
+            "in_form": true,
+            "kind": "textarea",
+            "label": "Text",
+            "max_length": null,
+            "multi": false,
+            "name": "text",
+            "nullable": false,
+            "primary_key": false,
+            "readonly": false,
+            "relation": null,
+            "required": true,
+            "searchable": false,
+            "sortable": true,
+            "type": "text",
+            "unique": false,
+            "widget": null
+          }
+        ],
+        "fk_field": "post",
+        "kind": "tabular",
+        "label": "CComment",
+        "label_singular": "CComment",
+        "model": "ccomment",
+        "perms": {
+          "add": true,
+          "change": true,
+          "delete": true
+        },
+        "readonly_fields": [],
+        "rows": [
+          {
+            "id": 3,
+            "text": "An inline row"
+          }
+        ],
+        "truncated": false
+      }
+    ],
+    "label": "Renamed",
+    "link": {
+      "id": 13,
+      "label": "Renamed",
+      "table": "cpost"
+    },
+    "m2m": {
+      "tags": [
+        {
+          "id": 3,
+          "label": "admin",
+          "table": "ctag"
+        }
+      ]
+    },
+    "perms": {
+      "add": true,
+      "change": true,
+      "delete": true,
+      "view": true
+    },
+    "pk": "id",
+    "record": {
+      "author": {
+        "id": 1,
+        "label": "Ada Lovelace",
+        "table": "cauthor"
+      },
+      "body": "Hello",
+      "id": 13,
+      "published": true,
+      "status": "live",
+      "subtitle": null,
+      "tags": [
+        3
+      ],
+      "title": "Renamed",
+      "views": 5
+    },
+    "reverse": [
+      {
+        "count": 1,
+        "field": "post",
+        "label": "CComment",
+        "table": "ccomment"
+      }
+    ],
+    "row_actions": [
+      "view",
+      "edit",
+      "delete",
+      "publish",
+      "archive",
+      "purge"
+    ],
+    "soft_delete": false,
+    "table": "cpost"
+  },
+  "request": "PATCH /admin/api/models/cpost/13",
+  "status": 200
+}

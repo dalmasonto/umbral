@@ -327,7 +327,7 @@ pub mod timezone {
 pub mod typegen {
     pub use umbral_core::typegen::{
         DtoField, DtoMeta, registered_dtos, ts_base_type, typescript, typescript_for,
-        typescript_for_dtos, typescript_for_with_optional,
+        typescript_for_dtos, typescript_for_with_optional, typescript_resolving,
     };
 
     /// The `#[derive(Dto)]` proc macro — put a hand-shaped response struct into the
@@ -393,11 +393,12 @@ pub mod db {
     pub use umbral_core::db::route_context::scope as route_context_scope;
     pub use umbral_core::db::router::install_router_from_plugin;
     pub use umbral_core::db::{
-        Alias, DatabaseRouter, DbPool, DefaultRouter, RouteContext, RouteOp, Schema, TenantKey,
-        Transaction, TxFuture, begin, begin_for, begin_pg, begin_sqlite, close, connect,
-        connect_sqlite, ping, pool, pool_alias_registered, pool_dispatched, pool_for,
-        pool_for_dispatched, refresh_view, register_tenant_pool, registered_aliases, route_context,
-        router, transaction, transaction_on, transaction_pg, transaction_sqlite,
+        Alias, DatabaseRouter, DbExtension, DbPool, DefaultRouter, PoolStats, RouteContext,
+        RouteOp, Schema, TenantKey, Transaction, TxFuture, begin, begin_for, begin_pg,
+        begin_sqlite, close, connect, connect_sqlite, ping, pool, pool_alias_registered,
+        pool_dispatched, pool_for, pool_for_dispatched, refresh_view, register_tenant_pool,
+        registered_aliases, route_context, router, transaction, transaction_on, transaction_pg,
+        transaction_sqlite,
     };
 
     /// The bound-parameter value type for [`crate::orm`]'s `raw_with` escape
@@ -494,7 +495,7 @@ pub mod migrate {
         fk_effective_type, is_initialised, link_registered_models, make, make_empty, make_empty_in,
         make_in, migrate_apps_into_pool, migrate_apps_into_pool_in, model_alias,
         model_meta_for_table, models_for_plugin, models_registered_in, pk_meta_for_table,
-        plugin_order, plugin_order_opt, record_applied, registered_api_endpoints,
+        plugin_info, plugin_order, plugin_order_opt, record_applied, registered_api_endpoints,
         registered_models, registered_models_opt, registered_plugins, render_operation_for, run,
         run_checked, run_checked_in, run_for_schema, run_for_schema_in, run_in, run_shared,
         run_shared_in, show, show_in, squash_in, table_alias, table_is_internal,
@@ -526,8 +527,8 @@ pub mod plugin {
     //! prelude so `use umbral::prelude::*;` brings it in.
 
     pub use umbral_core::plugin::{
-        ApiEndpoint, AppContext, BlockOnReadyError, Plugin, PluginError, StaticDir, StaticFile,
-        block_on_ready, block_on_ready_checked,
+        ApiEndpoint, AppContext, BlockOnReadyError, Plugin, PluginCommandInfo, PluginError,
+        PluginInfo, StaticDir, StaticFile, block_on_ready, block_on_ready_checked,
     };
 }
 
@@ -905,7 +906,8 @@ pub mod orm {
         escape_like_literal, import_table_rows, load_junction_selection, mask_keyring_configured,
         never_matches, pk_key, set_junction_dynamic, set_junction_dynamic_in_tx, set_mask_keyring,
         set_unbounded_fetch_warn_threshold, typed_cmp_condition, typed_eq_condition, typed_eq_expr,
-        typed_json_value, unbounded_fetch_warn_threshold, validate_text_format, write,
+        typed_json_value, typed_timestamp_window, unbounded_fetch_warn_threshold,
+        validate_text_format, write,
     };
 
     /// PostGIS spatial value type (`postgis` feature). `umbral::orm::gis::Geometry`

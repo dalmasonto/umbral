@@ -1,0 +1,10 @@
+{
+  "body": {
+    "error": {
+      "code": "csrf_failed",
+      "message": "The CSRF token is missing or invalid. Reload and try again."
+    }
+  },
+  "request": "DELETE /admin/api/models/cpost/13 (no token)",
+  "status": 403
+}

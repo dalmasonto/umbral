@@ -1,0 +1,111 @@
+{
+  "body": {
+    "columns": [
+      {
+        "align": "left",
+        "key": "title",
+        "kind": "text",
+        "label": "Title",
+        "sortable": true,
+        "type": "text",
+        "width": null
+      },
+      {
+        "align": "left",
+        "key": "status",
+        "kind": "select",
+        "label": "Status",
+        "sortable": true,
+        "type": "text",
+        "width": null
+      },
+      {
+        "align": "left",
+        "key": "published",
+        "kind": "bool",
+        "label": "Published",
+        "sortable": true,
+        "type": "boolean",
+        "width": null
+      },
+      {
+        "align": "right",
+        "key": "views",
+        "kind": "number",
+        "label": "Views",
+        "sortable": true,
+        "type": "bigint",
+        "width": null
+      }
+    ],
+    "facets": [
+      {
+        "field": "status",
+        "label": "Status",
+        "truncated": false,
+        "type": "text",
+        "values": [
+          "draft",
+          "live"
+        ]
+      },
+      {
+        "field": "published",
+        "label": "Published",
+        "truncated": false,
+        "type": "boolean",
+        "values": [
+          "false",
+          "true"
+        ]
+      }
+    ],
+    "page": {
+      "page": 2,
+      "page_size": 10,
+      "total": 12,
+      "total_pages": 2
+    },
+    "row_actions": {
+      "11": [
+        "view",
+        "edit",
+        "delete",
+        "publish",
+        "archive",
+        "purge"
+      ],
+      "12": [
+        "view",
+        "edit",
+        "delete",
+        "publish",
+        "archive",
+        "purge"
+      ]
+    },
+    "rows": [
+      {
+        "id": 11,
+        "published": false,
+        "status": "draft",
+        "tags": [],
+        "title": "Post 11",
+        "views": 110
+      },
+      {
+        "id": 12,
+        "published": true,
+        "status": "live",
+        "tags": [],
+        "title": "Post 12",
+        "views": 120
+      }
+    ],
+    "searchable": true,
+    "soft_delete": false,
+    "trash": false
+  },
+  "request": "GET /admin/api/models/cpost?page=2",
+  "status": 200
+}

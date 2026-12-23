@@ -1,0 +1,122 @@
+import { describe, expect, it } from "vitest";
+import { schemaField } from "@/__tests__/harness";
+import { ApiError } from "@/lib/api";
+import type { InlineSpec } from "@/lib/api-types";
+import {
+  blankRow,
+  buildInlinePayload,
+  editableInlineColumns,
+  initialInlines,
+  inlinesChanged,
+  sortInlineErrors,
+  type InlineValues,
+} from "@/features/records/inlines/inline-state";
+
+const spec = (over: Partial<InlineSpec> = {}): InlineSpec => ({
+  model: "contact",
+  fk_field: "membership",
+  label: "Emergency contacts",
+  label_singular: "Emergency contact",
+  kind: "tabular",
+  extra: 1,
+  can_delete: true,
+  readonly_fields: ["created"],
+  perms: { add: true, change: true, delete: true },
+  fields: [
+    schemaField("id", "integer", "number", { primary_key: true, readonly: true }),
+    schemaField("membership", "fk", "fk", { relation: { kind: "fk", table: "membership" } }),
+    schemaField("name", "text", "text", { required: true }),
+    schemaField("phone", "text", "text", { nullable: true }),
+    schemaField("created", "datetime", "datetime-local", { readonly: true }),
+  ],
+  rows: [
+    { id: 7, name: "Beatrice", phone: "0712", created: "2026-12-19T06:12:04Z" },
+    { id: 9, name: "Brian", phone: null, created: "2026-12-19T06:12:04Z" },
+  ],
+  ...over,
+});
+
+describe("which columns an inline edits", () => {
+  it("never the key or the foreign key back to the parent, nor a read-only or listed-read-only column", () => {
+    expect(editableInlineColumns(spec()).map((f) => f.name)).toEqual(["name", "phone"]);
+  });
+});
+
+describe("opening", () => {
+  it("has the saved rows plus the blank rows the model offers, only when adding is allowed", () => {
+    const opened = initialInlines([spec()]);
+    expect(opened["contact"]!.map((r) => r.id)).toEqual(["7", "9", null]);
+    const noAdd = initialInlines([spec({ perms: { add: false, change: true, delete: true } })]);
+    expect(noAdd["contact"]!.map((r) => r.id)).toEqual(["7", "9"]);
+  });
+
+  it("an untouched blank row is not a change, so offering one costs nothing", () => {
+    const opened = initialInlines([spec()]);
+    expect(inlinesChanged([spec()], opened, structuredClone(opened))).toBe(false);
+  });
+});
+
+describe("what is sent", () => {
+  const specs = [spec()];
+  const initial = initialInlines(specs);
+  const clone = (): InlineValues => structuredClone(initial);
+
+  it("nothing when nothing changed", () => {
+    expect(buildInlinePayload(specs, initial, clone()).body).toEqual({});
+  });
+
+  it("a changed saved row sends its id and only the changed fields", () => {
+    const now = clone();
+    now["contact"]![0]!.values["phone"] = "0799";
+    const { body, sent } = buildInlinePayload(specs, initial, now);
+    expect(body).toEqual({ contact: [{ id: 7, phone: "0799" }] });
+    expect(sent).toEqual({ contact: ["row:7"] });
+    expect(inlinesChanged(specs, initial, now)).toBe(true);
+  });
+
+  it("a removed saved row sends _delete; a removed new row sends nothing", () => {
+    const now = clone();
+    now["contact"]![1]!.deleted = true;
+    expect(buildInlinePayload(specs, initial, now).body).toEqual({ contact: [{ id: 9, _delete: true }] });
+    const withNew = clone();
+    withNew["contact"]![2]!.values["name"] = "Typed";
+    withNew["contact"]![2]!.deleted = true;
+    expect(buildInlinePayload(specs, initial, withNew).body).toEqual({});
+  });
+
+  it("will not send a delete the viewer may not make", () => {
+    const locked = [spec({ can_delete: false })];
+    const now = structuredClone(initialInlines(locked));
+    now["contact"]![1]!.deleted = true;
+    expect(buildInlinePayload(locked, initialInlines(locked), now).body).toEqual({});
+  });
+
+  it("a filled-in new row is sent whole; its position is remembered for the server's errors", () => {
+    const now = clone();
+    const added = blankRow(specs[0]!);
+    added.values["name"] = "Carol";
+    now["contact"]!.push(added);
+    now["contact"]![0]!.values["name"] = "Beatrice O.";
+    const { body, sent } = buildInlinePayload(specs, initial, now);
+    expect(body["contact"]).toEqual([{ id: 7, name: "Beatrice O." }, { name: "Carol", phone: null }]);
+    expect(sent["contact"]).toEqual(["row:7", added.key]);
+  });
+});
+
+describe("a 422 about inline rows", () => {
+  const error = (fields: Record<string, string[]>) =>
+    new ApiError({ status: 422, code: "validation_failed", message: "Fix.", fields });
+
+  it("lands on the row by its position in what was sent, under the cell or on the row", () => {
+    const sent = { contact: ["row:7", "new:3"] };
+    const { errors, unplaced } = sortInlineErrors(error({ "inlines.contact.1.name": ["Required."], "inlines.contact.0": ["Not yours."] }), sent);
+    expect(errors.byRow["new:3"]).toEqual({ byField: { name: ["Required."] }, row: [] });
+    expect(errors.byRow["row:7"]).toEqual({ byField: {}, row: ["Not yours."] });
+    expect(unplaced).toEqual([]);
+  });
+
+  it("never drops an error it cannot place", () => {
+    const { unplaced } = sortInlineErrors(error({ "inlines.contact.5.name": ["Required."], "inlines.other.0": ["No."] }), { contact: ["row:7"] });
+    expect(unplaced).toEqual(["inlines.contact.5.name: Required.", "inlines.other.0: No."]);
+  });
+});

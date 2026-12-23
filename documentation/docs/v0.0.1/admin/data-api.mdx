@@ -1,0 +1,409 @@
+---
+title: Admin Data API
+description: The JSON API under <admin base>/api/ that the React admin is built on - one error envelope, session auth, CSRF on mutations, and the bootstrap and nav endpoints.
+sidebar_position: 11
+---
+
+The admin's single-page UI never reads your database and never invents data. Everything it shows comes from JSON endpoints under `<admin base>/api/` that the admin plugin derives from the code you wrote: the model registry, your `AdminModel` configuration, registered widgets and custom views. You rarely call these yourself, but they are plain HTTP, so a script, a test, or your own front end can use the same surface the admin does.
+
+Every URL below is relative to the admin base path. The default is `/admin`; if you mount the admin with `AdminPlugin::default().at("/staff")`, the API moves to `/staff/api/` and every URL the API returns follows it.
+
+## Authentication and the error envelope
+
+The API uses the same session cookie as the rest of the admin, and only staff users get in. Nothing redirects: every failure on every `/api/` endpoint is a JSON body with the same shape.
+
+```json
+{ "error": { "code": "unauthenticated", "message": "Sign in required.", "login_url": "/admin/login" } }
+```
+
+| Status | `code` | When |
+|---|---|---|
+| 401 | `unauthenticated` | No valid session. Carries `login_url` so a client can send the user to the right place before it knows anything else about the admin. |
+| 401 | `invalid_credentials` | `POST /api/login` with a wrong password, an unknown user, or an account that is not staff. One message for all three. |
+| 403 | `forbidden` | Signed in, but not staff or missing the permission for that model or action. |
+| 403 | `csrf_failed` | A mutation without a valid CSRF token. |
+| 404 | `not_found` | Unknown model, row or path. |
+| 409 | `conflict` | The record's current state forbids the request, for example deleting a record other records still reference. |
+| 400 | `bad_request` | A malformed body or query parameter. |
+| 422 | `validation_failed` | The data was rejected. Adds `fields` (`{ "<column>": ["message"] }`) and `non_field` (`["message"]`). |
+| 429 | `rate_limited` | Too many sign-in attempts. Carries a `Retry-After` header with the seconds to wait. |
+| 500 | `internal` | Something failed on the server. The message never contains SQL. |
+
+Permissions are enforced on the server for every request, and responses are filtered before they are sent, so a client only ever learns about models and actions the signed-in user may use.
+
+## CSRF
+
+Reads need no token. Every `POST`, `PUT`, `PATCH` and `DELETE` must send a CSRF token in the `X-CSRF-Token` header, and the matching `umbral_csrf_token` cookie must come with it.
+
+A client gets its token from the very first response it receives. An unauthenticated request's `401` carries `error.csrf: { "token": "…", "header": "X-CSRF-Token" }` and sets the cookie, so the sign-in form can already send a valid token; `bootstrap` returns the same `csrf` object once signed in.
+
+When `SecurityPlugin` is mounted, its middleware verifies the token (and owns the cookie). A rejected request is answered with the same JSON envelope, code `csrf_failed`, so a client can refetch a token and retry once. Without `SecurityPlugin`, the API checks the header against the cookie itself.
+
+## Signing in
+
+The single-page admin signs in through JSON, with the same session cookie as the classic form.
+
+```bash
+# 1. a fresh browser asks for anything; the 401 hands it a CSRF token
+curl -i -c jar.txt http://localhost:8000/admin/api/bootstrap
+
+# 2. sign in with that token (header + the cookie from step 1)
+curl -i -b jar.txt -c jar.txt -X POST http://localhost:8000/admin/api/login \
+  -H 'Content-Type: application/json' -H 'X-CSRF-Token: <token from step 1>' \
+  -d '{"username":"alice","password":"…"}'
+```
+
+`POST /api/login` takes `{ "username", "password" }` and answers `200` with the same body as `bootstrap`, with the new session cookie set. It uses the classic form's code path:
+
+- **One generic failure.** A wrong password, an unknown user and a valid account that is *not staff* all answer the same `401 invalid_credentials`, so the response never reveals which accounts exist or who is staff.
+- **Rate limited.** Attempts are counted per IP and username before the password is checked, and past the limit the answer is `429 rate_limited` with `Retry-After`, even for the correct password. Tune it with `AuthPlugin::login_throttle(max, window)`.
+- **Session fixation.** Any anonymous session the request carried is destroyed and a new session id is issued.
+- A missing or blank field is `422 validation_failed` with `fields`, and a body that is not JSON is `400 bad_request`.
+
+`POST /api/logout` destroys the session on the server (not just the cookie) and answers `204`. It is safe to call when already signed out, and it needs a CSRF token like any mutation.
+
+## `GET /api/bootstrap`
+
+The first call a client makes. It returns who is signed in, where the admin lives, what they may do, the CSRF token, their saved preferences and the branding you configured.
+
+```bash
+curl -b cookies.txt http://localhost:8000/admin/api/bootstrap
+```
+
+```json
+{
+  "admin_base": "/admin",
+  "api_base": "/admin/api",
+  "user": { "id": 1, "username": "alice", "email": "alice@example.com", "is_staff": true, "is_superuser": false, "avatar": { "url": null, "monogram": "AL" } },
+  "perms": { "enforced": false, "all": true, "codenames": [] },
+  "capabilities": { "audit_log": true, "system": false },
+  "csrf": { "token": "…", "header": "X-CSRF-Token" },
+  "prefs": { "theme": "dark", "density": "comfortable", "sidebar_collapsed": false },
+  "branding": { "site_title": "Acme Backoffice", "site_description": "", "brand_color": "", "version_label": "umbral v0.0.14" }
+}
+```
+
+`perms.all` is `true` when the user is a superuser or `PermissionsPlugin` is not installed. Otherwise `perms.codenames` lists the permissions the user holds, such as `blog.view_post`.
+
+`capabilities` says which parts of the admin to draw, so a client never infers it from `is_superuser`. `audit_log` is `true` when the user may open the audit log: they hold `view` on the audit trail (`app.view_umbral_audit`), or they are a superuser, or `PermissionsPlugin` is not installed. `system` is `true` for a superuser: the System screens (plugins, migrations, databases) are superuser-only. A control the user cannot use is not drawn.
+
+## `GET /api/nav`
+
+The sidebar tree: models grouped under the plugin that owns them, then your custom views grouped by their `.with_group(..)`. Models the user may not view are left out entirely, and each model carries what the user may do with it.
+
+```json
+{
+  "apps": [
+    { "plugin": "blog", "label": "blog", "models": [
+      { "table": "post", "label": "Posts", "icon": "file-text", "perms": { "view": true, "add": true, "change": true, "delete": false } }
+    ] }
+  ],
+  "views": [
+    { "label": "Reports", "views": [ { "path": "reports/sales", "label": "Sales report", "icon": "bar-chart" } ] }
+  ]
+}
+```
+
+Add `?counts=1` to include a `count` per model. Counts cost one query per model, so they are off by default.
+
+## Record links
+
+Every response that names a related record carries what a client needs to link to it, so no client has to guess a URL: a record is `{ "id": 7, "table": "authors", "label": "Ada" }` and a model is its `table`. A foreign-key cell in a list is a record link, and a `null` foreign key stays `null`. The `label` is only filled in when the signed-in user may view the related model; otherwise it is `null` and the client shows the id as a plain, non-link value, so a list can never reveal a name the sidebar hides.
+
+## The audit trails are not models
+
+Two tables record what happened: core's `umbral_audit` (every write to an `#[umbral(audited)]` model, with the changed values) and the admin's own `admin_audit_log`. Neither is a model the generic endpoints serve. `models/umbral_audit` and `models/admin_audit_log` answer `404 not_found` for every verb, to everyone (a superuser included), exactly as a table that does not exist would, and neither appears in `/api/nav` or in the palette. Registering one with `AdminPlugin::register(..)` is ignored, with a warning in the log at startup.
+
+The reason is that a generic admin could edit or delete the evidence, and its list would show whatever older releases recorded in plaintext. Staff read the trails through the admin's own read-only screens (a record's History, and the audit log), never through the generic model endpoints. The same rule holds for the template admin's `/admin/{table}/…` routes.
+
+## `GET /api/models/{table}/schema`
+
+Everything a client needs to draw a model's list and its create or edit form, derived from the model and its `AdminModel`. Fields that are `#[umbral(secret)]` or `#[umbral(private)]` are never listed, because a row can never contain them.
+
+```json
+{
+  "table": "post", "plugin": "blog", "label": "Posts", "label_singular": "Post", "icon": "file-text", "pk": "id", "soft_delete": false,
+  "perms": { "view": true, "add": true, "change": true, "delete": false },
+  "fields": [
+    { "name": "title", "label": "Title", "type": "text", "kind": "text", "widget": null,
+      "nullable": false, "readonly": false, "in_form": true, "required": true,
+      "max_length": 120, "help": "Shown in lists", "default": null, "choices": [], "multi": false,
+      "relation": null, "sortable": true, "searchable": true, "filterable": false }
+  ],
+  "list": { "display": ["title", "status"], "filters": ["status"], "search_fields": ["title"], "ordering": ["-views"], "per_page": 25 },
+  "inlines": [ { "model": "comment", "fk_field": "post", "label": "Comments", "label_singular": "Comment", "kind": "tabular", "extra": 1, "can_delete": true, "readonly_fields": [],
+                 "perms": { "add": true, "change": true, "delete": true },
+                 "fields": [ { "name": "text", "kind": "text", "required": true, "…": "the same entries as `fields` above" } ] } ],
+  "actions": [ { "key": "view", "label": "View", "icon": "eye", "variant": "default", "scope": "row", "confirm": null, "requires_confirm": false, "permission": null, "builtin": true } ]
+}
+```
+
+An inline is a child model's rows edited on the parent (see [Inline rows](#inline-rows)). Its `fields` are full entries in the shape of `fields` above, so a client draws a child row with the same renderers as the parent without fetching the child's own schema, which the viewer may not be allowed to read. An inline whose child model the viewer may not view is left out.
+
+`label_singular` is the model's own display name as words (`OrderLine` becomes "Order Line"), for a button such as "New Order Line"; it is never produced by singularizing the plural label.
+
+Each entry of `actions` is `{ key, label, icon, variant, scope, confirm, requires_confirm, permission, builtin }`. `variant` is `"default"` or `"danger"` (the destructive built-ins, `delete` and `delete permanently`, and any action the developer declared dangerous); `scope` is `"row"`, `"bulk"` or `"both"`; `confirm` is the developer's own wording of the question, or `null`. **`requires_confirm`** is the server's decision that a client must ask before running the action: it is `true` for every `danger` action and every action that has a `confirm` text, so a `danger` action with no wording still asks (the client supplies its own words; the server sends none).
+
+`type` is the storage type (`text`, `bigint`, `boolean`, `datetime`, `fk`, `json`, …) and `kind` is the editor to render (`text`, `textarea`, `number`, `bool`, `select`, `markdown`, `json`, `fk`, `m2m`, …); `widget` is the `#[umbral(widget = "...")]` name if you set one. `required` follows the server's own rule (not nullable, no default, not a checkbox or upload), so the form a client draws and the server's verdict on a submit agree. A foreign key carries `relation: { "kind": "fk", "table": "authors" }`, a one-to-one `"o2o"`, and a many-to-many field appears as `kind: "m2m"`.
+
+## `GET /api/models/{table}`
+
+The changelist in one response: the columns, a page of rows as typed JSON (numbers stay numbers, booleans stay booleans, and the primary key is always present), the filter facets, the pager, and the actions each row offers.
+
+```bash
+curl -b cookies.txt -G 'http://localhost:8000/admin/api/models/post' \
+  --data-urlencode 'search=rust' \
+  --data-urlencode 'filter_status[]=live' --data-urlencode 'filter_status[]=draft' \
+  --data-urlencode 'sort=title' --data-urlencode 'order=asc' \
+  --data-urlencode 'page=2' --data-urlencode 'page_size=25'
+```
+
+```json
+{
+  "columns": [ { "key": "title", "label": "Title", "type": "text", "kind": "text", "sortable": true, "align": "left", "width": null } ],
+  "rows": [ { "id": 3, "title": "Rust", "views": 40, "published": true, "author": { "id": 7, "table": "authors", "label": "Ada" } } ],
+  "facets": [ { "field": "status", "label": "Status", "type": "text", "values": ["draft", "live"], "truncated": false } ],
+  "page": { "page": 2, "page_size": 25, "total": 61, "total_pages": 3 },
+  "row_actions": { "3": ["view", "edit", "delete", "archive"] },
+  "trash": false, "soft_delete": false
+}
+```
+
+| Parameter | Meaning |
+|---|---|
+| `search` (or `q`) | Substring match over the model's search fields. |
+| `filter_<field>[]=a` | Keep rows where the field equals any of the values. Send one parameter per value (`filter_status[]=live&filter_status[]=draft`; in a browser, `params.append("filter_status[]", value)`). **Every value is taken exactly as sent**, so a value that contains a comma, such as a `String` key like `east,01`, is named exactly. It works on any column the API may expose, a foreign key included. |
+| `filter_<field>=a,b` | The older spelling: a single plain parameter is a comma list, "a or b". A plain parameter that appears twice or more is read as the bracket form (verbatim, no comma splitting). |
+| `sort`, `order` | Sort by a column, `asc` (default) or `desc`. Without them the model's configured ordering applies. |
+| `page`, `page_size` | Page number (clamped to the last page) and size (1 to 200). |
+| `trash=1` | A soft-delete model's trash instead of its live rows. |
+
+This is a stateless read: it never redirects to a saved view and never stores your preferences. Search, filter and sort only ever apply to columns the API may expose, so a secret column cannot be probed through them.
+
+A part of the query the API cannot honour is **refused with a `422`, never dropped**: a `filter_<field>` on a field that does not exist or is not exposed, a `sort` that is not a sortable column (each answers `error.fields.filter_<field>` or `error.fields.sort` with `["Unknown field."]`, the same words for a missing column and a hidden one, so a hidden column cannot be probed), and a `search` on a model with nothing searchable (`error.fields.search`: `["This list cannot be searched."]`). A dropped filter would show rows that ignore what the URL asks for, and "everything the list matches" would then mean every row. The answer carries `searchable`, and so does the schema, so a client leaves the search box out of a model that has nothing to search. A foreign-key or many-to-many facet carries a `relation` instead of values, so the client fetches options on demand.
+
+## `GET /api/models/{table}/{id}`
+
+One record, with everything a detail view or an edit sheet needs. Values are typed JSON, and every related record is a link target (see [Record links](#record-links)).
+
+```json
+{
+  "table": "post", "pk": "id", "soft_delete": false,
+  "record": { "id": 3, "title": "Rust", "views": 40, "published": true,
+              "author": { "id": 7, "table": "authors", "label": "Ada" } },
+  "label": "Rust",
+  "link": { "id": 3, "table": "post", "label": "Rust" },
+  "m2m": { "tags": [ { "id": 1, "table": "tag", "label": "rust" } ] },
+  "inlines": [],
+  "reverse": [ { "table": "comment", "field": "post", "label": "Comments", "count": 2 } ],
+  "perms": { "view": true, "add": true, "change": true, "delete": false },
+  "row_actions": ["view", "edit"]
+}
+```
+
+`inlines` carries the child rows edited on this record (see [Inline rows](#inline-rows)). `reverse` lists the models that point at this record: open `GET /api/models/comment?filter_post=3` for the filtered list, and `count` is how many rows it would show. A reverse relation to a model the viewer may not view, or one that is not registered in the admin, is left out. A secret column is never in `record`.
+
+## Creating, updating and deleting
+
+| Request | Result |
+|---|---|
+| `POST /api/models/{table}` | `201` with the record document above. |
+| `PATCH /api/models/{table}/{id}` | `200` with the record document. |
+| `DELETE /api/models/{table}/{id}` | `204`. A soft-delete model moves the row to its trash. |
+
+Send JSON and the CSRF header. The body is `{ "<field>": value }`: a foreign key is the related id (or the link object you read, from which the `id` is used), a many-to-many field is `{ "tags": [1, 2] }`, and a JSON column is the JSON value.
+
+```bash
+curl -b cookies.txt -X PATCH http://localhost:8000/admin/api/models/post/3 \
+  -H 'Content-Type: application/json' -H 'X-CSRF-Token: <token>' \
+  -d '{"views": 41, "tags": [1, 2]}'
+```
+
+- **`PATCH` is partial.** A field you do not send keeps its value (an absent boolean stays as it was, it is not an unchecked box), and so does a many-to-many relation you do not name; `"tags": []` clears it. A body that names nothing writable changes nothing and is not audit-logged.
+- **Validation is per field.** A rejected write is `422 validation_failed` with `error.fields` naming every bad field at once, and nothing is written. A duplicate value lands on the offending field. The rules are the ones the schema's `required`, `max_length` and `choices` describe.
+- **References must exist.** A foreign key or many-to-many id that names no row is a `422` on that field, not a database error.
+- **Instants are RFC 3339.** A date-time is written as `"2026-03-04T08:06:07+03:00"` or `"…Z"` and read back as the same moment. Dates are `YYYY-MM-DD`.
+- **You can only write what the schema lists.** The primary key, read-only columns and framework-stamped columns in a body are ignored, so a client can send a whole record back unchanged, but cannot set them. A name that is not in the schema, including a secret column, is a `422` on that name, with the same message for both so a response never confirms that a secret column exists. A model's configured `password_field` and inline rows are not writable through this endpoint yet and are refused the same way.
+- **Deleting a referenced record is a `409`.** The record stays, and the message says why.
+- **Permissions are per action.** `POST` needs `add`, `PATCH` needs `change`, `DELETE` needs `delete`, each checked on the server before anything is written. Every successful write is audit-logged with the record's id. If the user may add or change a model but not view it, the response to their write names only what was written (`table`, `pk`, `id`, `perms`) and does not hand the record back.
+
+### Inline rows
+
+When a model's `AdminModel` declares inlines, the record document carries each one with its rows, and the same `POST` / `PATCH` writes them, all in the parent's one transaction.
+
+```json
+"inlines": [ {
+  "model": "comment", "fk_field": "post", "label": "Comments", "label_singular": "Comment",
+  "kind": "tabular", "extra": 1, "can_delete": true, "readonly_fields": [],
+  "perms": { "add": true, "change": true, "delete": true },
+  "fields": [ { "name": "text", "kind": "text", "required": true } ],
+  "rows": [ { "id": 3, "text": "First" } ],
+  "truncated": false
+} ]
+```
+
+Send rows under `inlines`, keyed by the child table. A row with an `id` is an update, a row without one is an insert (the foreign key back to the record is set for you), and `_delete: true` deletes:
+
+```json
+{ "title": "Rust", "inlines": { "comment": [
+  { "id": 3, "text": "Edited" },
+  { "text": "A new comment" },
+  { "id": 4, "_delete": true }
+] } }
+```
+
+- **A row id must belong to this record.** Naming another record's row is a `422` on that row and nothing is written; a new record cannot name existing rows at all.
+- **The write surface is closed.** In a row, the primary key, the foreign key back to the record and read-only columns are ignored, so a client can send rows back as it read them. A secret column, or one the inline does not list, is a `422` on that name. An update changes only the columns it names.
+- **Child permissions apply.** An insert needs `add` on the child model, an update `change`, a delete `delete`, on top of the parent's own. One missing permission is a `403` for the whole request, with nothing written.
+- **Errors are per row**, keyed by the row's position in the array you sent: `error.fields["inlines.comment.2.text"]` for a field and `error.fields["inlines.comment.2"]` for the row itself. Any error rolls back the parent and every other row. A database-level failure on a row that passes these checks (a race on a unique column, say) comes back as a `non_field` message that names the inline and the row.
+- **Bounds.** At most 500 rows per inline per request, and `rows` in a document stops at 500 (`truncated: true`). A new row with nothing in it is skipped, an empty list changes nothing, and an inline you do not name is untouched.
+
+## Relation options
+
+`GET /api/models/{table}/{field}/options` and `GET /api/models/{table}/{field}/options/resolve` serve the choices behind a foreign-key or many-to-many field, so a form never loads the related table.
+
+```bash
+curl -b cookies.txt -G 'http://localhost:8000/admin/api/models/post/author/options' --data-urlencode 'search=ad' --data-urlencode 'page=1'
+```
+
+```json
+{ "items": [ { "value": 7, "label": "Ada" } ], "page": 1, "page_size": 20, "has_more": false }
+```
+
+`search`, `page` and `page_size` (1 to 100, default 20) work as in the list; results are newest first, or in the related model's configured ordering. `value` is typed like the related model's key (a number for an integer key, a string otherwise), so a client sends back exactly what it received. `label` is the related model's own label (the one a record link carries), never a secret or private column, and matching only ever runs over searchable columns; a `search` on a model with nothing searchable is a `422`.
+
+`options/resolve?ids[]=7&ids[]=9` returns `{ "items": [...] }` with the labels of ids already chosen (an id that names no row is left out; 1 to 200 ids). `ids` is spelled like a list filter: `ids[]=a` once per value is canonical and verbatim, so a key containing a comma is exact; a repeated `ids=` is verbatim too, and a single `ids=a,b` is a comma list.
+
+The viewer needs `view`, `add` or `change` on the model that has the field (someone who may only add a record still has to fill its selectors) **and** `view` on the related model. Without the second there are no options at all: a `403`, which a client draws as a restricted field. A field that is not a relation, or does not exist, is a `404`.
+
+## `GET /api/models/{table}/{id}/history`
+
+One record's trail: what the admin did to it, newest first and paged. It reads the admin's own audit table, where every write made through the admin is recorded (`create`, `update`, `delete`, and `action:<key>`).
+
+```json
+{
+  "table": "post", "id": "3",
+  "entries": [
+    { "id": 41, "action": "update", "summary": "updated Post #3 (via api)", "at": "2026-12-23T05:41:00+00:00",
+      "actor": { "id": 1, "table": "auth_user", "label": "alice" } }
+  ],
+  "page": { "page": 1, "page_size": 25, "total": 3, "total_pages": 1 }
+}
+```
+
+`page` and `page_size` work as in the list (`page_size` 1 to 100, default 25; a page past the end is the last page). It needs `view` on the model and nothing more: the admin has no object-level permission hook, so whoever may view the model may read its records' history. An entry names its `actor` as a record link, and the `label` is `null` unless the viewer may view users, so a history cannot reveal a name the sidebar hides.
+
+History is keyed by the table and the id, not by the row, so the history of a record that has been deleted still reads, and a record nobody ever wrote to has an empty list, not an error. The audit tables themselves are not models here; asking for the history of one is a `404`.
+
+## Actions
+
+The `actions` list in the schema, and `row_actions` in the list, name what the signed-in user may do. The built-in `view`, `edit` and `delete` appear first, then your custom actions. An action the user lacks permission for is absent, not disabled: any action needs `change` on the model, the delete actions also need `delete`, and an action's own `permission` codename must be held.
+
+### Running an action
+
+`POST /api/models/{table}/actions/{key}` runs any action in the catalog: yours, the soft-delete trash built-ins, and the built-in `delete` (`key: "delete"`). `view` and `edit` are navigation, not actions, and are a `404` if posted. Select the rows with exactly one of:
+
+```json
+{ "ids": ["1", 2] }
+{ "all_matching": { "search": "", "filters": { "status": ["draft", "review"] }, "trash": false } }
+```
+
+`ids` that name no row are dropped. In `all_matching`, a filter value is an array (each element taken exactly as sent, so a key with a comma is exact) or a single string (a comma list, as in the list's older spelling). It is resolved on the server with the list's own search, filters and queryable-column rules, and a filter on a field that is unknown or not exposed, or a search on a model with nothing searchable, is a `422` (`error.fields."all_matching.filters.<field>"` / `"all_matching.search"`) and nothing runs, never a selection that ignores it. At most 10,000 rows; more than that is a `422` with a `non_field` message and the action does not run. If nothing matches, the action is not run.
+
+```json
+{ "result": { "kind": "toast", "level": "success", "message": "Published 2." }, "matched": 2 }
+```
+
+`matched` is how many rows the action was run against: a handler returns a result and never a count, so the toast text is where it says what it did. `result.kind` is one of:
+
+| `kind` | Fields | Meaning |
+|---|---|---|
+| `toast` | `level` (`info`, `success`, `warning`, `error`), `message` | Show a message. |
+| `refresh` | none | Reload the list. |
+| `open_record` | `table`, `id` (a string, whatever the key type) | Open that record. |
+| `redirect` | `url` | Go there. Only a same-origin path is ever returned: a handler that redirects anywhere else gets a `warning` toast instead and an error in the server log, because the action has already run. |
+
+A download is the one answer that is not JSON: the response is the file itself (its `Content-Type`, and `Content-Disposition: attachment; filename=…`), so a client branches on the response `Content-Type`.
+
+Permissions are decided before the body is read and apply to the whole request, never a partial run: any custom action needs `change` on the model, an action's own `permission` codename must be held, the destructive built-ins also need `delete`, and `delete` needs `delete` alone (a `403` otherwise). An action that refuses (its handler returns an error) is a `422` whose `non_field` carries its message. Deleting rows that other records reference is a `409`, and none of the selected rows is deleted. Each run is audit-logged as `action:<key>`.
+
+## Date windows
+
+A time window is `?start=` and `?end=`, and every endpoint that takes one reads it with the same parser, so the rules below hold for the audit trail and for a dashboard widget's `datetime_range` filter alike.
+
+- **A bound is an RFC 3339 instant with an offset**: `2026-12-23T09:00:00Z` or `2026-12-23T12:00:00+03:00`, normalised to UTC. A time with no offset (`2026-12-23T09:00:00`), a bare date, `09:00` or plain text names no instant, so it is refused, never guessed: a guess would show a window shifted by the reader's time zone. Write the `+` of an offset as `%2B` in a URL, or it arrives as a space and is not an offset (the error says so).
+- **The window is half-open.** A row stamped exactly `start` is inside it; a row stamped exactly `end` is not, so two adjacent windows never count a row twice.
+- **A bound is optional where the endpoint allows it.** An absent or empty value is no bound, and `start=&end=` is the deliberate way to clear a window.
+- **`end` must be later than `start`** (for instants; whole days are different, see below). An `end` at or before the `start`, including the same instant written in two offsets, is a problem with `end`.
+- **Every problem is reported at once**, keyed by parameter, in the usual `422`: `{ "error": { "code": "validation_failed", "fields": { "start": ["…"], "end": ["…"] } } }`. A refused window is never silently dropped (which would draw every row as if it were the answer) and never remembered.
+
+A widget's `date_range` is the same window with whole days as its bounds: a calendar day written exactly `YYYY-MM-DD` (`2026-02-30`, `2026-1-5`, a time of day and plain text are refused). **Unlike an instant window, both days are included**: a person who picks Dec 1 to Dec 19 means both of those days, and `start=2026-12-19&end=2026-12-19` is a valid pick of the single day Dec 19. Only an `end` before the `start` is a problem with `end`. The widget is handed the two days exactly as picked.
+
+A widget's window is a pair, so one end alone is refused too (a `422` on the missing end). The parsers are `parse_window` (instants) and `parse_day_window` (days) in `plugins/umbral-admin/src/api/window.rs`: the same rules over a different notion of a bound.
+
+## Dashboard
+
+Four endpoints under `/api/dashboard` serve the dashboard widgets. The template admin's HTMX dashboard calls the same four, so a request carrying `HX-Request: true` is still answered with the widget's HTML fragment; everything below is what a client without that header gets. Every failure is the error envelope above (a `401` for no session, a `403` for a widget the viewer may not see, a `404` for an unknown one).
+
+### `GET /api/dashboard/catalog`
+
+The widgets this viewer may see, in the order and at the size they arranged them, each with the filters it declares, so a client can draw the controls and the grid before it has fetched a payload:
+
+```json
+[{
+  "key": "orders_by_status", "title": "Orders", "kind": "bar",
+  "default_span": { "cols": 6, "rows": 2 },
+  "span": { "cols": 12, "rows": 2 },
+  "filters": [
+    { "key": "period", "label": "Period", "kind": "period", "default": "30d",
+      "presets": [{ "value": "7d", "label": "7d" }, { "value": "30d", "label": "30d" }] },
+    { "key": "status", "label": "Status", "kind": "choice", "default": null,
+      "options": [{ "value": "open", "label": "Open" }, { "value": "paid", "label": "Paid" }] }
+  ]
+}]
+```
+
+`default_span` is the size the widget was registered with and never carries a saved size (a client resets an arrangement to it); `span` is the size in force for this viewer: the span they saved for the widget, otherwise `default_span`. Always draw the tile from `span`. The order of the list is the viewer's saved order: widgets they placed come first, in their order and at their size, then every other widget in registration order, so a newly installed plugin's widget appears rather than vanishing. A saved entry for a widget that no longer exists, or that the viewer may not see, is ignored, and a saved size that `PUT /dashboard/layout` would refuse (off the 12-column grid, or no rows) is not drawn: that widget keeps its default size at its saved position, a warning names the user and the widget, and the viewer's next save replaces it, so old data never fails the dashboard and the read side only hands out spans the write side accepts. The template dashboard applies the same saved layout through the same function, so the two admins agree.
+
+| Filter `kind` | Query it writes | Notes |
+|---|---|---|
+| `period` | `?period=7d` | `presets` lists the chips. |
+| `date_range` | `?start=2026-01-01&end=2026-01-31` | Whole days written `YYYY-MM-DD`, read by the same rules as the audit trail's window: see [Date windows](#date-windows). Both ends or neither (both empty clears it). **Both days are included** (`start=2026-12-19&end=2026-12-19` is the one day, Dec 19); a day that is not a calendar day, an `end` before the `start`, or one end alone is a `422`. |
+| `datetime_range` | `?start=2026-03-01T08:00:00%2B03:00&end=2026-03-01T17:30:00%2B03:00` | The same `start` and `end` as `date_range` (one control, one pair of names), read by the same parser as the audit trail: see [Date windows](#date-windows). Both ends or neither (both empty clears it). A widget declares one range filter, not both: they share the parameters, and declaring two panics when the widget is built. |
+| `choice` | `?<key>=<value>` | `options` lists the values. |
+
+A line chart that declares no filters of its own still advertises the historic period strip.
+
+### `GET /api/dashboard/widgets/{key}/data`
+
+Computes one widget. Each filter is read from the query string, else from what this user last picked (the pick is remembered per user and widget), else its default.
+
+```json
+{
+  "key": "orders_by_status", "kind": "bar", "title": "Orders",
+  "payload": { "series": [], "x_type": "t" },
+  "exportable": true,
+  "filters": [
+    { "key": "period", "label": "Period", "kind": "period", "default": "30d", "presets": [], "active": "7d" },
+    { "key": "window", "label": "Date and time range", "kind": "datetime_range", "default": null,
+      "active_start": "2026-03-01T08:00:00+03:00", "active_end": "2026-03-01T17:30:00+03:00" }
+  ]
+}
+```
+
+`filters` is what is in force for this request, so a client draws the controls from the answer rather than guessing which default won: `active` for a period or a choice, `active_start` / `active_end` for a range (as the client sent them). A field with nothing in force is absent. A `datetime_range` or `date_range` the server cannot honour (see [Date windows](#date-windows)) is a `422` with `fields.start` and/or `fields.end`, on this endpoint and on the export, before anything is computed; the refused value is not saved as the user's pick. `exportable` says whether the widget has rows to export (a KPI, a card and a feed do not). The `payload` shape depends on the widget's `kind`; see [Dashboard widgets](/docs/v0.0.1/admin/widgets).
+
+### `GET /api/dashboard/widgets/{key}/export.csv`
+
+The file itself, computed from the same resolved filters as the data answer, so the download is the chart you are looking at. A widget with no rows to export is a `404`.
+
+### `GET` and `PUT /api/dashboard/layout`
+
+The viewer's saved layout: `GET` returns the stored JSON array (`[]` until they save one) and `PUT` replaces it. `PUT` needs the CSRF token like every mutation.
+
+A layout is an array of `{ "key": "orders_by_status", "span": { "cols": 6, "rows": 2 } }`, in the order the widgets should appear: `cols` is a whole number from 1 to 12 (the grid is 12 columns wide) and `rows` from 1 to 255. A body that is not JSON is a `400`. Anything else wrong is the usual `422`, every problem reported at once, keyed by the entry's position: `{ "error": { "code": "validation_failed", "fields": { "layout[1]": ["`span.cols` must be a whole number from 1 to 12."] } } }`. That covers an entry without a `key` or a `span`, a `span` off the grid, a widget named twice, and a `key` that names no widget **or** a widget the viewer may not see (both are `"Unknown widget."`, so the answer does not reveal which hidden widgets exist). Writing is stricter than reading: a stored entry for a widget that has since gone is ignored when the dashboard is drawn, but is never accepted. Nothing is saved when anything is refused, and what is stored is the validated layout, not the bytes sent. `[]` is valid and resets the viewer to the default arrangement.
+
+## See also
+
+- Design: `docs/superpowers/specs/2026-12-23-admin-spa-design.md` and `docs/admin-backend/backend-prd.md` (sections 5 to 9).
+- [Custom admin views](/docs/v0.0.1/admin/custom-views) and [Dashboard widgets](/docs/v0.0.1/admin/widgets), which the same API serves as JSON.

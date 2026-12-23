@@ -1,0 +1,7 @@
+{
+  "body": {
+    "ok": true
+  },
+  "request": "PUT /admin/api/dashboard/layout",
+  "status": 200
+}

@@ -1,0 +1,99 @@
+{
+  "body": [
+    {
+      "default_span": {
+        "cols": 3,
+        "rows": 1
+      },
+      "filters": [
+        {
+          "default": "30d",
+          "key": "period",
+          "kind": "period",
+          "label": "Period",
+          "presets": [
+            {
+              "label": "7d",
+              "value": "7d"
+            },
+            {
+              "label": "30d",
+              "value": "30d"
+            },
+            {
+              "label": "90d",
+              "value": "90d"
+            }
+          ]
+        },
+        {
+          "default": null,
+          "key": "status",
+          "kind": "choice",
+          "label": "Status",
+          "options": [
+            {
+              "label": "Open",
+              "value": "open"
+            },
+            {
+              "label": "Paid",
+              "value": "paid"
+            }
+          ]
+        }
+      ],
+      "key": "orders",
+      "kind": "bar",
+      "span": {
+        "cols": 3,
+        "rows": 1
+      },
+      "title": "Orders"
+    },
+    {
+      "default_span": {
+        "cols": 3,
+        "rows": 1
+      },
+      "filters": [
+        {
+          "default": null,
+          "key": "window",
+          "kind": "datetime_range",
+          "label": "Date and time range"
+        }
+      ],
+      "key": "deploys",
+      "kind": "bar",
+      "span": {
+        "cols": 3,
+        "rows": 1
+      },
+      "title": "Deploys"
+    },
+    {
+      "default_span": {
+        "cols": 4,
+        "rows": 2
+      },
+      "filters": [
+        {
+          "default": null,
+          "key": "range",
+          "kind": "date_range",
+          "label": "Date range"
+        }
+      ],
+      "key": "daily",
+      "kind": "bar",
+      "span": {
+        "cols": 4,
+        "rows": 2
+      },
+      "title": "Daily"
+    }
+  ],
+  "request": "GET /admin/api/dashboard/catalog",
+  "status": 200
+}

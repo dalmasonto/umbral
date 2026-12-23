@@ -1,0 +1,40 @@
+{
+  "body": {
+    "action": "update",
+    "actor": null,
+    "after_unavailable": true,
+    "at": "<timestamp>",
+    "changes": [
+      {
+        "field": "code",
+        "redacted": true
+      },
+      {
+        "before": "Old",
+        "field": "label"
+      }
+    ],
+    "erased": false,
+    "fields": [
+      "code",
+      "label"
+    ],
+    "id": 4,
+    "model": {
+      "label": "CtShelf",
+      "table": "ctshelf",
+      "target": "model"
+    },
+    "record": {
+      "exists": false,
+      "id": "1",
+      "label": null,
+      "table": "ctshelf",
+      "target": "model"
+    },
+    "scope": null,
+    "source": null
+  },
+  "request": "GET /admin/api/audit/4",
+  "status": 200
+}
