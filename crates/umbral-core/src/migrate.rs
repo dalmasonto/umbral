@@ -424,7 +424,7 @@ pub struct ModelMeta {
     /// `#[serde(default)]` so snapshots written before this field deserialize.
     #[serde(default)]
     pub str_template: Option<String>,
-    /// Lucide icon slug from `Model::ICON`. Defaults to `"database"`.
+    /// Lucide icon slug from `Model::ICON`. Defaults to `"table"`.
     #[serde(default = "default_icon")]
     pub icon: String,
     /// Database alias from `Model::DATABASE`, when set. `None` means
@@ -649,7 +649,7 @@ pub struct M2MRelation {
 }
 
 fn default_icon() -> String {
-    "database".to_string()
+    "table".to_string()
 }
 
 /// Serde default for [`Operation::CreateM2MTable`]'s `parent_ty` /

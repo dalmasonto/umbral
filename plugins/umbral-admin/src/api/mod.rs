@@ -52,7 +52,7 @@ mod error;
 mod gate;
 mod history;
 mod inline_rows;
-mod labels;
+pub(crate) mod labels;
 mod list;
 mod model;
 mod nav;

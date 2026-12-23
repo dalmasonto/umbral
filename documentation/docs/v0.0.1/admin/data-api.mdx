@@ -94,7 +94,7 @@ The sidebar tree: models grouped under the plugin that owns them, then your cust
 ```json
 {
   "apps": [
-    { "plugin": "blog", "label": "blog", "models": [
+    { "plugin": "blog", "label": "Blog", "models": [
       { "table": "post", "label": "Posts", "icon": "file-text", "perms": { "view": true, "add": true, "change": true, "delete": false } }
     ] }
   ],
@@ -103,6 +103,8 @@ The sidebar tree: models grouped under the plugin that owns them, then your cust
   ]
 }
 ```
+
+A group's `label` is the plugin's key as a title (`blog` is "Blog", `plugin_directory` is "Plugin Directory"), with the acronyms spelled out (`oauth` is "OAuth", `rest` is "REST", `openapi` is "OpenAPI"); the System plugins page names each plugin with the same function. A model's `label` is the one you gave `AdminModel::label(..)`, else its display name as a plural in sentence case (`CouponCategory` is "Coupon categories"; a handful of irregular words are in a table and the rest follow the usual suffix rules, so a word it gets wrong is named with `label(..)`). The default `icon` is `table`.
 
 Add `?counts=1` to include a `count` per model. Counts cost one query per model, so they are off by default.
 

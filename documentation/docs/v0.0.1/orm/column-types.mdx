@@ -134,7 +134,7 @@ These four attributes configure the model as a whole. They go **on the struct**,
 | `#[umbral(table = "...")]` | Override the snake_case-of-struct-name table default. |
 | `#[umbral(plugin = "...")]` | Prefix the table with the plugin namespace (`blog_post`). Skipped silently when `plugin = "app"` since that's the implicit user-binary namespace. |
 | `#[umbral(display = "...")]` | Human label shown in the admin sidebar. Defaults to the struct name. |
-| `#[umbral(icon = "...")]` | Lucide icon slug. Defaults to `database`. |
+| `#[umbral(icon = "...")]` | Lucide icon slug. Defaults to `table`. |
 
 ```rust
 // ← Struct-level attributes go HERE, above the struct keyword
@@ -300,7 +300,7 @@ pub struct Post {
 | `table = "..."` | SQL table name. Default: snake_case of struct ident. |
 | `plugin = "..."` | Table prefix (`blog_post`). `plugin = "app"` is a no-op since `"app"` is the implicit user-binary namespace. |
 | `display = "..."` | Sidebar label in the admin. Default: struct name. |
-| `icon = "..."` | Lucide icon slug. Default: `"database"`. |
+| `icon = "..."` | Lucide icon slug. Default: `"table"`. |
 
 ### `#[derive(Form)]` - request-boundary validation
 

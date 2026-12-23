@@ -146,10 +146,10 @@ pub struct AuthUser {
 
 | Attribute | Default | Effect |
 |---|---|---|
-| `display = "Users"` | Struct name (`"AuthUser"`) | Sidebar label for this model |
-| `icon = "users"` | `"database"` | Lucide icon slug shown beside the label |
+| `display = "User"` | Struct name (`"AuthUser"`) | The model's name in the singular. The sidebar lists it as a plural in sentence case (`"AuthUser"` is "Auth users", `"CouponCategory"` is "Coupon categories"); the plural is a small table of irregular words plus the usual suffix rules, so a word it gets wrong is named with `AdminModel::label(...)` |
+| `icon = "users"` | `"table"` | Lucide icon slug shown beside the label |
 
-The values flow through `Model::DISPLAY` and `Model::ICON` into `ModelMeta` and from there into the auto-discovery path of `AdminRegistry::apps()`. An explicit `AdminModel::label(...)` or `AdminModel::icon(...)` call on a registered `AdminModel` overrides the struct-level defaults.
+The values flow through `Model::DISPLAY` and `Model::ICON` into `ModelMeta` and from there into the auto-discovery path of `AdminRegistry::apps()`. An explicit `AdminModel::label(...)` or `AdminModel::icon(...)` call on a registered `AdminModel` overrides the struct-level defaults, and registering a model without a `label(...)` does not rename it: it is listed under the same default name as a model you never registered. Each plugin's group in the sidebar is titled from its key (`ecommerce` is "Ecommerce", `oauth` is "OAuth", `rest` is "REST").
 
 Any valid [Lucide icon name](https://lucide.dev/icons/) works. Unknown names are silently ignored by Lucide's runtime.
 

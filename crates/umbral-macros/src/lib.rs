@@ -1750,7 +1750,7 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
         bare_name
     };
     // Gap 44: DISPLAY defaults to the struct name; overridden by
-    // `#[umbral(display = "...")]`. ICON defaults to `"database"`;
+    // `#[umbral(display = "...")]`. ICON defaults to `"table"`;
     // overridden by `#[umbral(icon = "...")]`.
     let display_lit = struct_attr
         .display
@@ -1759,7 +1759,7 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
         Some(tmpl) => quote! { ::core::option::Option::Some(#tmpl) },
         None => quote! { ::core::option::Option::None },
     };
-    let icon_lit = struct_attr.icon.unwrap_or_else(|| "database".to_string());
+    let icon_lit = struct_attr.icon.unwrap_or_else(|| "table".to_string());
     let database_tokens = match struct_attr.database {
         Some(alias) => quote! { ::core::option::Option::Some(#alias) },
         None => quote! { ::core::option::Option::None },

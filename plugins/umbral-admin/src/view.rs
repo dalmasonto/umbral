@@ -93,7 +93,7 @@ pub(crate) async fn sidebar_apps(
                 .map(|r| SidebarModel {
                     table: r.model.table.clone(),
                     label: r.label.clone(),
-                    icon: r.icon.clone().unwrap_or_else(|| "database".to_string()),
+                    icon: r.icon.clone().unwrap_or_else(|| "table".to_string()),
                 })
                 .collect(),
         })

@@ -26,6 +26,7 @@ use umbral::web::{HeaderMap, Json};
 
 use super::error::ApiError;
 use super::gate;
+use super::labels;
 use crate::AdminState;
 use crate::discovery::discover_models;
 use crate::permcheck::{self, AdminPerms};
@@ -109,7 +110,7 @@ pub(crate) async fn nav(
                     let mut model = json!({
                         "table": reg.model.table,
                         "label": reg.label,
-                        "icon": reg.icon.clone().unwrap_or_else(|| "database".to_string()),
+                        "icon": reg.icon.clone().unwrap_or_else(|| "table".to_string()),
                         "perms": {
                             "view": perms.can_view,
                             "add": perms.can_add,
@@ -126,7 +127,7 @@ pub(crate) async fn nav(
                     model
                 })
                 .collect();
-            json!({ "plugin": owner, "label": owner, "models": models })
+            json!({ "plugin": owner, "label": labels::plugin_title(owner), "models": models })
         })
         .collect();
 
