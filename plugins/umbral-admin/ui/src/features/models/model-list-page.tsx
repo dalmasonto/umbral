@@ -11,17 +11,16 @@ import { formatNumber } from "@/lib/format";
 import { RecordSheet } from "@/features/records/record-sheet";
 import { parseSheetState, withSheet } from "@/lib/links";
 import { useModelList, useModelSchema } from "@/features/models/api";
-import { bulkActionsFor, needsConfirm, rowActionsFor } from "@/features/models/actions";
+import { bulkActionsFor, rowActionsFor } from "@/features/models/actions";
 import { BulkBar } from "@/features/models/bulk-bar";
 import { Cell } from "@/features/models/cells";
-import { ConfirmActionDialog, type PendingAction } from "@/features/models/confirm-action-dialog";
 import { DataTable, type Row } from "@/features/models/data-table";
 import { ListToolbar } from "@/features/models/list-toolbar";
 import { RowActions } from "@/features/models/row-actions";
-import { useActionRunner } from "@/features/models/use-action-runner";
+import { useConfirmedAction } from "@/features/models/use-confirmed-action";
 import { parseListParams, withListChange, type ListParams } from "@/features/models/list-params";
 import { Pager } from "@/features/models/pager";
-import { EMPTY_SELECTION, bulkTarget, selectAllMatching, selectionCount, togglePage, toggleRow, type BulkTarget, type Selection } from "@/features/models/selection";
+import { EMPTY_SELECTION, bulkTarget, selectAllMatching, selectionCount, togglePage, toggleRow, type Selection } from "@/features/models/selection";
 import { SelectionBanner } from "@/features/models/selection-banner";
 import { readTablePrefs, writeTablePrefs, type TablePrefs } from "@/features/models/table-prefs";
 
@@ -79,13 +78,9 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
     setSearch((current) => withSheet(current, { mode, record: String(row[schema.pk]) }));
 
   // Actions: ask first when the action says so (and always for a destructive one), then run and refresh.
-  const runner = useActionRunner({ table, noun, onSuccess: () => setSelection(EMPTY_SELECTION) });
-  const [pending, setPending] = useState<PendingAction | null>(null);
+  const actions = useConfirmedAction({ table, noun, onSuccess: () => setSelection(EMPTY_SELECTION) });
   const matchQuery = { search: params.search, filters: params.filters, trash: params.trash };
-  const requestAction = (action: ModelAction, target: BulkTarget, count: number) => {
-    if (needsConfirm(action)) setPending({ action, target, count });
-    else runner.mutate({ action, target });
-  };
+  const requestAction = actions.request;
   const runRowAction = (action: ModelAction, row: Row) => {
     // View and edit are navigation: they open the Sheet. Everything else runs on the server.
     if (action.key === "view") openRecord(row, "preview");
@@ -246,19 +241,11 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
       <BulkBar
         count={selectedCount}
         actions={bulkActions}
-        busy={runner.isPending}
+        busy={actions.busy}
         onRun={(action) => requestAction(action, bulkTarget(selection, matchQuery), selectedCount)}
         onClear={() => setSelection(EMPTY_SELECTION)}
       />
-      <ConfirmActionDialog
-        pending={pending}
-        noun={noun}
-        onCancel={() => setPending(null)}
-        onConfirm={() => {
-          if (pending) runner.mutate({ action: pending.action, target: pending.target });
-          setPending(null);
-        }}
-      />
+      {actions.dialog}
     </div>
   );
 }

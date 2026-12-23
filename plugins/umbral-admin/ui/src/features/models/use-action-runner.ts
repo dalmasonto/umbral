@@ -26,7 +26,7 @@ export function useActionRunner({ table, noun, onSuccess }: { table: string; nou
   };
 
   return useMutation({
-    mutationFn: ({ action, target }: { action: ModelAction; target: BulkTarget }) =>
+    mutationFn: ({ action, target }: { action: ModelAction; target: BulkTarget; inDialog?: boolean }) =>
       api.postForResult<RunActionResponse>(
         `/models/${encodeURIComponent(table)}/actions/${encodeURIComponent(action.key)}`,
         target,
@@ -36,8 +36,9 @@ export function useActionRunner({ table, noun, onSuccess }: { table: string; nou
       applyActionOutcome(outcome, { action, noun }, effects);
       onSuccess?.(action);
     },
-    onError: (error, { action }) => {
-      toast.error(`${action.label} failed: ${describeActionError(error)}`);
+    // A failure of an action run from a confirm dialog is shown in that dialog, where the person is looking.
+    onError: (error, { action, inDialog }) => {
+      if (!inDialog) toast.error(`${action.label} failed: ${describeActionError(error)}`);
     },
   });
 }

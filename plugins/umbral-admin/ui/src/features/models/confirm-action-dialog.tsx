@@ -28,11 +28,17 @@ export interface PendingAction {
 export function ConfirmActionDialog({
   pending,
   noun,
+  busy = false,
+  error = null,
   onCancel,
   onConfirm,
 }: {
   pending: PendingAction | null;
   noun: string;
+  /** The action is running: Confirm is off and the dialog stays open until it answers. */
+  busy?: boolean;
+  /** Why the action was refused, shown here with nothing changed. */
+  error?: string | null;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -52,9 +58,22 @@ export function ConfirmActionDialog({
                 </span>
               </AlertDialogDescription>
             </AlertDialogHeader>
+            {error && (
+              <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+                {error}
+              </p>
+            )}
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction className={cn(buttonVariants({ variant: destructive ? "destructive" : "default" }))} onClick={onConfirm}>
+              <AlertDialogAction
+                disabled={busy}
+                className={cn(buttonVariants({ variant: destructive ? "destructive" : "default" }))}
+                onClick={(event) => {
+                  // Keep the dialog open until the server has answered: a refusal is shown in it.
+                  event.preventDefault();
+                  onConfirm();
+                }}
+              >
                 {pending.action.label}
               </AlertDialogAction>
             </AlertDialogFooter>

@@ -270,3 +270,35 @@ describe("the pencil", () => {
     await waitFor(() => expect(router.state.location.search).toBe("?record=1&mode=edit"));
   });
 });
+
+describe("a refused confirmation", () => {
+  it("keeps the dialog open with the server's reason, and removes nothing; Cancel closes it", async () => {
+    const api = server({ [DELETE]: () => envelope(409, "conflict", "This post is referenced by 3 comments.") });
+    renderApp({ api, entries: ["/staff/app/models/post"] });
+    await table();
+
+    await openMenu("Hello world");
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Delete failed: This post is referenced by 3 comments.");
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    // The failure belongs in the dialog the person is looking at, not also in a toast behind it.
+    expect(screen.queryByText(/Delete failed/, { selector: "[data-sonner-toast] *" })).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(posts(api, "delete")).toHaveLength(1);
+  });
+
+  it("closes by itself when the action succeeds", async () => {
+    const api = server({ [DELETE]: () => toastResult("Deleted 1 post.") });
+    renderApp({ api, entries: ["/staff/app/models/post"] });
+    await table();
+    await openMenu("Hello world");
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("Deleted 1 post.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  });
+});
