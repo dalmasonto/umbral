@@ -87,6 +87,9 @@ pub(crate) async fn schema(
         "icon": icon,
         "pk": pk.name,
         "soft_delete": meta.soft_delete,
+        // Whether a search can find anything: a model with no searchable column
+        // refuses a `search`, so a client leaves the search box out.
+        "searchable": !crate::rows::effective_search_fields_owned(cfg, meta).is_empty(),
         "password_field": password_field,
         "perms": {
             "view": cx.perms.can_view,

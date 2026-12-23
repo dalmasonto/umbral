@@ -36,6 +36,7 @@ use umbral::orm::DynQuerySet;
 use umbral::web::{HeaderMap, IntoResponse, Json, Response, StatusCode};
 
 use super::error::ApiError;
+use super::list::refusal_fields;
 use super::model::{self, ModelCx};
 use super::records::{delete_failure, scalar_id};
 use super::{actions, csrf};
@@ -44,7 +45,7 @@ use crate::config::{Action, ActionInvocation, ActionResult};
 use crate::discovery::pk_column;
 use crate::handlers::actions::resolve_actions;
 use crate::permcheck::Action as Perm;
-use crate::rows::list_queryset;
+use crate::rows::{ColumnFilter, list_queryset};
 
 /// `all_matching` (and `ids`) resolve to at most this many rows.
 const ALL_MATCHING_CAP: usize = 10_000;
@@ -59,9 +60,10 @@ enum Selection {
     Ids(Vec<String>),
     AllMatching {
         search: Option<String>,
-        /// `(field, value)` with several values comma-joined, the list query's
-        /// own vocabulary.
-        filters: Vec<(String, String)>,
+        /// What the list's filters would be: a field and the values it may
+        /// equal. An array stays the list it is (never comma-joined); a single
+        /// string is the comma list older callers send.
+        filters: Vec<ColumnFilter>,
         trash: bool,
     },
 }
@@ -264,14 +266,16 @@ fn parse_all_matching(value: &Value) -> Result<Selection, ApiError> {
                 match raw {
                     Value::Null => {}
                     Value::String(s) if s.is_empty() => {}
-                    Value::String(s) => filters.push((field.clone(), s.clone())),
+                    Value::String(s) => {
+                        filters.push(ColumnFilter::from_comma_list(field.clone(), s));
+                    }
                     Value::Array(items) => {
                         let parts: Option<Vec<String>> = items.iter().map(scalar_id).collect();
                         let Some(parts) = parts else {
                             return Err(invalid(&key, "Expected a value or a list of values."));
                         };
                         if !parts.is_empty() {
-                            filters.push((field.clone(), parts.join(",")));
+                            filters.push(ColumnFilter::new(field.clone(), parts));
                         }
                     }
                     _ => return Err(invalid(&key, "Expected a value or a list of values.")),
@@ -337,10 +341,18 @@ async fn resolve_rows(
             filters,
             trash,
         } => {
-            let Some(counting) = list_queryset(meta, search.as_deref(), cfg, &filters, trash)
-            else {
-                return Ok(Vec::new());
+            // A filter or search the admin cannot honour is refused, never
+            // dropped: dropping it would run the action on every row.
+            let refuse = |refusal| ApiError::Validation {
+                fields: refusal_fields(
+                    refusal,
+                    |f| format!("all_matching.filters.{f}"),
+                    "all_matching.search",
+                ),
+                non_field: Vec::new(),
             };
+            let counting =
+                list_queryset(meta, search.as_deref(), cfg, &filters, trash).map_err(refuse)?;
             let total = counting
                 .count()
                 .await
@@ -355,10 +367,8 @@ async fn resolve_rows(
                     )],
                 });
             }
-            let Some(fetching) = list_queryset(meta, search.as_deref(), cfg, &filters, trash)
-            else {
-                return Ok(Vec::new());
-            };
+            let fetching =
+                list_queryset(meta, search.as_deref(), cfg, &filters, trash).map_err(refuse)?;
             let rows = fetching
                 .select_cols(std::slice::from_ref(&pk.name))
                 .order_by_col(&pk.name, false)

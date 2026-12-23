@@ -140,7 +140,11 @@ An inline is a child model's rows edited on the parent (see [Inline rows](#inlin
 The changelist in one response: the columns, a page of rows as typed JSON (numbers stay numbers, booleans stay booleans, and the primary key is always present), the filter facets, the pager, and the actions each row offers.
 
 ```bash
-curl -b cookies.txt 'http://localhost:8000/admin/api/models/post?search=rust&filter_status=live,draft&sort=title&order=asc&page=2&page_size=25'
+curl -b cookies.txt -G 'http://localhost:8000/admin/api/models/post' \
+  --data-urlencode 'search=rust' \
+  --data-urlencode 'filter_status[]=live' --data-urlencode 'filter_status[]=draft' \
+  --data-urlencode 'sort=title' --data-urlencode 'order=asc' \
+  --data-urlencode 'page=2' --data-urlencode 'page_size=25'
 ```
 
 ```json
@@ -157,12 +161,15 @@ curl -b cookies.txt 'http://localhost:8000/admin/api/models/post?search=rust&fil
 | Parameter | Meaning |
 |---|---|
 | `search` (or `q`) | Substring match over the model's search fields. |
-| `filter_<field>=a,b` | Keep rows where the field equals any of the comma-separated values. |
+| `filter_<field>[]=a` | Keep rows where the field equals any of the values. Send one parameter per value (`filter_status[]=live&filter_status[]=draft`; in a browser, `params.append("filter_status[]", value)`). **Every value is taken exactly as sent**, so a value that contains a comma, such as a `String` key like `east,01`, is named exactly. It works on any column the API may expose, a foreign key included. |
+| `filter_<field>=a,b` | The older spelling: a single plain parameter is a comma list, "a or b". A plain parameter that appears twice or more is read as the bracket form (verbatim, no comma splitting). |
 | `sort`, `order` | Sort by a column, `asc` (default) or `desc`. Without them the model's configured ordering applies. |
 | `page`, `page_size` | Page number (clamped to the last page) and size (1 to 200). |
 | `trash=1` | A soft-delete model's trash instead of its live rows. |
 
-This is a stateless read: it never redirects to a saved view and never stores your preferences. Search, filter and sort only ever apply to columns the API may expose, so a secret column cannot be probed through them. A foreign-key or many-to-many facet carries a `relation` instead of values, so the client fetches options on demand.
+This is a stateless read: it never redirects to a saved view and never stores your preferences. Search, filter and sort only ever apply to columns the API may expose, so a secret column cannot be probed through them.
+
+A part of the query the API cannot honour is **refused with a `422`, never dropped**: a `filter_<field>` on a field that does not exist or is not exposed, a `sort` that is not a sortable column (each answers `error.fields.filter_<field>` or `error.fields.sort` with `["Unknown field."]`, the same words for a missing column and a hidden one, so a hidden column cannot be probed), and a `search` on a model with nothing searchable (`error.fields.search`: `["This list cannot be searched."]`). A dropped filter would show rows that ignore what the URL asks for, and "everything the list matches" would then mean every row. The answer carries `searchable`, and so does the schema, so a client leaves the search box out of a model that has nothing to search. A foreign-key or many-to-many facet carries a `relation` instead of values, so the client fetches options on demand.
 
 ## `GET /api/models/{table}/{id}`
 
@@ -253,7 +260,7 @@ The `actions` list in the schema, and `row_actions` in the list, name what the s
 { "all_matching": { "search": "", "filters": { "status": ["draft", "review"] }, "trash": false } }
 ```
 
-`ids` that name no row are dropped. `all_matching` is resolved on the server with the list's own search, filters and queryable-column rules, to at most 10,000 rows; more than that is a `422` with a `non_field` message and the action does not run. If nothing matches, the action is not run.
+`ids` that name no row are dropped. In `all_matching`, a filter value is an array (each element taken exactly as sent, so a key with a comma is exact) or a single string (a comma list, as in the list's older spelling). It is resolved on the server with the list's own search, filters and queryable-column rules, and a filter on a field that is unknown or not exposed, or a search on a model with nothing searchable, is a `422` (`error.fields."all_matching.filters.<field>"` / `"all_matching.search"`) and nothing runs, never a selection that ignores it. At most 10,000 rows; more than that is a `422` with a `non_field` message and the action does not run. If nothing matches, the action is not run.
 
 ```json
 { "result": { "kind": "toast", "level": "success", "message": "Published 2." }, "matched": 2 }

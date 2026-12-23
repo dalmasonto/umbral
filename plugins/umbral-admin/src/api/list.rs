@@ -6,16 +6,25 @@
 //! request, nothing is redirected and no preference is written.
 //!
 //! Parameters are the template admin's (`pagination::parse_list_params`):
-//! `search` (or `q`), `filter_<field>=a,b`, `sort`, `order=asc|desc`, `page`,
-//! `page_size` (clamped to 1..=200), plus `trash=1` for a soft-delete model.
+//! `search` (or `q`), `sort`, `order=asc|desc`, `page`, `page_size` (clamped to
+//! 1..=200), plus `trash=1` for a soft-delete model; and the filters, one
+//! `filter_<field>[]=<value>` per value (canonical: every value is verbatim),
+//! or `filter_<field>=a,b` (a comma list, kept for older callers); see
+//! `pagination::parse_column_filters`.
+//!
+//! A part of the query the admin cannot honour is a `422` naming it, never
+//! dropped: a filter on a field that is unknown or not exposed (the two read the
+//! same, so a hidden column cannot be probed), a `sort` that is not a sortable
+//! column, or a `search` on a model with nothing searchable. A dropped filter
+//! would widen what "everything the list matches" means.
 //!
 //! Search, filtering and sorting only ever touch queryable columns: a secret,
 //! private or masked column is silently excluded (see `rows::is_queryable_col`),
 //! so none of them can be used as a blind extraction oracle.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use serde_json::{Map, Value, json};
 use umbral::migrate::{Column, ModelMeta};
 use umbral::orm::{DynQuerySet, SqlType};
@@ -27,9 +36,9 @@ use super::{actions, labels, model};
 use crate::AdminState;
 use crate::config::{Action, AdminConfig};
 use crate::discovery::{find_model, pk_column};
-use crate::pagination::{Pagination, parse_list_params};
+use crate::pagination::{Pagination, parse_column_filters, parse_list_params};
 use crate::permcheck::{Action as Perm, AdminPerms};
-use crate::rows::{is_queryable_col, list_queryset};
+use crate::rows::{QueryRefusal, effective_search_fields_owned, is_queryable_col, list_queryset};
 use crate::view::{input_kind, sql_type_name};
 
 /// A facet lists at most this many distinct values; a column with more (a
@@ -40,7 +49,7 @@ pub(crate) async fn list(
     State(state): State<AdminState>,
     headers: HeaderMap,
     Path(table): Path<String>,
-    Query(params): Query<HashMap<String, String>>,
+    RawQuery(raw_query): RawQuery,
 ) -> Result<Json<Value>, ApiError> {
     let cx = model::resolve(&headers, &table, Perm::View).await?;
     let meta = &cx.meta;
@@ -50,15 +59,39 @@ pub(crate) async fn list(
         ApiError::Internal
     })?;
 
-    let (search, filters, sort_col, sort_order, page, page_size) =
-        parse_list_params(&params, cfg, pk);
+    // The query as ordered pairs: a filter may repeat a key, which a map would
+    // collapse to its last value.
+    let pairs: Vec<(String, String)> =
+        serde_urlencoded::from_str(raw_query.as_deref().unwrap_or(""))
+            .map_err(|e| ApiError::BadRequest(format!("The query string is malformed: {e}")))?;
+    let params: HashMap<String, String> = pairs.iter().cloned().collect();
+    let filters = parse_column_filters(&pairs);
+    let (search, _, sort_col, sort_order, page, page_size) = parse_list_params(&params, cfg, pk);
     // Only a soft-delete model has a trash view; the flag is ignored otherwise.
     let trash = meta.soft_delete && params.get("trash").is_some_and(|v| v == "1");
 
-    let total = match list_queryset(meta, search.as_deref(), cfg, &filters, trash) {
-        Some(qs) => qs.count().await.map_err(|e| internal("count", &table, e))? as usize,
-        None => 0,
+    // Refuse what cannot be honoured, all of it at once, before reading a row.
+    let mut refused = BTreeMap::new();
+    if !sort_col.is_empty() && !is_sortable(meta, &sort_col) {
+        refused.insert("sort".to_string(), vec![UNKNOWN_FIELD.to_string()]);
+    }
+    let counting = match list_queryset(meta, search.as_deref(), cfg, &filters, trash) {
+        Ok(qs) => Some(qs),
+        Err(refusal) => {
+            refused.extend(refusal_fields(refusal, |f| format!("filter_{f}"), "search"));
+            None
+        }
     };
+    let Some(counting) = counting.filter(|_| refused.is_empty()) else {
+        return Err(ApiError::Validation {
+            fields: refused,
+            non_field: Vec::new(),
+        });
+    };
+    let total = counting
+        .count()
+        .await
+        .map_err(|e| internal("count", &table, e))? as usize;
     let pager = Pagination::new(total, page, page_size);
 
     let display = model::display_columns(meta, cfg);
@@ -68,21 +101,20 @@ pub(crate) async fn list(
     }
     let order = effective_order(meta, cfg, pk, &sort_col, &sort_order);
 
-    let mut rows: Vec<Map<String, Value>> =
-        match list_queryset(meta, search.as_deref(), cfg, &filters, trash) {
-            None => Vec::new(),
-            Some(mut qs) => {
-                qs = qs.select_cols(&select);
-                for (col, descending) in &order {
-                    qs = qs.order_by_col(col, *descending);
-                }
-                qs.limit(pager.page_size as u64)
-                    .offset(pager.offset() as u64)
-                    .fetch_as_json()
-                    .await
-                    .map_err(|e| internal("rows", &table, e))?
-            }
-        };
+    let mut rows: Vec<Map<String, Value>> = {
+        // Validated above, so this cannot be refused.
+        let mut qs = list_queryset(meta, search.as_deref(), cfg, &filters, trash)
+            .map_err(|_| ApiError::Internal)?
+            .select_cols(&select);
+        for (col, descending) in &order {
+            qs = qs.order_by_col(col, *descending);
+        }
+        qs.limit(pager.page_size as u64)
+            .offset(pager.offset() as u64)
+            .fetch_as_json()
+            .await
+            .map_err(|e| internal("rows", &table, e))?
+    };
 
     // A foreign-key cell becomes a link target: `{ id, table, label }`.
     for name in &display {
@@ -125,7 +157,45 @@ pub(crate) async fn list(
         "row_actions": row_actions,
         "trash": trash,
         "soft_delete": meta.soft_delete,
+        "searchable": !effective_search_fields_owned(cfg, meta).is_empty(),
     })))
+}
+
+/// The one message for a filter or sort field that cannot be used, whether the
+/// field does not exist or exists and is hidden.
+pub(super) const UNKNOWN_FIELD: &str = "Unknown field.";
+
+/// A column the list may be sorted by.
+fn is_sortable(meta: &ModelMeta, name: &str) -> bool {
+    meta.fields
+        .iter()
+        .any(|c| c.name == name && is_queryable_col(c))
+}
+
+/// The `422` fields for a refused list query: one entry per refused filter, keyed
+/// by `filter_key(field)`, and one for a search that cannot be honoured, keyed
+/// `search_key`. Shared with the action runner's `all_matching`, which resolves
+/// rows through the same query.
+pub(super) fn refusal_fields(
+    refusal: QueryRefusal,
+    filter_key: impl Fn(&str) -> String,
+    search_key: &str,
+) -> BTreeMap<String, Vec<String>> {
+    let mut fields = BTreeMap::new();
+    match refusal {
+        QueryRefusal::Filters(names) => {
+            for name in names {
+                fields.insert(filter_key(&name), vec![UNKNOWN_FIELD.to_string()]);
+            }
+        }
+        QueryRefusal::NotSearchable => {
+            fields.insert(
+                search_key.to_string(),
+                vec!["This list cannot be searched.".to_string()],
+            );
+        }
+    }
+    fields
 }
 
 fn internal(what: &str, table: &str, e: impl std::fmt::Display) -> ApiError {
@@ -143,11 +213,7 @@ fn effective_order(
     sort_col: &str,
     sort_order: &str,
 ) -> Vec<(String, bool)> {
-    let sortable = |name: &str| {
-        meta.fields
-            .iter()
-            .any(|c| c.name == name && is_queryable_col(c))
-    };
+    let sortable = |name: &str| is_sortable(meta, name);
     let mut order: Vec<(String, bool)> = Vec::new();
     if !sort_col.is_empty() && sortable(sort_col) {
         order.push((sort_col.to_string(), sort_order == "desc"));
