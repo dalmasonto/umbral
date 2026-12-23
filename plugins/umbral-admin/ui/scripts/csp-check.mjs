@@ -62,6 +62,44 @@ const ROW_ACTIONS_REACHABLE = `(() => {
   return problems;
 })()`;
 
+/** An audit entry whose values are long unbroken text (a nanosecond timestamp, a UUID): the worst case for the change table's width. */
+const AUDIT_ROW = {
+  id: 1,
+  at: "2026-12-23T13:03:31.400834300Z",
+  action: "create",
+  actor: null,
+  model: { table: "cpost", label: "Posts", target: "model" },
+  record: { table: "cpost", id: "1", label: "First post", exists: true, target: "model" },
+  source: "admin",
+  scope: null,
+  erased: false,
+  after_unavailable: false,
+  fields: ["created_at", "updated_at", "token"],
+};
+const AUDIT_ENTRY = {
+  ...AUDIT_ROW,
+  changes: [
+    { field: "created_at", before: null, after: "2026-12-23T13:03:31.400834300Z" },
+    { field: "updated_at", before: "2026-12-22T09:00:00.123456789Z", after: "2026-12-23T13:03:31.400834300Z" },
+    { field: "token", before: null, after: "3f9a1c2e-7b4d-4e8a-9c01-5d2f6a7b8c90" },
+  ],
+};
+
+/** The audit entry's change table stays inside its panel, and the page does not scroll sideways (it ran 62px past the panel at 1280px). */
+const AUDIT_PANEL_FITS = `(() => {
+  const problems = [];
+  const page = document.documentElement;
+  if (page.scrollWidth > page.clientWidth + 1) problems.push("the page scrolls sideways: " + page.scrollWidth + "px of content in " + page.clientWidth + "px");
+  const table = [...document.querySelectorAll("table")].find((t) => t.querySelector("th")?.textContent === "Field");
+  const panel = table?.closest(".rounded-lg");
+  if (!table || !panel) return problems.concat(["the change table or its panel was not found"]);
+  const t = table.getBoundingClientRect();
+  const p = panel.getBoundingClientRect();
+  if (t.right > p.right + 0.5) problems.push("the change table runs " + Math.round(t.right - p.right) + "px past its panel");
+  for (const cell of table.querySelectorAll("td")) if (cell.scrollWidth > cell.clientWidth + 1) problems.push("a value is cut off in its cell: " + JSON.stringify(cell.textContent.slice(0, 40)));
+  return problems;
+})()`;
+
 // -- the screens, and what to do on each --------------------------------------------------------------------------
 const wait = (ms) => ({ wait: ms });
 const press = (key) => ({ keydown: key });
@@ -99,6 +137,7 @@ const SCREENS = [
   { name: "account menu open", path: "/admin/app/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
   { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED] },
   { name: "record sheet open", path: "/admin/app/models/cpost?record=1", steps: [wait(3000)] },
+  { name: "audit log, entry open, at 1280px", path: "/admin/app/system/audit?entry=1", viewport: [1280, 800], steps: [wait(2500)], checks: [AUDIT_PANEL_FITS] },
   { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)], checks: [MENU_LABELS_QUIET] },
 ];
 
@@ -113,7 +152,12 @@ function serve(dist) {
     const path = (req.url ?? "/").split("?")[0];
     if (path.startsWith(`${BASE}/api/`)) {
       const api = path.slice(`${BASE}/api`.length);
-      if (api === "/bootstrap") return json(res, 200, fixture("bootstrap.signed_in"));
+      if (api === "/bootstrap") {
+        const boot = fixture("bootstrap.signed_in");
+        return json(res, 200, { ...boot, capabilities: { ...boot.capabilities, audit_log: true, system: true } });
+      }
+      if (api === "/audit") return json(res, 200, { enabled: true, rows: [AUDIT_ROW], page: { page: 1, page_size: 50, total: 1, total_pages: 1 } });
+      if (api === "/audit/1") return json(res, 200, AUDIT_ENTRY);
       if (api === "/nav") return json(res, 200, fixture("nav"));
       if (api === "/search") return json(res, 200, { results: [], truncated: false });
       if (api === "/dashboard/catalog") return json(res, 200, CATALOG);
@@ -219,6 +263,8 @@ try {
 
   let total = 0;
   for (const screen of SCREENS) {
+    const [width, height] = screen.viewport ?? [1400, 1000];
+    await cdp.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await cdp.call("Page.navigate", { url: `http://127.0.0.1:${appPort}${screen.path}` });
     for (const step of screen.steps) {
       if (step.wait) await new Promise((r) => setTimeout(r, step.wait));
