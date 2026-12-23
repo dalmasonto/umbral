@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useNav } from "@/app/nav";
 import { useSchemaGraph } from "@/features/system/api";
 import { humanize } from "@/features/system/plugins-page";
-import { incomingKind, incomingOf, modelsInScope, onDeleteWords, outgoingKind, outgoingOf, pluginsOf, relationsInScope } from "@/features/system/schema-relations";
+import { incomingKind, incomingOf, modelsInScope, onDeleteWords, outgoingKind, outgoingOf, pluginsOf, relationsInScope, unopenableTargets } from "@/features/system/schema-relations";
 import type { SchemaGraph } from "@/lib/api-types";
 import { cn } from "@/lib/utils";
 
@@ -27,7 +27,26 @@ function SchemaBody({ graph }: { graph: SchemaGraph }) {
   const plugin = search.get("plugin");
   const scope = modelsInScope(graph, plugin);
   const labelOf = new Map(graph.nodes.map((node) => [node.table, node.label]));
+  const unopenable = unopenableTargets(graph);
   const centre = scope.find((node) => node.table === search.get("model")) ?? scope[0];
+  // The other end of a relation opens its own schema view, except a model the server says leads to the audit log (that
+  // has only the log) or nowhere (named, with no link).
+  const RelationName = ({ table }: { table: string }) => {
+    const name = labelOf.get(table) ?? table;
+    const target = unopenable.get(table);
+    if (target) {
+      return (
+        <EntityLink to={{ kind: "model", table, target }} className="font-medium">
+          {name}
+        </EntityLink>
+      );
+    }
+    return (
+      <TextLink to={`?${new URLSearchParams({ ...(plugin ? { plugin } : {}), model: table })}`} className="font-medium">
+        {name}
+      </TextLink>
+    );
+  };
   const selectedField = search.get("field");
   const update = (change: Record<string, string | null>) =>
     setSearch((current) => {
@@ -111,9 +130,7 @@ function SchemaBody({ graph }: { graph: SchemaGraph }) {
                       </button>
                     </td>
                     <td className="px-4 py-2">
-                      <TextLink to={`?${new URLSearchParams({ ...(plugin ? { plugin } : {}), model: edge.to })}`} className="font-medium">
-                        {labelOf.get(edge.to) ?? edge.to}
-                      </TextLink>
+                      <RelationName table={edge.to} />
                     </td>
                     <td className="px-4 py-2">{outgoingKind(edge)}</td>
                   </tr>
@@ -122,9 +139,7 @@ function SchemaBody({ graph }: { graph: SchemaGraph }) {
                   <tr key={`in:${edge.from}.${edge.field}`} className="border-t border-border">
                     <td className="px-4 py-2 text-muted-foreground">Linked from</td>
                     <td className="px-4 py-2">
-                      <TextLink to={`?${new URLSearchParams({ ...(plugin ? { plugin } : {}), model: edge.from })}`} className="font-medium">
-                        {labelOf.get(edge.from) ?? edge.from}
-                      </TextLink>
+                      <RelationName table={edge.from} />
                       <span className="ml-1.5 font-mono text-xs text-muted-foreground">{edge.field}</span>
                     </td>
                     <td className="px-4 py-2">{incomingKind(edge)}</td>

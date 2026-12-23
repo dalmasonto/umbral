@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { MigrationCounts, PluginInfo, PluginsPayload } from "@/lib/api-types";
-import { bootstrapPayload, envelope, json, renderApp, signedInServer } from "@/__tests__/harness";
+import { superuserBootstrap, envelope, json, renderApp, signedInServer } from "@/__tests__/harness";
 
 const counts = (over: Partial<MigrationCounts> = {}): MigrationCounts => ({ applied: 0, pending: 0, out_of_order: 0, applied_but_missing: 0, ...over });
 const plugin = (over: Partial<PluginInfo> = {}): PluginInfo => ({
@@ -16,7 +16,7 @@ const plugin = (over: Partial<PluginInfo> = {}): PluginInfo => ({
 });
 const payload = (plugins: PluginInfo[], over: Partial<PluginsPayload> = {}): PluginsPayload => ({ plugins, views: [], migrations_available: true, ...over });
 
-const superuser = bootstrapPayload({ user: { ...bootstrapPayload().user, is_superuser: true } });
+const superuser = superuserBootstrap();
 const server = (body: PluginsPayload | Response) =>
   signedInServer({ "GET /staff/api/bootstrap": () => json(200, superuser), "GET /staff/api/system/plugins": () => (body instanceof Response ? body : json(200, body)) });
 const open = ["/staff/app/system/plugins"];
@@ -73,6 +73,38 @@ describe("the plugins screen", () => {
 
     expect(screen.getByText("send-renewal-reminders")).toBeInTheDocument();
     expect(screen.getByText("Email members whose plan renews this week")).toBeInTheDocument();
+  });
+
+  it("a model whose reference leads to the audit log links there, whatever its table is called", async () => {
+    const trail = plugin({
+      name: "trail",
+      order: 3,
+      models: [{ table: "event_trail", label: "Audit log", target: "audit" }, { table: "note", label: "Notes", target: "model" }, { table: "tag", label: "Tags" }],
+    });
+    renderApp({ api: server(payload([plugin(), trail])), entries: open });
+    await userEvent.click(await screen.findByRole("row", { name: "Trail" }));
+
+    const models = (await screen.findByRole("heading", { name: /^Models/ })).closest("section")!;
+    expect(within(models).getByRole("link", { name: "Audit log" })).toHaveAttribute("href", "/staff/app/system/audit");
+    expect(within(models).getByRole("link", { name: "Notes" })).toHaveAttribute("href", "/staff/app/models/note");
+    // A reference that says nothing about where it leads is a model.
+    expect(within(models).getByRole("link", { name: "Tags" })).toHaveAttribute("href", "/staff/app/models/tag");
+  });
+
+  it("a model that is listed but has no screen is plain text with a caption, never a link, never a disabled one", async () => {
+    const admin = plugin({ name: "admin", order: 3, models: [{ table: "event_log", label: "Admin history", target: "none" }, { table: "note", label: "Notes", target: "model" }] });
+    renderApp({ api: server(payload([plugin(), admin])), entries: open });
+    await userEvent.click(await screen.findByRole("row", { name: "Admin" }));
+
+    const models = (await screen.findByRole("heading", { name: /^Models/ })).closest("section")!;
+    const name = within(models).getByText("Admin history");
+    expect(name.tagName).toBe("SPAN");
+    expect(within(models).queryByRole("link", { name: "Admin history" })).not.toBeInTheDocument();
+    expect(name).not.toHaveAttribute("aria-disabled");
+    // Same ink as its neighbour: it is drawn as real, not muted as if unavailable.
+    expect(name.className).not.toMatch(/muted/);
+    expect(within(models).getByText("Read through each record's History.")).toBeInTheDocument();
+    expect(within(models).getAllByRole("link")).toHaveLength(1);
   });
 
   it("the plugins it depends on are buttons that go to them, and the choice is in the URL", async () => {

@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { DatabaseInfo, DatabasesPayload, MigrationsPayload } from "@/lib/api-types";
-import { bootstrapPayload, envelope, json, renderApp, signedInServer } from "@/__tests__/harness";
+import { superuserBootstrap, envelope, json, renderApp, signedInServer } from "@/__tests__/harness";
 
 const db = (over: Partial<DatabaseInfo> = {}): DatabaseInfo => ({
   alias: "default",
@@ -26,7 +26,7 @@ const migrations = (over: Partial<MigrationsPayload> = {}): MigrationsPayload =>
   ...over,
 });
 
-const superuser = bootstrapPayload({ user: { ...bootstrapPayload().user, is_superuser: true } });
+const superuser = superuserBootstrap();
 function server(databases: DatabaseInfo[], mig: MigrationsPayload | Response = migrations()) {
   return signedInServer({
     "GET /staff/api/bootstrap": () => json(200, superuser),

@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { SchemaGraph, SchemaViews } from "@/lib/api-types";
-import { bootstrapPayload, json, renderApp, signedInServer } from "@/__tests__/harness";
+import { superuserBootstrap, json, renderApp, signedInServer } from "@/__tests__/harness";
 import { incomingOf, modelsInScope, outgoingKind, incomingKind, relationsInScope } from "@/features/system/schema-relations";
 
 const node = (table: string, label: string, plugin: string, over: Partial<SchemaGraph["nodes"][number]> = {}) => ({ table, label, plugin, database: "default", view: false, primary_key: "id", ...over });
@@ -33,7 +33,7 @@ describe("reading the graph", () => {
   });
 });
 
-const superuser = bootstrapPayload({ user: { ...bootstrapPayload().user, is_superuser: true } });
+const superuser = superuserBootstrap();
 const server = (extra: Record<string, () => Response>) => signedInServer({ "GET /staff/api/bootstrap": () => json(200, superuser), ...extra });
 
 beforeEach(() => window.localStorage.clear());
@@ -78,6 +78,55 @@ describe("the Schema screen", () => {
     renderApp({ api: server({ "GET /staff/api/schema/graph": () => json(200, lonely) }), entries: open });
     expect(await screen.findByText("This model has no relations to other models you can see.")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+});
+
+describe("a model whose reference leads to the audit log", () => {
+  // The table's name is arbitrary on purpose: the server says where a reference leads, and the screen never reads the name.
+  const withTrail: SchemaGraph = {
+    nodes: [
+      ...graph.nodes,
+      node("event_trail", "Audit log", "trail", { target: "audit" }),
+      node("admin_events", "Admin history", "admin", { target: "none" }),
+      node("note", "Notes", "club", { target: "model" }),
+    ],
+    edges: [
+      ...graph.edges,
+      { from: "membership", field: "last_event", to: "event_trail", kind: "fk", nullable: true, on_delete: "set_null" },
+      { from: "membership", field: "last_edit", to: "admin_events", kind: "fk", nullable: true, on_delete: "set_null" },
+    ],
+  };
+  const api = () => server({ "GET /staff/api/schema/graph": () => json(200, withTrail) });
+
+  it("is named in a relation as a link to the audit log, not to a schema view of it", async () => {
+    renderApp({ api: api(), entries: ["/staff/app/system/schema?model=membership"] });
+    const table = await screen.findByRole("table", { name: "Relations of Memberships" });
+    const row = within(table).getByRole("row", { name: /last_event/ });
+    expect(within(row).getByRole("link", { name: "Audit log" })).toHaveAttribute("href", "/staff/app/system/audit");
+    // Another model, same table: still a schema link.
+    expect(within(within(table).getByRole("row", { name: /account/ })).getByRole("link", { name: "Accounts" })).toHaveAttribute("href", "/staff/app/system/schema?model=account");
+  });
+
+  it("a model with no screen is named in plain text with its caption, with nothing to follow", async () => {
+    renderApp({ api: api(), entries: ["/staff/app/system/schema?model=membership"] });
+    const table = await screen.findByRole("table", { name: "Relations of Memberships" });
+    const row = within(table).getByRole("row", { name: /last_edit/ });
+    expect(within(row).getByText("Admin history")).toBeInTheDocument();
+    expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(row).getByText("Read through each record's History.")).toBeInTheDocument();
+  });
+
+  it("is never the centre: it is not offered, and asking for it in the address shows another model, with no way to open its records", async () => {
+    renderApp({ api: api(), entries: ["/staff/app/system/schema?model=event_trail"] });
+    expect(await screen.findByRole("table", { name: "Relations of Memberships" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Open records/ })).toHaveAttribute("href", "/staff/app/models/membership");
+    expect(document.querySelector('a[href$="/models/event_trail"]')).toBeNull();
+
+    await userEvent.click(screen.getByRole("combobox", { name: "Plugin" }));
+    // The plugin that owns only the trail has no model to show, so it is not a choice.
+    expect(screen.queryByRole("option", { name: "Trail" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Admin" })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Club" })).toBeInTheDocument();
   });
 });
 

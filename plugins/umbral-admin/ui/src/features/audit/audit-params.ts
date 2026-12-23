@@ -89,3 +89,6 @@ export function withAuditChange(current: URLSearchParams, change: Partial<{ filt
 
 /** The audit list filtered to one record: where "All changes to this record" goes. */
 export const auditForRecord = (table: string, id: string | number) => `${paths.audit}?${new URLSearchParams({ model: table, row: String(id) }).toString()}`;
+
+/** The audit list filtered to one model: where the list's History button goes. */
+export const auditForModel = (table: string) => `${paths.audit}?${new URLSearchParams({ model: table }).toString()}`;

@@ -8,6 +8,8 @@
  *
  * Paths are relative to the router's basename (`<admin_base>/app`).
  */
+import type { ModelTarget } from "@/lib/api-types";
+
 export type SheetMode = "preview" | "edit" | "create";
 
 export interface SheetState {
@@ -64,14 +66,19 @@ export function parseSheetState(search: URLSearchParams): SheetState | null {
 
 /** A reference to something the UI can link to. Servers send `{table, id, label}` for records. */
 export type EntityRef =
-  | { kind: "model"; table: string }
+  /**
+   * `target` comes from the server: `"audit"` leads to the audit log, since that table is not a generic model. `"none"`
+   * has nowhere to lead: `EntityLink` draws its name as plain text, and `entityPath` is never asked for it.
+   */
+  | { kind: "model"; table: string; target?: ModelTarget | undefined }
   | { kind: "record"; table: string; id: string | number; mode?: "preview" | "edit" }
   | { kind: "view"; path: string };
 
 export function entityPath(ref: EntityRef): string {
   switch (ref.kind) {
     case "model":
-      return paths.model(ref.table);
+      if (ref.target === "none") throw new Error(`"${ref.table}" has no page to link to; draw its name without a link`);
+      return ref.target === "audit" ? paths.audit : paths.model(ref.table);
     case "record":
       return paths.record(ref.table, ref.id, ref.mode);
     case "view":

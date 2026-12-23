@@ -6,6 +6,8 @@ import { EmptyState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useNav } from "@/app/nav";
+import { useBootstrapData } from "@/app/session";
+import { auditForModel } from "@/features/audit/audit-params";
 import type { ModelAction, ModelSchema } from "@/lib/api-types";
 import { formatNumber } from "@/lib/format";
 import { RecordSheet } from "@/features/records/record-sheet";
@@ -33,6 +35,7 @@ export function ModelListPage() {
 
 function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
   const nav = useNav();
+  const { capabilities } = useBootstrapData();
   const [search, setSearch] = useSearchParams();
   const perPage = schema.list.per_page;
   const params = useMemo(() => parseListParams(search, { pageSize: perPage }), [search, perPage]);
@@ -129,12 +132,23 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
             Model <code className="font-mono">{table}</code> in the <span className="font-medium text-foreground">{pluginLabel}</span> plugin
           </p>
         </div>
-        {schema.perms.add && (
-          <Button onClick={() => setSearch((current) => withSheet(current, { mode: "create" }))}>
-            <Icon name="plus" className="size-4" />
-            New {(schema.label_singular ?? "record").toLowerCase()}
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          {/* Only for a viewer who may read the audit log: a link that ends in "not allowed" is a dead end. */}
+          {capabilities.audit_log && (
+            <Button asChild variant="outline">
+              <Link to={auditForModel(table)}>
+                <Icon name="history" className="size-4" />
+                History
+              </Link>
+            </Button>
+          )}
+          {schema.perms.add && (
+            <Button onClick={() => setSearch((current) => withSheet(current, { mode: "create" }))}>
+              <Icon name="plus" className="size-4" />
+              New {(schema.label_singular ?? "record").toLowerCase()}
+            </Button>
+          )}
+        </div>
       </header>
 
       {schema.soft_delete && (

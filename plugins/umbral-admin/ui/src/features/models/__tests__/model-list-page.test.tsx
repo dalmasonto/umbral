@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
-import { envelope, json, listPayload, listRequests, modelSchema, postServer, renderApp } from "@/__tests__/harness";
+import { bootstrapPayload, envelope, json, listPayload, listRequests, modelSchema, postServer, renderApp } from "@/__tests__/harness";
 
 afterEach(() => window.localStorage.clear());
 
@@ -42,6 +42,29 @@ describe("the list", () => {
     renderApp({ api, entries: [open()] });
     await findTable();
     expect(Object.fromEntries(listRequests(api)[0]!)).toEqual({ page: "1", page_size: "50" });
+  });
+});
+
+describe("the History button", () => {
+  const viewing = (audit_log: boolean) => {
+    const api = postServer();
+    api.handlers["GET /staff/api/bootstrap"] = () => json(200, bootstrapPayload({ capabilities: { audit_log, system: false } }));
+    return api;
+  };
+
+  it("opens the audit log for this model, for someone who may read it", async () => {
+    renderApp({ api: viewing(true), entries: [open()] });
+    await findTable();
+    expect(screen.getByRole("link", { name: "History" })).toHaveAttribute("href", "/staff/app/system/audit?model=post");
+  });
+
+  it("is not drawn for anyone else: a link that ends in 'not allowed' is a dead end", async () => {
+    renderApp({ api: viewing(false), entries: [open()] });
+    await findTable();
+    expect(screen.queryByRole("link", { name: "History" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "History" })).not.toBeInTheDocument();
+    // The rest of the header is unaffected.
+    expect(screen.getByRole("button", { name: "New record" })).toBeInTheDocument();
   });
 });
 

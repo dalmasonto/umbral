@@ -31,6 +31,17 @@ export function EntityLink({ to, deleted = false, className, children, ...props 
       </span>
     );
   }
+  // A model the server lists but gives no screen (`target: "none"`): its name in the same ink and weight as its
+  // neighbours, no underline, and a caption saying where its content lives so the missing link is not a puzzle.
+  // Plain text, not a disabled link: the table is real, it just has no page.
+  if (to.kind === "model" && to.target === "none") {
+    return (
+      <>
+        <span className={className}>{children}</span>
+        <span className="ml-2 text-xs text-muted-foreground">Read through each record's History.</span>
+      </>
+    );
+  }
   return (
     <Link
       to={entityPath(to)}

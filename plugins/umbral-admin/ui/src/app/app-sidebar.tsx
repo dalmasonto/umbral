@@ -35,7 +35,7 @@ import {
 import { UserAvatar } from "@/components/user-avatar";
 import { useNav } from "@/app/nav";
 import { useBootstrapData, useLogout } from "@/app/session";
-import type { NavApp, NavModel, NavViewGroup } from "@/lib/api-types";
+import type { Capabilities, NavApp, NavModel, NavViewGroup } from "@/lib/api-types";
 import { paths } from "@/lib/links";
 import { isThemeChoice } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-provider";
@@ -107,24 +107,28 @@ function ViewGroup({ group, pathname }: { group: NavViewGroup; pathname: string 
 }
 
 /**
- * The built-in system screens, for superusers. A screen is listed here only once it exists: a link to a page that is
- * not there is a dead end.
+ * The built-in System screens, each behind the capability that opens it. A screen is listed here only once it exists:
+ * a link to a page that is not there is a dead end, and so is one to a page the viewer is refused.
  */
-const SYSTEM_SCREENS = [
-  { to: paths.audit, label: "Audit log", icon: "history" },
-  { to: paths.schema, label: "Schema", icon: "workflow" },
-  { to: paths.databaseViews, label: "Database views", icon: "layers" },
-  { to: paths.databases, label: "Databases", icon: "database" },
-  { to: paths.plugins, label: "Plugins", icon: "package" },
+const SYSTEM_SCREENS: Array<{ to: string; label: string; icon: string; needs: keyof Capabilities }> = [
+  { to: paths.audit, label: "Audit log", icon: "history", needs: "audit_log" },
+  { to: paths.schema, label: "Schema", icon: "workflow", needs: "system" },
+  { to: paths.databaseViews, label: "Database views", icon: "layers", needs: "system" },
+  { to: paths.databases, label: "Databases", icon: "database", needs: "system" },
+  { to: paths.plugins, label: "Plugins", icon: "package", needs: "system" },
 ];
 
+/** Lists what this viewer can open, and is absent when that is nothing: one place for everyone, no disabled rows. */
 function SystemGroup({ pathname }: { pathname: string }) {
+  const { capabilities } = useBootstrapData();
+  const screens = SYSTEM_SCREENS.filter((screen) => capabilities[screen.needs]);
+  if (screens.length === 0) return null;
   return (
     <SidebarGroup className="border-t border-sidebar-border py-2">
       <SidebarGroupLabel className="text-xs">System</SidebarGroupLabel>
       <SidebarGroupContent>
         <SidebarMenu>
-          {SYSTEM_SCREENS.map((screen) => (
+          {screens.map((screen) => (
             <NavItem key={screen.to} to={screen.to} active={pathname === screen.to} icon={screen.icon} fallback="layout-grid" label={screen.label} />
           ))}
         </SidebarMenu>
@@ -235,7 +239,7 @@ function UserMenu() {
 }
 
 export function AppSidebar() {
-  const { branding, user } = useBootstrapData();
+  const { branding } = useBootstrapData();
   // `useLocation` is relative to the router's basename, so these compare against `paths.*` directly.
   const { pathname } = useLocation();
   const [filter, setFilter] = useState("");
@@ -280,7 +284,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         <NavBody pathname={pathname} term={term} />
-        {user.is_superuser && <SystemGroup pathname={pathname} />}
+        <SystemGroup pathname={pathname} />
       </SidebarContent>
 
       <SidebarFooter className="border-t border-sidebar-border p-2">

@@ -44,11 +44,23 @@ export interface Branding {
 }
 
 /** `GET /bootstrap`, and the body of a successful `POST /login`. */
+/**
+ * What the viewer may open, as the server decides it (gaps8 #68/#79; one definition on the server so the sidebar and
+ * the API cannot disagree). A control for something the viewer cannot open is not drawn, never drawn disabled.
+ */
+export interface Capabilities {
+  /** May read the audit log: holds `view` on the audit trail (a superuser holds everything). */
+  audit_log: boolean;
+  /** May open the other System screens (Plugins, Databases, Schema, Database views): a superuser. */
+  system: boolean;
+}
+
 export interface BootstrapPayload {
   admin_base: string;
   api_base: string;
   user: SessionUser;
   perms: Perms;
+  capabilities: Capabilities;
   csrf: Csrf;
   prefs: Prefs;
   branding: Branding;
@@ -537,13 +549,22 @@ export interface MigrationCounts {
   applied_but_missing: number;
 }
 
+/**
+ * Where a reference to a model leads, as the server decides it (never a comparison of table names here):
+ * - `model`: its list.
+ * - `audit`: the core audit trail, which is not a generic model (no list, schema or record page), so it leads to the audit log.
+ * - `none`: another trail table, listed because it exists but with no screen to open; drawn as plain text, never a dead link.
+ * Absent means `model`: the field is additive, and an answer without it is not read as one of the others.
+ */
+export type ModelTarget = "model" | "audit" | "none";
+
 export interface PluginInfo {
   name: string;
   /** 1-based position in load (migration) order: dependencies first, the app last. */
   order: number;
   depends_on: string[];
   /** The models this plugin owns, labelled as the sidebar shows them. */
-  models: Array<{ table: string; label: string }>;
+  models: Array<{ table: string; label: string; target?: ModelTarget }>;
   commands: Array<{ name: string; about: string }>;
   /** Null when the migration report could not be built (the cause is in the server log). */
   migrations: { counts: MigrationCounts; entries: Array<{ name: string; status: MigrationStatus }> } | null;
@@ -584,7 +605,7 @@ export interface MigrationsPayload {
 
 /** `GET schema/graph` (Atlas, room 194 message 16459; not yet run): only models the viewer may view, edges to others dropped. */
 export interface SchemaGraph {
-  nodes: Array<{ table: string; label: string; plugin: string; database: string; view: boolean; primary_key: string }>;
+  nodes: Array<{ table: string; label: string; plugin: string; database: string; view: boolean; primary_key: string; target?: ModelTarget }>;
   edges: Array<{
     from: string;
     field: string;

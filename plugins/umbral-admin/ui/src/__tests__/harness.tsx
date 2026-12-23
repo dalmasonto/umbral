@@ -57,11 +57,18 @@ export function bootstrapPayload(overrides: Partial<BootstrapPayload> = {}): Boo
       avatar: { url: null, monogram: "AL" },
     },
     perms: { enforced: false, all: true, codenames: [] },
+    capabilities: { audit_log: false, system: false },
     csrf: { token: "session-token", header: "X-CSRF-Token" },
     prefs: { theme: "system", density: "comfortable", sidebar_collapsed: false },
     branding: { site_title: "umbral admin", site_description: "", brand_color: "", version_label: "umbral v0.0.14" },
     ...overrides,
   };
+}
+
+/** A superuser: may open every System screen and read the audit log. */
+export function superuserBootstrap(overrides: Partial<BootstrapPayload> = {}): BootstrapPayload {
+  const base = bootstrapPayload();
+  return { ...base, user: { ...base.user, is_superuser: true }, capabilities: { audit_log: true, system: true }, ...overrides };
 }
 
 export function renderApp({

@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AuditEntry, AuditList, AuditRow } from "@/lib/api-types";
-import { bootstrapPayload, envelope, json, renderApp, signedInServer } from "@/__tests__/harness";
+import { bootstrapPayload, superuserBootstrap, envelope, json, renderApp, signedInServer } from "@/__tests__/harness";
 
 const row = (over: Partial<AuditRow> = {}): AuditRow => ({
   id: 1,
@@ -33,7 +33,7 @@ const entry = (over: Partial<AuditEntry> = {}): AuditEntry => ({
   ...over,
 });
 
-const superuser = bootstrapPayload({ user: { ...bootstrapPayload().user, is_superuser: true } });
+const superuser = superuserBootstrap();
 function server(rows: AuditRow[] = [row()], entries: Record<string, AuditEntry | Response> = { "1": entry() }, listOver: Partial<AuditList> = {}) {
   const api = signedInServer({
     "GET /staff/api/bootstrap": () => json(200, superuser),
@@ -50,14 +50,35 @@ const auditRequests = (api: ReturnType<typeof server>) => api.requests.filter((r
 beforeEach(() => window.localStorage.clear());
 
 describe("the System group", () => {
-  it("links the audit log for a superuser, and not for other staff", async () => {
-    const first = renderApp({ api: server(), entries: ["/staff/app/"] });
-    expect(await screen.findByRole("link", { name: "Audit log" })).toHaveAttribute("href", "/staff/app/system/audit");
-    first.unmount();
+  const viewing = (capabilities: { audit_log: boolean; system: boolean }) =>
+    renderApp({ api: signedInServer({ "GET /staff/api/bootstrap": () => json(200, bootstrapPayload({ capabilities })) }), entries: ["/staff/app/"] });
+  const systemLinks = () => ["Audit log", "Schema", "Database views", "Databases", "Plugins"].filter((name) => screen.queryByRole("link", { name }));
 
-    renderApp({ api: signedInServer(), entries: ["/staff/app/"] });
+  it("lists every System screen for someone who may open them all", async () => {
+    renderApp({ api: server(), entries: ["/staff/app/"] });
+    expect(await screen.findByRole("link", { name: "Audit log" })).toHaveAttribute("href", "/staff/app/system/audit");
+    expect(screen.getByText("System", { selector: '[data-sidebar="group-label"]' })).toBeInTheDocument();
+    expect(systemLinks()).toEqual(["Audit log", "Schema", "Database views", "Databases", "Plugins"]);
+  });
+
+  it("lists only the Audit log for staff who may read it but not the rest, in the same System group", async () => {
+    viewing({ audit_log: true, system: false });
     await screen.findByRole("link", { name: "Posts" });
-    expect(screen.queryByRole("link", { name: "Audit log" })).not.toBeInTheDocument();
+    expect(systemLinks()).toEqual(["Audit log"]);
+    expect(screen.getByText("System", { selector: '[data-sidebar="group-label"]' })).toBeInTheDocument();
+  });
+
+  it("each screen follows its own capability, so the others are absent rather than disabled", async () => {
+    viewing({ audit_log: false, system: true });
+    await screen.findByRole("link", { name: "Posts" });
+    expect(systemLinks()).toEqual(["Schema", "Database views", "Databases", "Plugins"]);
+  });
+
+  it("is absent altogether for staff who may open none of it", async () => {
+    viewing({ audit_log: false, system: false });
+    await screen.findByRole("link", { name: "Posts" });
+    expect(systemLinks()).toEqual([]);
+    expect(screen.queryByText("System", { selector: '[data-sidebar="group-label"]' })).not.toBeInTheDocument();
   });
 
   it("'System' in the breadcrumb is a label, not a link to a page that does not exist", async () => {

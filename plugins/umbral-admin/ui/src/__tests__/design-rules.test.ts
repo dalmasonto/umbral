@@ -18,3 +18,10 @@ describe("--primary is never a text colour", () => {
     expect(offenders).toEqual([]);
   });
 });
+
+describe("where a model reference leads is the server's to say", () => {
+  it("no screen compares a table name to the audit trail's: the reference carries `target`, and the link follows it", () => {
+    const offenders = app.filter(([, source]) => /umbral_audit|admin_audit_log/.test(source)).map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
+});
