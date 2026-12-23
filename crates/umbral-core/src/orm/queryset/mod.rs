@@ -2933,7 +2933,9 @@ impl<T: Model> QuerySet<T> {
         let mut q = self.build_query_for(backend);
         q.clear_selects();
         for col in &chosen {
-            q.column(Alias::new(col.name.as_str()));
+            // gaps8 #71: xml / ltree / bit varying are read as `CAST(.. AS text)`; every
+            // other column is selected exactly as before.
+            push_typed_column(&mut q, col.name.as_str(), col.ty);
         }
         match pool {
             DbPool::Sqlite(pool) => {
@@ -3133,10 +3135,18 @@ impl<T: Model> QuerySet<T> {
             );
             for col in &info.child_cols {
                 let alias = format!("{}__{}", info.rel_name, col.name);
-                outer.expr_as(
-                    Expr::col((join_alias.clone(), Alias::new(col.name.as_str()))),
-                    Alias::new(alias),
-                );
+                let child_col = Expr::col((join_alias.clone(), Alias::new(col.name.as_str())));
+                // gaps8 #71: xml / ltree / bit varying are read as `CAST(.. AS text)`.
+                if matches!(
+                    col.ty,
+                    crate::orm::SqlType::Xml
+                        | crate::orm::SqlType::Ltree
+                        | crate::orm::SqlType::Bit
+                ) {
+                    outer.expr_as(child_col.cast_as(Alias::new("text")), Alias::new(alias));
+                } else {
+                    outer.expr_as(child_col, Alias::new(alias));
+                }
             }
         }
 

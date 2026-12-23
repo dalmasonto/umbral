@@ -1184,7 +1184,9 @@ impl<'a> DynQuerySet<'a> {
         let mut q = Query::select();
         q.distinct();
         q.from(crate::db::router::schema_qualified_table(&self.meta.table));
-        q.column(Alias::new(col));
+        // `DISTINCT` over an xml column is a database error (xml has no equality
+        // operator), so the cast matters here beyond the decode.
+        push_dyn_column(&mut q, &self.meta.fields, col);
         let where_clauses = self.effective_where_clauses();
         for cond in &where_clauses {
             q.cond_where(cond.clone());
@@ -1282,7 +1284,19 @@ impl<'a> DynQuerySet<'a> {
             q.cond_where(cond.clone());
         }
         if has_sub {
-            q.returning_all();
+            // gaps8 #71: the returned rows are decoded as text, so an xml / ltree / bit
+            // varying column is returned as `CAST(.. AS text)`. Any other model keeps
+            // `RETURNING *`.
+            match crate::orm::write::returning_with_text_casts(
+                self.meta.fields.iter().map(|c| (c.name.as_str(), c.ty)),
+            ) {
+                Some(clause) => {
+                    q.returning(clause);
+                }
+                None => {
+                    q.returning_all();
+                }
+            }
         }
 
         let (rows_affected, full_rows) =
@@ -1993,7 +2007,7 @@ impl<'a> DynQuerySet<'a> {
         let mut q = Query::select();
         q.from(crate::db::router::schema_qualified_table(&self.meta.table));
         for c in &select_cols {
-            q.column(Alias::new(c));
+            push_dyn_column(&mut q, &self.meta.fields, c);
         }
         for (alias, expr) in &self.extra_selects {
             q.expr_as(expr.clone(), Alias::new(alias));
@@ -2072,7 +2086,7 @@ impl<'a> DynQuerySet<'a> {
         let mut q = Query::select();
         q.from(crate::db::router::schema_qualified_table(&self.meta.table));
         for c in &select_cols {
-            q.column(Alias::new(c));
+            push_dyn_column(&mut q, &self.meta.fields, c);
         }
         for (alias, expr) in &self.extra_selects {
             q.expr_as(expr.clone(), Alias::new(alias));
@@ -2202,7 +2216,7 @@ impl<'a> DynQuerySet<'a> {
         let mut q = Query::select();
         q.from(crate::db::router::schema_qualified_table(&self.meta.table));
         for c in &select_cols {
-            q.column(Alias::new(c));
+            push_dyn_column(&mut q, &self.meta.fields, c);
         }
         for (alias, expr) in &self.extra_selects {
             q.expr_as(expr.clone(), Alias::new(alias));
@@ -2639,7 +2653,7 @@ impl<'a> DynQuerySet<'a> {
         let mut q = Query::select();
         q.from(crate::db::router::schema_qualified_table(&self.meta.table));
         for c in &select_cols {
-            q.column(Alias::new(c));
+            push_dyn_column(&mut q, &self.meta.fields, c);
         }
         for cond in &self.effective_where_clauses() {
             q.cond_where(cond.clone());
@@ -2717,7 +2731,7 @@ impl<'a> DynQuerySet<'a> {
         let mut q = Query::select();
         q.from(crate::db::router::schema_qualified_table(&self.meta.table));
         for c in &self.meta.fields {
-            q.column(Alias::new(&c.name));
+            push_dyn_column(&mut q, &self.meta.fields, &c.name);
         }
         let where_clauses = self.effective_where_clauses();
         for cond in &where_clauses {
@@ -2799,7 +2813,7 @@ impl<'a> DynQuerySet<'a> {
         // path column-for-column — this is not a redaction regression, just a
         // wider in-memory SELECT for an audit-only, non-reader-facing read.
         for c in &self.meta.fields {
-            q.column(Alias::new(&c.name));
+            push_dyn_column(&mut q, &self.meta.fields, &c.name);
         }
         let where_clauses = self.effective_where_clauses();
         for cond in &where_clauses {
@@ -4039,13 +4053,16 @@ pub fn decode_pg_to_string(
             // through a best-effort string decode for now since the admin
             // only needs a glance. Decode failures fall through to empty
             // string (the admin still renders something useful).
+            // gaps8 #71: xml / ltree / bit varying are read as `CAST(col AS text)`; a decode that
+            // still fails is an ORM bug to surface, never an empty string.
+            SqlType::Xml | SqlType::Ltree | SqlType::Bit => row
+                .try_get::<Option<String>, _>(name)
+                .map_err(|e| text_backed_decode_error(col, e))?
+                .unwrap_or_default(),
             SqlType::Array(_)
             | SqlType::Inet
             | SqlType::Cidr
             | SqlType::MacAddr
-            | SqlType::Xml
-            | SqlType::Ltree
-            | SqlType::Bit
             | SqlType::FullText => row
                 .try_get::<Option<String>, _>(name)
                 .ok()
@@ -4096,13 +4113,14 @@ pub fn decode_pg_to_string(
         SqlType::Uuid => row.try_get::<Uuid, _>(name)?.to_string(),
         SqlType::Json => row.try_get::<Value, _>(name)?.to_string(),
         // Same as the nullable branch: lift through best-effort string.
+        // gaps8 #71: see the nullable branch above.
+        SqlType::Xml | SqlType::Ltree | SqlType::Bit => row
+            .try_get::<String, _>(name)
+            .map_err(|e| text_backed_decode_error(col, e))?,
         SqlType::Array(_)
         | SqlType::Inet
         | SqlType::Cidr
         | SqlType::MacAddr
-        | SqlType::Xml
-        | SqlType::Ltree
-        | SqlType::Bit
         | SqlType::FullText => row.try_get::<String, _>(name).unwrap_or_default(),
         SqlType::ForeignKey => match fk_target_pk_sql_type(col) {
             Some(SqlType::Text) => row.try_get::<String, _>(name)?,
@@ -4174,6 +4192,44 @@ pub fn decode_pg_to_json_aliased(
 /// decode loop (e.g. 1000 rows × 50 columns × per-FK decode) this
 /// drops the per-row registry-walk cost from a few milliseconds
 /// to a single hashmap probe.
+/// Add one model column to a dynamic SELECT list (gaps8 #71).
+///
+/// `xml`, `ltree` and `bit varying` columns decode as strings, but sqlx's `String`
+/// decode accepts only text-like Postgres types, so those three are selected as
+/// `CAST("col" AS text) AS "col"`, the same projection the typed read path uses
+/// ([`crate::orm::queryset::push_typed_column`]). Every other column, and a name the
+/// model does not declare, is selected exactly as before.
+pub(crate) fn push_dyn_column(sel: &mut sea_query::SelectStatement, fields: &[Column], name: &str) {
+    match fields.iter().find(|c| c.name == name) {
+        Some(c) => crate::orm::queryset::push_typed_column(sel, &c.name, c.ty),
+        None => {
+            sel.column(Alias::new(name));
+        }
+    }
+}
+
+/// The error for a Postgres `xml` / `ltree` / `bit varying` cell that reached a decoder
+/// WITHOUT the `CAST(.. AS text)` projection (gaps8 #71).
+///
+/// This is an ORM bug (a SELECT builder that forgot the cast), not bad stored data, so
+/// the message says so and the same text is logged here: the API's opaque `internal`
+/// answer then still leaves an actionable line in the server log. The decoders have no
+/// table name (a [`Column`] does not carry one), so the message names the column and its
+/// declared type; the log line of the failing request names the rest.
+fn text_backed_decode_error(col: &Column, source: sqlx::Error) -> sqlx::Error {
+    let msg = format!(
+        "umbral internal error: column `{}` ({:?}) was read without its CAST(.. AS text) \
+         projection, so it could not be decoded as text ({source}). This is a bug in the ORM's \
+         SELECT builder, not in the stored data",
+        col.name, col.ty
+    );
+    tracing::error!(column = %col.name, ty = ?col.ty, "{msg}");
+    sqlx::Error::ColumnDecode {
+        index: col.name.clone(),
+        source: msg.into(),
+    }
+}
+
 fn fk_target_pk_sql_type(col: &Column) -> Option<SqlType> {
     if !matches!(col.ty, SqlType::ForeignKey) {
         return None;
@@ -4350,13 +4406,16 @@ pub fn decode_pg_to_json(
             SqlType::Json => row
                 .try_get::<Option<Value>, _>(name)?
                 .unwrap_or(Value::Null),
+            // gaps8 #71: xml / ltree / bit varying are read as `CAST(col AS text)`; a decode that
+            // still fails is an ORM bug to surface, never a `null` for a stored value.
+            SqlType::Xml | SqlType::Ltree | SqlType::Bit => row
+                .try_get::<Option<String>, _>(name)
+                .map_err(|e| text_backed_decode_error(col, e))?
+                .map_or(Value::Null, Value::from),
             SqlType::Array(_)
             | SqlType::Inet
             | SqlType::Cidr
             | SqlType::MacAddr
-            | SqlType::Xml
-            | SqlType::Ltree
-            | SqlType::Bit
             | SqlType::FullText => row
                 .try_get::<Option<String>, _>(name)
                 .ok()
@@ -4407,13 +4466,15 @@ pub fn decode_pg_to_json(
         | SqlType::Inet
         | SqlType::Cidr
         | SqlType::MacAddr
-        | SqlType::Xml
-        | SqlType::Ltree
-        | SqlType::Bit
         | SqlType::FullText => row
             .try_get::<String, _>(name)
             .map(Value::from)
             .unwrap_or(Value::Null),
+        // gaps8 #71: see the nullable branch above.
+        SqlType::Xml | SqlType::Ltree | SqlType::Bit => Value::from(
+            row.try_get::<String, _>(name)
+                .map_err(|e| text_backed_decode_error(col, e))?,
+        ),
         // PK lift Pass A: FK columns dispatch on their target's PK
         // type (i64 / String / Uuid).
         SqlType::ForeignKey => match fk_target_pk_sql_type(col) {

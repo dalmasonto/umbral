@@ -1212,6 +1212,43 @@ pub fn normalize_json(trim: bool, lowercase: bool, v: &JsonValue) -> Option<Json
 /// Sea-query value representing SQL NULL for the given SqlType. The
 /// variant tag matters for sea-query's encoding even when the inner
 /// option is `None`.
+/// True for the three Postgres-only, text-backed field types that need an explicit cast
+/// at the SQL boundary (gaps8 #45, #71): `xml`, `ltree` and `bit varying`.
+///
+/// They are Rust `String`s, but Postgres refuses a text parameter for such a column on
+/// write (SQLSTATE 42804) and sqlx refuses a `String` decode of such a column on read, so
+/// writes cast the bound value TO the type and reads / RETURNING cast the column TO text.
+pub(crate) fn is_text_backed_pg_type(ty: SqlType) -> bool {
+    matches!(ty, SqlType::Xml | SqlType::Ltree | SqlType::Bit)
+}
+
+/// A `RETURNING` list that reads xml / ltree / bit varying columns as text, for a
+/// statement whose returned rows are decoded as strings.
+///
+/// `None` when none of `cols` needs the cast: the caller keeps `returning_all()`, so every
+/// other model's statement is byte for byte what it was. Column names come from model
+/// metadata and are quoted here regardless.
+pub(crate) fn returning_with_text_casts<'a>(
+    cols: impl IntoIterator<Item = (&'a str, SqlType)>,
+) -> Option<sea_query::ReturningClause> {
+    let cols: Vec<(&str, SqlType)> = cols.into_iter().collect();
+    if !cols.iter().any(|(_, ty)| is_text_backed_pg_type(*ty)) {
+        return None;
+    }
+    let exprs = cols
+        .into_iter()
+        .map(|(name, ty)| {
+            if is_text_backed_pg_type(ty) {
+                let quoted = format!("\"{}\"", name.replace('"', "\"\""));
+                sea_query::Expr::cust(format!("CAST({quoted} AS text) AS {quoted}"))
+            } else {
+                sea_query::Expr::col(sea_query::Alias::new(name)).into()
+            }
+        })
+        .collect();
+    Some(sea_query::ReturningClause::Exprs(exprs))
+}
+
 pub(crate) fn null_for(sql_type: SqlType) -> SeaValue {
     match sql_type {
         SqlType::Boolean => SeaValue::Bool(None),
@@ -1412,6 +1449,34 @@ pub fn is_default_pk(sql_type: SqlType, value: &JsonValue) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn returning_casts_only_the_text_backed_columns_and_only_when_there_are_some() {
+        use sea_query::{Alias, PostgresQueryBuilder, Query};
+        let render = |clause: sea_query::ReturningClause| {
+            Query::delete()
+                .from_table(Alias::new("t"))
+                .returning(clause)
+                .to_string(PostgresQueryBuilder)
+        };
+        let with = returning_with_text_casts([
+            ("id", SqlType::BigInt),
+            ("body", SqlType::Xml),
+            ("path", SqlType::Ltree),
+            ("flags", SqlType::Bit),
+            ("title", SqlType::Text),
+        ])
+        .expect("a model with text-backed columns gets an explicit list");
+        assert_eq!(
+            render(with),
+            r#"DELETE FROM "t" RETURNING "id", CAST("body" AS text) AS "body", CAST("path" AS text) AS "path", CAST("flags" AS text) AS "flags", "title""#
+        );
+        assert!(
+            returning_with_text_casts([("id", SqlType::BigInt), ("title", SqlType::Text)])
+                .is_none(),
+            "a model with none of the three types keeps returning_all(), unchanged"
+        );
+    }
 
     #[test]
     fn json_to_sea_value_passes_basic_types() {

@@ -715,13 +715,23 @@ pub(super) async fn hydrate_prefetch_related<T: Model + HydrateRelated>(
             sea_query::Alias::new("__parent_id"),
         );
         for col in &child_meta.fields {
-            q.expr_as(
-                sea_query::Expr::col((
-                    sea_query::Alias::new("c"),
-                    sea_query::Alias::new(col.name.as_str()),
-                )),
+            let child_col = sea_query::Expr::col((
+                sea_query::Alias::new("c"),
                 sea_query::Alias::new(col.name.as_str()),
-            );
+            ));
+            // gaps8 #71: xml / ltree / bit varying are read as `CAST(.. AS text)` so the
+            // decoder can read them as text; every other column is selected as before.
+            if matches!(
+                col.ty,
+                crate::orm::SqlType::Xml | crate::orm::SqlType::Ltree | crate::orm::SqlType::Bit
+            ) {
+                q.expr_as(
+                    child_col.cast_as(sea_query::Alias::new("text")),
+                    sea_query::Alias::new(col.name.as_str()),
+                );
+            } else {
+                q.expr_as(child_col, sea_query::Alias::new(col.name.as_str()));
+            }
         }
         q.from_as(
             crate::db::router::schema_qualified_table(child_meta.table.as_str()),
@@ -883,9 +893,34 @@ pub(crate) async fn fetch_related_as_json_by_pk(
         return Ok(vec![]);
     }
 
+    // The related model's metadata, when the registry is up (see the decode note below).
+    let meta = crate::migrate::model_meta_ref_for_table(table);
+
     let mut q = sea_query::Query::select();
-    q.column(sea_query::Asterisk)
-        .from(crate::db::router::schema_qualified_table(table));
+    // gaps8 #71: a model with an xml / ltree / bit varying column cannot be `SELECT *`ed
+    // (the decoder reads those as text, and sqlx refuses the native type), so its columns
+    // are listed with those three cast to text. Every other model keeps `SELECT *`
+    // byte for byte.
+    match meta {
+        Some(m)
+            if m.fields.iter().any(|c| {
+                matches!(
+                    c.ty,
+                    crate::orm::SqlType::Xml
+                        | crate::orm::SqlType::Ltree
+                        | crate::orm::SqlType::Bit
+                )
+            }) =>
+        {
+            for col in &m.fields {
+                super::push_typed_column(&mut q, &col.name, col.ty);
+            }
+        }
+        _ => {
+            q.column(sea_query::Asterisk);
+        }
+    }
+    q.from(crate::db::router::schema_qualified_table(table));
     if soft_delete {
         q.and_where(sea_query::Expr::col(sea_query::Alias::new("deleted_at")).is_null());
     }
@@ -907,8 +942,6 @@ pub(crate) async fn fetch_related_as_json_by_pk(
     // dynamic ORM, the JOIN hydrator) already goes through it. `None`
     // (registry not up: the registry-less unit tests) keeps the legacy
     // cascade, which is exactly the shape those tests exercise.
-    let meta = crate::migrate::model_meta_ref_for_table(table);
-
     match pool {
         DbPool::Sqlite(pool) => {
             q.and_where(
