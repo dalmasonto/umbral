@@ -103,6 +103,6 @@ npm run build     # type-check + build + record ui/dist/.source-hash
 
 `npm run dev` proxies `/admin/api`, `/admin/login` and `/static` to `http://127.0.0.1:8000`. Point it at another app with `UMBRAL_ADMIN_TARGET`, and match a custom base path with `UMBRAL_ADMIN_BASE`.
 
-A missing or malformed `ui/dist` fails `cargo build` with the command to fix it. A `dist` that is out of date with `ui/src` fails the test suite (`tests/spa_dist.rs`), so a stale UI cannot be released.
+A missing or malformed `ui/dist` fails `cargo build` with the command to fix it. A `dist` that is out of date with `ui/src` fails the test suite (`tests/spa_dist.rs`), so a stale UI cannot be released. The files under `ui/src/__tests__/` and `ui/src/__contracts__/` (the Data API's recorded responses, which the UI tests read) are not inputs to the build, so changing them never makes `dist` stale.
 
 For the design rationale, see `docs/superpowers/specs/2026-12-23-admin-spa-design.md` in the repository.

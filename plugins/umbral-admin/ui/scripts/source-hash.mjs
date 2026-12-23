@@ -7,7 +7,8 @@
 // differs, so a stale dist is caught where the release gate runs. Keep the two in lockstep:
 //
 //   inputs : ROOT_FILES (all required) + every file under src/ and public/,
-//            skipping dotfiles, `__tests__/` dirs and `*.test.ts(x)` (tests don't change the bundle)
+//            skipping dotfiles, `__tests__/` and `__contracts__/` dirs and `*.test.ts(x)` (tests and the
+//            Data API's contract fixtures don't change the bundle)
 //   order  : ascending by "/"-joined relative path (ASCII paths only)
 //   digest : sha256 over, per file:  rel \0 byte-length(decimal) \0 bytes \0
 //   output : lowercase hex + "\n"
@@ -27,7 +28,7 @@ export const ROOT_FILES = [
 export const TREES = ["src", "public"];
 
 const isTestFile = (rel) =>
-  rel.split("/").includes("__tests__") || /\.test\.tsx?$/.test(rel);
+  rel.split("/").some((segment) => segment === "__tests__" || segment === "__contracts__") || /\.test\.tsx?$/.test(rel);
 
 function walk(uiDir, rel, out) {
   for (const entry of readdirSync(join(uiDir, rel), { withFileTypes: true })) {

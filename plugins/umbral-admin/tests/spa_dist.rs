@@ -9,7 +9,8 @@
 //! The algorithm is the one in `ui/scripts/source-hash.mjs`. Keep the two in lockstep:
 //!
 //! - inputs: `ROOT_FILES` (all required) plus every file under `src/` and `public/`, skipping
-//!   dotfiles, `__tests__/` directories and `*.test.ts(x)`;
+//!   dotfiles, `__tests__/` and `__contracts__/` directories and `*.test.ts(x)` (tests and the
+//!   Data API's contract fixtures are not inputs to the bundle);
 //! - order: ascending by `/`-joined relative path;
 //! - digest: sha256 over, per file, `rel \0 byte-length-in-decimal \0 bytes \0`;
 //! - recorded form: lowercase hex plus a newline.
@@ -34,7 +35,7 @@ fn ui_dir() -> PathBuf {
 }
 
 fn is_test_file(rel: &str) -> bool {
-    rel.split('/').any(|segment| segment == "__tests__")
+    rel.split('/').any(|segment| segment == "__tests__" || segment == "__contracts__")
         || rel.ends_with(".test.ts")
         || rel.ends_with(".test.tsx")
 }
