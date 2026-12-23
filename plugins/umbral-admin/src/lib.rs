@@ -660,11 +660,11 @@ impl AdminPlugin {
     /// keeps the rest of the admin serving (the rejected view is absent
     /// from the router AND the sidebar, both of which read this list).
     ///
-    /// Views mount under the dedicated `/custom-views/` URL namespace (see
-    /// `Plugin::routes`), which is hyphenated and therefore can never be a
-    /// model table name (tables are snake_case) — so a view can NOT collide
-    /// with a built-in admin route or shadow a changelist. That's why the
-    /// only checks here are empty-path and duplicate-path.
+    /// A view is a screen of the single-page admin at `<base>/views/<path>`
+    /// (its sections come from `GET <base>/api/views/<path>`), while a model's
+    /// screens live under `<base>/models/` — so a view can NOT collide with a
+    /// model or shadow a changelist. That's why the only checks here are
+    /// empty-path and duplicate-path.
     fn resolved_custom_views(&self) -> Vec<AdminView> {
         let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let mut out = Vec::with_capacity(self.custom_views.len());

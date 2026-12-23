@@ -319,7 +319,7 @@ PATCH /admin/api/models/auth_user/7
 ```
 
 - `password` is a string. `password_confirm` is optional and, when sent, must match. An empty `password` is a `422` on `password`; an absent one leaves the password alone; one the account's password policy refuses (the same `validate_password` the register and reset paths use, checked against the account's own username and email) is a `422` on `password` listing the policy's reasons. A `password_confirm` that does not match is a `422` on `password_confirm`.
-- It needs `change` on the model (`add` for a create), like any other field. It is hashed with the same argon2 path as the template admin's change-password.
+- It needs `change` on the model (`add` for a create), like any other field. It is hashed with argon2 (`umbral_auth::hash_password_async`), the same call that hashes a password on a create.
 - **It is never in any answer, never in the audit entry** (which says only that the password changed, `updated User #7 (via api; password changed)`), and never in a log.
 - On a model without a password field, `password` is an unknown field like any other.
 
