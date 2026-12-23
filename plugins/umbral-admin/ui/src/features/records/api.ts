@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "@/app/services";
 import type { ApiClient } from "@/lib/api";
-import { isFullRecord, type HistoryPage, type RecordDoc, type RecordId, type RecordWriteAnswer, type RelationOptions } from "@/lib/api-types";
+import { isFullRecord, type HistoryPage, type RecordDoc, type RecordId, type RecordWriteAnswer, type RelationOptions, type RelationResolved } from "@/lib/api-types";
 import { modelKeys } from "@/features/models/api";
 
 const modelPath = (table: string) => `/models/${encodeURIComponent(table)}`;
@@ -11,6 +11,7 @@ export const recordKeys = {
   one: (table: string, id: string) => [...modelKeys.all(table), "record", id] as const,
   /** Under the record's own key, so anything that refreshes the record refreshes what happened to it. */
   history: (table: string, id: string, page: number, pageSize: number) => [...modelKeys.all(table), "record", id, "history", page, pageSize] as const,
+  resolved: (table: string, field: string, ids: string[]) => [...modelKeys.all(table), "resolved", field, ...ids] as const,
   options: (table: string, field: string, search: string) => [...modelKeys.all(table), "options", field, search] as const,
 };
 
@@ -47,6 +48,20 @@ export function useSaveRecord(table: string) {
       void queryClient.invalidateQueries({ queryKey: [...modelKeys.all(table), "record", isFullRecord(answer) ? String(answer.record[answer.pk]) : String(answer.id), "history"] });
       void queryClient.invalidateQueries({ queryKey: [...modelKeys.all(table), "list"] });
     },
+  });
+}
+
+/**
+ * The labels of records already chosen (a list's filter holds only their ids), in one request. An id with no row is left
+ * out of the answer; a viewer who may not view the related model gets a 403, which the caller draws as restricted.
+ */
+export function useResolvedOptions(table: string, field: string, ids: string[]) {
+  const api = useApi();
+  return useQuery({
+    queryKey: recordKeys.resolved(table, field, ids),
+    queryFn: () => api.get<RelationResolved>(`${modelPath(table)}/${encodeURIComponent(field)}/options/resolve`, { "ids[]": ids }),
+    enabled: ids.length > 0,
+    staleTime: 30_000,
   });
 }
 

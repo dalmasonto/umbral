@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Facet } from "@/lib/api-types";
-import { envelope, json, listPayload, listRequests, postServer, recordDoc, renderApp } from "@/__tests__/harness";
+import { envelope, json, listPayload, listRequests, postServer, renderApp } from "@/__tests__/harness";
 
 afterEach(() => window.localStorage.clear());
 
@@ -22,14 +22,14 @@ function server(options: { hasMore?: boolean; failOptions?: boolean; readable?: 
     const search = (new URL(request.url).searchParams.get("search") ?? "").toLowerCase();
     return json(200, { items: AUTHORS.filter((author) => author.label.toLowerCase().includes(search)), page: 1, has_more: options.hasMore ?? false });
   };
-  for (const author of AUTHORS) {
-    api.handlers[`GET /staff/api/models/authors/${author.value}`] = () =>
-      options.readable === false
-        ? envelope(403, "forbidden", "You may not view authors.")
-        : options.gone?.includes(author.value)
-          ? envelope(404, "not_found", "No such author.")
-        : json(200, recordDoc({ table: "authors", label: author.label, link: { id: author.value, table: "authors", label: author.label }, record: { id: author.value, name: author.label } }));
-  }
+  // The names of ids already chosen, in one request: an id with no row is left out, and a viewer who may not view the
+  // related model is refused.
+  api.handlers["GET /staff/api/models/post/author/options/resolve"] = (request) => {
+    if (options.readable === false) return envelope(403, "forbidden", "You may not view authors.");
+    const asked = new URL(request.url).searchParams.getAll("ids[]");
+    const items = AUTHORS.filter((author) => asked.includes(String(author.value)) && !options.gone?.includes(author.value));
+    return json(200, { items });
+  };
   return api;
 }
 const optionRequests = (api: ReturnType<typeof server>) =>
@@ -131,6 +131,16 @@ describe("filtering a list by related records", () => {
     expect(within(chip.parentElement!).getByText("Restricted").closest("span[title]")).toHaveAttribute("title", "You do not have permission to view this record.");
     await waitFor(() => expect(listRequests(api).at(-1)!.getAll("filter_author[]")).toEqual(["7"]));
     expect(searched(api).length).toBeGreaterThan(0);
+  });
+
+  it("names every chosen record in ONE request, with each id its own parameter", async () => {
+    const api = server();
+    renderApp({ api, entries: ["/staff/app/models/post?filter_author[]=7&filter_author[]=9&filter_author[]=11"] });
+    const chip = await screen.findByRole("button", { name: "Remove the Author filter" });
+    await waitFor(() => expect(chip.parentElement).toHaveTextContent("AuthorAda, Grace+1"));
+    const resolves = api.requests.filter((r) => new URL(r.url).pathname === "/staff/api/models/post/author/options/resolve");
+    expect(resolves).toHaveLength(1);
+    expect(new URL(resolves[0]!.url).searchParams.getAll("ids[]")).toEqual(["7", "9", "11"]);
   });
 
   it("a record that no longer exists says so rather than showing a number", async () => {

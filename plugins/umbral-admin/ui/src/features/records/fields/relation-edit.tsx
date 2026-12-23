@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useRelationOptions } from "@/features/records/api";
+import { isApiError } from "@/lib/api";
 import type { EditProps } from "@/features/records/fields/types";
 import type { RecordRef, SchemaField } from "@/lib/api-types";
 import { paths } from "@/lib/links";
@@ -45,6 +46,11 @@ function OptionsPopover({ table, field, chosen, onPick, trigger, open, onOpenCha
   const options = useRelationOptions(table, field.name, query.trim(), open);
   const relationTable = field.relation?.table ?? "";
   const chosenIds = new Set(chosen.map((ref) => String(ref.id)));
+  // The server refuses the options of someone who may not view the related model (403: the field is restricted), and
+  // a search on a model with nothing searchable (422 on `search`).
+  const refusal = options.isError && isApiError(options.error) ? options.error : null;
+  const restricted = refusal?.status === 403;
+  const cannotSearch = refusal?.code === "validation_failed" && (refusal.fields["search"]?.length ?? 0) > 0;
 
   return (
     <Popover
@@ -60,7 +66,21 @@ function OptionsPopover({ table, field, chosen, onPick, trigger, open, onOpenCha
         <Command shouldFilter={false}>
           <CommandInput value={search} onValueChange={setSearch} placeholder={`Search ${field.label.toLowerCase()}…`} />
           <CommandList>
-            {options.isError ? (
+            {restricted ? (
+              <p className="flex items-center justify-center gap-1.5 px-3 py-6 text-sm text-muted-foreground" title="You do not have permission to view the choices.">
+                <Icon name="lock" className="size-3.5" />
+                Restricted
+              </p>
+            ) : cannotSearch ? (
+              <div className="space-y-2 px-3 py-6 text-center text-sm">
+                <p role="alert" className="text-muted-foreground">
+                  This list cannot be searched.
+                </p>
+                <Button type="button" variant="outline" size="sm" onClick={() => setSearch("")}>
+                  Clear the search
+                </Button>
+              </div>
+            ) : options.isError ? (
               <p role="alert" className="px-3 py-6 text-center text-sm text-destructive">
                 Could not load the choices. Try again.
               </p>

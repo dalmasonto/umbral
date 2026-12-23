@@ -419,15 +419,21 @@ export interface HistoryPage {
 
 /** A page of a relation field's choices, searched on the server (`GET .../{field}/options`). */
 export interface RelationOptions {
+  /** `value` is typed like the related model's key (a number for an integer key, else a string): send it back as is. */
   items: Array<{ value: RecordId; label: string }>;
   page: number;
+  page_size: number;
   has_more: boolean;
+}
+
+/** `GET .../{field}/options/resolve?ids[]=`: the labels of ids already chosen. An id that names no row is left out. */
+export interface RelationResolved {
+  items: Array<{ value: RecordId; label: string }>;
 }
 
 // ---------------------------------------------------------------------------------------------------------
 // Widgets: a tile is a spec plus a payload typed by its kind. Mirrors `plugins/umbral-admin/src/widgets.rs`
-// (`WidgetPayload` is tagged by `kind`). The endpoints that serve them are still being pinned (room 194), so the
-// renderer takes a spec and a payload and does not guess a URL.
+// (`WidgetPayload` is tagged by `kind`). `GET /dashboard/catalog` and `GET /dashboard/widgets/{key}/data` serve them.
 // ---------------------------------------------------------------------------------------------------------
 
 export interface ChartPoint {

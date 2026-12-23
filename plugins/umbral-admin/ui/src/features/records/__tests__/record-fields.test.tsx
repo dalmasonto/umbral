@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ModelSchema, RecordDoc } from "@/lib/api-types";
-import { json, modelSchema, postServer, recordDoc, renderApp, schemaField } from "@/__tests__/harness";
+import { envelope, json, modelSchema, postServer, recordDoc, renderApp, schemaField } from "@/__tests__/harness";
 
 const DOC = "/staff/api/models/post/1";
 
@@ -60,6 +60,30 @@ describe("a foreign key", () => {
     expect(await patches(api)[0]!.json()).toEqual({ author: 9 });
     const searches = api.requests.filter((r) => r.url.includes("/author/options")).map((r) => new URL(r.url).searchParams.get("search"));
     expect(searches).toContain("gra");
+  });
+
+  it("a viewer who may not view the related model sees the picker as Restricted, with a lock", async () => {
+    const api = serverWith(schema, doc);
+    api.handlers["GET /staff/api/models/post/author/options"] = () => envelope(403, "forbidden", "You may not view authors.");
+    renderApp({ api, entries: edit });
+    await userEvent.click(await screen.findByRole("combobox", { name: /Author/ }));
+    const note = await screen.findByTitle("You do not have permission to view the choices.");
+    expect(note).toHaveTextContent("Restricted");
+    expect(screen.queryByText(/Could not load the choices/)).not.toBeInTheDocument();
+  });
+
+  it("a search the related model cannot do says so and offers to clear it, rather than failing", async () => {
+    const api = serverWith(schema, doc);
+    api.handlers["GET /staff/api/models/post/author/options"] = (request) =>
+      new URL(request.url).searchParams.get("search")
+        ? envelope(422, "validation_failed", "Fix.", { fields: { search: ["This list cannot be searched."] } })
+        : json(200, { items: [{ value: 7, label: "Ada" }], page: 1, page_size: 20, has_more: false });
+    renderApp({ api, entries: edit });
+    await userEvent.click(await screen.findByRole("combobox", { name: /Author/ }));
+    await userEvent.type(await screen.findByPlaceholderText(/Search author/i), "ad");
+    expect(await screen.findByText("This list cannot be searched.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Clear the search" }));
+    expect(await screen.findByRole("option", { name: "Ada" })).toBeInTheDocument();
   });
 
   it("can be cleared when the column allows null", async () => {

@@ -63,14 +63,12 @@ function FilterMenu({
   table,
   facets,
   filters,
-  relatedOf,
   valueLabel,
   onChange,
 }: {
   table: string;
   facets: Facet[];
   filters: ListParams["filters"];
-  relatedOf: (field: string) => string | undefined;
   /** How a stored value reads: the model's own label for a choice, else the value itself. */
   valueLabel: (field: string, value: string) => string;
   onChange: (filters: ListParams["filters"]) => void;
@@ -108,7 +106,6 @@ function FilterMenu({
               key={facet.field}
               table={table}
               facet={facet}
-              related={relatedOf(facet.field)}
               selected={filters[facet.field] ?? []}
               onToggle={(value) => toggle(facet.field, value)}
               onClear={() => clear(facet.field)}
@@ -133,6 +130,7 @@ function FilterMenu({
 }
 
 function FilterChips({
+  table,
   facets,
   filters,
   refused,
@@ -141,6 +139,8 @@ function FilterChips({
   valueLabel,
   onChange,
 }: {
+  /** The model being listed: a related record's name is resolved through `/models/{table}/{field}/options/resolve`. */
+  table: string;
   valueLabel: (field: string, value: string) => string;
   facets: Facet[];
   filters: ListParams["filters"];
@@ -173,7 +173,7 @@ function FilterChips({
             <span className={field in refused ? undefined : "text-muted-foreground"}>{label}</span>
             <span className="font-medium">
               {named ? (
-                <RelationNames table={related} ids={values} />
+                <RelationNames table={table} field={field} ids={values} />
               ) : (
                 values.map((value) => valueLabel(field, value)).join(", ")
               )}
@@ -260,8 +260,8 @@ export function ListToolbar(props: ListToolbarProps) {
   return (
     <div className="flex flex-wrap items-center gap-2 p-3">
       {props.searchable && <SearchBox value={params.search} onSearch={props.onSearch} />}
-      <FilterMenu table={props.table} facets={facets} filters={params.filters} relatedOf={relatedOf} valueLabel={props.valueLabel} onChange={props.onFilters} />
-      <FilterChips facets={facets} filters={params.filters} refused={props.refused} relatedOf={relatedOf} fieldOf={props.fieldOf} valueLabel={props.valueLabel} onChange={props.onFilters} />
+      <FilterMenu table={props.table} facets={facets} filters={params.filters} valueLabel={props.valueLabel} onChange={props.onFilters} />
+      <FilterChips table={props.table} facets={facets} filters={params.filters} refused={props.refused} relatedOf={relatedOf} fieldOf={props.fieldOf} valueLabel={props.valueLabel} onChange={props.onFilters} />
       {active && (
         <Button variant="ghost" size="sm" onClick={props.onClear}>
           Clear

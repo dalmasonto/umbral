@@ -1,11 +1,9 @@
 import { useState } from "react";
-import { useQueries } from "@tanstack/react-query";
 import { Icon } from "@/components/icon";
-import { useApi } from "@/app/services";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { recordQuery, useRelationOptions } from "@/features/records/api";
+import { useRelationOptions, useResolvedOptions } from "@/features/records/api";
 import { isApiError } from "@/lib/api";
 import type { Facet } from "@/lib/api-types";
 import { useDebounced } from "@/lib/use-debounced";
@@ -20,19 +18,18 @@ interface Named {
 const RESTRICTED = "You do not have permission to view this record.";
 
 /**
- * The records a filter holds, named the way each names itself ("Ada"). It reads each the way the Sheet does, so the
- * answers are shared. One the viewer may not read is "Restricted" with a lock, the same word the table uses for it;
- * the filter still applies, and the id is in the address anyway.
+ * The records a filter holds, named the way each names itself ("Ada"), resolved in one request through the field's
+ * `options/resolve`. A viewer who may not view the related model is refused (a 403) and every record reads
+ * "Restricted" with a lock, the same word the table uses; the filter still applies, and the ids are in the address
+ * anyway. An id with no row is "Not found".
  */
-export function useRelationNames(table: string | undefined, ids: string[]): Named[] {
-  const api = useApi();
-  const results = useQueries({ queries: table === undefined ? [] : ids.map((id) => ({ ...recordQuery(api, table, id) })) });
-  return ids.map((id, index): Named => {
-    const result = results[index];
-    if (!result) return { id, state: "unknown" };
-    if (result.isPending) return { id, state: "loading" };
-    if (result.isError) return { id, state: !isApiError(result.error) ? "unknown" : result.error.status === 403 ? "restricted" : result.error.status === 404 ? "missing" : "unknown" };
-    return { id, state: "ok", label: result.data.label };
+export function useRelationNames(table: string, field: string, ids: string[]): Named[] {
+  const resolved = useResolvedOptions(table, field, ids);
+  return ids.map((id): Named => {
+    if (resolved.isPending) return { id, state: "loading" };
+    if (resolved.isError) return { id, state: isApiError(resolved.error) && resolved.error.status === 403 ? "restricted" : "unknown" };
+    const found = resolved.data.items.find((item) => String(item.value) === id);
+    return found ? { id, state: "ok", label: found.label } : { id, state: "missing" };
   });
 }
 
@@ -60,8 +57,8 @@ function NamedRecord({ named }: { named: Named }) {
 }
 
 /** Up to two names, then "+N" with the rest on hover: the rule a many-to-many cell follows too. */
-export function RelationNames({ table, ids }: { table: string | undefined; ids: string[] }) {
-  const names = useRelationNames(table, ids);
+export function RelationNames({ table, field, ids }: { table: string; field: string; ids: string[] }) {
+  const names = useRelationNames(table, field, ids);
   const shown = names.slice(0, 2);
   const rest = names.slice(2);
   return (
@@ -89,7 +86,6 @@ export function RelationNames({ table, ids }: { table: string | undefined; ids: 
 export function RelationFilter({
   table,
   facet,
-  related,
   selected,
   onToggle,
   onClear,
@@ -97,8 +93,6 @@ export function RelationFilter({
   /** The model being listed: the options endpoint is `/models/{table}/{field}/options`. */
   table: string;
   facet: Facet;
-  /** The related model, to name what is chosen. */
-  related: string | undefined;
   selected: string[];
   onToggle: (value: string) => void;
   onClear: () => void;
@@ -106,7 +100,7 @@ export function RelationFilter({
   const [text, setText] = useState("");
   const search = useDebounced(text, 250);
   const options = useRelationOptions(table, facet.field, search, true);
-  const chosen = useRelationNames(related, selected);
+  const chosen = useRelationNames(table, facet.field, selected);
   const choices = (options.data?.items ?? []).filter((item) => !selected.includes(String(item.value)));
   const noun = facet.label.toLowerCase();
 
