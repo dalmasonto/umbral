@@ -396,7 +396,7 @@ UMBRAL_SUPERUSER_PASSWORD='strong-password' \
 | `--email <addr>` | non-interactive | Skip the email prompt; use this value. |
 | `--noinput` | non-interactive | No prompts at all. Username, email, and `UMBRAL_SUPERUSER_PASSWORD` must all be set or the command errors. |
 
-Password is read from `UMBRAL_SUPERUSER_PASSWORD` in `--noinput` mode (never via a flag - flags land in shell history).
+The password is read from `UMBRAL_SUPERUSER_PASSWORD` whenever that variable is set and not empty, with or without `--noinput` (never via a flag - flags land in shell history). `--noinput` only turns a missing password into an error instead of a prompt.
 
 ## tasks-worker - `umbral-tasks`
 
