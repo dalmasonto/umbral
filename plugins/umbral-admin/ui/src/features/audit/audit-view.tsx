@@ -1,5 +1,6 @@
 import { Icon } from "@/components/icon";
-import type { AuditChange } from "@/lib/api-types";
+import type { AuditChange, AuditRow, FieldKind } from "@/lib/api-types";
+import { formatDate, parseTemporal } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const TONES: Record<string, { tone: string; icon: string }> = {
@@ -21,19 +22,57 @@ export function ActionBadge({ action }: { action: string }) {
   );
 }
 
-/** A stored before/after value: nothing is a dash, a boolean or number its own text, structure a compact line. */
-export function AuditValue({ value }: { value: unknown }) {
+/**
+ * A stored before/after value: nothing is a dash, a boolean or number its own text, structure a compact line. When the model's
+ * schema says the field is a date or a date and time, it is shown the way the list shows one ("Dec 23, 2026, 4:03 PM") with the
+ * stored text on hover; any other kind stays as stored. Long unbroken text (a timestamp, a UUID) wraps anywhere rather than
+ * pushing the table wider than its panel.
+ */
+export function AuditValue({ value, kind }: { value: unknown; kind?: FieldKind | undefined }) {
   if (value === null || value === undefined) return <span className="text-muted-foreground">—</span>;
   if (typeof value === "object") {
     const compact = JSON.stringify(value);
     return (
-      <code className="block max-w-56 truncate font-mono text-xs" title={JSON.stringify(value, null, 2)}>
+      <code className="block max-w-full truncate font-mono text-xs" title={JSON.stringify(value, null, 2)}>
         {compact}
       </code>
     );
   }
   if (value === "") return <span className="italic text-muted-foreground">empty</span>;
-  return <span className="break-words">{String(value)}</span>;
+  if ((kind === "datetime-local" || kind === "date") && typeof value === "string") {
+    const temporal = kind === "date" ? "date" : "datetime";
+    const date = parseTemporal(value, temporal);
+    if (date)
+      return (
+        <time dateTime={date.toISOString()} title={value} className="tabular-nums [overflow-wrap:anywhere]">
+          {formatDate(date, temporal)}
+        </time>
+      );
+  }
+  return <span className="[overflow-wrap:anywhere]">{String(value)}</span>;
+}
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+const SHOWN_FIELDS = 3;
+
+/**
+ * What an entry touched, for the list's Changes column: a create sets every field, so it says how many ("19 fields set"); any
+ * other entry names the first three fields and counts the rest ("name, email, plan +16"), so the line says what changed without
+ * opening the row. An entry with no field names is a dash, an erased one says so.
+ */
+export function changeSummary(row: Pick<AuditRow, "action" | "fields" | "erased">): string {
+  if (row.erased) return "Values erased";
+  if (row.fields.length === 0) return "—";
+  if (row.action === "create") return `${plural(row.fields.length, "field")} set`;
+  const rest = row.fields.length - SHOWN_FIELDS;
+  return rest > 0 ? `${row.fields.slice(0, SHOWN_FIELDS).join(", ")} +${rest}` : row.fields.join(", ");
+}
+
+/** The detail panel's count, in the same words: a create "sets" fields, anything else "changes" them. */
+export function changeCount(action: string, count: number, erased: boolean): string {
+  if (erased) return "Values erased";
+  if (count === 0) return "No field changes";
+  return `${plural(count, "field")} ${action === "create" ? "set" : "changed"}`;
 }
 
 /**
@@ -57,16 +96,17 @@ export function AfterUnavailableNote() {
  * recorded" in place of the After, never a dash, "null" or "empty": the value is unknown, not empty. A change with no
  * `after` key is that, whatever the flag says, and a real `after: null` still shows as the emptied field it is.
  */
-export function ChangesTable({ changes, erased, afterUnavailable = false }: { changes: AuditChange[]; erased: boolean; afterUnavailable?: boolean }) {
+export function ChangesTable({ changes, erased, afterUnavailable = false, kinds }: { changes: AuditChange[]; erased: boolean; afterUnavailable?: boolean; kinds?: ReadonlyMap<string, FieldKind> }) {
   if (erased) return <p className="text-sm text-muted-foreground">Values erased.</p>;
   if (changes.length === 0) return afterUnavailable ? <AfterUnavailableNote /> : <p className="text-sm text-muted-foreground">This entry has no field-level changes.</p>;
   return (
     <div className="space-y-3">
       {afterUnavailable && <AfterUnavailableNote />}
-      <table className="w-full text-left">
+      {/* Fixed layout: the columns are shares of the panel, not of their contents, so a long value wraps in its cell instead of widening the table past the panel (and the page past the window). */}
+      <table className="w-full table-fixed text-left">
         <thead className="text-xs font-medium text-muted-foreground">
           <tr>
-            <th scope="col" className="pb-2 pr-3 font-medium">
+            <th scope="col" className="w-2/5 pb-2 pr-3 font-medium">
               Field
             </th>
             <th scope="col" className="pb-2 pr-3 font-medium">
@@ -80,7 +120,7 @@ export function ChangesTable({ changes, erased, afterUnavailable = false }: { ch
         <tbody>
           {changes.map((change) => (
             <tr key={change.field} className="border-t border-border align-top">
-              <td className="py-2 pr-3 font-mono text-xs text-muted-foreground">{change.field}</td>
+              <td className="py-2 pr-3 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{change.field}</td>
               {"redacted" in change ? (
                 <td colSpan={2} className="py-2 text-sm text-muted-foreground">
                   <span className="inline-flex items-center gap-1.5">
@@ -91,10 +131,10 @@ export function ChangesTable({ changes, erased, afterUnavailable = false }: { ch
               ) : (
                 <>
                   <td className="py-2 pr-3 text-sm">
-                    <AuditValue value={change.before} />
+                    <AuditValue value={change.before} kind={kinds?.get(change.field)} />
                   </td>
                   <td className="py-2 text-sm font-medium">
-                    {"after" in change ? <AuditValue value={change.after} /> : <span className="font-normal text-muted-foreground">Not recorded</span>}
+                    {"after" in change ? <AuditValue value={change.after} kind={kinds?.get(change.field)} /> : <span className="font-normal text-muted-foreground">Not recorded</span>}
                   </td>
                 </>
               )}

@@ -11,20 +11,36 @@ import {
 } from "@/components/ui/breadcrumb";
 import { useNav } from "@/app/nav";
 import type { RouteHandle } from "@/app/route-handle";
+import { useBootstrapData } from "@/app/session";
 import { TextLink } from "@/components/entity-link";
 import { paths } from "@/lib/links";
 import { cn } from "@/lib/utils";
 
-/** The trail is built from the matched routes' `handle.crumb`, and every level but the current page is a link. */
+interface Crumb {
+  label: string;
+  /** Where it goes, and the key that tells it from its neighbours. */
+  to: string;
+  linked: boolean;
+}
+
+/**
+ * The trail is built from the matched routes: each route's `handle.ancestors` (a model's plugin) and then its own
+ * `handle.crumb`. Every level but the current page is a link, except one that has nowhere to go (a plugin crumb for someone
+ * who may not open the Plugins screen is plain text: a link that ends in "not allowed" is a dead end).
+ */
 export function Breadcrumbs() {
   const matches = useMatches();
   const nav = useNav().data;
-  const crumbs = matches.flatMap((match) => {
-    const handle = match.handle as RouteHandle | undefined;
+  const { capabilities } = useBootstrapData();
+  const handles = matches.map((match) => match.handle as RouteHandle | undefined);
+  const crumbs: Crumb[] = matches.flatMap((match, index) => {
+    const handle = handles[index];
+    const before = (handle?.ancestors?.(match, nav, capabilities) ?? []).map((ancestor) => ({ label: ancestor.label, to: ancestor.to ?? `#${ancestor.label}`, linked: ancestor.to !== undefined }));
     const crumb = handle?.crumb;
-    if (!crumb) return [];
-    return [{ label: typeof crumb === "function" ? crumb(match, nav) : crumb, to: match.pathname, linked: handle?.crumbLink !== false }];
+    const own = crumb ? [{ label: typeof crumb === "function" ? crumb(match, nav) : crumb, to: match.pathname, linked: handle?.crumbLink !== false }] : [];
+    return [...before, ...own];
   });
+  const fromDashboard = !handles.some((handle) => handle?.startsTrail);
 
   // Under `sm` the trail is the current page plus a way back to the nearest ancestor that has a page to go to.
   const parent = crumbs.slice(0, -1).reverse().find((crumb) => crumb.linked);
@@ -41,18 +57,20 @@ export function Breadcrumbs() {
             </BreadcrumbLink>
           </BreadcrumbItem>
         )}
-        <BreadcrumbItem className="max-sm:hidden">
-          <BreadcrumbLink asChild>
-            <Link to={paths.home} aria-label="Overview" className="grid place-items-center">
-              <Icon name="layout-dashboard" className="size-4" />
-            </Link>
-          </BreadcrumbLink>
-        </BreadcrumbItem>
+        {fromDashboard && (
+          <BreadcrumbItem className="max-sm:hidden">
+            <BreadcrumbLink asChild>
+              <Link to={paths.home} aria-label="Dashboard" className="grid place-items-center">
+                <Icon name="layout-dashboard" className="size-4" />
+              </Link>
+            </BreadcrumbLink>
+          </BreadcrumbItem>
+        )}
         {crumbs.map((crumb, index) => {
           const current = index === crumbs.length - 1;
           return (
             <Fragment key={crumb.to}>
-              <BreadcrumbSeparator className={cn(!current && "max-sm:hidden", current && "max-sm:hidden")} />
+              {(fromDashboard || index > 0) && <BreadcrumbSeparator className="max-sm:hidden" />}
               <BreadcrumbItem className={cn("min-w-0", !current && "max-sm:hidden")}>
                 {current ? (
                   <BreadcrumbPage className="truncate">{crumb.label}</BreadcrumbPage>

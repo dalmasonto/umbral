@@ -5,13 +5,15 @@ import { Button } from "@/components/ui/button";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/app/app-sidebar";
 import { Breadcrumbs } from "@/app/breadcrumbs";
+import { cn } from "@/lib/utils";
 import { PaletteProvider, usePalette } from "@/app/palette";
+import { SHELL_HEADER_HEIGHT } from "@/app/shell-metrics";
 import { useBootstrapData } from "@/app/session";
 
 function TopBar() {
   const { setOpen } = usePalette();
   return (
-    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-border bg-background/95 px-5 lg:px-8">
+    <header className={cn("sticky top-0 z-30 flex shrink-0 items-center gap-3 border-b border-border bg-background/95 px-5 lg:px-8", SHELL_HEADER_HEIGHT)}>
       <SidebarTrigger className="-ml-1" />
       <Breadcrumbs />
       <div className="ml-auto flex items-center gap-2">
@@ -19,13 +21,13 @@ function TopBar() {
           variant="outline"
           aria-label="Search"
           onClick={() => setOpen(true)}
-          className="h-8 gap-2 px-2 text-muted-foreground max-md:w-8 max-md:px-0 md:w-56 md:justify-between"
+          className="h-9 gap-2 px-2.5 text-muted-foreground max-md:w-9 max-md:px-0 md:w-80 md:justify-between"
         >
-          <span className="flex items-center gap-2">
-            <Icon name="search" className="size-3.5" />
-            <span className="hidden md:inline">Search</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <Icon name="search" className="size-4 shrink-0" />
+            <span className="hidden truncate font-normal md:inline">Search records, models and pages</span>
           </span>
-          <kbd className="hidden rounded border border-border bg-muted px-1.5 font-sans text-xs md:inline">⌘K</kbd>
+          <kbd className="hidden shrink-0 rounded border border-border bg-muted px-1.5 font-sans text-xs md:inline">⌘K</kbd>
         </Button>
         <ThemeMenu />
       </div>
@@ -43,7 +45,7 @@ export function AppShell() {
           blocks it costs nothing. */}
       <SidebarProvider defaultOpen={!prefs.sidebar_collapsed} className="h-svh min-h-0 overflow-hidden">
         <AppSidebar />
-        <SidebarInset className="min-h-0 overflow-y-auto">
+        <SidebarInset className="scrollbar-themed min-h-0 overflow-y-auto">
           <TopBar />
           <main className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-5 py-6 lg:px-8 lg:py-8">
             <Outlet />

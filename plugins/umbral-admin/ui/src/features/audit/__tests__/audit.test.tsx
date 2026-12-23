@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AuditEntry, AuditList, AuditRow } from "@/lib/api-types";
-import { bootstrapPayload, superuserBootstrap, envelope, json, renderApp, signedInServer } from "@/__tests__/harness";
+import { bootstrapPayload, superuserBootstrap, envelope, json, modelSchema, renderApp, schemaField, signedInServer } from "@/__tests__/harness";
 
 const row = (over: Partial<AuditRow> = {}): AuditRow => ({
   id: 1,
@@ -53,12 +53,14 @@ beforeEach(() => window.localStorage.clear());
 describe("the System group", () => {
   const viewing = (capabilities: { audit_log: boolean; system: boolean }) =>
     renderApp({ api: signedInServer({ "GET /staff/api/bootstrap": () => json(200, bootstrapPayload({ capabilities })) }), entries: ["/staff/app/"] });
+  // The group is a heading button: its title, then how many screens it holds (jsdom may join the two without a space).
+  const systemGroup = (count: number) => screen.getByRole("button", { name: new RegExp(`^System\\s?${count}$`) });
   const systemLinks = () => ["Audit log", "Schema", "Database views", "Databases", "Plugins"].filter((name) => screen.queryByRole("link", { name }));
 
   it("lists every System screen for someone who may open them all", async () => {
     renderApp({ api: server(), entries: ["/staff/app/"] });
     expect(await screen.findByRole("link", { name: "Audit log" })).toHaveAttribute("href", "/staff/app/system/audit");
-    expect(screen.getByText("System", { selector: '[data-sidebar="group-label"]' })).toBeInTheDocument();
+    expect(systemGroup(5)).toHaveAttribute("aria-expanded", "true");
     expect(systemLinks()).toEqual(["Audit log", "Schema", "Database views", "Databases", "Plugins"]);
   });
 
@@ -66,7 +68,7 @@ describe("the System group", () => {
     viewing({ audit_log: true, system: false });
     await screen.findByRole("link", { name: "Posts" });
     expect(systemLinks()).toEqual(["Audit log"]);
-    expect(screen.getByText("System", { selector: '[data-sidebar="group-label"]' })).toBeInTheDocument();
+    expect(systemGroup(1)).toHaveAttribute("aria-expanded", "true");
   });
 
   it("each screen follows its own capability, so the others are absent rather than disabled", async () => {
@@ -422,5 +424,90 @@ describe("a date range the server refuses", () => {
     await waitFor(() => expect(router.state.location.search).toBe("?model=membership"));
     expect(await screen.findByRole("table", { name: "Audit log" })).toBeInTheDocument();
     expect(screen.queryByText("No results")).not.toBeInTheDocument();
+  });
+});
+
+describe("what the list and the panel say was changed", () => {
+  const fields = (n: number) => Array.from({ length: n }, (_, i) => `field_${i + 1}`);
+
+  it("names up to three changed fields in the Changes column and counts the rest", async () => {
+    renderApp({ api: server([row({ fields: ["name", "email", "plan", "seats", "tier"] })]), entries: open });
+    const line = await screen.findByRole("row", { name: /update Memberships/ });
+    expect(within(line).getByText("name, email, plan +2")).toBeInTheDocument();
+    // The whole list of names is still there on hover.
+    expect(within(line).getByText("name, email, plan +2")).toHaveAttribute("title", "name, email, plan, seats, tier");
+  });
+
+  it("says how many fields a create set, not which, and 1 field in the singular", async () => {
+    renderApp({
+      api: server([row({ id: 1, action: "create", fields: fields(19) }), row({ id: 2, action: "create", fields: ["title"] }), row({ id: 3, action: "update", fields: [] })]),
+      entries: open,
+    });
+    expect(await screen.findByText("19 fields set")).toBeInTheDocument();
+    expect(screen.getByText("1 field set")).toBeInTheDocument();
+    // An entry with no field names is a dash, never "0 fields".
+    expect(screen.queryByText(/^0 fields/)).not.toBeInTheDocument();
+  });
+
+  it("shows the Changes column at an ordinary desktop width, not only on the widest screens", async () => {
+    renderApp({ api: server(), entries: open });
+    expect(await screen.findByRole("columnheader", { name: "Changes" })).toBeInTheDocument();
+  });
+
+  it("heads the panel with the same words: a create sets fields, an update changes them", async () => {
+    const created = entry({ id: 5, action: "create", changes: fields(19).map((field) => ({ field, before: null, after: "x" })) });
+    const api = server([row({ id: 5, action: "create", fields: fields(19) })], { "5": created });
+    renderApp({ api, entries: ["/staff/app/system/audit?entry=5"] });
+    expect(await screen.findByText("19 fields set")).toBeInTheDocument();
+    expect(screen.queryByText(/fields changed/)).not.toBeInTheDocument();
+
+    renderApp({ api: server(), entries: ["/staff/app/system/audit?entry=1"] });
+    expect(await screen.findByText("3 fields changed")).toBeInTheDocument();
+  });
+});
+
+describe("values in the change table", () => {
+  const MODEL_SCHEMA = "GET /staff/api/models/membership/schema";
+  const stored = "2026-12-23T13:03:31.400834300Z";
+  const withDates = (): AuditEntry =>
+    entry({
+      changes: [
+        { field: "started_at", before: null, after: stored },
+        { field: "birthday", before: "1990-05-01", after: "1990-06-02" },
+        { field: "note", before: null, after: stored },
+      ],
+    });
+  const schema = () =>
+    json(
+      200,
+      modelSchema({
+        table: "membership",
+        fields: [schemaField("id", "integer", "number", { primary_key: true }), schemaField("started_at", "datetime", "datetime-local"), schemaField("birthday", "date", "date"), schemaField("note", "text", "text")],
+      }),
+    );
+
+  it("formats a date and a date-time as the list does, keeps the stored text on hover, and leaves any other kind as stored", async () => {
+    const api = server([row()], { "1": withDates() });
+    api.handlers[MODEL_SCHEMA] = schema;
+    renderApp({ api, entries: ["/staff/app/system/audit?entry=1"] });
+
+    const started = await screen.findByText(/Dec 23, 2026/);
+    expect(started.tagName).toBe("TIME");
+    expect(started).toHaveAttribute("title", stored);
+    expect(started).not.toHaveTextContent("T13:03");
+    // A date is a day, whatever the viewer's zone.
+    expect(screen.getByText("May 1, 1990")).toHaveAttribute("title", "1990-05-01");
+    expect(screen.getByText("Jun 2, 1990")).toBeInTheDocument();
+    // `note` is text that merely looks like a timestamp: it is what was stored.
+    expect(screen.getByText(stored)).toBeInTheDocument();
+  });
+
+  it("shows the stored text when the model's schema cannot be read, and never waits on it", async () => {
+    const api = server([row()], { "1": withDates() });
+    api.handlers[MODEL_SCHEMA] = () => envelope(403, "forbidden", "You may not view this model.");
+    renderApp({ api, entries: ["/staff/app/system/audit?entry=1"] });
+    // Both timestamps are as stored; the table is there regardless.
+    expect(await screen.findAllByText(stored)).toHaveLength(2);
+    expect(screen.queryByText(/Dec 23, 2026/)).not.toBeInTheDocument();
   });
 });

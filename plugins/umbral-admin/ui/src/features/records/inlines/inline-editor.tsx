@@ -9,6 +9,7 @@ import type { FormValue } from "@/features/records/field-codecs";
 import type { InlineSpec } from "@/lib/api-types";
 import { paths } from "@/lib/links";
 import { cn } from "@/lib/utils";
+import { inProse } from "@/lib/text";
 
 interface Props {
   spec: InlineSpec;
@@ -163,7 +164,7 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId 
             className="flex h-9 w-full items-center gap-1.5 border-t border-border px-3 text-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
           >
             <Icon name="plus" className="size-3.5" />
-            Add {spec.label_singular.toLowerCase()}
+            Add {inProse(spec.label_singular)}
           </button>
         )}
       </div>

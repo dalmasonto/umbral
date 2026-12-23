@@ -39,6 +39,7 @@ const CONSUMERS: Record<string, { status: number; check: Check }> = {
   "dashboard.days_one_day": { status: 200, check: shape.widgetData },
   "dashboard.days_refused": { status: 422, check: shape.errorEnvelope },
   "dashboard.layout_refused": { status: 422, check: shape.errorEnvelope },
+  "dashboard.layout_section_refused": { status: 422, check: shape.errorEnvelope },
   "dashboard.layout_saved": { status: 200, check: shape.layoutSaved },
   "dashboard.window": { status: 200, check: shape.widgetData },
   "dashboard.window_refused": { status: 422, check: shape.errorEnvelope },
@@ -61,12 +62,17 @@ const CONSUMERS: Record<string, { status: number; check: Check }> = {
   "schema.cpost": { status: 200, check: shape.modelSchema },
   "schema.graph": { status: 200, check: shape.schemaGraph },
   "schema.views": { status: 200, check: shape.schemaViews },
+  "search.results": { status: 200, check: shape.searchResponse },
+  "search.too_short": { status: 200, check: shape.searchResponse },
   "system.databases": { status: 200, check: shape.systemDatabases },
   "system.forbidden": { status: 403, check: shape.errorEnvelope },
   "system.migrations": { status: 200, check: shape.systemMigrations },
   "system.plugins": { status: 200, check: shape.systemPlugins },
   // No screen reads the per-model TypeScript yet: this pins the server's shape for when one does.
   "typescript.ctpost": { status: 200, check: shape.modelTypescript },
+  "views.forbidden": { status: 403, check: shape.errorEnvelope },
+  "views.not_found": { status: 404, check: shape.errorEnvelope },
+  "views.sales": { status: 200, check: shape.customView },
 };
 
 describe("the contract fixtures", () => {

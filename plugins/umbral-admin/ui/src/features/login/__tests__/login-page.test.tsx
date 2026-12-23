@@ -31,7 +31,7 @@ describe("signing in", () => {
 
     await signIn("  alice  ", "s3cret");
 
-    expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     const post = api.requests.find((r) => r.method === "POST")!;
     expect(new URL(post.url).pathname).toBe("/staff/api/login");
     expect(post.headers.get("X-CSRF-Token")).toBe("anon-token");
@@ -49,7 +49,7 @@ describe("signing in", () => {
     const api = signedOutServer(() => json(200, bootstrapPayload()));
     const { router } = renderApp({ api, entries: ["/staff/app/login?next=%2F%2Fevil.example%2Fphish"] });
     await signIn("alice", "s3cret");
-    expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/staff/app");
   });
 
