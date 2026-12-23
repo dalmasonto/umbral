@@ -27,7 +27,7 @@ use umbral::web::{HeaderMap, Json};
 use super::error::ApiError;
 use super::{gate, labels, model};
 use crate::AdminState;
-use crate::discovery::{discover_models, pk_column};
+use crate::discovery::{discover_models, is_trail_table, pk_column};
 use crate::permcheck::{Action as Perm, AdminPerms, viewer_codenames};
 use crate::view::sql_type_name;
 
@@ -89,12 +89,18 @@ pub(super) fn database_of(meta: &ModelMeta) -> String {
 
 /// What a reference to `table` opens in the admin, so a client can link it
 /// without guessing: `"model"` is the generic model screens, `"audit"` is the
-/// audit log screen (`GET audit`), because the core audit table is not served as
-/// an ordinary model (gaps8 #68). Every endpoint that names a table builds its
-/// `target` here, so the answer cannot differ between them.
+/// audit log screen (`GET audit`), and `"none"` is a table that is listed but has
+/// no screen to open. The audit trails are not served as ordinary models (gaps8
+/// #68): core's `umbral_audit` is read through the audit log, and the admin's own
+/// `admin_audit_log` is read only as each record's history, so a link to either
+/// as a model would be a 404. Every endpoint that names a table builds its
+/// `target` here, so the answer cannot differ between them, and the set of trail
+/// tables is the one the generic admin refuses, [`is_trail_table`].
 pub(super) fn target_of(table: &str) -> &'static str {
     if table == AUDIT_TABLE {
         "audit"
+    } else if is_trail_table(table) {
+        "none"
     } else {
         "model"
     }
@@ -174,8 +180,8 @@ fn relation_edges(models: &[(String, ModelMeta)]) -> Vec<Value> {
 /// `nodes` are `{ table, target, label, plugin, database, view, primary_key }`
 /// and `edges` are `{ from, from_target, field, to, to_target, kind, nullable,
 /// on_delete }` with `kind` one of `fk`, `o2o` or `m2m` (`nullable` and
-/// `on_delete` are `null` for `m2m`). Every `target` is `"model"` or `"audit"`
-/// (see [`target_of`]).
+/// `on_delete` are `null` for `m2m`). Every `target` is `"model"`, `"audit"` or
+/// `"none"` (see [`target_of`]).
 pub(crate) async fn graph(
     State(state): State<AdminState>,
     headers: HeaderMap,
@@ -447,6 +453,18 @@ mod tests {
         assert_eq!(target_of("post"), "model");
         // A look-alike is an ordinary model, not the audit table.
         assert_eq!(target_of("umbral_audit_note"), "model");
+        // The admin's own trail is listed but has no screen: neither a model
+        // nor the audit log. Every trail table is decided by the one predicate
+        // the generic admin refuses them by, so the two cannot drift.
+        assert_eq!(target_of("admin_audit_log"), "none");
+        for trail in crate::discovery::TRAIL_TABLES {
+            let expected = if trail == AUDIT_TABLE {
+                "audit"
+            } else {
+                "none"
+            };
+            assert_eq!(target_of(trail), expected, "{trail}");
+        }
 
         let models = vec![
             model(AUDIT_TABLE, vec![column("id")]),

@@ -59,7 +59,7 @@ Filters are exact matches on the query string: `model` (the table), `row` (its p
 A field marked `#[umbral(secret)]` or `#[umbral(private)]`, or declared `audit = "redact"` or `audit = "skip"`, comes back as `redacted: true` with no values. This is decided from the model as it is **now**, not from what was stored, so history written by an older version that recorded a secret in plaintext still never reaches the response. It fails closed: a field the model no longer has, or a model that no longer exists, is withheld too. An event whose values were erased for privacy (`erase_record_values`) has `erased: true` and no fields.
 
 <Callout type="warning">
-  This endpoint is the safe way to read history. The generic model endpoints treat `umbral_audit` like any other model, so grant `view` on it only to people who may read raw audit rows.
+  This endpoint is the way to read history, and the only one. The admin's generic model endpoints do not serve `umbral_audit` (or the admin's own `admin_audit_log`) at all: they answer `404` for them, for everyone, so nothing can edit or delete the evidence through the admin and the raw `changes` column is never handed out. Whether someone may open the audit log is `view` on the audit trail, reported to the client as `capabilities.audit_log` in the bootstrap answer.
 </Callout>
 
 For the design behind this screen see `docs/superpowers/specs/2026-12-23-admin-spa-design.md`; for what gets recorded see [Audit trail](/docs/v0.0.1/orm/audit-trail).

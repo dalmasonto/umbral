@@ -45,6 +45,9 @@ Every place these endpoints name a table (`models[]` here, the schema graph's no
 
 - `"model"`: the ordinary model screens for that table.
 - `"audit"`: the audit log. The framework's own `umbral_audit` table is read through the audit endpoints, not served as an ordinary model, so a link to it belongs on the audit log screen.
+- `"none"`: listed, but there is no screen to open. This is the admin's own trail, `admin_audit_log`: it is shown wherever the tables are listed, and a record's changes are read as that record's history, so a link to the table itself would be a `404`. Draw the name without a link.
+
+The audit trails are never served as ordinary models: every `models/{table}` route answers `404` for them, even for a superuser. That is why they carry a `target` other than `"model"`.
 
 An edge carries one for each end, as `from_target` and `to_target`.
 

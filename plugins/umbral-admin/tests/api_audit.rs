@@ -748,6 +748,17 @@ async fn permission_is_decided_before_the_window_is_validated() {
 // so a client links without guessing and without a dead end.
 // ---------------------------------------------------------------------------
 
+/// What a link to `table` must open, written out literally here rather than
+/// derived from the code under test: the core audit table opens the audit log,
+/// the admin's own trail is listed but has no screen, everything else is a model.
+fn expected_target(table: &str) -> &'static str {
+    match table {
+        "umbral_audit" => "audit",
+        "admin_audit_log" => "none",
+        _ => "model",
+    }
+}
+
 /// Every `{ table, target }` model entry `system/plugins` lists, across plugins.
 async fn plugin_model_targets(f: &Fixture) -> Vec<(String, String)> {
     let r = get(&f.router, "/admin/api/system/plugins", Some(&f.superuser)).await;
@@ -767,23 +778,22 @@ async fn plugin_model_targets(f: &Fixture) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
-async fn the_plugin_list_sends_the_audit_table_to_the_audit_screen() {
+async fn the_plugin_list_sends_each_audit_trail_where_it_can_be_read() {
     let f = boot().await;
     let models = plugin_model_targets(f).await;
 
-    let audit: Vec<_> = models
-        .iter()
-        .filter(|(table, _)| table == "umbral_audit")
-        .collect();
-    assert_eq!(
-        audit,
-        vec![&("umbral_audit".to_string(), "audit".to_string())],
-        "the audit table is listed once, as an audit target: {models:?}"
-    );
-    // Every other model opens the model screens: the audit target is the
-    // exception, not a default that other tables slide into.
-    for (table, target) in models.iter().filter(|(table, _)| table != "umbral_audit") {
-        assert_eq!(target, "model", "{table}");
+    for trail in ["umbral_audit", "admin_audit_log"] {
+        let listed: Vec<_> = models.iter().filter(|(table, _)| table == trail).collect();
+        assert_eq!(
+            listed,
+            vec![&(trail.to_string(), expected_target(trail).to_string())],
+            "{trail} is listed once, with its own target: {models:?}"
+        );
+    }
+    // Every other model opens the model screens: the audit and none targets are
+    // the exceptions, not defaults that other tables slide into.
+    for (table, target) in &models {
+        assert_eq!(target, expected_target(table), "{table}");
     }
     assert!(
         models.iter().any(|(table, _)| table == "auditnote"),
@@ -792,35 +802,29 @@ async fn the_plugin_list_sends_the_audit_table_to_the_audit_screen() {
 }
 
 #[tokio::test]
-async fn the_graph_sends_the_audit_table_to_the_audit_screen() {
+async fn the_graph_sends_each_audit_trail_where_it_can_be_read() {
     let f = boot().await;
     let r = get(&f.router, "/admin/api/schema/graph", Some(&f.superuser)).await;
     assert_eq!(r.status.as_u16(), 200, "{}", r.raw);
 
     let nodes = r.body["nodes"].as_array().expect("nodes");
     for node in nodes {
-        let expected = if node["table"] == "umbral_audit" {
-            "audit"
-        } else {
-            "model"
-        };
-        assert_eq!(node["target"], expected, "{node}");
+        let table = node["table"].as_str().expect("table");
+        assert_eq!(node["target"], expected_target(table), "{node}");
     }
-    assert!(
-        nodes.iter().any(|n| n["table"] == "umbral_audit"),
-        "the audit table is a real table and stays on the schema screen: {}",
-        r.raw
-    );
+    for trail in ["umbral_audit", "admin_audit_log"] {
+        assert!(
+            nodes.iter().any(|n| n["table"] == trail),
+            "{trail} is a real table and stays on the schema screen: {}",
+            r.raw
+        );
+    }
 
     // An edge says the same for each end, from the same decision.
     for edge in r.body["edges"].as_array().expect("edges") {
         for (end, target) in [("from", "from_target"), ("to", "to_target")] {
-            let expected = if edge[end] == "umbral_audit" {
-                "audit"
-            } else {
-                "model"
-            };
-            assert_eq!(edge[target], expected, "{edge}");
+            let table = edge[end].as_str().expect("table");
+            assert_eq!(edge[target], expected_target(table), "{edge}");
         }
     }
 }
@@ -1037,4 +1041,135 @@ async fn no_actor_is_decided_after_permission() {
     assert_eq!(anonymous.status.as_u16(), 401, "{}", anonymous.raw);
     let blind = get(&f.router, "/admin/api/audit?no_actor=maybe", Some(&f.blind)).await;
     assert_eq!(blind.status.as_u16(), 403, "{}", blind.raw);
+}
+
+// ---------------------------------------------------------------------------
+// Cross-checks for gaps8 #68: the audit trails are not models the generic admin
+// serves, and the audit endpoint is how they are read.
+//
+// `api_trail_tables.rs` pins the refusal on every generic verb; these pin what
+// must still be true around it, on the one fixture that has history to read:
+// the audit endpoint keeps working for the very table the generic routes now
+// refuse, and the plaintext that older releases left in `umbral_audit.changes`
+// cannot reach a response by ANY path.
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn the_audit_endpoint_serves_the_table_the_generic_routes_refuse() {
+    let f = boot().await;
+    let event = event_id(f, "model=auditnote&action=delete").await;
+
+    for (who, cookie) in [("superuser", &f.superuser), ("auditor", &f.auditor)] {
+        for table in ["umbral_audit", "admin_audit_log"] {
+            for url in [
+                format!("/admin/api/models/{table}"),
+                format!("/admin/api/models/{table}/{event}"),
+                format!("/admin/api/models/{table}/schema"),
+                format!("/admin/api/models/{table}/typescript"),
+                format!("/admin/api/models/{table}/{event}/history"),
+            ] {
+                let r = get(&f.router, &url, Some(cookie)).await;
+                assert_eq!(r.status.as_u16(), 404, "{who} {url}; body: {}", r.raw);
+                assert!(r.is_json(), "{who} {url}: {}", r.raw);
+                assert_eq!(r.body["error"]["code"], "not_found", "{who} {url}");
+            }
+        }
+
+        // The same table, through the endpoint that is meant to read it.
+        let list = get(&f.router, "/admin/api/audit", Some(cookie)).await;
+        assert!(!rows(&list).is_empty(), "{who}: {}", list.raw);
+        let one = detail(f, event, cookie).await;
+        assert_eq!(one.status.as_u16(), 200, "{who}: {}", one.raw);
+        assert_eq!(one.body["action"], "delete", "{who}");
+    }
+}
+
+/// The two plaintext values the hand-inserted pre-fix row carries
+/// (`insert_audit_row` in `boot`). They exist in exactly one place, the
+/// `changes` column of that row, so seeing either in a response means a path
+/// served raw `umbral_audit` data.
+const PRE_FIX_PLAINTEXT: [&str; 2] = ["legacy-old-secret", "legacy-new-secret"];
+
+#[tokio::test]
+async fn the_pre_fix_plaintext_reaches_no_response_by_any_path() {
+    let f = boot().await;
+    let legacy = event_id(f, &format!("actor={}", f.superuser_id)).await;
+
+    // Every read the admin offers that could plausibly touch the audit data:
+    // the JSON API (generic, schema, system and audit), and the template admin.
+    let mut urls: Vec<String> = [
+        "/admin/api/bootstrap",
+        "/admin/api/nav",
+        "/admin/api/schema/graph",
+        "/admin/api/schema/views",
+        "/admin/api/system/plugins",
+        "/admin/api/system/migrations",
+        "/admin/api/system/databases",
+        "/admin/api/audit?page_size=200",
+        "/admin/api/models/umbral_audit",
+        "/admin/api/models/umbral_audit/schema",
+        "/admin/api/models/umbral_audit/typescript",
+        "/admin/api/models/admin_audit_log",
+        "/admin/",
+        "/admin/umbral_audit/",
+        "/admin/umbral_audit/rows",
+        "/admin/admin_audit_log/",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    for table in ["umbral_audit", "admin_audit_log"] {
+        urls.push(format!("/admin/api/models/{table}/{legacy}"));
+        urls.push(format!("/admin/api/models/{table}/{legacy}/history"));
+        urls.push(format!("/admin/{table}/{legacy}"));
+        urls.push(format!("/admin/{table}/{legacy}/sheet"));
+        urls.push(format!("/admin/{table}/{legacy}/history"));
+    }
+    urls.push(format!("/admin/api/models/auditnote/{}", f.note));
+    urls.push(format!("/admin/api/models/auditnote/{}/history", f.note));
+    urls.push(format!("/admin/auditnote/{}/history", f.note));
+    // The detail of EVERY audit event, not just the legacy one.
+    let all = get(
+        &f.router,
+        "/admin/api/audit?page_size=200",
+        Some(&f.superuser),
+    )
+    .await;
+    for event in rows(&all) {
+        urls.push(format!("/admin/api/audit/{}", event["id"]));
+    }
+
+    let mut served = 0;
+    for url in &urls {
+        let r = get(&f.router, url, Some(&f.superuser)).await;
+        for secret in PRE_FIX_PLAINTEXT {
+            assert!(
+                !r.raw.contains(secret),
+                "{url} ({}) returned the pre-fix plaintext `{secret}`: {}",
+                r.status,
+                r.raw
+            );
+        }
+        if r.status.is_success() {
+            served += 1;
+        }
+    }
+    // The scan is not vacuous: the audit endpoint and the ordinary record pages
+    // answered, so the plaintext was withheld from real responses.
+    assert!(
+        served > rows(&all).len(),
+        "only {served} of {} requests succeeded",
+        urls.len()
+    );
+
+    // The one place the legacy event is served, with the values withheld.
+    let one = detail(f, legacy, &f.superuser).await;
+    assert_eq!(one.status.as_u16(), 200, "{}", one.raw);
+    let api_key = one.body["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .find(|c| c["field"] == "api_key")
+        .unwrap_or_else(|| panic!("the legacy event changed api_key: {}", one.raw));
+    assert_eq!(api_key["redacted"], true, "{api_key}");
 }

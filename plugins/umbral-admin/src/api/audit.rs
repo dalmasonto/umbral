@@ -43,7 +43,7 @@ use super::{gate, labels};
 use crate::AdminState;
 use crate::discovery::{discover_models, find_model, pk_column};
 use crate::pagination::Pagination;
-use crate::permcheck::{AdminPerms, viewer_codenames};
+use crate::permcheck::{AdminPerms, can_read_audit_log, viewer_codenames};
 
 const DEFAULT_PAGE_SIZE: usize = 25;
 const MAX_PAGE_SIZE: usize = 200;
@@ -95,14 +95,17 @@ async fn authorize(headers: &HeaderMap) -> Result<Option<Reader>, ApiError> {
     // The audit table is read from the full registry, not through `find_model`:
     // the generic model screens do not serve it, but this endpoint is the one
     // sanctioned reader, and it must not depend on how they decide that.
-    let Some((plugin, audit)) = discover_models()
+    let Some((_, audit)) = discover_models()
         .into_iter()
         .find(|(_, meta)| meta.table == AUDIT_TABLE)
     else {
         return Ok(None);
     };
     let codenames = viewer_codenames(&user).await;
-    if !AdminPerms::for_viewer(codenames.as_ref(), &plugin, AUDIT_TABLE).can_view {
+    // The one definition of "may open the audit log", shared with
+    // `bootstrap.capabilities.audit_log`, so the flag a client draws the screen
+    // by and this check cannot disagree.
+    if !can_read_audit_log(codenames.as_ref()) {
         return Err(ApiError::Forbidden(
             "You do not have permission to view the audit trail.",
         ));
