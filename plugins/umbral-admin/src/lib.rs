@@ -171,7 +171,7 @@ use umbral::prelude::*;
 ///
 /// How the dashboard rendered its "Models" cards section.
 ///
-/// Default: [`Self::All`] — every registered model gets a card.
+/// [`Self::All`] gave every registered model a card.
 /// This works for a 5-20 model app but turns into a wall of 200
 /// cards on a real-world enterprise install. Use [`Self::Only`]
 /// to pick a curated subset, or [`Self::Hidden`] to drop the
@@ -183,7 +183,7 @@ use umbral::prelude::*;
 )]
 #[derive(Debug, Clone)]
 pub enum DashboardModelsConfig {
-    /// Default — show a card for every registered model.
+    /// Show a card for every registered model.
     All,
     /// Hide the section entirely. The dashboard becomes:
     /// greeting → quick stats → widgets, no model grid.
@@ -193,18 +193,6 @@ pub enum DashboardModelsConfig {
     /// plugin you reference is unregistered the rest still
     /// render).
     Only(Vec<String>),
-}
-
-// The type is deprecated and inert, but it stays so code that names it still
-// compiles, and it keeps its `Default`. rustc flags a deprecated enum's own
-// `#[derive(Default)]` for naming its `#[default]` variant, so the impl is
-// written out and the `deprecated` lint is allowed on this one impl, not on the
-// type or the crate.
-#[allow(deprecated)]
-impl Default for DashboardModelsConfig {
-    fn default() -> Self {
-        Self::All
-    }
 }
 
 #[derive(Debug, Clone)]
