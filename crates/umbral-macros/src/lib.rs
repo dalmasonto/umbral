@@ -7084,7 +7084,7 @@ fn expand_choices(input: DeriveInput) -> syn::Result<TokenStream2> {
         impl<'q> ::umbral::_sqlx::Encode<'q, ::umbral::_sqlx::Sqlite> for #enum_name {
             fn encode_by_ref(
                 &self,
-                buf: &mut <::umbral::_sqlx::Sqlite as ::umbral::_sqlx::Database>::ArgumentBuffer<'q>,
+                buf: &mut <::umbral::_sqlx::Sqlite as ::umbral::_sqlx::Database>::ArgumentBuffer,
             ) -> ::core::result::Result<
                 ::umbral::_sqlx::encode::IsNull,
                 ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Send + ::core::marker::Sync>,
@@ -7098,7 +7098,7 @@ fn expand_choices(input: DeriveInput) -> syn::Result<TokenStream2> {
         impl<'q> ::umbral::_sqlx::Encode<'q, ::umbral::_sqlx::Postgres> for #enum_name {
             fn encode_by_ref(
                 &self,
-                buf: &mut <::umbral::_sqlx::Postgres as ::umbral::_sqlx::Database>::ArgumentBuffer<'q>,
+                buf: &mut <::umbral::_sqlx::Postgres as ::umbral::_sqlx::Database>::ArgumentBuffer,
             ) -> ::core::result::Result<
                 ::umbral::_sqlx::encode::IsNull,
                 ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Send + ::core::marker::Sync>,

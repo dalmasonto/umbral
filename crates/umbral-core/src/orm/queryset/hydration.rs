@@ -21,8 +21,8 @@
 
 use std::collections::HashMap;
 
-use sea_query::{PostgresQueryBuilder, SqliteQueryBuilder};
-use sea_query_binder::SqlxBinder;
+use sea_query::{ExprTrait, PostgresQueryBuilder, SqliteQueryBuilder};
+use sea_query_sqlx::SqlxBinder;
 use serde_json::Value as JsonValue;
 
 use crate::db::DbPool;
@@ -92,7 +92,10 @@ pub(super) async fn hydrate_select_related<T: Model + HydrateRelated>(
         let mut ids: Vec<JsonValue> = Vec::with_capacity(rows.len());
         for row in rows.iter() {
             if let Some(v) = row.fk_id_for(field_name.as_str()) {
-                if !v.is_null() {
+                // `JsonValue::is_null(&v)`, not `v.is_null()`: with `ExprTrait` in scope the
+                // by-value `ExprTrait::is_null` (a `serde_json::Value` is `Into<Expr>`) wins
+                // the method lookup over serde_json's `&self` one.
+                if !JsonValue::is_null(&v) {
                     ids.push(v);
                 }
             }
@@ -278,7 +281,11 @@ pub(super) async fn hydrate_select_related_nested<T: Model + HydrateRelated>(
         .iter()
         .filter_map(|r| {
             let v = r.fk_id_for(first_field)?;
-            if v.is_null() { None } else { Some(v) }
+            if JsonValue::is_null(&v) {
+                None
+            } else {
+                Some(v)
+            }
         })
         .collect();
     if ids.is_empty() {
@@ -773,9 +780,10 @@ pub(super) async fn hydrate_prefetch_related<T: Model + HydrateRelated>(
                     .is_in(parent_seavals),
                 );
                 let (sql, vals) = q.build_sqlx(SqliteQueryBuilder);
-                let raw_rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, vals)
-                    .fetch_all(p)
-                    .await?;
+                let raw_rows =
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), vals)
+                        .fetch_all(p)
+                        .await?;
                 for raw in &raw_rows {
                     let parent_json = crate::orm::dynamic::decode_to_json(raw, &parent_id_col)?;
                     let mut obj = serde_json::Map::with_capacity(child_meta.fields.len());
@@ -806,7 +814,7 @@ pub(super) async fn hydrate_prefetch_related<T: Model + HydrateRelated>(
                         .is_in(parent_seavals),
                     );
                     let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
-                    sqlx::query_with::<sqlx::Postgres, _>(&sql, vals)
+                    sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), vals)
                         .fetch_all(p)
                         .await?
                 };
@@ -949,7 +957,7 @@ pub(crate) async fn fetch_related_as_json_by_pk(
                     .is_in(seavals.into_iter().map(sea_query::SimpleExpr::Value)),
             );
             let (sql, args) = q.build_sqlx(SqliteQueryBuilder);
-            let rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, args)
+            let rows = sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), args)
                 .fetch_all(pool)
                 .await?;
             rows.iter()
@@ -967,7 +975,7 @@ pub(crate) async fn fetch_related_as_json_by_pk(
                         .is_in(seavals.into_iter().map(sea_query::SimpleExpr::Value)),
                 );
                 let (sql, args) = q.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_with::<sqlx::Postgres, _>(&sql, args)
+                sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), args)
                     .fetch_all(pool)
                     .await?
             };
@@ -1147,7 +1155,7 @@ where
             // than the same query + manual decode for 25 rows, while the
             // decode itself (8.6 µs in-memory vs the metadata decoder's
             // 28.3 µs) is the fast part.
-            let rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, args)
+            let rows = sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), args)
                 .fetch_all(pool)
                 .await?;
             let mut out = Vec::with_capacity(rows.len());
@@ -1169,7 +1177,7 @@ where
                         .is_in(seavals.into_iter().map(sea_query::SimpleExpr::Value)),
                 );
                 let (sql, args) = q.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_with::<sqlx::Postgres, _>(&sql, args)
+                sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), args)
                     .fetch_all(pool)
                     .await?
             };
@@ -1266,7 +1274,7 @@ pub async fn __bench_fetch_raw<T: Model>(
         ));
     };
     let (sql, args) = q.build_sqlx(SqliteQueryBuilder);
-    sqlx::query_with::<sqlx::Sqlite, _>(&sql, args)
+    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql), args)
         .fetch_all(pool)
         .await
 }
@@ -1341,7 +1349,7 @@ impl PgAnyBind {
                 let mut out = Vec::with_capacity(vals.len());
                 for v in vals {
                     match v {
-                        sea_query::Value::String(Some(s)) => out.push((**s).clone()),
+                        sea_query::Value::String(Some(s)) => out.push(s.clone()),
                         _ => return None,
                     }
                 }
@@ -1351,7 +1359,7 @@ impl PgAnyBind {
                 let mut out = Vec::with_capacity(vals.len());
                 for v in vals {
                     match v {
-                        sea_query::Value::Uuid(Some(u)) => out.push(**u),
+                        sea_query::Value::Uuid(Some(u)) => out.push(*u),
                         _ => return None,
                     }
                 }
@@ -1367,10 +1375,30 @@ impl PgAnyBind {
         sql: &str,
     ) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
         match self {
-            Self::I64(v) => sqlx::query(sql).bind(v).fetch_all(pool).await,
-            Self::I32(v) => sqlx::query(sql).bind(v).fetch_all(pool).await,
-            Self::Text(v) => sqlx::query(sql).bind(v).fetch_all(pool).await,
-            Self::Uuid(v) => sqlx::query(sql).bind(v).fetch_all(pool).await,
+            Self::I64(v) => {
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(v)
+                    .fetch_all(pool)
+                    .await
+            }
+            Self::I32(v) => {
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(v)
+                    .fetch_all(pool)
+                    .await
+            }
+            Self::Text(v) => {
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(v)
+                    .fetch_all(pool)
+                    .await
+            }
+            Self::Uuid(v) => {
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(v)
+                    .fetch_all(pool)
+                    .await
+            }
         }
     }
 }
@@ -1404,13 +1432,13 @@ mod pg_any_tests {
         let uuid_1 = build_canonical_pg_sql(
             "doc",
             "id",
-            &[sea_query::Value::Uuid(Some(Box::new(uuid::Uuid::new_v4())))],
+            &[sea_query::Value::Uuid(Some(uuid::Uuid::new_v4()))],
         );
         let uuid_5 = build_canonical_pg_sql(
             "doc",
             "id",
             &(0..5)
-                .map(|_| sea_query::Value::Uuid(Some(Box::new(uuid::Uuid::new_v4()))))
+                .map(|_| sea_query::Value::Uuid(Some(uuid::Uuid::new_v4())))
                 .collect::<Vec<_>>(),
         );
         assert_eq!(uuid_1, uuid_5);
@@ -1418,14 +1446,14 @@ mod pg_any_tests {
         let str_1 = build_canonical_pg_sql(
             "tag",
             "slug",
-            &[sea_query::Value::String(Some(Box::new("rust".into())))],
+            &[sea_query::Value::String(Some("rust".into()))],
         );
         let str_3 = build_canonical_pg_sql(
             "tag",
             "slug",
             &["rust", "pg", "orm"]
                 .into_iter()
-                .map(|s| sea_query::Value::String(Some(Box::new(s.into()))))
+                .map(|s| sea_query::Value::String(Some(s.into())))
                 .collect::<Vec<_>>(),
         );
         assert_eq!(str_1, str_3);

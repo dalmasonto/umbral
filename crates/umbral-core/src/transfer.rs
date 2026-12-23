@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use sea_query::{Alias, Expr};
+use sea_query::{Alias, Expr, ExprTrait};
 use sqlx::Row;
 
 use crate::db::DbPool;
@@ -379,9 +379,11 @@ async fn resolve_junction_columns(
     let fks: Vec<(String, String)> = match source {
         DbPool::Sqlite(pool) => {
             let jt = jn.source_table.replace('"', "\"\"");
-            let rows = sqlx::query(&format!("PRAGMA foreign_key_list(\"{jt}\")"))
-                .fetch_all(pool)
-                .await?;
+            let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "PRAGMA foreign_key_list(\"{jt}\")"
+            )))
+            .fetch_all(pool)
+            .await?;
             rows.iter()
                 .map(|r| {
                     Ok::<_, TransferError>((
@@ -889,10 +891,19 @@ async fn begin_on(pool: &DbPool) -> Result<crate::db::Transaction, TransferError
 async fn count_rows(pool: &DbPool, table: &str) -> Result<u64, TransferError> {
     let sql = format!("SELECT COUNT(*) FROM \"{}\"", table.replace('"', "\"\""));
     let n: i64 = match pool {
-        DbPool::Sqlite(p) => sqlx::query_scalar(&sql).fetch_one(p).await?,
-        DbPool::Postgres(p) => sqlx::query_scalar(&sql).fetch_one(p).await?,
+        DbPool::Sqlite(p) => {
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .fetch_one(p)
+                .await?
+        }
+        DbPool::Postgres(p) => {
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .fetch_one(p)
+                .await?
+        }
     };
-    Ok(n.max(0) as u64)
+    // `std::cmp::max`, not `.max(..)`: `ExprTrait` is in scope here and also has a `max`.
+    Ok(std::cmp::max(n, 0) as u64)
 }
 
 async fn ensure_state_table(target: &DbPool) -> Result<(), TransferError> {
@@ -902,10 +913,12 @@ async fn ensure_state_table(target: &DbPool) -> Result<(), TransferError> {
     );
     match target {
         DbPool::Sqlite(p) => {
-            sqlx::query(&sql).execute(p).await?;
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+                .execute(p)
+                .await?;
         }
         DbPool::Postgres(p) => {
-            sqlx::query(&sql).execute(p).await?;
+            sqlx::query(sqlx::AssertSqlSafe(sql)).execute(p).await?;
         }
     }
     Ok(())
@@ -921,10 +934,16 @@ async fn read_state(
     // and sqlx PG decode requires strict OID equality — decode as `i32` on
     // Postgres and `i64` on SQLite so `transferdata` resume works on both.
     let rows: Vec<(String, Option<String>, i64)> = match target {
-        DbPool::Sqlite(p) => sqlx::query_as(&sql).fetch_all(p).await?,
+        DbPool::Sqlite(p) => {
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .fetch_all(p)
+                .await?
+        }
         DbPool::Postgres(p) => {
             let pg_rows: Vec<(String, Option<String>, i32)> =
-                sqlx::query_as(&sql).fetch_all(p).await?;
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .fetch_all(p)
+                    .await?;
             pg_rows
                 .into_iter()
                 .map(|(t, l, d)| (t, l, i64::from(d)))
@@ -954,7 +973,7 @@ async fn upsert_state_in_tx(
                  ON CONFLICT(table_name) DO UPDATE SET last_pk = excluded.last_pk, done = excluded.done"
             );
             let inner = tx.as_sqlite_mut().expect("sqlite backend");
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(table)
                 .bind(last_str)
                 .bind(done_int)
@@ -967,7 +986,7 @@ async fn upsert_state_in_tx(
                  ON CONFLICT(table_name) DO UPDATE SET last_pk = excluded.last_pk, done = excluded.done"
             );
             let inner = tx.as_pg_mut().expect("postgres backend");
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql))
                 .bind(table)
                 .bind(last_str)
                 .bind(done_int)
@@ -992,7 +1011,7 @@ async fn reset_sequence(target: &DbPool, table: &str, pk_col: &str) -> Result<()
         );
         // A non-integer PK has no serial sequence; the WHERE guard makes this a
         // no-op, so any error here is genuine and must propagate (gaps7 #97).
-        sqlx::query(&sql).execute(p).await?;
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(p).await?;
     }
     Ok(())
 }
@@ -1034,7 +1053,7 @@ async fn read_junction_batch(
                 "SELECT \"{pcol}\", \"{ccol}\" FROM \"{jt}\" {where_sql} \
                  ORDER BY \"{pcol}\", \"{ccol}\" LIMIT {limit}"
             );
-            let mut q = sqlx::query(&sql);
+            let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
             if let Some((p, c)) = last {
                 q = bind_id_sqlite(q, p, jn.parent_ty);
                 q = bind_id_sqlite(q, c, jn.child_ty);
@@ -1056,7 +1075,7 @@ async fn read_junction_batch(
                 "SELECT \"{pcol}\", \"{ccol}\" FROM \"{jt}\" {where_sql} \
                  ORDER BY \"{pcol}\", \"{ccol}\" LIMIT {limit}"
             );
-            let mut q = sqlx::query(&sql);
+            let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
             if let Some((p, c)) = last {
                 q = bind_id_pg(q, p, jn.parent_ty);
                 q = bind_id_pg(q, c, jn.child_ty);
@@ -1075,10 +1094,10 @@ async fn read_junction_batch(
 /// Bind a junction id into a SQLite query per its kind (UUID + slug both bind as
 /// TEXT on SQLite).
 fn bind_id_sqlite<'q>(
-    q: sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>,
+    q: sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments>,
     v: &serde_json::Value,
     ty: SqlType,
-) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>> {
+) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments> {
     match id_kind(ty) {
         IdKind::Int => q.bind(v.as_i64()),
         _ => q.bind(v.as_str().map(str::to_string)),
@@ -1116,7 +1135,7 @@ async fn insert_junction_in_tx(
                  ON CONFLICT (parent_id, child_id) DO NOTHING"
             );
             let inner = tx.as_sqlite_mut().expect("sqlite backend");
-            let mut q = sqlx::query(&sql);
+            let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
             q = bind_id_sqlite(q, p, jn.parent_ty);
             q = bind_id_sqlite(q, c, jn.child_ty);
             q.execute(&mut **inner).await?;
@@ -1127,7 +1146,7 @@ async fn insert_junction_in_tx(
                  ON CONFLICT (parent_id, child_id) DO NOTHING"
             );
             let inner = tx.as_pg_mut().expect("postgres backend");
-            let mut q = sqlx::query(&sql);
+            let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
             q = bind_id_pg(q, p, jn.parent_ty);
             q = bind_id_pg(q, c, jn.child_ty);
             q.execute(&mut **inner).await?;

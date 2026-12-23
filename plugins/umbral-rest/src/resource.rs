@@ -487,7 +487,7 @@ impl Annotation {
         params: &std::collections::HashMap<String, String>,
         ctx: &RequestContext,
     ) -> sea_query::SimpleExpr {
-        use sea_query::{Alias, Expr, Func, Query, SimpleExpr, SubQueryStatement};
+        use sea_query::{Alias, Expr, ExprTrait, Func, Query, SimpleExpr, SubQueryStatement};
         let child_alias = Alias::new("__umbral_ann");
         let agg_expr: SimpleExpr = match self.op {
             AggregateOp::Count => match &self.value_column {
@@ -512,7 +512,7 @@ impl Annotation {
             }
         };
         let projected: SimpleExpr = if self.coalesce_zero {
-            Func::coalesce([agg_expr, Expr::val(0).into()]).into()
+            Func::coalesce([agg_expr, Expr::val(0)]).into()
         } else {
             agg_expr
         };

@@ -448,7 +448,10 @@ mod tests {
                 )",
                 t = SocialAccount::TABLE
             );
-            sqlx::query(&create_sa).execute(&pool).await.unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(create_sa))
+                .execute(&pool)
+                .await
+                .unwrap();
         })
         .await;
     }

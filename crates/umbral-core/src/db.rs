@@ -453,10 +453,13 @@ pub async fn refresh_view<M: crate::orm::Model>() -> Result<(), sqlx::Error> {
         )));
     }
     match pool_dispatched() {
-        DbPool::Postgres(p) => sqlx::query(&format!("REFRESH MATERIALIZED VIEW \"{}\"", M::TABLE))
-            .execute(p)
-            .await
-            .map(|_| ()),
+        DbPool::Postgres(p) => sqlx::query(sqlx::AssertSqlSafe(format!(
+            "REFRESH MATERIALIZED VIEW \"{}\"",
+            M::TABLE
+        )))
+        .execute(p)
+        .await
+        .map(|_| ()),
         DbPool::Sqlite(_) => Err(sqlx::Error::Protocol(format!(
             "umbral::db::refresh_view::<{}>: SQLite has no materialized views. The \
              `model.materialized_view` system check should have failed this boot.",
@@ -825,7 +828,7 @@ async fn apply_session_vars(conn: &mut sqlx::PgConnection) -> Result<(), sqlx::E
         let stale = stale_and_register_gucs(vars);
         for name in stale {
             if is_valid_guc_name(&name) {
-                sqlx::query(&format!("RESET {name}"))
+                sqlx::query(sqlx::AssertSqlSafe(format!("RESET {name}")))
                     .execute(&mut *conn)
                     .await?;
             }
@@ -1158,8 +1161,9 @@ impl Transaction {
     /// (both backends speak the same `SAVEPOINT` grammar). Used by the
     /// in-transaction audit path (gaps6 #18) to isolate a failed audit insert
     /// so it can't abort the caller's Postgres transaction (`25P02`). `name`
-    /// must be a trusted, static identifier — never caller-supplied text.
-    pub(crate) async fn exec_control(&mut self, sql: &str) -> Result<(), sqlx::Error> {
+    /// must be a trusted, static identifier — never caller-supplied text, which sqlx 0.9
+    /// now makes the type's job: only a `&'static str` is accepted.
+    pub(crate) async fn exec_control(&mut self, sql: &'static str) -> Result<(), sqlx::Error> {
         match &mut self.inner {
             TransactionInner::Sqlite(tx) => sqlx::query(sql).execute(&mut **tx).await.map(|_| ()),
             TransactionInner::Postgres(tx) => sqlx::query(sql).execute(&mut **tx).await.map(|_| ()),

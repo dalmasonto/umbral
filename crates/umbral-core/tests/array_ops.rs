@@ -8,7 +8,7 @@
 //! gated on `UMBRAL_TEST_POSTGRES_URL`.
 
 use sea_query::{PostgresQueryBuilder, SelectStatement};
-use sea_query_binder::SqlxBinder;
+use sea_query_sqlx::SqlxBinder;
 use umbral::orm::Model;
 
 #[derive(Debug, Clone, sqlx::FromRow, umbral::orm::Model)]

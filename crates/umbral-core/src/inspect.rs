@@ -905,7 +905,9 @@ async fn introspect_columns(
     // and matches an existing table identifier by construction.
     let quoted = table.replace('"', "\"\"");
     let sql = format!("PRAGMA table_info(\"{quoted}\")");
-    let mut rows = sqlx::query(&sql).fetch_all(pool).await?;
+    let mut rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .fetch_all(pool)
+        .await?;
     rows.sort_by_key(|r| r.try_get::<i64, _>("cid").unwrap_or(0));
 
     // Foreign keys: `PRAGMA foreign_key_list` gives one row per FK column with
@@ -984,9 +986,11 @@ async fn sqlite_foreign_keys(
     pool: &SqlitePool,
     quoted_table: &str,
 ) -> Result<std::collections::HashMap<String, String>, InspectError> {
-    let rows = sqlx::query(&format!("PRAGMA foreign_key_list(\"{quoted_table}\")"))
-        .fetch_all(pool)
-        .await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA foreign_key_list(\"{quoted_table}\")"
+    )))
+    .fetch_all(pool)
+    .await?;
     let mut map = std::collections::HashMap::new();
     for row in rows {
         let from: String = row.try_get("from")?;
@@ -1014,16 +1018,18 @@ async fn sqlite_indexed_columns(
 > {
     let mut unique = std::collections::HashSet::new();
     let mut plain = std::collections::HashSet::new();
-    let index_rows = sqlx::query(&format!("PRAGMA index_list(\"{quoted_table}\")"))
-        .fetch_all(pool)
-        .await?;
+    let index_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA index_list(\"{quoted_table}\")"
+    )))
+    .fetch_all(pool)
+    .await?;
     for idx in index_rows {
         let index_name: String = idx.try_get("name")?;
         let is_unique: i64 = idx.try_get("unique")?;
-        let cols = sqlx::query(&format!(
+        let cols = sqlx::query(sqlx::AssertSqlSafe(format!(
             "PRAGMA index_info(\"{}\")",
             index_name.replace('"', "\"\"")
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         // Only single-column indexes map to a per-column flag.
@@ -1052,9 +1058,11 @@ async fn sqlite_composite_indexes(
     let quoted = table.replace('"', "\"\"");
     let mut uniques: Vec<Vec<String>> = Vec::new();
     let mut plains: Vec<Vec<String>> = Vec::new();
-    let index_rows = sqlx::query(&format!("PRAGMA index_list(\"{quoted}\")"))
-        .fetch_all(pool)
-        .await?;
+    let index_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA index_list(\"{quoted}\")"
+    )))
+    .fetch_all(pool)
+    .await?;
     for idx in index_rows {
         let index_name: String = idx.try_get("name")?;
         let is_unique: i64 = idx.try_get("unique")?;
@@ -1064,10 +1072,10 @@ async fn sqlite_composite_indexes(
         if origin == "pk" {
             continue;
         }
-        let cols_rows = sqlx::query(&format!(
+        let cols_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "PRAGMA index_info(\"{}\")",
             index_name.replace('"', "\"\"")
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         if cols_rows.len() < 2 {

@@ -54,6 +54,7 @@ pub mod validation;
 pub mod validators;
 pub mod write;
 
+use sea_query::ExprTrait;
 use std::marker::PhantomData;
 use std::ops::{BitAnd, BitOr};
 
@@ -465,15 +466,14 @@ impl<T> OrderExpr<T> {
     pub(crate) fn to_sea_expr(&self, outer_alias_override: Option<&str>) -> sea_query::SimpleExpr {
         use sea_query::{Alias, Expr, Query, SimpleExpr, SubQueryStatement};
         if self.hops.is_empty() {
-            return Expr::col(Alias::new(self.column)).into();
+            return Expr::col(Alias::new(self.column));
         }
         // Build from the innermost hop outward.
         let last_idx = self.hops.len() - 1;
         let mut inner_expr: SimpleExpr = Expr::col((
             Alias::new(format!("__umbral_ord_{last_idx}")),
             Alias::new(self.column),
-        ))
-        .into();
+        ));
         for idx in (0..self.hops.len()).rev() {
             let hop = &self.hops[idx];
             let my_alias = Alias::new(format!("__umbral_ord_{idx}"));

@@ -110,7 +110,7 @@ fn keyset(
     pk: &str,
     cur: &Cursor,
 ) -> async_graphql::Result<sea_query::Condition> {
-    use sea_query::{Alias, Expr};
+    use sea_query::{Alias, Expr, ExprTrait};
     let cmp = if cur.d { Cmp::Lt } else { Cmp::Gt };
 
     let after_pk = typed_cmp_condition(meta, pk, &cur.p, cmp)

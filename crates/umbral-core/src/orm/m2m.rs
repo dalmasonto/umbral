@@ -67,8 +67,10 @@
 
 use std::marker::PhantomData;
 
-use sea_query::{Alias, Expr, OnConflict, PostgresQueryBuilder, Query, SqliteQueryBuilder};
-use sea_query_binder::SqlxBinder;
+use sea_query::{
+    Alias, Expr, ExprTrait, OnConflict, PostgresQueryBuilder, Query, SqliteQueryBuilder,
+};
+use sea_query_sqlx::SqlxBinder;
 use serde::{Deserialize, Serialize};
 
 use super::{Model, PrimaryKey};
@@ -228,13 +230,13 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
         match &pool {
             crate::db::DbPool::Sqlite(p) => {
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
-                sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
+                sqlx::query_as_with::<sqlx::Sqlite, T, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                     .fetch_all(p)
                     .await
             }
             crate::db::DbPool::Postgres(p) => {
                 let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
+                sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), values)
                     .fetch_all(p)
                     .await
             }
@@ -380,7 +382,9 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
                 // under concurrent writes (see `crate::db::begin`).
                 let mut tx = p.begin_with("BEGIN IMMEDIATE").await?;
                 let (sql, values) = delete.build_sqlx(SqliteQueryBuilder);
-                let rows = sqlx::query_with(&sql, values).fetch_all(&mut *tx).await?;
+                let rows = sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
+                    .fetch_all(&mut *tx)
+                    .await?;
                 let removed: Vec<serde_json::Value> = rows
                     .iter()
                     .map(|r| child_id_to_json_sqlite(r, child_pk_ty))
@@ -398,7 +402,9 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
                                 .to_owned(),
                         );
                     let (sql, values) = insert.build_sqlx(SqliteQueryBuilder);
-                    sqlx::query_with(&sql, values).execute(&mut *tx).await?;
+                    sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
+                        .execute(&mut *tx)
+                        .await?;
                 }
                 tx.commit().await?;
                 removed
@@ -406,7 +412,9 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
             crate::db::DbPool::Postgres(p) => {
                 let mut tx = p.begin().await?;
                 let (sql, values) = delete.build_sqlx(PostgresQueryBuilder);
-                let rows = sqlx::query_with(&sql, values).fetch_all(&mut *tx).await?;
+                let rows = sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
+                    .fetch_all(&mut *tx)
+                    .await?;
                 let removed: Vec<serde_json::Value> = rows
                     .iter()
                     .map(|r| child_id_to_json_pg(r, child_pk_ty))
@@ -424,7 +432,9 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
                                 .to_owned(),
                         );
                     let (sql, values) = insert.build_sqlx(PostgresQueryBuilder);
-                    sqlx::query_with(&sql, values).execute(&mut *tx).await?;
+                    sqlx::query_with(sqlx::AssertSqlSafe(sql), values)
+                        .execute(&mut *tx)
+                        .await?;
                 }
                 tx.commit().await?;
                 removed
@@ -530,14 +540,14 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
         let exists = match &pool {
             crate::db::DbPool::Sqlite(p) => {
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
-                sqlx::query_with(&sql, values)
+                sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
                     .fetch_optional(p)
                     .await?
                     .is_some()
             }
             crate::db::DbPool::Postgres(p) => {
                 let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_with(&sql, values)
+                sqlx::query_with(sqlx::AssertSqlSafe(sql), values)
                     .fetch_optional(p)
                     .await?
                     .is_some()
@@ -588,15 +598,21 @@ impl<T: Model, P: PrimaryKey> M2M<T, P> {
         let rows: Vec<(T::PrimaryKey,)> = match &pool {
             crate::db::DbPool::Sqlite(p) => {
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
-                sqlx::query_as_with::<sqlx::Sqlite, (T::PrimaryKey,), _>(&sql, values)
-                    .fetch_all(p)
-                    .await?
+                sqlx::query_as_with::<sqlx::Sqlite, (T::PrimaryKey,), _>(
+                    sqlx::AssertSqlSafe(sql.as_str()),
+                    values,
+                )
+                .fetch_all(p)
+                .await?
             }
             crate::db::DbPool::Postgres(p) => {
                 let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_as_with::<sqlx::Postgres, (T::PrimaryKey,), _>(&sql, values)
-                    .fetch_all(p)
-                    .await?
+                sqlx::query_as_with::<sqlx::Postgres, (T::PrimaryKey,), _>(
+                    sqlx::AssertSqlSafe(sql.as_str()),
+                    values,
+                )
+                .fetch_all(p)
+                .await?
             }
         };
         Ok(rows.into_iter().map(|(pk,)| pk).collect())
@@ -743,20 +759,28 @@ pub async fn set_junction_dynamic(
             // BEGIN IMMEDIATE — see the sibling write-through branch above.
             let mut tx = p.begin_with("BEGIN IMMEDIATE").await?;
             let (sql, values) = delete.build_sqlx(SqliteQueryBuilder);
-            sqlx::query_with(&sql, values).execute(&mut *tx).await?;
+            sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
+                .execute(&mut *tx)
+                .await?;
             if let Some(insert) = insert {
                 let (sql, values) = insert.build_sqlx(SqliteQueryBuilder);
-                sqlx::query_with(&sql, values).execute(&mut *tx).await?;
+                sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
+                    .execute(&mut *tx)
+                    .await?;
             }
             tx.commit().await?;
         }
         crate::db::DbPool::Postgres(p) => {
             let mut tx = p.begin().await?;
             let (sql, values) = delete.build_sqlx(PostgresQueryBuilder);
-            sqlx::query_with(&sql, values).execute(&mut *tx).await?;
+            sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
+                .execute(&mut *tx)
+                .await?;
             if let Some(insert) = insert {
                 let (sql, values) = insert.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_with(&sql, values).execute(&mut *tx).await?;
+                sqlx::query_with(sqlx::AssertSqlSafe(sql), values)
+                    .execute(&mut *tx)
+                    .await?;
             }
             tx.commit().await?;
         }
@@ -805,10 +829,14 @@ pub async fn set_junction_dynamic_in_tx(
                 .as_sqlite_mut()
                 .expect("backend_name == sqlite implies a sqlite tx");
             let (sql, values) = delete.build_sqlx(SqliteQueryBuilder);
-            sqlx::query_with(&sql, values).execute(&mut **inner).await?;
+            sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
+                .execute(&mut **inner)
+                .await?;
             if let Some(insert) = insert {
                 let (sql, values) = insert.build_sqlx(SqliteQueryBuilder);
-                sqlx::query_with(&sql, values).execute(&mut **inner).await?;
+                sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
+                    .execute(&mut **inner)
+                    .await?;
             }
         }
         _ => {
@@ -816,10 +844,14 @@ pub async fn set_junction_dynamic_in_tx(
                 .as_pg_mut()
                 .expect("backend_name == postgres implies a pg tx");
             let (sql, values) = delete.build_sqlx(PostgresQueryBuilder);
-            sqlx::query_with(&sql, values).execute(&mut **inner).await?;
+            sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
+                .execute(&mut **inner)
+                .await?;
             if let Some(insert) = insert {
                 let (sql, values) = insert.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_with(&sql, values).execute(&mut **inner).await?;
+                sqlx::query_with(sqlx::AssertSqlSafe(sql), values)
+                    .execute(&mut **inner)
+                    .await?;
             }
         }
     }
@@ -860,7 +892,9 @@ pub async fn load_junction_selection(
     match &pool {
         crate::db::DbPool::Sqlite(p) => {
             let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
-            let rows = sqlx::query_with(&sql, values).fetch_all(p).await?;
+            let rows = sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
+                .fetch_all(p)
+                .await?;
             for row in rows {
                 let s = stringify_sqlite_child_id(&row, child_pk_ty)?;
                 out.push(s);
@@ -868,7 +902,9 @@ pub async fn load_junction_selection(
         }
         crate::db::DbPool::Postgres(p) => {
             let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-            let rows = sqlx::query_with(&sql, values).fetch_all(p).await?;
+            let rows = sqlx::query_with(sqlx::AssertSqlSafe(sql), values)
+                .fetch_all(p)
+                .await?;
             for row in rows {
                 let s = stringify_postgres_child_id(&row, child_pk_ty)?;
                 out.push(s);
@@ -935,11 +971,15 @@ async fn execute_sql(
     match pool {
         crate::db::DbPool::Sqlite(p) => {
             let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
-            sqlx::query_with(&sql, values).execute(p).await?;
+            sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
+                .execute(p)
+                .await?;
         }
         crate::db::DbPool::Postgres(p) => {
             let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-            sqlx::query_with(&sql, values).execute(p).await?;
+            sqlx::query_with(sqlx::AssertSqlSafe(sql), values)
+                .execute(p)
+                .await?;
         }
     }
     Ok(())
@@ -964,7 +1004,7 @@ fn pk_seaval_to_json(v: sea_query::Value) -> serde_json::Value {
         SV::BigUnsigned(Some(n)) => json!(n),
         SV::Float(Some(f)) => json!(f),
         SV::Double(Some(f)) => json!(f),
-        SV::String(Some(s)) => json!(*s),
+        SV::String(Some(s)) => json!(s),
         // Uuid renders as its canonical hyphenated Display form (the
         // round-trippable id), NOT the sea_query wrapper's Debug — a Debug
         // render emits `Uuid(Some(936d…))` and breaks m2m_changed signal
@@ -1035,14 +1075,18 @@ async fn execute_delete_returning_ids<T: Model>(
     Ok(match pool {
         crate::db::DbPool::Sqlite(p) => {
             let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
-            let rows = sqlx::query_with(&sql, values).fetch_all(p).await?;
+            let rows = sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
+                .fetch_all(p)
+                .await?;
             rows.iter()
                 .map(|r| child_id_to_json_sqlite(r, ty))
                 .collect::<Result<_, _>>()?
         }
         crate::db::DbPool::Postgres(p) => {
             let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-            let rows = sqlx::query_with(&sql, values).fetch_all(p).await?;
+            let rows = sqlx::query_with(sqlx::AssertSqlSafe(sql), values)
+                .fetch_all(p)
+                .await?;
             rows.iter()
                 .map(|r| child_id_to_json_pg(r, ty))
                 .collect::<Result<_, _>>()?
@@ -1058,14 +1102,14 @@ async fn execute_delete(
     let n = match pool {
         crate::db::DbPool::Sqlite(p) => {
             let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
-            sqlx::query_with(&sql, values)
+            sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
                 .execute(p)
                 .await?
                 .rows_affected()
         }
         crate::db::DbPool::Postgres(p) => {
             let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-            sqlx::query_with(&sql, values)
+            sqlx::query_with(sqlx::AssertSqlSafe(sql), values)
                 .execute(p)
                 .await?
                 .rows_affected()
@@ -1146,7 +1190,7 @@ impl<'r, T: Model, P: PrimaryKey> sqlx::Decode<'r, sqlx::Postgres> for M2M<T, P>
 impl<'q, T: Model, P: PrimaryKey> sqlx::Encode<'q, sqlx::Sqlite> for M2M<T, P> {
     fn encode_by_ref(
         &self,
-        buf: &mut <sqlx::Sqlite as sqlx::Database>::ArgumentBuffer<'q>,
+        buf: &mut <sqlx::Sqlite as sqlx::Database>::ArgumentBuffer,
     ) -> Result<sqlx::encode::IsNull, Box<dyn std::error::Error + Send + Sync>> {
         <i64 as sqlx::Encode<'q, sqlx::Sqlite>>::encode_by_ref(&0i64, buf)
     }
@@ -1155,7 +1199,7 @@ impl<'q, T: Model, P: PrimaryKey> sqlx::Encode<'q, sqlx::Sqlite> for M2M<T, P> {
 impl<'q, T: Model, P: PrimaryKey> sqlx::Encode<'q, sqlx::Postgres> for M2M<T, P> {
     fn encode_by_ref(
         &self,
-        buf: &mut <sqlx::Postgres as sqlx::Database>::ArgumentBuffer<'q>,
+        buf: &mut <sqlx::Postgres as sqlx::Database>::ArgumentBuffer,
     ) -> Result<sqlx::encode::IsNull, Box<dyn std::error::Error + Send + Sync>> {
         <i64 as sqlx::Encode<'q, sqlx::Postgres>>::encode_by_ref(&0i64, buf)
     }

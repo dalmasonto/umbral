@@ -59,4 +59,4 @@ futures-util = "0.3"
 # A test model for the `expose::<T>` security suite uses `#[derive(Model)]`,
 # whose expansion derives `sqlx::FromRow`. Test-only — the plugin itself
 # never touches sqlx (all DB access goes through the ORM facade).
-sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio"] }
+sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio"] }

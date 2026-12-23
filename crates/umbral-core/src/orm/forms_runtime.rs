@@ -184,9 +184,9 @@ fn pk_string_to_sea_value(id: &str, ty: crate::orm::SqlType) -> Option<sea_query
         // non-uuid id IS for a uuid-keyed table.
         crate::orm::SqlType::Uuid => uuid::Uuid::parse_str(id)
             .ok()
-            .map(|u| sea_query::Value::Uuid(Some(Box::new(u)))),
-        crate::orm::SqlType::Text => Some(sea_query::Value::String(Some(Box::new(id.to_string())))),
-        _ => Some(sea_query::Value::String(Some(Box::new(id.to_string())))),
+            .map(|u| sea_query::Value::Uuid(Some(u))),
+        crate::orm::SqlType::Text => Some(sea_query::Value::String(Some(id.to_string()))),
+        _ => Some(sea_query::Value::String(Some(id.to_string()))),
     }
 }
 

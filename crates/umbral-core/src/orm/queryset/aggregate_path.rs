@@ -25,7 +25,7 @@
 //!
 //! See `docs/specs/orm-heavy-relations-epic.md` ("Security & Performance").
 
-use sea_query::{Alias, Expr, Func, Query, SelectStatement, SimpleExpr};
+use sea_query::{Alias, Expr, ExprTrait, Func, Query, SelectStatement, SimpleExpr};
 
 use crate::migrate::registered_models_opt;
 use crate::orm::AggregateKind;

@@ -273,7 +273,7 @@ where
             T::TABLE,
             pk_col
         );
-        sqlx::query_as::<sqlx::Sqlite, T>(&sql)
+        sqlx::query_as::<sqlx::Sqlite, T>(sqlx::AssertSqlSafe(sql))
             .bind(self.raw.clone())
             .fetch_one(pool)
             .await
@@ -301,7 +301,7 @@ where
             T::TABLE,
             pk_col
         );
-        sqlx::query_as::<sqlx::Postgres, T>(&sql)
+        sqlx::query_as::<sqlx::Postgres, T>(sqlx::AssertSqlSafe(sql))
             .bind(self.raw.clone())
             .fetch_one(pool)
             .await
@@ -460,7 +460,7 @@ where
 {
     fn encode_by_ref(
         &self,
-        buf: &mut <sqlx::Sqlite as sqlx::Database>::ArgumentBuffer<'q>,
+        buf: &mut <sqlx::Sqlite as sqlx::Database>::ArgumentBuffer,
     ) -> Result<sqlx::encode::IsNull, Box<dyn std::error::Error + Send + Sync>> {
         <T::PrimaryKey as sqlx::Encode<'q, sqlx::Sqlite>>::encode_by_ref(&self.raw, buf)
     }
@@ -472,7 +472,7 @@ where
 {
     fn encode_by_ref(
         &self,
-        buf: &mut <sqlx::Postgres as sqlx::Database>::ArgumentBuffer<'q>,
+        buf: &mut <sqlx::Postgres as sqlx::Database>::ArgumentBuffer,
     ) -> Result<sqlx::encode::IsNull, Box<dyn std::error::Error + Send + Sync>> {
         <T::PrimaryKey as sqlx::Encode<'q, sqlx::Postgres>>::encode_by_ref(&self.raw, buf)
     }

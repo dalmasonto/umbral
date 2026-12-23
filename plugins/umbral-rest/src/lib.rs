@@ -177,7 +177,12 @@ pub fn typed_restrict_expr(
     if let Some(meta_col) = meta.and_then(|m| m.fields.iter().find(|c| c.name == col)) {
         umbral::orm::typed_eq_expr(meta_col, value)
     } else {
-        Some(sea_query::Expr::col(sea_query::Alias::new(col)).eq(value.to_string()))
+        // Qualified call, not `.eq(..)` with `ExprTrait` imported: this file is full of
+        // `.min(..)` / `.max(..)` on integers, which an `ExprTrait` import makes ambiguous.
+        Some(sea_query::ExprTrait::eq(
+            sea_query::Expr::col(sea_query::Alias::new(col)),
+            value.to_string(),
+        ))
     }
 }
 
@@ -881,13 +886,13 @@ impl RestPlugin {
                 let cond = match typed_restrict_in_values(col_ty, values) {
                     TypedScopeValues::Deny => return ObjectScopeOutcome::DenyAll,
                     TypedScopeValues::Ints(ints) => {
-                        sea_query::Condition::all().add(expr.is_in(ints))
+                        sea_query::Condition::all().add(sea_query::ExprTrait::is_in(expr, ints))
                     }
                     TypedScopeValues::Uuids(uuids) => {
-                        sea_query::Condition::all().add(expr.is_in(uuids))
+                        sea_query::Condition::all().add(sea_query::ExprTrait::is_in(expr, uuids))
                     }
                     TypedScopeValues::Strings(vals) => {
-                        sea_query::Condition::all().add(expr.is_in(vals))
+                        sea_query::Condition::all().add(sea_query::ExprTrait::is_in(expr, vals))
                     }
                 };
                 ObjectScopeOutcome::Filter(cond)
@@ -4289,7 +4294,10 @@ async fn list_impl(
         ObjectScopeOutcome::Unconstrained => {}
         ObjectScopeOutcome::Filter(cond) => filter = filter.and(cond),
         ObjectScopeOutcome::DenyAll => {
-            filter = filter.and(sea_query::Condition::all().add(sea_query::Expr::val(1).eq(0)));
+            filter = filter.and(
+                sea_query::Condition::all()
+                    .add(sea_query::ExprTrait::eq(sea_query::Expr::val(1), 0)),
+            );
         }
     }
 
@@ -6468,7 +6476,10 @@ async fn action_by_dispatch(
         ObjectScopeOutcome::Unconstrained => {}
         ObjectScopeOutcome::Filter(cond) => filter = filter.and(cond),
         ObjectScopeOutcome::DenyAll => {
-            filter = filter.and(sea_query::Condition::all().add(sea_query::Expr::val(1).eq(0)));
+            filter = filter.and(
+                sea_query::Condition::all()
+                    .add(sea_query::ExprTrait::eq(sea_query::Expr::val(1), 0)),
+            );
         }
     }
     let unlocked = cfg.unlocked_private(&model.table, identity.as_ref());

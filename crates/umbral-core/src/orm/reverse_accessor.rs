@@ -31,7 +31,7 @@
 //! rest of the ORM relation machinery, so i64, String, and UUID PKs all
 //! work.
 
-use sea_query::{Alias, Expr};
+use sea_query::{Alias, Expr, ExprTrait};
 
 use super::Predicate;
 use super::model::{HydrateRelated, Model};

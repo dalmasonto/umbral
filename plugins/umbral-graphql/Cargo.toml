@@ -24,7 +24,7 @@ serde_json = "1"
 tracing = "0.1"
 # The loaders spawn their batch tasks; sea-query builds the `col IN (...)` predicate.
 tokio = { version = "1", features = ["rt", "sync"] }
-sea-query = "0.32"
+sea-query = "1.0"
 # Cursors are base64 because they must be OPAQUE — a client that parses one is a client
 # that breaks when paging changes. Not encryption: a cursor holds a sort key, not a secret.
 base64 = "0.22"
@@ -36,7 +36,7 @@ async-trait = "0.1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync"] }
-sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
+sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runtime-tokio"] }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 http = "1"
