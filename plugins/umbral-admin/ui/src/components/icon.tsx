@@ -72,8 +72,9 @@ export function Icon({ name, fallback = "circle-help", ...props }: IconProps) {
     return <Resolved {...props} />;
   }
   if (library === null) {
-    // The library chunk is loading: reserve the icon's box so the layout does not jump.
-    return <span aria-hidden="true" className={props.className} style={{ display: "inline-block", width: props.size ?? 16, height: props.size ?? 16 }} />;
+    // The library chunk is loading: reserve the icon's box so the layout does not jump. An empty <svg>
+    // sized by attributes (not a `style`), so nothing here depends on the CSP's style rules.
+    return <svg aria-hidden="true" className={props.className} width={props.size ?? 16} height={props.size ?? 16} />;
   }
   const Found = library.lookupIcon(pascal);
   if (!Found) {

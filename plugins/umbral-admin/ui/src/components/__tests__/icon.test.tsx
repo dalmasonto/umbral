@@ -41,8 +41,10 @@ describe("Icon", () => {
 
   it("loads any other valid Lucide name from the lazy library", async () => {
     const { container } = render(<Icon name="anchor" />);
-    expect(container.querySelector("svg")).not.toBeInTheDocument(); // box reserved while loading
-    await waitFor(() => expect(container.querySelector("svg")).toBeInTheDocument());
+    // While the library loads, an empty sized <svg> reserves the box; it is not the icon.
+    expect(container.querySelector("svg")).toBeInTheDocument();
+    expect(container.querySelector("svg.lucide-anchor")).not.toBeInTheDocument();
+    await waitFor(() => expect(container.querySelector("svg.lucide-anchor")).toBeInTheDocument());
     expect(warn).not.toHaveBeenCalled();
   });
 

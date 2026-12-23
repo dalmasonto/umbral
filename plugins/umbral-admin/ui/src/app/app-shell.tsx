@@ -29,9 +29,12 @@ export function AppShell() {
   const { prefs } = useBootstrapData();
   return (
     <PaletteProvider>
-      <SidebarProvider defaultOpen={!prefs.sidebar_collapsed}>
+      {/* Viewport-tall, with only the content pane scrolling: the document itself never scrolls. That keeps
+          the modal dialogs' scroll-lock (which injects a <style>) with nothing to do, so a strict CSP that
+          blocks it costs nothing. */}
+      <SidebarProvider defaultOpen={!prefs.sidebar_collapsed} className="h-svh min-h-0 overflow-hidden">
         <AppSidebar />
-        <SidebarInset>
+        <SidebarInset className="min-h-0 overflow-y-auto">
           <TopBar />
           <main className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-5 py-6 lg:px-8 lg:py-8">
             <Outlet />
