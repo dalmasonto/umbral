@@ -53,12 +53,14 @@ beforeEach(() => window.localStorage.clear());
 describe("the System group", () => {
   const viewing = (capabilities: { audit_log: boolean; system: boolean }) =>
     renderApp({ api: signedInServer({ "GET /staff/api/bootstrap": () => json(200, bootstrapPayload({ capabilities })) }), entries: ["/staff/app/"] });
+  // The group is a heading button: its title, then how many screens it holds (jsdom may join the two without a space).
+  const systemGroup = (count: number) => screen.getByRole("button", { name: new RegExp(`^System\\s?${count}$`) });
   const systemLinks = () => ["Audit log", "Schema", "Database views", "Databases", "Plugins"].filter((name) => screen.queryByRole("link", { name }));
 
   it("lists every System screen for someone who may open them all", async () => {
     renderApp({ api: server(), entries: ["/staff/app/"] });
     expect(await screen.findByRole("link", { name: "Audit log" })).toHaveAttribute("href", "/staff/app/system/audit");
-    expect(screen.getByText("System", { selector: '[data-sidebar="group-label"]' })).toBeInTheDocument();
+    expect(systemGroup(5)).toHaveAttribute("aria-expanded", "true");
     expect(systemLinks()).toEqual(["Audit log", "Schema", "Database views", "Databases", "Plugins"]);
   });
 
@@ -66,7 +68,7 @@ describe("the System group", () => {
     viewing({ audit_log: true, system: false });
     await screen.findByRole("link", { name: "Posts" });
     expect(systemLinks()).toEqual(["Audit log"]);
-    expect(screen.getByText("System", { selector: '[data-sidebar="group-label"]' })).toBeInTheDocument();
+    expect(systemGroup(1)).toHaveAttribute("aria-expanded", "true");
   });
 
   it("each screen follows its own capability, so the others are absent rather than disabled", async () => {

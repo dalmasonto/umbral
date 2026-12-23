@@ -70,9 +70,9 @@ describe("the sidebar", () => {
     expect(await within(sidebar).findByRole("link", { name: "Accounts" })).toBeInTheDocument();
     expect(within(sidebar).queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
 
-    await userEvent.click(within(sidebar).getByRole("button", { name: "Auth" }));
+    await userEvent.click(within(sidebar).getByRole("button", { name: /^Auth/ }));
     expect(within(sidebar).getByRole("link", { name: "Users" })).toHaveAttribute("href", "/staff/app/models/user");
-    await userEvent.click(within(sidebar).getByRole("button", { name: "Auth" }));
+    await userEvent.click(within(sidebar).getByRole("button", { name: /^Auth/ }));
     expect(within(sidebar).queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
   });
 
@@ -90,7 +90,7 @@ describe("the sidebar", () => {
     await userEvent.type(within(sidebar).getByRole("textbox", { name: "Filter models" }), "task");
     expect(within(sidebar).getByRole("link", { name: "Tasks" })).toBeInTheDocument();
     expect(within(sidebar).queryByRole("link", { name: "Accounts" })).not.toBeInTheDocument();
-    expect(within(sidebar).queryByRole("button", { name: "Club" })).not.toBeInTheDocument();
+    expect(within(sidebar).queryByRole("button", { name: /^Club/ })).not.toBeInTheDocument();
 
     await userEvent.clear(within(sidebar).getByRole("textbox", { name: "Filter models" }));
     await userEvent.type(within(sidebar).getByRole("textbox", { name: "Filter models" }), "zzz");
