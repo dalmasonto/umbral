@@ -7,8 +7,8 @@
 
 use plugin_directory::models::{self as pd, plugin};
 use umbral_admin::{
-    ColumnKind, FeedItem, FeedPayload, Span, TableColumn, TablePayload, Widget, WidgetDataFn,
-    WidgetKind, WidgetPayload,
+    FeedItem, FeedPayload, Span, TableColumn, TablePayload, Widget, WidgetDataFn, WidgetKind,
+    WidgetPayload,
 };
 
 /// Recent-plugins table — five most-recently-listed plugins. The "View
@@ -25,9 +25,18 @@ pub fn recent_plugins_table() -> Widget {
         filters: Vec::new(),
         data: WidgetDataFn::new(|_user| async move {
             let columns = vec![
-                TableColumn::new("name", "Plugin"),
-                TableColumn::new("status", "Status").kind(ColumnKind::Status),
-                TableColumn::new("maturity", "Maturity").kind(ColumnKind::Status),
+                TableColumn {
+                    key: "name".to_string(),
+                    label: "Plugin".to_string(),
+                },
+                TableColumn {
+                    key: "status".to_string(),
+                    label: "Status".to_string(),
+                },
+                TableColumn {
+                    key: "maturity".to_string(),
+                    label: "Maturity".to_string(),
+                },
             ];
             let rows: Vec<serde_json::Value> = pd::Plugin::objects()
                 .order_by(plugin::CREATED_AT.desc())
