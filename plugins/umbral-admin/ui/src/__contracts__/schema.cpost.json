@@ -79,6 +79,7 @@
         "variant": "danger"
       }
     ],
+    "audited": false,
     "badges": {
       "status": {
         "draft": {

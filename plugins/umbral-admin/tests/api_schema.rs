@@ -175,6 +175,10 @@ async fn schema_identifies_the_model_and_what_the_viewer_may_do() {
     );
     assert_eq!(s["pk"], "id");
     assert_eq!(s["soft_delete"], false);
+    assert_eq!(
+        s["audited"], false,
+        "not `#[umbral(audited)]`, so the audit log holds nothing for it"
+    );
     // No PermissionsPlugin is mounted, so staff may do everything.
     assert_eq!(s["perms"]["view"], true);
     assert_eq!(s["perms"]["add"], true);

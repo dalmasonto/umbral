@@ -1098,6 +1098,21 @@ async fn no_actor_is_decided_after_permission() {
 // cannot reach a response by ANY path.
 // ---------------------------------------------------------------------------
 
+/// The schema says whether a model is audited, so a client offers "Open in audit log" only
+/// for a model whose entries the audit log holds. `auditnote` is `#[umbral(audited)]`.
+#[tokio::test]
+async fn the_schema_says_whether_the_model_is_audited() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/models/auditnote/schema",
+        Some(&f.superuser),
+    )
+    .await;
+    assert_eq!(r.status.as_u16(), 200, "body: {}", r.raw);
+    assert_eq!(r.body["audited"], true, "{}", r.raw);
+}
+
 #[tokio::test]
 async fn the_audit_endpoint_serves_the_table_the_generic_routes_refuse() {
     let f = boot().await;

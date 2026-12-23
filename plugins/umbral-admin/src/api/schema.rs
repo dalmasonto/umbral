@@ -117,6 +117,9 @@ pub(crate) async fn schema(
         "icon": icon,
         "pk": pk.name,
         "soft_delete": meta.soft_delete,
+        // Whether the model is `#[umbral(audited)]`: only then does the audit log hold
+        // entries for it, so a client offers "Open in audit log" for it and no other.
+        "audited": meta.audited,
         // Whether a search can find anything: a model with no searchable column
         // refuses a `search`, so a client leaves the search box out.
         "searchable": !crate::rows::effective_search_fields_owned(cfg, meta).is_empty(),

@@ -137,7 +137,7 @@ Everything a client needs to draw a model's list and its create or edit form, de
 
 ```json
 {
-  "table": "post", "plugin": "blog", "label": "Posts", "label_singular": "Post", "icon": "file-text", "pk": "id", "soft_delete": false,
+  "table": "post", "plugin": "blog", "label": "Posts", "label_singular": "Post", "icon": "file-text", "pk": "id", "soft_delete": false, "audited": false,
   "perms": { "view": true, "add": true, "change": true, "delete": false },
   "fields": [
     { "name": "title", "label": "Title", "type": "text", "kind": "text", "widget": null,
@@ -156,6 +156,8 @@ Everything a client needs to draw a model's list and its create or edit form, de
 An inline is a child model's rows edited on the parent (see [Inline rows](#inline-rows)). Its `fields` are full entries in the shape of `fields` above, so a client draws a child row with the same renderers as the parent without fetching the child's own schema, which the viewer may not be allowed to read. An inline whose child model the viewer may not view is left out.
 
 `label_singular` is the model's own display name as words (`OrderLine` becomes "Order Line"), for a button such as "New Order Line"; it is never produced by singularizing the plural label.
+
+`audited` is `true` for a model declared `#[umbral(audited)]`: only then does the audit log hold entries for it, so a client offers "Open in audit log" for it and for no other (every model still has its own admin history).
 
 Each entry of `actions` is `{ key, label, icon, variant, scope, confirm, requires_confirm, permission, builtin }`. `variant` is `"default"` or `"danger"` (the destructive built-ins, `delete` and `delete permanently`, and any action the developer declared dangerous); `scope` is `"row"`, `"bulk"` or `"both"` (the built-in `delete` is `"both"`: one row from its menu or a whole selection, run through `POST /api/models/{table}/actions/delete` with `ids`; a model that lists `Action::delete_selected()` already has a bulk delete, and keeps the built-in at `"row"` so the bulk bar does not offer two); `confirm` is the developer's own wording of the question, or `null`. **`requires_confirm`** is the server's decision that a client must ask before running the action: it is `true` for every `danger` action and every action that has a `confirm` text, so a `danger` action with no wording still asks (the client supplies its own words; the server sends none).
 
@@ -406,7 +408,7 @@ The `actions` list in the schema, and `row_actions` in the list, name what the s
 { "result": { "kind": "toast", "level": "success", "message": "Published 2." }, "matched": 2 }
 ```
 
-`matched` is how many rows the action was run against: a handler returns a result and never a count, so the toast text is where it says what it did. `result.kind` is one of:
+`matched` is how many rows the action was run against: a handler returns a result and never a count, so the toast text is where it says what it did. The built-in `delete` names the thing in the model's own words: "Deleted the brand." for one row, "Deleted 2 brands." for several (the nouns the confirm dialog uses; an acronym keeps its capitals, "Deleted 3 API tokens."). `result.kind` is one of:
 
 | `kind` | Fields | Meaning |
 |---|---|---|
