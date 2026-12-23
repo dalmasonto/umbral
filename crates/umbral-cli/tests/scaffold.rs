@@ -755,7 +755,7 @@ fn scaffold_project_is_a_workspace_single_sourcing_deps() {
     }
     // sqlx's version lives once, in the workspace table (not in [dependencies]).
     assert!(
-        cargo.contains(r#"sqlx = { version = "0.8""#),
+        cargo.contains(r#"sqlx = { version = "0.9""#),
         "the sqlx version is pinned once in [workspace.dependencies]:\n{cargo}"
     );
 }
@@ -771,7 +771,7 @@ fn scaffold_plugin_standalone_pins_explicit_versions() {
     let cargo = fs::read_to_string(report.root.join("Cargo.toml")).unwrap();
 
     assert!(
-        cargo.contains(r#"sqlx = { version = "0.8""#),
+        cargo.contains(r#"sqlx = { version = "0.9""#),
         "a standalone plugin pins sqlx explicitly (no workspace to inherit from):\n{cargo}"
     );
     assert!(

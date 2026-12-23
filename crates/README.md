@@ -83,7 +83,7 @@ The tests create and drop their own tables (`DROP TABLE IF EXISTS …` first), s
 - **Workspace inheritance.** Each member crate's `Cargo.toml` uses `version.workspace = true`, `edition.workspace = true`, etc. Shared values live in `[workspace.package]` at the top of `Cargo.toml`. Per-crate values (`name`, `description`, `[dependencies]`) stay in the crate.
 - **No wildcards in `[workspace.members]`.** Members are listed explicitly so a half-finished `wip-*` directory doesn't accidentally break `cargo build`. When you add a crate, add its name to the members list deliberately.
 - **Path deps between members are relative.** Sibling crates reference each other via `umbral-core = { path = "../umbral-core", version = "0.0.1" }`. Moving the workspace under `crates/` preserved these (the crates are still siblings).
-- **Edition 2024, resolver 3, MSRV 1.85.** Set once in `[workspace.package]`.
+- **Edition 2024, resolver 3, MSRV 1.94.** Set once in `[workspace.package]`.
 
 ## Adding a new crate to the workspace
 
