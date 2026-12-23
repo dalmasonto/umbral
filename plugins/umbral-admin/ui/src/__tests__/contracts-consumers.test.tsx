@@ -492,10 +492,12 @@ describe("a custom view on the server's real answers", () => {
     expect(screen.getByText(body<{ error: { message: string } }>("views.forbidden").error.message)).toBeInTheDocument();
   });
 
-  it("says a page that does not exist is not found, in the server's words", async () => {
+  it("says a page that does not exist is not found, in the admin's own words and not the server's", async () => {
     renderApp({ api: signedInServer({ "GET /staff/api/views/no/such/view": () => reply("views.not_found") }), entries: ["/staff/app/views/no/such/view"] });
-    expect(await screen.findByText("Not found")).toBeInTheDocument();
-    expect(screen.getByText(body<{ error: { message: string } }>("views.not_found").error.message)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Not found" })).toBeInTheDocument();
+    expect(screen.getByText("There is nothing at this address.")).toBeInTheDocument();
+    // The fixture's sentence names the view in backticks ("There is no view `no/such/view`."): the screen does not carry it.
+    expect(screen.queryByText(body<{ error: { message: string } }>("views.not_found").error.message)).not.toBeInTheDocument();
   });
 
   it("with one section there is no heading, and two sections with the same title stay two", async () => {
