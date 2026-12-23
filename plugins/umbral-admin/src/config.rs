@@ -51,14 +51,15 @@ impl ToastLevel {
 
 /// The result an action handler returns to the admin runtime.
 ///
-/// The runtime encodes each variant as HTMX response directives:
-/// - `Toast` → `HX-Trigger: {"showToast": {...}}`
-/// - `RefreshTable` → rows fragment swap
-/// - `OpenRecord` → `HX-Trigger: {"openSheet": {...}}` (the id is a string,
+/// The action runner answers with one JSON object per variant (`POST
+/// <base>/api/models/{table}/actions/{key}`):
+/// - `Toast` → `{"kind": "toast", "level", "message"}`
+/// - `RefreshTable` → `{"kind": "refresh"}`
+/// - `OpenRecord` → `{"kind": "open_record", "table", "id"}` (the id is a string,
 ///   so any primary-key type works)
-/// - `OpenSheet` → the same trigger; deprecated, see below
-/// - `Download` → `Content-Disposition: attachment` bytes
-/// - `Redirect` → `HX-Redirect` header
+/// - `OpenSheet` → the same object; deprecated, see below
+/// - `Download` → the bytes, as a `Content-Disposition: attachment` response
+/// - `Redirect` → `{"kind": "redirect", "url"}`, only for a same-origin path
 #[derive(Debug, Clone)]
 pub enum ActionResult {
     Toast {
@@ -404,6 +405,36 @@ pub(crate) fn effective_actions(
     } else {
         configured.to_vec()
     }
+}
+
+/// Resolve the dispatchable action set for `table` (gaps2 #35).
+///
+/// The developer's configured actions, plus — for a `soft_delete`
+/// model — the built-in trash actions (`restore_selected`,
+/// `delete_permanently`). The built-ins are appended only when not
+/// already present so a developer who lists them explicitly doesn't get
+/// duplicates. A non-soft-delete model returns its configured set
+/// verbatim.
+pub(crate) fn resolve_actions(
+    cfg: Option<&AdminConfig>,
+    table: &str,
+) -> Vec<crate::config::Action> {
+    let mut actions: Vec<crate::config::Action> =
+        cfg.map(|c| c.actions.clone()).unwrap_or_default();
+    let soft_delete = crate::discovery::find_model(table)
+        .map(|(_, meta)| meta.soft_delete)
+        .unwrap_or(false);
+    if soft_delete {
+        for builtin in [
+            crate::config::Action::restore_selected(),
+            crate::config::Action::delete_permanently(),
+        ] {
+            if !actions.iter().any(|a| a.key() == builtin.key()) {
+                actions.push(builtin);
+            }
+        }
+    }
+    actions
 }
 
 fn is_action_key_char(c: char) -> bool {

@@ -25,7 +25,7 @@
 //! The logger skips its own/asset traffic and can cap volume:
 //!
 //! - `.exclude_prefix("/health")` — never log requests whose path starts with
-//!   the prefix. The static mount (`/static`), `/admin/static`, `/health`, and
+//!   the prefix. The static mount (`/static`), the admin's bundle (`/admin/assets`), `/health`, and
 //!   `/favicon.ico` are excluded by default.
 //! - `.sample_rate(0.1)` — log ~10% of requests (deterministic, not random:
 //!   every Nth request by an atomic counter, so tests are reproducible).
@@ -110,7 +110,11 @@ pub struct RequestLog {
 /// Path prefixes excluded out of the box: static asset mounts, the health
 /// endpoint, and the favicon. These never produce a `RequestLog` row so the
 /// logger doesn't drown in its own/asset traffic.
-const DEFAULT_EXCLUDE_PREFIXES: &[&str] = &["/static", "/admin/static", "/health", "/favicon.ico"];
+///
+/// `/admin/assets` is where the single-page admin serves its hashed bundle (`umbral-admin`'s
+/// `spa.rs`), under the default admin base path. An admin mounted elsewhere is not covered:
+/// these are fixed prefixes (gaps8 #95).
+const DEFAULT_EXCLUDE_PREFIXES: &[&str] = &["/static", "/admin/assets", "/health", "/favicon.ico"];
 
 // ── Test/flush hook ─────────────────────────────────────────────────────────
 

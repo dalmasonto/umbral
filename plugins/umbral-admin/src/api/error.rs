@@ -8,11 +8,10 @@
 //! { "error": { "code": "unauthenticated", "message": "Sign in required.", "login_url": "/admin/login" } }
 //! ```
 //!
-//! The template admin's gate (`auth::require_staff`) answers "not signed in"
-//! with a redirect to an HTML page and "not staff" with plain text. That is
-//! right for a browser navigating pages and wrong for a `fetch()` from the
-//! single-page admin, which is why the API has its own error type instead of
-//! reusing [`crate::AdminError`].
+//! A redirect to an HTML page for "not signed in", or plain text for "not
+//! staff", is right for a browser navigating pages and wrong for a `fetch()`
+//! from the single-page admin, which is why the API has its own error type
+//! instead of reusing [`crate::AdminError`].
 
 use std::collections::BTreeMap;
 

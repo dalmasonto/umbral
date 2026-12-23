@@ -1,10 +1,10 @@
 //! Where things live in the admin, as URLs a widget, a plugin or an email can link to.
 //!
-//! The single-page admin keeps a model's list at `<base>[/app]/models/<table>`, one record at
-//! `.../models/<table>/<id>` and a custom view at `.../views/<path>`. The `/app` segment is
-//! [`crate::spa::SPA_PREFIX`] and goes away when the admin moves to its base path, so a link built
-//! here is right before and after that move and one written by hand is not. The framework's own
-//! "View all" links (`TablePayload::view_all_for`, `FeedPayload::view_all_for`) come from here.
+//! The single-page admin keeps a model's list at `<base>/models/<table>`, one record at
+//! `<base>/models/<table>/<id>` and a custom view at `<base>/views/<path>`. Where the admin sits
+//! under its base is [`crate::spa::SPA_PREFIX`], so a link built here follows it and one written
+//! by hand does not. The framework's own "View all" links (`TablePayload::view_all_for`,
+//! `FeedPayload::view_all_for`) come from here.
 
 use crate::util::urlencoding_simple;
 
@@ -74,27 +74,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_model_list_and_a_record_sit_under_the_spa_prefix() {
+    fn a_model_list_and_a_record_sit_under_the_base_path() {
+        let prefix = crate::spa::SPA_PREFIX;
         assert_eq!(
-            model_url_in("/admin", "/app", "order", None),
-            "/admin/app/models/order"
+            model_url_in("/admin", prefix, "order", None),
+            "/admin/models/order"
         );
         assert_eq!(
-            model_url_in("/admin", "/app", "order", Some("42")),
-            "/admin/app/models/order/42"
+            model_url_in("/admin", prefix, "order", Some("42")),
+            "/admin/models/order/42"
         );
+        assert_eq!(model_url_in("", prefix, "order", None), "/models/order");
     }
 
     #[test]
-    fn the_prefix_is_the_only_thing_that_changes_when_the_admin_moves_to_its_base() {
+    fn a_prefix_goes_between_the_base_and_the_screen() {
         assert_eq!(
-            model_url_in("/admin", "", "order", Some("42")),
-            "/admin/models/order/42"
+            model_url_in("/admin", "/x", "order", Some("42")),
+            "/admin/x/models/order/42"
         );
-        assert_eq!(model_url_in("", "", "order", None), "/models/order");
         assert_eq!(
-            view_url_in("/admin", "", "security/rls"),
-            "/admin/views/security/rls"
+            view_url_in("/admin", "/x", "security/rls"),
+            "/admin/x/views/security/rls"
         );
     }
 
@@ -113,20 +114,20 @@ mod tests {
     #[test]
     fn a_primary_key_is_percent_encoded_not_trusted() {
         assert_eq!(
-            model_url_in("/admin", "/app", "tag", Some("a b/c?d")),
-            "/admin/app/models/tag/a%20b%2Fc%3Fd"
+            model_url_in("/admin", "", "tag", Some("a b/c?d")),
+            "/admin/models/tag/a%20b%2Fc%3Fd"
         );
     }
 
     #[test]
     fn a_view_path_keeps_its_slashes_and_encodes_each_segment() {
         assert_eq!(
-            view_url_in("/admin", "/app", "security/rls"),
-            "/admin/app/views/security/rls"
+            view_url_in("/admin", "", "security/rls"),
+            "/admin/views/security/rls"
         );
         assert_eq!(
-            view_url_in("/admin", "/app", "/reports/q 1/"),
-            "/admin/app/views/reports/q%201"
+            view_url_in("/admin", "", "/reports/q 1/"),
+            "/admin/views/reports/q%201"
         );
     }
 }

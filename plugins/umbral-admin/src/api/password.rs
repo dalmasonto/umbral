@@ -14,8 +14,8 @@
 //!   must match when sent. An empty string is a `422` on `password`; an absent key
 //!   leaves the password alone; a weak password is a `422` listing the policy's
 //!   reasons (the same `umbral_auth::validate_password` the register and reset
-//!   paths use). A create hashes it through the template admin's own path; a
-//!   `PATCH` sets it after the other fields are saved, by the same argon2 hash.
+//!   paths use). A create hashes it in the admin's insert path; a `PATCH` sets
+//!   it after the other fields are saved, by the same argon2 hash.
 //! - **It is never echoed.** Not in the record, not in the audit entry (which says
 //!   only that the password changed), not in a log. The write plan that holds it
 //!   has no `Debug`.
@@ -187,8 +187,8 @@ pub(super) fn created() -> Value {
 }
 
 /// Set the password of an existing record to `plaintext` and say what happened
-/// to the account's sessions and tokens. Hashes with the same argon2 path as the
-/// template admin's change-password.
+/// to the account's sessions and tokens. Hashes with `umbral_auth::hash_password_async`
+/// (argon2), the call the admin's insert path makes for a create.
 ///
 /// This runs after the other fields of the same `PATCH` were saved, so a failure
 /// here (the database, or hashing) leaves those fields written; it is an error

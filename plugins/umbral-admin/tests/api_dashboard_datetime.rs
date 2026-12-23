@@ -28,8 +28,7 @@
 
 mod api_support;
 
-use api_support::{Browser, Reply, session_cookie, signed_in, sqlite_pool};
-use axum::http::Method;
+use api_support::{Browser, Reply, signed_in, sqlite_pool};
 use tokio::sync::OnceCell;
 
 use umbral_admin::{
@@ -312,32 +311,6 @@ async fn the_from_and_to_of_an_earlier_draft_are_not_read() {
 
     let again = data(&who, "").await;
     assert_eq!(window(&again), "window=none", "{}", again.raw);
-}
-
-#[tokio::test]
-async fn another_control_carries_the_window_under_start_and_end() {
-    // Touching the period chips must not reset the window: each chip's URL
-    // carries the window's current ends, under the names the server reads.
-    let cookie = session_cookie("dt_carry", true, false).await;
-
-    let r = api_support::call(
-        boot().await,
-        Method::GET,
-        "/admin/api/dashboard/widgets/carried/data?start=2026-06-01T00:00:00Z&end=2026-06-02T00:00:00Z",
-        Some(&cookie),
-        &[("hx-request", "true")],
-        None,
-    )
-    .await;
-
-    assert_eq!(r.status.as_u16(), 200, "body: {}", r.raw);
-    assert!(r.raw.contains("start=2026-06-01T00"), "{}", r.raw);
-    assert!(r.raw.contains("end=2026-06-02T00"), "{}", r.raw);
-    assert!(
-        !r.raw.contains("from=2026"),
-        "the old pair must not be written: {}",
-        r.raw
-    );
 }
 
 #[tokio::test]
