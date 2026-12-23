@@ -47,7 +47,7 @@ Both hooks have a default pass-through, so implement only the one you need. `#[u
 Two ways, and they share one ordered stack:
 
 <Tabs>
-<Tab title="App-level">
+<Tab label="App-level">
 ```rust
 App::builder()
     .middleware(RequireApiKey)
@@ -55,7 +55,7 @@ App::builder()
     .build()?;
 ```
 </Tab>
-<Tab title="From a plugin">
+<Tab label="From a plugin">
 ```rust
 impl Plugin for MyPlugin {
     fn name(&self) -> &'static str { "myplugin" }

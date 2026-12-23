@@ -85,7 +85,7 @@ The save is the point. When you submit the parent change form:
 
 If **any** child write fails - a missing required field, a bad value for a typed column, a constraint violation - the transaction is dropped. **Neither the parent change nor any child write persists.** The form re-renders with your edits intact and a message naming the offending inline row. There's no half-saved state where the parent changed but a child didn't.
 
-<Callout type="warn">
+<Callout type="warning">
 The child's FK column must exist and point at the parent table. If the declared `fk_field` isn't a `ForeignKey` column on the child, or points somewhere else, that inline is skipped with a `tracing::warn!` rather than crashing the page - check your logs if an inline doesn't show up.
 </Callout>
 

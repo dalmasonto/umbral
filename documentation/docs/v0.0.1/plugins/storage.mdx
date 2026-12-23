@@ -307,7 +307,7 @@ The **same** `S3Storage` backs both instances - pass it to `.media_s3(...)` for 
 The `UMBRAL_S3_*` env vars target **any** S3-compatible provider. Set the bucket + region for AWS; add an endpoint (and usually path-style) for everyone else. Credentials come from explicit `UMBRAL_S3_ACCESS_KEY` / `UMBRAL_S3_SECRET_KEY` when both are set, otherwise the AWS chain.
 
 <Tabs>
-<Tab title="AWS S3">
+<Tab label="AWS S3">
 ```bash
 export UMBRAL_S3_BUCKET=my-bucket
 export UMBRAL_S3_REGION=us-east-1
@@ -315,7 +315,7 @@ export UMBRAL_S3_ACCESS_KEY=…  UMBRAL_S3_SECRET_KEY=…
 # No endpoint, no path-style - virtual-hosted addressing is the AWS default.
 ```
 </Tab>
-<Tab title="MinIO">
+<Tab label="MinIO">
 ```bash
 export UMBRAL_S3_BUCKET=my-bucket
 export UMBRAL_S3_ENDPOINT=https://minio.example.com
@@ -324,7 +324,7 @@ export UMBRAL_S3_PATH_STYLE=true        # MinIO needs path-style addressing
 export UMBRAL_S3_ACCESS_KEY=…  UMBRAL_S3_SECRET_KEY=…
 ```
 </Tab>
-<Tab title="Cloudflare R2">
+<Tab label="Cloudflare R2">
 ```bash
 export UMBRAL_S3_BUCKET=my-bucket
 export UMBRAL_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
@@ -332,7 +332,7 @@ export UMBRAL_S3_REGION=auto
 export UMBRAL_S3_ACCESS_KEY=…  UMBRAL_S3_SECRET_KEY=…
 ```
 </Tab>
-<Tab title="Backblaze B2">
+<Tab label="Backblaze B2">
 ```bash
 export UMBRAL_S3_BUCKET=my-bucket
 export UMBRAL_S3_ENDPOINT=https://s3.<region>.backblazeb2.com
@@ -340,7 +340,7 @@ export UMBRAL_S3_REGION=<region>        # e.g. us-west-004
 export UMBRAL_S3_ACCESS_KEY=…  UMBRAL_S3_SECRET_KEY=…
 ```
 </Tab>
-<Tab title="DigitalOcean Spaces">
+<Tab label="DigitalOcean Spaces">
 ```bash
 export UMBRAL_S3_BUCKET=my-space
 export UMBRAL_S3_ENDPOINT=https://<region>.digitaloceanspaces.com
