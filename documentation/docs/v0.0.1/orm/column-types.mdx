@@ -169,7 +169,7 @@ The macro reads each field-level attribute straight off the struct field. Empty 
 | `#[umbral(auto_now_add)]` | Stamp `Utc::now()` on INSERT. The required-field check skips the column; clients can omit it from the body and the ORM fills it in at the write seam. Standard `created_at` pattern. |
 | `#[umbral(auto_now)]` | Stamp `Utc::now()` on INSERT **and every UPDATE**. `auto_now_add` columns stay frozen at their creation timestamp; `auto_now` columns refresh continuously. Standard `updated_at` pattern. |
 | `#[umbral(noform)]` | Client never writes - stripped from `insert_json` / `update_json` bodies. The admin hides the column on every form. Use for `password_hash`, internal tokens, server-managed audit fields. |
-| `#[umbral(noedit)]` | Admin edit form shows the field read-only (UX hint, not an API contract). REST writes still accept the value. |
+| `#[umbral(noedit)]` | Set once, when the record is created, and read-only afterwards: the admin's create form takes a value, and its edit form shows it read-only. REST writes still accept the value. |
 | `#[umbral(index)]` | Single-column index in the DDL. The migration engine emits `CREATE INDEX` on both backends. |
 | `#[umbral(unique)]` | UNIQUE constraint in the DDL. UNIQUE violations on insert / update surface as `WriteError::UniqueViolation { field, value }` - REST renders them as `{ "slug": ["A row with slug='widget' already exists."] }`. |
 | `#[umbral(default = "...")]` | DDL default for the column - the string lands verbatim in the `DEFAULT` clause (booleans are translated to `1`/`0` on SQLite). For a `choices` field use the DB literal (`"draft"`), **not** the Rust path (`"PostStatus::Draft"`); see [Defaults: two mechanisms](#defaults-two-mechanisms-two-layers). Required when adding a NOT NULL column to a populated table - Postgres / SQLite reject the ALTER otherwise. Also the value the DB uses when an INSERT omits the column. |
@@ -288,7 +288,7 @@ pub struct Post {
 
     pub body: String,                      // unbounded TEXT, renders as <textarea>
 
-    #[umbral(noedit)]                       // read-only on edit, hidden on create
+    #[umbral(noedit)]                       // set on create, read-only after
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 ```
@@ -709,26 +709,26 @@ When `noform` is set, `noedit` is moot (noform takes precedence). Sensitive colu
 
 ### `#[umbral(noedit)]`
 
-The column appears on the edit form as a read-only display, but cannot be changed. The user sees the value without being able to modify it. On create forms the column is omitted entirely (it has no value yet):
+The column is supplied once, when the record is created, and cannot be changed afterwards. The create form takes a value for it; the edit form shows it read-only, so the user sees the value without being able to modify it:
 
 ```rust
 #[derive(Debug, sqlx::FromRow, umbral::orm::Model)]
 pub struct AuthUser {
     pub id: i64,
     pub username: String,
-    #[umbral(noedit)]       // shown read-only on edit; hidden on create
+    #[umbral(noedit)]       // set on create; shown read-only on edit
     pub email: String,
     #[umbral(noform)]       // never shown
     pub password_hash: String,
 }
 ```
 
-The admin renders a `(read-only)` badge next to the label and disables the input element.
+In the admin's Data API the schema marks the field `readonly` (it cannot change once the record exists) and `readonly_on_create: false` (a create may supply it). A create that leaves out a `NOT NULL` one is a 422 naming the field, and an update that names it succeeds and leaves the stored value unchanged. A `noform` column is never written, on a create or an update.
 
 ### Order of precedence
 
 1. If `noform` is set, the field is skipped on all forms. `noedit` is not checked.
-2. If `noedit` is set (and `noform` is not), the field is shown read-only on edit and hidden on create.
+2. If `noedit` is set (and `noform` is not), the field is writable on create and read-only on edit.
 3. If `AdminModel::readonly_fields(&["..."])` also lists the column, it is always read-only regardless of `noedit`.
 
 See the [admin reference](../plugins/admin) for the `password_field(...)` builder that combines `noform` with a dedicated password-change flow.
