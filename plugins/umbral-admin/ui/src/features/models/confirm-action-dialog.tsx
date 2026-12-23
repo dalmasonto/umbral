@@ -11,7 +11,8 @@ import {
 import { buttonVariants } from "@/components/ui/button";
 import type { ModelAction } from "@/lib/api-types";
 import { cn } from "@/lib/utils";
-import { confirmQuestion, countOf } from "@/features/models/actions";
+import { countOf, defaultQuestion } from "@/features/models/actions";
+import { formatNumber } from "@/lib/format";
 import type { BulkTarget } from "@/features/models/selection";
 
 export interface PendingAction {
@@ -42,21 +43,35 @@ export function ConfirmActionDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const destructive = pending?.action.variant === "destructive";
+  const destructive = pending?.action.variant === "danger";
   return (
     <AlertDialog open={pending !== null} onOpenChange={(open) => !open && onCancel()}>
       <AlertDialogContent>
         {pending && (
           <>
             <AlertDialogHeader>
-              <AlertDialogTitle>{pending.action.label}</AlertDialogTitle>
-              <AlertDialogDescription>
-                {confirmQuestion(pending.action, pending.count, noun)}
-                <span className="mt-2 block font-medium text-foreground">
-                  This affects {countOf(pending.count, noun)}
-                  {"all_matching" in pending.target ? ", everything that matches the current search and filters" : ""}.
-                </span>
-              </AlertDialogDescription>
+              {pending.action.confirm !== null ? (
+                <>
+                  {/* The developer's own question, with how many rows it will touch. */}
+                  <AlertDialogTitle>{pending.action.label}</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {pending.action.confirm}
+                    <span className="mt-2 block font-medium text-foreground">
+                      This affects {countOf(pending.count, noun)}
+                      {"all_matching" in pending.target ? ", everything that matches the current search and filters" : ""}.
+                    </span>
+                  </AlertDialogDescription>
+                </>
+              ) : (
+                <>
+                  {/* No wording of its own (a `danger` action): the default, the same for every action. */}
+                  <AlertDialogTitle>{defaultQuestion(pending.action, pending.count, noun)}</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    This can&apos;t be undone.
+                    {"all_matching" in pending.target ? ` This applies to all ${formatNumber(pending.count)} ${noun} that match.` : ""}
+                  </AlertDialogDescription>
+                </>
+              )}
             </AlertDialogHeader>
             {error && (
               <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">

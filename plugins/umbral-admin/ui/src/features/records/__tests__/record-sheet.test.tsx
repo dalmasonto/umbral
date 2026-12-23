@@ -12,6 +12,7 @@ const action = (key: string, over: Partial<ModelAction> = {}): ModelAction => ({
   variant: "default",
   scope: "both",
   confirm: null,
+  requires_confirm: false,
   permission: null,
   builtin: false,
   ...over,
@@ -19,7 +20,7 @@ const action = (key: string, over: Partial<ModelAction> = {}): ModelAction => ({
 const ACTIONS = [
   action("view", { label: "Open", scope: "row", builtin: true }),
   action("edit", { scope: "row", builtin: true }),
-  action("delete", { variant: "destructive", builtin: true }),
+  action("delete", { variant: "danger", builtin: true }),
   action("publish", { icon: "send" }),
 ];
 
@@ -313,7 +314,8 @@ describe("deleting from the form", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));
     const ask = await screen.findByRole("alertdialog");
-    expect(within(ask).getByText("Delete this record?")).toBeInTheDocument();
+    expect(within(ask).getByText("Delete?")).toBeInTheDocument();
+    expect(within(ask).getByText("This can't be undone.")).toBeInTheDocument();
     await userEvent.click(within(ask).getByRole("button", { name: "Delete" }));
 
     expect(await screen.findByText("Deleted 1 post.")).toBeInTheDocument();

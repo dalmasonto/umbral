@@ -21,11 +21,11 @@ export function RowActions({
   side?: "top" | "bottom";
 }) {
   if (actions.length === 0) return null;
-  const safe = actions.filter((action) => action.variant !== "destructive");
-  const destructive = actions.filter((action) => action.variant === "destructive");
+  const safe = actions.filter((action) => action.variant !== "danger");
+  const destructive = actions.filter((action) => action.variant === "danger");
 
   const item = (action: ModelAction) => (
-    <DropdownMenuItem key={action.key} variant={action.variant === "destructive" ? "destructive" : "default"} onSelect={() => onRun(action)}>
+    <DropdownMenuItem key={action.key} variant={action.variant === "danger" ? "destructive" : "default"} onSelect={() => onRun(action)}>
       <Icon name={action.icon ?? BUILTIN_ICONS[action.key]} fallback="zap" className="size-4" />
       {action.label}
     </DropdownMenuItem>

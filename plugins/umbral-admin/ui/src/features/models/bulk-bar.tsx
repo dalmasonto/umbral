@@ -30,10 +30,11 @@ export function BulkBar({
         Clear
       </Button>
       {actions.length > 0 && <span className="mx-1 h-5 w-px bg-border" aria-hidden="true" />}
-      {actions.map((action) => (
+      {/* A danger action sits last, apart from the rest, in the destructive tone (as Delete is in the row menu). */}
+      {[...actions.filter((action) => action.variant !== "danger"), ...actions.filter((action) => action.variant === "danger")].map((action) => (
         <Button
           key={action.key}
-          variant={action.variant === "destructive" ? "destructive" : "outline"}
+          variant={action.variant === "danger" ? "destructive" : "outline"}
           size="sm"
           disabled={busy}
           onClick={() => onRun(action)}

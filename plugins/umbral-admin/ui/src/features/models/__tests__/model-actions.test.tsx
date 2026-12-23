@@ -11,6 +11,7 @@ const action = (key: string, over: Partial<ModelAction> = {}): ModelAction => ({
   variant: "default",
   scope: "both",
   confirm: null,
+  requires_confirm: false,
   permission: null,
   builtin: false,
   ...over,
@@ -19,7 +20,7 @@ const action = (key: string, over: Partial<ModelAction> = {}): ModelAction => ({
 const ACTIONS = [
   action("view", { label: "Open", scope: "row", builtin: true }),
   action("edit", { scope: "row", builtin: true }),
-  action("delete", { variant: "destructive", builtin: true }),
+  action("delete", { variant: "danger", builtin: true }),
   action("archive", { icon: "archive" }),
   action("export", { scope: "bulk", icon: "download" }),
 ];
@@ -105,11 +106,45 @@ describe("asking first", () => {
     await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
 
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("Delete this record?")).toBeInTheDocument();
-    expect(within(dialog).getByText(/This affects 1 record/)).toBeInTheDocument();
+    // A danger action with no wording of its own: the short default question, and the one fact that matters.
+    expect(within(dialog).getByText("Delete?")).toBeInTheDocument();
+    expect(within(dialog).getByText("This can't be undone.")).toBeInTheDocument();
+    // The button names the action, in the destructive tone; never "OK" or "Yes".
+    expect(within(dialog).getByRole("button", { name: "Delete" })).toHaveClass("bg-destructive");
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(posts(api, "delete")).toHaveLength(0);
+  });
+
+  it("a custom action the server marks danger asks first even with no confirm text, and with no flag at all", async () => {
+    const purge = action("purge", { variant: "danger", confirm: null, requires_confirm: false, icon: "flame" });
+    const api = postServer(
+      () => json(200, listPayload({ row_actions: { "1": ["view", "edit", "purge"], "2": ["view"] } })),
+      modelSchema({ actions: [...ACTIONS, purge] }),
+    );
+    api.handlers["POST /staff/api/models/post/actions/purge"] = () => toastResult("Purged.");
+    renderApp({ api, entries: ["/staff/app/models/post"] });
+    await table();
+
+    await openMenu("Hello world");
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Purge" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Purge?")).toBeInTheDocument();
+    expect(posts(api, "purge")).toHaveLength(0);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Purge" }));
+    expect(await screen.findByText("Purged.")).toBeInTheDocument();
+  });
+
+  it("an action that brought its own question keeps it, and still says how many it touches", async () => {
+    const api = server({ [ARCHIVE]: () => toastResult("Archived.") });
+    api.handlers["GET /staff/api/models/post/schema"] = () => json(200, modelSchema({ actions: [action("archive", { confirm: "Archive this post for everyone?", requires_confirm: true })] }));
+    renderApp({ api, entries: ["/staff/app/models/post"] });
+    await table();
+    await openMenu("Hello world");
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Archive" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Archive this post for everyone?")).toBeInTheDocument();
+    expect(within(dialog).getByText(/This affects 1 record/)).toBeInTheDocument();
   });
 
   it("confirming runs it", async () => {
@@ -148,7 +183,9 @@ describe("the bulk bar", () => {
     const bar = await screen.findByRole("toolbar", { name: "Actions for the selected rows" });
     expect(within(bar).getByText("2 selected")).toBeInTheDocument();
     // Bulk and both-scoped actions; never the single-record Open and Edit.
-    expect(within(bar).getAllByRole("button").map((b) => b.textContent)).toEqual(["Clear", "Delete", "Archive", "Export"]);
+    expect(within(bar).getAllByRole("button").map((b) => b.textContent)).toEqual(["Clear", "Archive", "Export", "Delete"]);
+    // Delete is a danger action: last, apart from the others, in the destructive tone.
+    expect(within(bar).getByRole("button", { name: "Delete" })).toHaveClass("bg-destructive");
 
     await userEvent.click(within(bar).getByRole("button", { name: "Clear" }));
     expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
@@ -193,8 +230,8 @@ describe("the bulk bar", () => {
     await userEvent.click(within(await screen.findByRole("toolbar")).getByRole("button", { name: "Delete" }));
 
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText(/Delete 2,814 posts\?/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/This affects 2,814 posts, everything that matches the current search and filters/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Delete for 2,814 posts?")).toBeInTheDocument();
+    expect(within(dialog).getByText("This can't be undone. This applies to all 2,814 posts that match.")).toBeInTheDocument();
   });
 });
 

@@ -183,7 +183,8 @@ export interface SchemaField {
   write_only?: boolean;
 }
 
-export type ActionVariant = "default" | "secondary" | "destructive" | "outline" | "ghost";
+/** How an action is drawn, as the server names it: `danger` is one that destroys or cannot be undone. */
+export type ActionVariant = "default" | "danger";
 
 export interface ModelAction {
   key: string;
@@ -192,8 +193,13 @@ export interface ModelAction {
   icon: string | null;
   variant: ActionVariant;
   scope: "row" | "bulk" | "both";
-  /** When set, ask before running. The text is the question. */
+  /** The developer's own wording for the question, when there is one. It changes the words, never whether to ask. */
   confirm: string | null;
+  /**
+   * Whether to ask before running, decided by the server: true for a `danger` action and for any with a `confirm`
+   * text. The UI also asks on either of those itself, so a missing or wrong flag can only ever add a question.
+   */
+  requires_confirm: boolean;
   permission: string | null;
   /** Framework-provided (view, edit, delete), as opposed to the app's own. */
   builtin: boolean;

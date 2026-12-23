@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ActionResult, ModelAction, RunActionResponse } from "@/lib/api-types";
 import type { JsonOrFile } from "@/lib/api";
-import { applyActionOutcome, bulkActionsFor, confirmQuestion, countOf, needsConfirm, rowActionsFor, safeRedirect, type ResultEffects } from "../actions";
+import { applyActionOutcome, bulkActionsFor, countOf, defaultQuestion, needsConfirm, rowActionsFor, safeRedirect, type ResultEffects } from "../actions";
 
 const action = (key: string, over: Partial<ModelAction> = {}): ModelAction => ({
   key,
@@ -10,6 +10,7 @@ const action = (key: string, over: Partial<ModelAction> = {}): ModelAction => ({
   variant: "default",
   scope: "both",
   confirm: null,
+  requires_confirm: false,
   permission: null,
   builtin: false,
   ...over,
@@ -18,7 +19,7 @@ const action = (key: string, over: Partial<ModelAction> = {}): ModelAction => ({
 const catalog = [
   action("view", { scope: "row", builtin: true }),
   action("edit", { scope: "row", builtin: true }),
-  action("delete", { scope: "both", builtin: true, variant: "destructive" }),
+  action("delete", { scope: "both", builtin: true, variant: "danger" }),
   action("archive", { scope: "both" }),
   action("export", { scope: "bulk" }),
   action("send_reminder", { scope: "row" }),
@@ -41,19 +42,21 @@ describe("which actions a row or a selection offers", () => {
 });
 
 describe("asking first", () => {
-  it("asks when the action says so, and always before a destructive one", () => {
+  it("asks when the server says so, when the action has its own question, and ALWAYS before a danger one", () => {
     expect(needsConfirm(action("archive"))).toBe(false);
     expect(needsConfirm(action("archive", { confirm: "Archive these?" }))).toBe(true);
-    expect(needsConfirm(action("delete", { variant: "destructive" }))).toBe(true);
+    expect(needsConfirm(action("archive", { requires_confirm: true }))).toBe(true);
+    expect(needsConfirm(action("delete", { variant: "danger" }))).toBe(true);
+    // Whatever else is missing or wrong: a danger action with no text and no flag still asks.
+    expect(needsConfirm(action("purge", { variant: "danger", confirm: null, requires_confirm: false }))).toBe(true);
   });
 
-  it("uses the action's own question, or names how many rows it will touch", () => {
-    expect(confirmQuestion(action("archive", { confirm: "Archive these memberships?" }), 8, "posts")).toBe("Archive these memberships?");
-    expect(confirmQuestion(action("delete", { label: "Delete" }), 2814, "posts")).toBe("Delete 2,814 posts?");
+  it("when the action brought no question, asks one short question: the label, and how many for a selection", () => {
+    expect(defaultQuestion(action("delete", { label: "Delete" }), 1, "memberships")).toBe("Delete?");
+    expect(defaultQuestion(action("delete", { label: "Delete" }), 2814, "memberships")).toBe("Delete for 2,814 memberships?");
   });
 
-  it("never writes '1 posts': one row is 'this record', since English is not singularized here", () => {
-    expect(confirmQuestion(action("delete", { label: "Delete" }), 1, "posts")).toBe("Delete this record?");
+  it("never writes '1 posts': one row is a record, since English is not singularized here", () => {
     expect(countOf(1, "posts")).toBe("1 record");
     expect(countOf(0, "posts")).toBe("0 posts");
     expect(countOf(2, "posts")).toBe("2 posts");

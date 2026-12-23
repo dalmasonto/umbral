@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ModelAction } from "@/lib/api-types";
 import { json, modelSchema, postServer, recordDoc, renderApp, setNarrowViewport } from "@/__tests__/harness";
 
-const action = (key: string, label: string): ModelAction => ({ key, label, icon: null, variant: "default", scope: "row", confirm: null, permission: null, builtin: true });
+const action = (key: string, label: string): ModelAction => ({ key, label, icon: null, variant: "default", scope: "row", confirm: null, requires_confirm: false, permission: null, builtin: true });
 
 let restore: () => void;
 beforeEach(() => {

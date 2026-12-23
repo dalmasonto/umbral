@@ -20,9 +20,13 @@ export function bulkActionsFor(catalog: ModelAction[]): ModelAction[] {
   return catalog.filter((action) => action.scope !== "row" && !SHEET_ACTIONS.has(action.key));
 }
 
-/** Ask before running when the action says so, and always before a destructive one. */
+/**
+ * Ask before running when the server says so, when the action brought its own question, and ALWAYS before a `danger`
+ * one, whatever the other two say: a destructive action must never run unasked because a string was forgotten or a
+ * flag was lost.
+ */
 export function needsConfirm(action: ModelAction): boolean {
-  return action.confirm !== null || action.variant === "destructive";
+  return action.requires_confirm === true || action.confirm !== null || action.variant === "danger";
 }
 
 /** "8 posts", or "1 record": the model's plural is only used for more than one, and English is never singularized. */
@@ -30,9 +34,12 @@ export function countOf(count: number, noun: string): string {
   return count === 1 ? "1 record" : `${formatNumber(count)} ${noun}`;
 }
 
-/** The question the confirm dialog asks: the action's own, or a plain one naming how many rows it will touch. */
-export function confirmQuestion(action: ModelAction, count: number, noun: string): string {
-  return action.confirm ?? (count === 1 ? `${action.label} this record?` : `${action.label} ${countOf(count, noun)}?`);
+/**
+ * The question the confirm dialog asks when the action brought none of its own: "Delete?" for one record, "Delete for
+ * 8 memberships?" for a selection. The button names the action, so the question stays short.
+ */
+export function defaultQuestion(action: ModelAction, count: number, noun: string): string {
+  return count === 1 ? `${action.label}?` : `${action.label} for ${countOf(count, noun)}?`;
 }
 
 /**
