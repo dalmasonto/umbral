@@ -146,6 +146,22 @@ Every read terminal (`fetch`, `first`, `count`, `exists`, `get`, …) calls `db_
 
 See the [database router page](./database-router) for the full trait, per-request `RouteContext` routing, and the `schema_for` hook. A working end-to-end example lives in `examples/read-replica/`.
 
+## Asking a database about itself
+
+Every registered database is a `DbPool`, and three read-only methods report what the pool and the server know, without a model or a query of your own:
+
+```rust
+for alias in umbral::db::registered_aliases() {
+    let pool = umbral::db::pool_for_dispatched(&alias);
+    let stats = pool.stats();                       // open / idle / max connections, no query
+    let version = pool.server_version().await?;     // "16.3 (Debian …)" or the SQLite version
+    let extensions = pool.installed_extensions().await?; // Postgres: pg_extension; SQLite: empty
+    println!("{alias}: {version}, {}/{} connections", stats.size, stats.max);
+}
+```
+
+`stats()` reads the pool and cannot fail. The other two are single fixed, read-only statements, and an unreachable database is an `Err`, never an invented answer. SQLite has no extension catalogue, so it reports none. The admin's [System API](/docs/v0.0.1/admin/system-api) serves these for its Databases screen.
+
 ## Not yet supported
 
 These are the known gaps - the routing primitive is solid, but a few capabilities that real multi-DB and multitenant setups need aren't built yet:
