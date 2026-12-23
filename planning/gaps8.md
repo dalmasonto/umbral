@@ -296,6 +296,8 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
 103. [x] **[MEDIUM] umbral-core (db) — `pool.max_lifetime_secs = 0` and `idle_timeout_secs = 0` never disabled connection recycling** — archived in `planning/archive/gaps8-done.md`
 
+104. [x] **[MEDIUM] umbral-core / umbral-admin / umbral-rest — an update that changed a `noedit` column was accepted over REST and `DynQuerySet::update_json`, so "set once" meant one thing in the admin and another everywhere else (2026-12-23)** — archived in `planning/archive/gaps8-done.md`
+
 105. [ ] **[LOW] umbral-core (transfer) — `reset_sequence` builds its Postgres SQL from the table and column names without quoting them as identifiers**
     - Where: `crates/umbral-core/src/transfer.rs:984` (`reset_sequence`), called from `:638` and `:734`.
     - Why: the SQL puts `{t}` and `{c}` inside `"…"` in `MAX("{c}") FROM "{t}"` without doubling a `"`, and hands the bare table name to `pg_get_serial_sequence('{t}', '{c}')`, whose first argument the Postgres documentation says is parsed as a (possibly schema-qualified) identifier and lower-cased unless it is quoted. So a table named `ta"ble` ends the quote early, and a mixed-case table name would be looked up lower-cased and not found, which the function propagates as an error (the comment cites gaps7 #97) and so fails the transfer. The names come from the app's own `ModelMeta`, not from a request, so this is a correctness bug first and an injection surface only for a hostile schema. Postgres behaviour taken from the documentation; not run here.
