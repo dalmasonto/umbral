@@ -67,7 +67,7 @@ function Spark({ points }: { points: number[] }) {
   const theme = useChartTheme();
   if (points.length < 2) return null;
   return (
-    <div className="hidden h-8 w-24 shrink-0 @[15rem]:block" aria-hidden="true">
+    <div className="hidden h-8 w-24 shrink-0 @[20rem]:block" aria-hidden="true">
       <Suspense fallback={null}>
         <ApexChart config={sparkline(points, theme)} height={32} />
       </Suspense>
@@ -75,14 +75,37 @@ function Spark({ points }: { points: number[] }) {
   );
 }
 
+/** What a card says in place of its figure when the figure could not be had, in the words the admin owns (the payload only names the state). */
+const CARD_STATES = {
+  unreadable: { icon: "circle-alert", text: "Could not be read" },
+  uncountable: { icon: null, text: "This session store cannot be counted" },
+} as const;
+
 function CardBody({ payload }: { payload: CardPayload | KpiPayload }) {
   const delta = payload.kind === "card" ? payload.delta_percent : payload.delta;
+  const state = payload.kind === "card" && payload.state ? CARD_STATES[payload.state] : null;
+  // The same two lines as a healthy card (figure, caption), so a card that cannot be read is exactly as tall and nothing around it moves.
+  if (state)
+    return (
+      <div className="space-y-2">
+        <div className="flex items-end justify-between gap-3">
+          <span className="whitespace-nowrap text-3xl font-semibold tabular-nums tracking-tight text-muted-foreground" aria-label="No value">
+            —
+          </span>
+        </div>
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground" role={payload.kind === "card" && payload.state === "unreadable" ? "alert" : undefined}>
+          {state.icon && <Icon name={state.icon} className="size-3.5 shrink-0 text-destructive" />}
+          {state.text}
+        </p>
+      </div>
+    );
   return (
     <div className="space-y-2">
       <div className="flex items-end justify-between gap-3">
         <div className="flex shrink-0 items-baseline gap-2 whitespace-nowrap">
-          {payload.unit && <span className="text-sm text-muted-foreground">{payload.unit}</span>}
           <span className="whitespace-nowrap text-3xl font-semibold tabular-nums tracking-tight">{payload.value}</span>
+          {/* The figure first, then what it is a figure of ("811.22 USD", "3.49M KES"): the unit never leads. */}
+          {payload.unit && <span className="text-sm font-medium text-muted-foreground">{payload.unit}</span>}
         </div>
         {payload.sparkline && <Spark points={payload.sparkline} />}
       </div>
@@ -113,13 +136,27 @@ function DonutBody({ payload, title }: { payload: DonutPayload; title: string })
   );
 }
 
+/** What the gauge adds up to, in one line with a mark for how serious it is: a check, a warning, an alert. Never colour alone. */
+const STATUS_MARKS = {
+  ok: { icon: "circle-check", tone: "text-success" },
+  warning: { icon: "triangle-alert", tone: "text-warning" },
+  error: { icon: "circle-alert", tone: "text-destructive" },
+} as const;
+
 function RadialBody({ payload, title }: { payload: RadialPayload; title: string }) {
   const theme = useChartTheme();
   const config = radial(payload, theme);
+  const status = payload.status ? STATUS_MARKS[payload.status.tone] : null;
   return (
     <div>
       <Legend items={config.legend} />
       <Chart config={config} label={`${title}: radial gauge`} />
+      {payload.status && status && (
+        <p className="mt-1 flex items-center justify-center gap-1.5 text-sm" role={payload.status.tone === "ok" ? undefined : "status"}>
+          <Icon name={status.icon} className={cn("size-4 shrink-0", status.tone)} />
+          {payload.status.text}
+        </p>
+      )}
     </div>
   );
 }
@@ -221,10 +258,11 @@ function FeedBody({ payload }: { payload: FeedPayload }) {
         return (
           <li key={index} className="flex items-start gap-3">
             <span className="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-xs font-medium text-foreground" aria-hidden="true">
-              {initials(item.actor)}
+              {item.actor === "" ? <Icon name="user" className="size-3.5 text-muted-foreground" /> : initials(item.actor)}
             </span>
             <p className="min-w-0 flex-1">
-              <span className="font-medium">{item.actor}</span> {item.verb}{" "}
+              {/* Nobody acted (a job, the command line): said plainly, as the audit log says it, never a blank or a guessed "System". */}
+              {item.actor === "" ? <span className="font-medium text-muted-foreground">No user</span> : <span className="font-medium">{item.actor}</span>} {item.verb}{" "}
               {isLocalPath(item.object_link) ? (
                 <a href={item.object_link} className={cn(TEXT_LINK, "font-medium")}>
                   {item.object}
@@ -243,10 +281,14 @@ function FeedBody({ payload }: { payload: FeedPayload }) {
   );
 }
 
-/** The footer link a table or feed offers ("View all"): the server's own URL, followed only when it is a local path. */
-export function footerLink(payload: WidgetPayload): string | null {
-  if ((payload.kind === "table" || payload.kind === "feed") && isLocalPath(payload.view_all_url)) return payload.view_all_url;
-  return null;
+/**
+ * The footer link a table, feed, bar or radial offers: the server's own URL (followed only when it is a local path) with the words it
+ * gave it ("View all users", "Open audit log"), or "View all" when it gave none.
+ */
+export function footerLink(payload: WidgetPayload): { href: string; label: string } | null {
+  if (payload.kind !== "table" && payload.kind !== "feed" && payload.kind !== "bar" && payload.kind !== "radial") return null;
+  if (!isLocalPath(payload.view_all_url)) return null;
+  return { href: payload.view_all_url, label: payload.view_all_label?.trim() || "View all" };
 }
 
 /** The tile body for a payload, by its kind. */

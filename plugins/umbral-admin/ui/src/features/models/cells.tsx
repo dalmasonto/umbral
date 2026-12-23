@@ -96,13 +96,15 @@ function Chips({ items, render }: { items: unknown[]; render: (item: unknown) =>
 function File({ value }: { value: unknown }) {
   if (!isFileDescriptor(value)) return <Truncated text={String(value)} />;
   const isImage = value.preview_kind === "image";
+  // A size the server does not know is left out, not drawn as "0 B".
+  const size = value.size === null ? null : formatBytes(value.size);
   return (
     <a
       href={value.url}
       target="_blank"
       rel="noreferrer"
       className="inline-flex max-w-[28ch] items-center gap-2 rounded-md border border-border bg-muted/50 px-1.5 py-1 text-xs hover:bg-accent"
-      title={`${value.filename} (${formatBytes(value.size)})`}
+      title={size === null ? value.filename : `${value.filename} (${size})`}
     >
       {isImage ? (
         <img src={value.thumbnail_url ?? value.url} alt={value.filename} className="size-6 rounded object-cover" />
@@ -110,7 +112,7 @@ function File({ value }: { value: unknown }) {
         <Icon name="file-text" className="size-3.5 shrink-0 text-muted-foreground" />
       )}
       <span className="truncate">{value.filename}</span>
-      <span className="shrink-0 text-muted-foreground">{formatBytes(value.size)}</span>
+      {size !== null && <span className="shrink-0 text-muted-foreground">{size}</span>}
     </a>
   );
 }
@@ -147,10 +149,12 @@ export function Cell({ value, column, field, badges, format }: CellProps): React
       if (typeof value !== "boolean") break;
       const spec = badges?.[String(value)];
       if (spec) return <Toned spec={spec} fallback={value ? "Yes" : "No"} />;
+      // A check in the text colour, and a muted dash for false: only the "yes" gets the eye, and a column of booleans reads
+      // as a column of checks. The colour is not the signal (a check is the same check in any theme).
       return value ? (
-        <Icon name="check" className="size-4 text-success" aria-label="Yes" role="img" />
+        <Icon name="check" className="size-4 text-foreground" aria-label="Yes" role="img" />
       ) : (
-        <Icon name="x" className="size-4 text-muted-foreground" aria-label="No" role="img" />
+        <Icon name="minus" className="size-4 text-muted-foreground" aria-label="No" role="img" />
       );
     }
     case "number": {

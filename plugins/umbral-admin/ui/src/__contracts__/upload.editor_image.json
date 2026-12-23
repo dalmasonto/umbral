@@ -1,0 +1,16 @@
+{
+  "body": {
+    "filename": "diagram.png",
+    "height": 200,
+    "key": "uploads/diagram.png",
+    "language": null,
+    "mime": "image/png",
+    "preview_kind": "image",
+    "size": 29,
+    "thumbnail_url": null,
+    "url": "https://cdn.test/uploads/diagram.png",
+    "width": 300
+  },
+  "request": "POST /admin/api/uploads (multipart: file)",
+  "status": 201
+}

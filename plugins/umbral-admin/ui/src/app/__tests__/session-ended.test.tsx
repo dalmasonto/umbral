@@ -84,10 +84,10 @@ describe("a session that ends while someone is editing", () => {
     await userEvent.type(within(ask).getByLabelText("Password"), "x");
     await userEvent.click(within(ask).getByRole("button", { name: "Sign in" }));
 
-    // Everything the first person could see is dropped, and the other person starts from the overview: the first
+    // Everything the first person could see is dropped, and the other person starts from the dashboard: the first
     // person's unsaved edit is gone with their page, not left for someone else to save.
     await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app"));
-    expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(screen.queryByLabelText(/^Title/)).not.toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(state.saves).toEqual([]);

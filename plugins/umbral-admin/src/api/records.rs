@@ -47,7 +47,7 @@ use umbral::web::{HeaderMap, IntoResponse, Json, Response, StatusCode};
 use super::error::ApiError;
 use super::list::{link_foreign_keys, related_labels};
 use super::model::{self, ModelCx};
-use super::{actions, csrf, inline_rows, labels};
+use super::{actions, csrf, inline_rows, labels, password, uploads};
 use crate::AdminState;
 use crate::config::{Action, AdminConfig};
 use crate::discovery::{discover_models, find_model, pk_column};
@@ -80,20 +80,52 @@ pub(crate) async fn create(
     let cx = model::resolve(&headers, &table, Perm::Add).await?;
     let cfg = state.config_for(&table);
     let pk = primary_key(&cx.meta)?;
-    let mut body = json_object(&body)?;
+    let incoming = uploads::read(&headers, body, &cx.meta, cfg).await?;
+    let mut body = incoming.json;
     let inline_body = body.remove("inlines");
-    let mut plan = prepare(&cx.meta, cfg, &body, false).await?;
+    let said = password::take(&mut body, cfg);
+    let cleared = cleared_files(&cx.meta, &body);
+    let mut plan = prepare(&cx.meta, cfg, &body, false, said.as_ref(), None).await?;
+    let checked = uploads::attach(
+        &cx.meta,
+        cfg,
+        WriteMode::Create,
+        incoming.files,
+        &cleared,
+        |field, message| plan.reject(field, message),
+    );
+    let uploaded: HashSet<String> = checked.iter().map(|f| f.field.clone()).collect();
+    uploads::require_files(&cx.meta, cfg, &uploaded, |field, message| {
+        plan.reject(field, message)
+    });
     if let Some(rows) = &inline_body {
         inline_rows::prepare(&cx, cfg, rows, None, &mut plan).await?;
     }
-    let plan = finish(plan)?;
+    let mut plan = finish(plan)?;
+    // Files are stored only once nothing in the request is refused, so a 422
+    // leaves no orphan behind, and removed again if the write itself fails.
+    let stored = uploads::store(checked, &cx.user.id.to_string()).await?;
+    plan.attach_files(&stored);
 
-    let id = crud::create_parent_and_inlines_pub(&cx.meta, &plan.form, cfg, &plan.multi, &cx.user)
-        .await
-        .map_err(write_failure)?;
+    let id =
+        match crud::create_parent_and_inlines_pub(&cx.meta, &plan.form, cfg, &plan.multi, &cx.user)
+            .await
+        {
+            Ok(id) => id,
+            Err(e) => {
+                uploads::discard(&stored).await;
+                return Err(write_failure(e));
+            }
+        };
     audit(&cx, "create", &id, &plan.audit_detail()).await;
 
-    let document = present(&state, &cx, pk, &id).await?;
+    let mut document = present(&state, &cx, pk, &id).await?;
+    if plan.password.is_some() {
+        add_to_answer(&mut document, "password", password::created());
+    }
+    if !stored.is_empty() {
+        add_to_answer(&mut document, "uploaded", uploaded_json(&stored));
+    }
     Ok((StatusCode::CREATED, Json(document)).into_response())
 }
 
@@ -109,21 +141,48 @@ pub(crate) async fn update(
     let cx = model::resolve(&headers, &table, Perm::Change).await?;
     let cfg = state.config_for(&table);
     let pk = primary_key(&cx.meta)?;
-    let mut body = json_object(&body)?;
+    let incoming = uploads::read(&headers, body, &cx.meta, cfg).await?;
+    let mut body = incoming.json;
     let inline_body = body.remove("inlines");
+    let said = password::take(&mut body, cfg);
     // A missing record is a 404 whatever the body says.
     if !exists(&cx.meta, pk, &id).await? {
         return Err(not_found(&table, &id));
     }
-    let mut plan = prepare(&cx.meta, cfg, &body, true).await?;
+    let cleared = cleared_files(&cx.meta, &body);
+    let mut plan = prepare(&cx.meta, cfg, &body, true, said.as_ref(), Some(id.as_str())).await?;
     refuse_changed_noedit(&cx.meta, pk, &id, &body, &mut plan).await?;
+    let checked = uploads::attach(
+        &cx.meta,
+        cfg,
+        WriteMode::Update,
+        incoming.files,
+        &cleared,
+        |field, message| plan.reject(field, message),
+    );
     if let Some(rows) = &inline_body {
         inline_rows::prepare(&cx, cfg, rows, Some(id.as_str()), &mut plan).await?;
     }
-    let plan = finish(plan)?;
+    let mut plan = finish(plan)?;
+
+    // The files this update replaces or removes are read BEFORE it writes, and
+    // deleted only once the record has saved.
+    let touched: Vec<String> = cx
+        .meta
+        .fields
+        .iter()
+        .filter(|c| uploads::is_file_column(c))
+        .filter(|c| plan.form.contains_key(&c.name) || checked.iter().any(|f| f.field == c.name))
+        .map(|c| c.name.clone())
+        .collect();
+    let before = uploads::current_keys(&cx.meta, pk, &id, &touched).await;
+    let stored = uploads::store(checked, &cx.user.id.to_string()).await?;
+    plan.attach_files(&stored);
 
     // A body that names nothing writable changes nothing and is not audited.
-    if !plan.form.is_empty() || !plan.named_m2m.is_empty() || !plan.inline_changes.is_empty() {
+    let saved_fields =
+        !plan.form.is_empty() || !plan.named_m2m.is_empty() || !plan.inline_changes.is_empty();
+    if saved_fields {
         // The save path replaces EVERY many-to-many relation of the model it is
         // given (an absent field means "nothing selected" to a form). Giving it
         // only the relations this body names is what makes PATCH partial.
@@ -131,7 +190,7 @@ pub(crate) async fn update(
         write_meta
             .m2m_relations
             .retain(|rel| plan.named_m2m.contains(&rel.field_name));
-        crud::update_parent_and_inlines_pub(
+        if let Err(e) = crud::update_parent_and_inlines_pub(
             &write_meta,
             pk,
             &id,
@@ -141,10 +200,69 @@ pub(crate) async fn update(
             &cx.user,
         )
         .await
-        .map_err(write_failure)?;
+        {
+            uploads::discard(&stored).await;
+            return Err(write_failure(e));
+        }
         audit(&cx, "update", &id, &plan.audit_detail()).await;
     }
-    Ok(Json(present(&state, &cx, pk, &id).await?))
+    // The password goes last, after the fields it was sent with are saved (see
+    // `password::set`). The audit entry says it changed, never to what.
+    let password_outcome = match (
+        plan.password.as_deref(),
+        cfg.and_then(|c| c.password_field.as_deref()),
+    ) {
+        (Some(plaintext), Some(pw_col)) => {
+            let outcome = password::set(&cx, pk, &id, pw_col, plaintext, &headers).await?;
+            if !saved_fields {
+                audit(&cx, "update", &id, &plan.audit_detail()).await;
+            }
+            Some(outcome)
+        }
+        _ => None,
+    };
+    // The record has saved: the files it let go of can go.
+    let released: Vec<String> = before
+        .into_iter()
+        .map(|(_, key)| key)
+        .filter(|key| !stored.iter().any(|f| &f.key == key))
+        .collect();
+    uploads::release(&released).await;
+
+    let mut document = present(&state, &cx, pk, &id).await?;
+    if let Some(outcome) = password_outcome {
+        add_to_answer(&mut document, "password", outcome);
+    }
+    if !stored.is_empty() {
+        add_to_answer(&mut document, "uploaded", uploaded_json(&stored));
+    }
+    Ok(Json(document))
+}
+
+/// Put `value` in the answer under `key`, beside the record.
+fn add_to_answer(document: &mut Value, key: &str, value: Value) {
+    if let Some(object) = document.as_object_mut() {
+        object.insert(key.to_string(), value);
+    }
+}
+
+/// The files a write just stored, by field, with the dimensions of the images.
+fn uploaded_json(stored: &[uploads::Stored]) -> Value {
+    let mut by_field = Map::new();
+    for file in stored {
+        by_field.insert(file.field.clone(), uploads::stored_descriptor(file));
+    }
+    Value::Object(by_field)
+}
+
+/// The file fields a body sets to `null`: removals.
+fn cleared_files(meta: &ModelMeta, body: &Map<String, Value>) -> HashSet<String> {
+    meta.fields
+        .iter()
+        .filter(|c| uploads::is_file_column(c))
+        .filter(|c| body.get(&c.name).is_some_and(Value::is_null))
+        .map(|c| c.name.clone())
+        .collect()
 }
 
 /// `DELETE /api/models/{table}/{id}`: `204` when the record is gone.
@@ -241,6 +359,8 @@ async fn document(
             link_foreign_keys(cx, std::slice::from_mut(&mut row), &col.name, target).await;
         }
     }
+
+    uploads::describe_in_place(meta, std::slice::from_mut(&mut row)).await;
 
     let mut m2m = Map::new();
     for rel in &meta.m2m_relations {
@@ -416,9 +536,22 @@ pub(super) struct WritePlan {
     noedit: Vec<String>,
     /// Everything wrong with the body so far, by field.
     pub(super) errors: BTreeMap<String, Vec<String>>,
+    /// The password the body sets, checked and not yet hashed. Never logged and
+    /// never in the audit entry: this type has no `Debug` on purpose.
+    pub(super) password: Option<String>,
+    /// The file fields this write uploaded a file to, for the audit entry.
+    uploaded: Vec<String>,
 }
 
 impl WritePlan {
+    /// Point each uploaded file's column at the key it was stored under.
+    fn attach_files(&mut self, stored: &[uploads::Stored]) {
+        for file in stored {
+            self.form.insert(file.field.clone(), file.key.clone());
+            self.uploaded.push(file.field.clone());
+        }
+    }
+
     pub(super) fn reject(&mut self, field: &str, message: &str) {
         self.errors
             .entry(field.to_string())
@@ -426,12 +559,20 @@ impl WritePlan {
             .push(message.to_string());
     }
 
-    /// The audit entry's note about inline rows, or nothing.
+    /// The audit entry's note about inline rows and a changed password, or
+    /// nothing. It says THAT the password changed, never what it was set to.
     fn audit_detail(&self) -> String {
-        if self.inline_changes.is_empty() {
-            return String::new();
+        let mut detail = String::new();
+        if !self.inline_changes.is_empty() {
+            detail.push_str(&format!("; inlines {}", self.inline_changes.join(", ")));
         }
-        format!("; inlines {}", self.inline_changes.join(", "))
+        if self.password.is_some() {
+            detail.push_str("; password changed");
+        }
+        if !self.uploaded.is_empty() {
+            detail.push_str(&format!("; uploaded {}", self.uploaded.join(", ")));
+        }
+        detail
     }
 }
 
@@ -482,10 +623,34 @@ fn plan(
         // gaps8 #104: supplied once, read-only afterwards. Whether this is a change is
         // decided against the stored record, which `plan` does not have.
         if matches!(mode, WriteMode::Update) && col.refuses_update() {
-            plan.noedit.push(name.clone());
+            // A file column keeps its own contract (below): the descriptor a read returned is
+            // not a value to write, it means "unchanged" and the write path ignores it, so
+            // there is nothing to judge, and comparing that object with the stored key would
+            // call every echoed record a change. `null` (removes the file) and a bare key
+            // are values, so they are judged against the stored record like any other column.
+            let echoed_descriptor = uploads::is_file_column(col)
+                && value.as_object().is_some_and(|d| d.contains_key("key"));
+            if !echoed_descriptor {
+                plan.noedit.push(name.clone());
+            }
             continue;
         }
         if readonly.contains(name) {
+            continue;
+        }
+        // A file reaches a column only by being uploaded in this request, never
+        // by naming a key: a client must not point a record at somebody else's
+        // file. `null` removes the file; the descriptor a read returned, sent
+        // back with the rest of the record, means "unchanged".
+        if uploads::is_file_column(col) {
+            match value {
+                Value::Null if col.nullable => {
+                    plan.form.insert(name.clone(), String::new());
+                }
+                Value::Null => plan.reject(name, "This file is required, so it cannot be removed."),
+                Value::Object(file) if file.contains_key("key") => {}
+                _ => plan.reject(name, "Upload a file, or send null to remove it."),
+            }
             continue;
         }
         match form_string(col, value) {
@@ -625,6 +790,8 @@ async fn prepare(
     cfg: Option<&AdminConfig>,
     body: &Map<String, Value>,
     partial: bool,
+    said: Option<&password::Said>,
+    existing: Option<&str>,
 ) -> Result<WritePlan, ApiError> {
     let mode = if partial {
         WriteMode::Update
@@ -632,6 +799,9 @@ async fn prepare(
         WriteMode::Create
     };
     let mut plan = plan(meta, cfg, body, mode);
+    if let Some(said) = said {
+        password::apply(&mut plan, meta, cfg, said, partial, existing).await;
+    }
 
     let mut problems = validate_form_in(meta, &plan.form, cfg, mode);
     // A JSON client sends an instant as RFC 3339 (`…Z`, `…+03:00`), which the
@@ -763,7 +933,7 @@ async fn missing_ids(target: &str, ids: &[String]) -> Result<Vec<String>, ApiErr
 // Small helpers
 // ---------------------------------------------------------------------------
 
-fn json_object(body: &Bytes) -> Result<Map<String, Value>, ApiError> {
+pub(super) fn json_object(body: &Bytes) -> Result<Map<String, Value>, ApiError> {
     match serde_json::from_slice::<Value>(body) {
         Ok(Value::Object(map)) => Ok(map),
         Ok(_) => Err(ApiError::BadRequest(

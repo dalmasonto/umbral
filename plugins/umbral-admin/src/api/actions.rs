@@ -1,7 +1,11 @@
 //! The actions catalog: what a viewer may do to a model's rows, as data.
 //!
 //! The catalog lists the built-in row actions (`view`, `edit`, `delete`) beside
-//! the developer's custom actions, so the client renders them uniformly. Each
+//! the developer's custom actions, so the client renders them uniformly. `delete`
+//! is offered for a row and for a selection (`scope: "both"`), so a model with no
+//! actions of its own still has one bulk action; a model that lists
+//! `Action::delete_selected()` already has a bulk delete, and keeps `delete` at
+//! `row`. Each
 //! descriptor is
 //! `{ key, label, icon, variant, scope, confirm, requires_confirm, permission, builtin }`.
 //! `requires_confirm` is the server's decision that a client must ask before running
@@ -49,13 +53,20 @@ pub(crate) async fn permitted(
     }
 }
 
-fn builtin(key: &str, label: &str, icon: &str, danger: bool, confirm: Option<&str>) -> Value {
+fn builtin(
+    key: &str,
+    label: &str,
+    icon: &str,
+    scope: &str,
+    danger: bool,
+    confirm: Option<&str>,
+) -> Value {
     json!({
         "key": key,
         "label": label,
         "icon": icon,
         "variant": if danger { "danger" } else { "default" },
-        "scope": "row",
+        "scope": scope,
         "confirm": confirm,
         "requires_confirm": danger || confirm.is_some(),
         "permission": null,
@@ -96,16 +107,24 @@ pub(crate) async fn catalog(
 ) -> Catalog {
     let mut descriptors = Vec::new();
     if perms.can_view {
-        descriptors.push(builtin("view", "View", "eye", false, None));
+        descriptors.push(builtin("view", "View", "eye", "row", false, None));
     }
     if perms.can_change && !trash {
-        descriptors.push(builtin("edit", "Edit", "pencil", false, None));
+        descriptors.push(builtin("edit", "Edit", "pencil", "row", false, None));
     }
     if perms.can_delete && !trash {
         descriptors.push(builtin(
             "delete",
             "Delete",
             "trash-2",
+            // One record from its row, or a whole selection from the table: the
+            // run endpoint already takes either. A model that lists the
+            // framework's own bulk delete has one in the bar already.
+            if actions.iter().any(|a| a.key() == "delete_selected") {
+                "row"
+            } else {
+                "both"
+            },
             true,
             Some("Delete this record? This cannot be undone."),
         ));

@@ -34,6 +34,8 @@ export interface Prefs {
   theme: "light" | "dark" | "system";
   density: "comfortable" | "compact";
   sidebar_collapsed: boolean;
+  /** Columns this person hid in each list, by table. */
+  hidden_columns: Record<string, string[]>;
 }
 
 export interface Branding {
@@ -163,7 +165,13 @@ export interface SchemaField {
   /** A named custom editor (`#[umbral(widget = "...")]`), or null. */
   widget: string | null;
   nullable: boolean;
+  /** Read-only on a record that exists. A `noedit` column is: it is given a value once, when the record is made. */
   readonly: boolean;
+  /**
+   * Read-only on the form that creates a record (the key, a column the server fills in). A `noedit` column is NOT: it is an ordinary
+   * input on the create form, which is the only time it can be given a value. Absent from an older server: same as `readonly`.
+   */
+  readonly_on_create?: boolean;
   in_form: boolean;
   required: boolean;
   max_length: number | null;
@@ -183,6 +191,12 @@ export interface SchemaField {
    * "Change password" control instead of one filled with the current value. Absent on every other field.
    */
   write_only?: boolean;
+  /**
+   * For a `file` or `image` field: the most bytes a file may have, and the MIME types it may be (empty: any type). Absent on every other
+   * field. The SPA does not read them yet; they are typed so the contract check names what the server sends.
+   */
+  max_size?: number | null;
+  accept?: string[] | null;
 }
 
 /** How an action is drawn, as the server names it: `danger` is one that destroys or cannot be undone. */
@@ -280,13 +294,19 @@ export interface ListResponse {
 
 /** A stored file or image, as the admin's `file_descriptor` builds it. */
 export interface FileDescriptor {
+  /** The storage key the file is kept under. */
+  key: string;
   filename: string;
-  size: number;
+  /** Null for a file with no `media_file` row (stored before the storage plugin was installed): the server does not know its size. */
+  size: number | null;
   mime: string;
   preview_kind: "image" | "pdf" | "video" | "audio" | "code" | "text" | "download";
   url: string;
   thumbnail_url: string | null;
   language: string | null;
+  /** An image's pixel size: null in a record read, present in the answer to an upload (`uploaded`, and the editor's upload endpoint). */
+  width: number | null;
+  height: number | null;
 }
 
 /** How a choice or boolean value is drawn (`gaps8 #27`: declarative semantic colour and icon). */
@@ -377,6 +397,8 @@ export interface RecordDoc {
   inlines?: InlineSpec[];
   /** Present on the answer to a write whose body set a password: what that did. Never on a read. */
   password?: PasswordOutcome;
+  /** What this write stored, by field: the files that arrived with it, described with their width and height (a read does not have them). */
+  uploaded?: Record<string, FileDescriptor>;
 }
 
 /**
@@ -441,6 +463,24 @@ export interface RelationResolved {
   items: Array<{ value: RecordId; label: string }>;
 }
 
+/** One record the search found. `id` is always a string (also for an integer key); `model_label` is the sidebar's name for its model. */
+export interface SearchHit {
+  table: string;
+  id: string;
+  label: string;
+  model_label: string;
+}
+
+/**
+ * `GET /search?q=`: records matching a typed query, across the models the viewer may view (at most 8, one model cannot use
+ * them all up). A query under 2 characters answers `{ results: [], truncated: false }`, never an error. `truncated` says there
+ * were more; the palette's "Search in" rows are how a person narrows to one model, so it draws nothing for it.
+ */
+export interface SearchResponse {
+  results: SearchHit[];
+  truncated: boolean;
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // Widgets: a tile is a spec plus a payload typed by its kind. Mirrors `plugins/umbral-admin/src/widgets.rs`
 // (`WidgetPayload` is tagged by `kind`). `GET /dashboard/catalog` and `GET /dashboard/widgets/{key}/data` serve them.
@@ -463,6 +503,13 @@ export interface CardPayload {
   delta_percent?: number | null;
   delta_label?: string | null;
   sparkline?: number[] | null;
+  /** Where the card's title leads (a local path). Absent for a viewer who cannot open the target, and then the title is plain text. */
+  href?: string | null;
+  /**
+   * The figure could not be had: `unreadable` (its source failed) or `uncountable` (the source cannot count, such as a cookie session store).
+   * `value` is then a placeholder and is not shown; the card says why in its own words.
+   */
+  state?: "unreadable" | "uncountable" | null;
 }
 export interface KpiPayload {
   kind: "kpi";
@@ -475,11 +522,17 @@ export interface LinePayload {
   kind: "line";
   series: Series[];
   x_type: string;
+  /** Draw it as an area: the line with its fill. */
+  area?: boolean;
 }
 export interface BarPayload {
   kind: "bar";
   series: Series[];
   x_type: string;
+  /** Bars run left to right, one per category, instead of up from the axis. */
+  horizontal?: boolean;
+  view_all_url?: string | null;
+  view_all_label?: string | null;
 }
 export interface DonutPayload {
   kind: "donut";
@@ -488,6 +541,10 @@ export interface DonutPayload {
 export interface RadialPayload {
   kind: "radial";
   tracks: Array<{ label: string; value: number; color?: string | null }>;
+  /** One line under the gauge saying what it adds up to, with a mark for how serious it is (a check, a warning, an alert). */
+  status?: { tone: "ok" | "warning" | "error"; text: string } | null;
+  view_all_url?: string | null;
+  view_all_label?: string | null;
 }
 export interface HeatmapPayload {
   kind: "heatmap";
@@ -502,11 +559,15 @@ export interface TablePayload {
   columns: Array<{ key: string; label: string }>;
   rows: Array<Record<string, unknown>>;
   view_all_url?: string | null;
+  /** The link's words ("View all users"); "View all" when absent. */
+  view_all_label?: string | null;
 }
 export interface FeedPayload {
   kind: "feed";
+  /** `actor` is an empty string when nobody acted (a job, the command line): drawn as "No user". */
   items: Array<{ actor: string; verb: string; object: string; object_link?: string | null; at: string }>;
   view_all_url?: string | null;
+  view_all_label?: string | null;
 }
 export type WidgetPayload =
   | CardPayload
@@ -541,15 +602,52 @@ export type WidgetFilterSpec = {
 );
 
 /** `GET /dashboard/catalog`: the widgets this viewer may see, with the filters each declares. */
+/** The heading a dashboard tile sits under. `index` is the section's declared position (two sections may share a title). */
+export interface DashboardSection {
+  index: number;
+  title: string;
+  subtitle: string | null;
+}
+
 export interface WidgetCatalogEntry {
   key: string;
   title: string;
   kind: WidgetPayload["kind"];
+  /**
+   * The section this tile is in, or null for one in none (a custom view's tiles). The catalog lists tiles section by section, in the
+   * order the developer declared them, then within a section in the order this person arranged them. A tile never leaves its
+   * section: the server refuses a layout that moves one. A server that does not send the key at all is read as "in none": the
+   * tiles are one group with no heading.
+   */
+  section?: DashboardSection | null;
   /** The size the widget was registered with. Never a saved one: Reset (not built yet) goes back to it. */
   default_span: { cols: number; rows: number };
   /** The size in force for this viewer: the span they saved, else `default_span`. Tiles are drawn from this one. */
   span: { cols: number; rows: number };
   filters: WidgetFilterSpec[];
+}
+
+/** A group of a custom view's tiles, under its own heading. `index` is the section's declared position: the same for every viewer, with a gap where a section is left out for this one. */
+export interface ViewSection {
+  index: number;
+  title: string;
+  subtitle: string | null;
+  widgets: WidgetCatalogEntry[];
+}
+
+/**
+ * `GET /views/{path}`: an app's own page made of widgets (`AdminPlugin::view`). The tiles are the dashboard's, with the same
+ * data endpoint; a widget this viewer may not see is absent, and a view they may not open is a 403. A view has no saved
+ * layout, so it is never rearranged.
+ */
+export interface CustomView {
+  path: string;
+  title: string;
+  subtitle: string | null;
+  icon: string | null;
+  /** The sidebar group it is listed under. */
+  group: string;
+  sections: ViewSection[];
 }
 
 /**

@@ -7,6 +7,7 @@ import { useRelationOptions, useResolvedOptions } from "@/features/records/api";
 import { isApiError } from "@/lib/api";
 import type { Facet } from "@/lib/api-types";
 import { useDebounced } from "@/lib/use-debounced";
+import { inProse } from "@/lib/text";
 
 /** How a related record can be named: by its own label, or by why it cannot be. */
 interface Named {
@@ -102,7 +103,7 @@ export function RelationFilter({
   const options = useRelationOptions(table, facet.field, search, true);
   const chosen = useRelationNames(table, facet.field, selected);
   const choices = (options.data?.items ?? []).filter((item) => !selected.includes(String(item.value)));
-  const noun = facet.label.toLowerCase();
+  const noun = inProse(facet.label);
 
   return (
     <fieldset className="space-y-2">

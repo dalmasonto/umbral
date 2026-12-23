@@ -27,7 +27,7 @@
 //!
 //! ## Endpoint contract
 //!
-//! - `GET /admin/api/dashboard/catalog` — `[{key, title, kind, default_span, filters}]`
+//! - `GET /admin/api/dashboard/catalog` — `[{key, title, kind, default_span, span, section, filters}]`
 //! - `GET /admin/api/dashboard/layout`  — user's saved layout or default
 //! - `PUT /admin/api/dashboard/layout`  — save user's layout
 //! - `GET /admin/api/dashboard/widgets/{key}/data` — typed payload JSON
@@ -1509,9 +1509,52 @@ pub struct CatalogEntry {
     /// The size in force for this viewer: the span they saved for the widget,
     /// otherwise `default_span`. A client draws the tile from this one.
     pub span: Span,
+    /// The dashboard section the widget is declared in. A client draws one
+    /// heading per `section.index`. `None` where the entry is already listed
+    /// inside its section (a custom view's own widget list), so the entry need
+    /// not say which section it is in.
+    pub section: Option<CatalogSection>,
     /// The controls the widget declares, so a client can draw them before it
     /// has fetched a payload.
     pub filters: Vec<FilterSpec>,
+}
+
+impl CatalogEntry {
+    /// The catalog entry for `widget`, drawn at `span`, in `section` (`None` for a
+    /// widget that belongs to no dashboard section).
+    ///
+    /// This is the ONE place an entry is built, so the dashboard's catalog and a
+    /// custom view's widget list cannot describe the same widget differently.
+    /// `default_span` is always the size the widget was registered with; `span`
+    /// is the size to draw it at (the same, until a saved layout resizes it).
+    pub fn for_widget(widget: &Widget, section: Option<CatalogSection>, span: Span) -> Self {
+        Self {
+            key: widget.key,
+            title: widget.title.clone(),
+            kind: widget.kind.as_str().to_string(),
+            default_span: widget.default_span.clone(),
+            span,
+            section,
+            filters: widget
+                .effective_filters()
+                .iter()
+                .map(FilterSpec::from)
+                .collect(),
+        }
+    }
+}
+
+/// The section a [`CatalogEntry`] sits in, as the developer declared it.
+///
+/// `index` is the section's position in the order the developer declared them
+/// (the implicit "Widgets" section for `register_widget` comes last), so two
+/// sections that happen to share a title are still two groups. It is the same
+/// number for every viewer: a viewer who may not see a section sees a gap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CatalogSection {
+    pub index: usize,
+    pub title: String,
+    pub subtitle: Option<String>,
 }
 
 /// A widget filter as the catalog declares it: what the control IS, never what

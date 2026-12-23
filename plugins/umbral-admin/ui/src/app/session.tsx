@@ -45,7 +45,7 @@ function forgetEverythingButSession(queryClient: ReturnType<typeof useQueryClien
  * Signing in. `resumeAs` is for signing back in after the session ended under someone who was working: if the same
  * person signs back in, nothing they were looking at is forgotten (what failed with a 401 is read again, and a form
  * being edited keeps its values); if someone else does, everything the first person could see is dropped (and the
- * gate sends them to the overview), so one person's unsaved edits are never saved by another.
+ * gate sends them to the dashboard), so one person's unsaved edits are never saved by another.
  */
 export function useLogin(options: { resumeAs?: SessionUser["id"] } = {}) {
   const api = useApi();

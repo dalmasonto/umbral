@@ -42,6 +42,30 @@ describe("which columns an inline edits", () => {
   });
 });
 
+describe("a write-once column in a child row", () => {
+  const withOnce = () =>
+    spec({
+      fields: [...spec().fields, schemaField("code", "text", "text", { required: true, readonly: true, readonly_on_create: false })],
+      rows: [{ id: 7, name: "Beatrice", phone: "0712", code: "B-1", created: "2026-12-19T06:12:04Z" }],
+      extra: 0,
+    });
+
+  it("is an input on a new row and read-only on a saved one", () => {
+    expect(editableInlineColumns(withOnce(), "create").map((f) => f.name)).toEqual(["name", "phone", "code"]);
+    expect(editableInlineColumns(withOnce(), "edit").map((f) => f.name)).toEqual(["name", "phone"]);
+  });
+
+  it("is sent with a new row and left out when a saved row changes", () => {
+    const specs = [withOnce()];
+    const opened = initialInlines(specs);
+    const added: InlineValues = { contact: [...opened["contact"]!, { ...blankRow(specs[0]!), values: { name: "Carol", phone: "", code: "C-9" } }] };
+    expect(buildInlinePayload(specs, opened, added).body["contact"]).toEqual([{ name: "Carol", phone: null, code: "C-9" }]);
+
+    const edited: InlineValues = { contact: opened["contact"]!.map((row) => ({ ...row, values: { ...row.values, name: "Bea" } })) };
+    expect(buildInlinePayload(specs, opened, edited).body["contact"]).toEqual([{ id: 7, name: "Bea" }]);
+  });
+});
+
 describe("opening", () => {
   it("has the saved rows plus the blank rows the model offers, only when adding is allowed", () => {
     const opened = initialInlines([spec()]);

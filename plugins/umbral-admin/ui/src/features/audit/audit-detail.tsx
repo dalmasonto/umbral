@@ -3,11 +3,13 @@ import { ErrorState, LoadingState } from "@/components/states";
 import { Icon } from "@/components/icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ActionBadge, ChangesTable } from "@/features/audit/audit-view";
+import { useMemo } from "react";
+import { ActionBadge, changeCount, ChangesTable } from "@/features/audit/audit-view";
 import { auditForRecord } from "@/features/audit/audit-params";
 import { useAuditEntry } from "@/features/audit/api";
+import { useModelSchema } from "@/features/models/api";
 import { formatDate, formatRelative, parseTemporal } from "@/lib/format";
-import type { AuditRow } from "@/lib/api-types";
+import type { AuditEntry, AuditRow, FieldKind } from "@/lib/api-types";
 import { paths } from "@/lib/links";
 
 /** One audit entry in full: what happened, who did it and when, what it went through, and every field that changed. */
@@ -35,10 +37,16 @@ export function AuditDetail({ id }: { id: string }) {
   const entry = useAuditEntry(id);
   if (entry.isPending) return <div className="p-4"><LoadingState label="Loading the entry" rows={4} /></div>;
   if (entry.isError) return <div className="p-4"><ErrorState error={entry.error} onRetry={() => void entry.refetch()} /></div>;
+  return <EntryDetail row={entry.data} />;
+}
 
-  const row = entry.data;
+function EntryDetail({ row }: { row: AuditEntry }) {
+  // The model's schema says what kind each changed field is, so a date reads as a date. A viewer who cannot read the schema, or
+  // before it arrives, sees the values as stored: the entry itself never waits for it.
+  const schema = useModelSchema(row.model.table);
+  const kinds = useMemo<ReadonlyMap<string, FieldKind>>(() => new Map((schema.data?.fields ?? []).map((field) => [field.name, field.kind])), [schema.data]);
   const when = parseTemporal(row.at, "datetime");
-  const count = row.erased ? "Values erased" : row.changes.length === 0 ? "No field changes" : `${row.changes.length} field${row.changes.length === 1 ? "" : "s"} changed`;
+  const count = changeCount(row.action, row.changes.length, row.erased);
   const recordGone = row.record.exists === false;
 
   return (
@@ -77,7 +85,7 @@ export function AuditDetail({ id }: { id: string }) {
         </dl>
       </div>
       <div className="p-4">
-        <ChangesTable changes={row.changes} erased={row.erased} afterUnavailable={row.after_unavailable} />
+        <ChangesTable changes={row.changes} erased={row.erased} afterUnavailable={row.after_unavailable} kinds={kinds} />
       </div>
       <div className="flex flex-wrap gap-2 border-t border-border p-4">
         {!recordGone && (
