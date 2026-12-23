@@ -1112,6 +1112,23 @@ impl<'a> DynQuerySet<'a> {
         self
     }
 
+    /// Add `WHERE <col> IS NULL`.
+    ///
+    /// Fails closed like [`Self::filter_eq_string`] (gaps3 #56): a column the
+    /// model does not have adds a predicate that matches NOTHING, never one that
+    /// is dropped, because a dropped predicate widens the query to the whole table
+    /// (and a `delete()` after it to every row). A column that can never be null
+    /// matches nothing too, which is just what `IS NULL` means there.
+    pub fn filter_is_null(mut self, col: &str) -> Self {
+        if self.meta.fields.iter().any(|c| c.name == col) {
+            self.where_clauses
+                .push(Condition::all().add(Expr::col(Alias::new(col)).is_null()));
+        } else {
+            self.where_clauses.push(never_matches());
+        }
+        self
+    }
+
     /// Project an extra computed SQL expression as `<expr> AS "<alias>"`
     /// (gaps8 #1 — e.g. correlated aggregate subqueries for REST annotations).
     /// The alias is decoded into each row's JSON map by `fetch_as_json` and
