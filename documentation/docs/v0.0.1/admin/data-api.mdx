@@ -256,6 +256,25 @@ Send rows under `inlines`, keyed by the child table. A row with an `id` is an up
 - **Errors are per row**, keyed by the row's position in the array you sent: `error.fields["inlines.comment.2.text"]` for a field and `error.fields["inlines.comment.2"]` for the row itself. Any error rolls back the parent and every other row. A database-level failure on a row that passes these checks (a race on a unique column, say) comes back as a `non_field` message that names the inline and the row.
 - **Bounds.** At most 500 rows per inline per request, and `rows` in a document stops at 500 (`truncated: true`). A new row with nothing in it is skipped, an empty list changes nothing, and an inline you do not name is untouched.
 
+## `GET /api/models/{table}/{id}/history`
+
+One record's trail: what the admin did to it, newest first and paged. It reads the admin's own audit table, where every write made through the admin is recorded (`create`, `update`, `delete`, and `action:<key>`).
+
+```json
+{
+  "table": "post", "id": "3",
+  "entries": [
+    { "id": 41, "action": "update", "summary": "updated Post #3 (via api)", "at": "2026-12-23T05:41:00+00:00",
+      "actor": { "id": 1, "table": "auth_user", "label": "alice" } }
+  ],
+  "page": { "page": 1, "page_size": 25, "total": 3, "total_pages": 1 }
+}
+```
+
+`page` and `page_size` work as in the list (`page_size` 1 to 100, default 25; a page past the end is the last page). It needs `view` on the model and nothing more: the admin has no object-level permission hook, so whoever may view the model may read its records' history. An entry names its `actor` as a record link, and the `label` is `null` unless the viewer may view users, so a history cannot reveal a name the sidebar hides.
+
+History is keyed by the table and the id, not by the row, so the history of a record that has been deleted still reads, and a record nobody ever wrote to has an empty list, not an error. The audit tables themselves are not models here; asking for the history of one is a `404`.
+
 ## Actions
 
 The `actions` list in the schema, and `row_actions` in the list, name what the signed-in user may do. The built-in `view`, `edit` and `delete` appear first, then your custom actions. An action the user lacks permission for is absent, not disabled: any action needs `change` on the model, the delete actions also need `delete`, and an action's own `permission` codename must be held.

@@ -47,6 +47,7 @@ mod bootstrap;
 mod csrf;
 mod error;
 mod gate;
+mod history;
 mod inline_rows;
 mod labels;
 mod list;
@@ -85,6 +86,10 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
             &format!("{base}/api/models/{{table}}/actions/{{key}}"),
             post(action_runner::run),
         )
+        .route(
+            &format!("{base}/api/models/{{table}}/{{id}}/history"),
+            get(history::history),
+        )
         // A static `schema` segment wins over the `{id}` parameter, so a record
         // whose key is literally `schema` is not reachable here.
         .route(
@@ -107,6 +112,7 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
         RouteSpec::new(at("/models/{table}"), vec!["GET", "POST"]),
         RouteSpec::new(at("/models/{table}/schema"), vec!["GET"]),
         RouteSpec::new(at("/models/{table}/actions/{key}"), vec!["POST"]),
+        RouteSpec::new(at("/models/{table}/{id}/history"), vec!["GET"]),
         RouteSpec::new(at("/models/{table}/{id}"), vec!["GET", "PATCH", "DELETE"]),
     ]
 }
