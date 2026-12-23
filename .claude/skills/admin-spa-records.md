@@ -43,3 +43,12 @@ One surface, two shells: the Sheet is the primary place to act on a record, but 
 - `docs/superpowers/specs/2026-12-23-admin-spa-design.md`
 - `.claude/skills/admin-spa-embed.md` (embed, dist, CSP posture)
 - `plugins/umbral-admin/ui/src/features/records/` and its `__tests__`; user page `documentation/docs/v0.0.1/admin/spa.mdx`
+
+## The list around the record (toolbar, columns, labels in prose)
+
+- **Toolbar (`features/models/list-toolbar.tsx`)**: two lines with one job each. Controls (search, Filter, View) never wrap, and search is the part that gives way; the applied-filters line exists only while a filter is applied and wraps from the left. Nothing in a wrapping line is `ml-auto`: that is what produced the stray right-aligned controls under a gap. The Filter badge counts FIELDS (= chips), "Clear filters" shows from two chips and does not touch the search, and the chip's name opens the same `FacetOptions` the Filter menu shows (one component, so they cannot drift). A chip is drawn from the address before the list answers, and has no facet to open until then: its name is text, never an inert button.
+- **View menu** holds density and columns; density defaults to compact (`table-prefs.ts`), per-table in localStorage until `PATCH /api/prefs` carries it. Choosing keeps the menu open (`onSelect` + `preventDefault`).
+- **Pinned columns (`data-table.tsx`)**: checkbox (`left-0`, 40px) and first column (`left-10`) left, actions right (52px: a 36px icon button between two 8px paddings: narrower and the button overflows the cell and adds scroll). Pinned cells are `bg-card` and mix the row's hover/selected/open tint into it (`group/row`), or a tinted row is striped. Dividers draw only where something is tucked under a pinned column (`use-scroll-edges.ts`).
+- **A model's label in a sentence**: `inProse(label)` (`lib/text.ts`), never `.toLowerCase()`: it lowers the first letter only when the label starts like a word, so "API tokens" and "OAuth tokens" survive.
+- **Dates on chart axes** (`widgets/chart-time.ts`): days are calendar dates taken from the date the server wrote and drawn in UTC; only a series with points closer than a day shows a time, in the viewer's zone. Test any date logic under several `TZ=` values (a Kiritimati run caught a zone-dependent assertion).
+
