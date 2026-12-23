@@ -29,7 +29,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
-use chrono::{DateTime, Utc};
 use serde_json::{Map, Value, json};
 use umbral::migrate::ModelMeta;
 use umbral::orm::audit::AUDIT_TABLE;
@@ -39,6 +38,7 @@ use umbral::web::{HeaderMap, Json};
 
 use super::catalog::target_of;
 use super::error::ApiError;
+use super::window::{Window, parse_window};
 use super::{gate, labels};
 use crate::AdminState;
 use crate::discovery::{discover_models, find_model, pk_column};
@@ -152,39 +152,6 @@ fn paging(params: &HashMap<String, String>) -> (usize, usize) {
     (page, size)
 }
 
-/// The time window a request asks for: events at or after `start` and strictly
-/// before `end`, either bound optional.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Window {
-    start: Option<DateTime<Utc>>,
-    end: Option<DateTime<Utc>>,
-}
-
-const WINDOW_HINT: &str = "Use an ISO-8601 date and time with an offset, such as \
-     2026-12-23T09:00:00Z or 2026-12-23T12:00:00+03:00 (write the + as %2B in a URL).";
-
-/// One bound from the query string. A value that is not an RFC 3339 instant WITH
-/// an offset (a bare date, a time with no zone, text) is recorded in `problems`
-/// under the parameter's name, never guessed at: a time with no offset names no
-/// instant.
-fn parse_bound(
-    params: &HashMap<String, String>,
-    name: &str,
-    problems: &mut BTreeMap<String, Vec<String>>,
-) -> Option<DateTime<Utc>> {
-    let raw = params.get(name).filter(|v| !v.is_empty())?;
-    match DateTime::parse_from_rfc3339(raw) {
-        Ok(at) => Some(at.with_timezone(&Utc)),
-        Err(_) => {
-            problems
-                .entry(name.to_string())
-                .or_default()
-                .push(WINDOW_HINT.to_string());
-            None
-        }
-    }
-}
-
 /// `no_actor` from the query string: `true` asks for only the events nobody was
 /// signed in for (a job, the CLI, a script), `false` or an empty value is no
 /// restriction. Anything else is refused, not guessed. It contradicts `actor`
@@ -232,26 +199,18 @@ struct Filters {
 
 /// `start`, `end` and `no_actor` from the query string. Every problem is
 /// reported at once (422, keyed by parameter), so a client fixing a request is
-/// not walked through its mistakes one at a time. An `end` that is not after
-/// `start` is a problem with `end`.
+/// not walked through its mistakes one at a time. The window's own rules (an
+/// offset is required, inclusive start, exclusive end, `end` after `start`) are
+/// those of [`super::window::parse_window`].
 fn parse_filters(params: &HashMap<String, String>) -> Result<Filters, ApiError> {
     let mut problems: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let start = parse_bound(params, "start", &mut problems);
-    let end = parse_bound(params, "end", &mut problems);
-    if let (Some(start), Some(end)) = (start, end) {
-        if end <= start {
-            problems
-                .entry("end".to_string())
-                .or_default()
-                .push("`end` must be later than `start`.".to_string());
-        }
-    }
+    // The window is read by the one parser every admin endpoint uses
+    // (`api::window`), so `GET audit` and a widget's date-time range cannot
+    // disagree about what a window is.
+    let window = parse_window(params, &mut problems);
     let no_actor = parse_no_actor(params, &mut problems);
     if problems.is_empty() {
-        Ok(Filters {
-            window: Window { start, end },
-            no_actor,
-        })
+        Ok(Filters { window, no_actor })
     } else {
         Err(ApiError::Validation {
             fields: problems,
@@ -718,6 +677,7 @@ fn parse_changes(raw: Option<&Value>, meta: Option<&ModelMeta>) -> Parsed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::{DateTime, Utc};
     use umbral::migrate::Column;
 
     fn column(name: &str) -> Column {
