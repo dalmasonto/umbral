@@ -180,6 +180,78 @@ describe("which models the dialog offers to search in", () => {
   });
 });
 
+describe("the selected row in the search dialog", () => {
+  const SEARCH = "GET /staff/api/search";
+  const hit = (table: string, id: string, label: string, model_label: string) => ({ table, id, label, model_label });
+  const later = () => {
+    let resolve!: (response: Response) => void;
+    const promise = new Promise<Response>((r) => (resolve = r));
+    return { promise, resolve };
+  };
+  const selected = (dialog: HTMLElement) => dialog.querySelector("[cmdk-item][aria-selected='true']")?.textContent ?? null;
+  const serverWith = (answer: Promise<Response>) => {
+    const api = postServer();
+    api.handlers[SEARCH] = () => answer;
+    return api;
+  };
+
+  it("moves up to the first record when records arrive, so Enter opens it and not 'Search in' under it", async () => {
+    const answer = later();
+    const { router } = renderApp({ api: serverWith(answer.promise), entries: ["/staff/app/models/post"] });
+    await screen.findAllByRole("link", { name: "Posts" });
+    const dialog = await openPalette();
+    await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "acme");
+    // Before the server answers the first row is "Search in": that is what is selected.
+    await waitFor(() => expect(selected(dialog)).toMatch(/Search Posts for “acme”/));
+
+    answer.resolve(json(200, { results: [hit("post", "7", "Acme launch", "Post"), hit("post", "8", "Acme retro", "Post")], truncated: false }));
+    await within(dialog).findByRole("option", { name: /Acme launch/ });
+    await waitFor(() => expect(selected(dialog)).toMatch(/Acme launch/));
+
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("record")).toBe("7"));
+  });
+
+  it("stays where the person moved it: an arrow key before the records arrive keeps its row", async () => {
+    const answer = later();
+    window.localStorage.setItem(MEMORY, JSON.stringify({ recent: [], uses: { comment: 4 } }));
+    const api = serverWith(answer.promise);
+    api.handlers["GET /staff/api/models/comment/schema"] = () => json(200, modelSchema({ table: "comment", label: "Comments", searchable: true }));
+    renderApp({ api, entries: ["/staff/app/models/post"] });
+    await screen.findAllByRole("link", { name: "Posts" });
+    const dialog = await openPalette();
+    await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "acme");
+    await within(dialog).findByRole("option", { name: /Search Comments for “acme”/ });
+
+    await userEvent.keyboard("{ArrowDown}");
+    expect(selected(dialog)).toMatch(/Search Comments for “acme”/);
+    answer.resolve(json(200, { results: [hit("post", "7", "Acme launch", "Post")], truncated: false }));
+    await within(dialog).findByRole("option", { name: /Acme launch/ });
+    expect(selected(dialog)).toMatch(/Search Comments for “acme”/);
+  });
+
+  it("starts again from the first row for a new query", async () => {
+    const answer = later();
+    const api = postServer();
+    let asked = 0;
+    // The first query waits for the test; every later one is answered at once with a response of its own (a Response can be read once).
+    api.handlers[SEARCH] = () => (++asked === 1 ? answer.promise : json(200, { results: [hit("post", "7", "Acme launch", "Post")], truncated: false }));
+    renderApp({ api, entries: ["/staff/app/models/post"] });
+    await screen.findAllByRole("link", { name: "Posts" });
+    const dialog = await openPalette();
+    const input = within(dialog).getByPlaceholderText(/search records/i);
+    await userEvent.type(input, "ac");
+    await waitFor(() => expect(selected(dialog)).toMatch(/Search Posts for “ac”/));
+    answer.resolve(json(200, { results: [hit("post", "7", "Acme launch", "Post")], truncated: false }));
+    await waitFor(() => expect(selected(dialog)).toMatch(/Acme launch/));
+    await userEvent.keyboard("{ArrowDown}");
+    expect(selected(dialog)).toMatch(/Search Posts/);
+    await userEvent.type(input, "m");
+    // The person's arrow-key choice was about the last query: this one starts from its first row, which is the record.
+    await waitFor(() => expect(selected(dialog)).toMatch(/Acme launch/));
+  });
+});
+
 describe("the search dialog's chrome", () => {
   it("has no close button, shows Esc in the input row, lists its keys in the footer, and Esc closes it", async () => {
     renderApp({ api: signedInServer({}, navPayload()), entries: ["/staff/app/"] });

@@ -175,6 +175,19 @@ function CommandPalette() {
   const currentTable = current ? decodeURIComponent(current) : undefined;
   const searchIn = useSearchableModels(targets, memory.uses, currentTable, open && typed.length > 0);
   const records = useRecordSearch(typed, open);
+  /** The row a person moved to with the arrow keys or the pointer; until then the selection follows the first row. */
+  const [moved, setMoved] = useState<string | null>(null);
+  /**
+   * True while the event that moved the pointer or pressed an arrow key is still being handled, so the selection the list reports in
+   * that same event is the person's and the list's own choosing of a row (it picks one whenever its rows change) is not taken for it.
+   */
+  const byPerson = useRef(false);
+  const personActed = () => {
+    byPerson.current = true;
+    setTimeout(() => {
+      byPerson.current = false;
+    }, 0);
+  };
   const iconOf = useMemo(() => new Map(targets.flatMap((target) => (target.table ? [[target.table, target.icon] as const] : []))), [targets]);
 
   const go = (to: string) => {
@@ -184,6 +197,14 @@ function CommandPalette() {
   const onOpenChange = (next: boolean) => {
     setOpen(next);
     if (!next) setQuery("");
+    byPerson.current = false;
+    setMoved(null);
+  };
+  const type = (next: string) => {
+    setQuery(next);
+    // A new query starts again from its first row.
+    byPerson.current = false;
+    setMoved(null);
   };
 
   const recents = useMemo(() => usableRecents(memory, targets), [memory, targets]);
@@ -194,6 +215,9 @@ function CommandPalette() {
   const pages = targets.length - models;
   const found = records.state === "done" ? records.results : [];
   const resultCount = hits.length + found.length + searchIn.length;
+  // The first row, in the order the groups are drawn: Enter opens what is at the top, and records arriving later (they come
+  // from the server after a pause) go above "Search in", so the selection has to move up to them rather than stay where it was.
+  const firstRow = hits[0] ? `hit ${hits[0].target.key}` : found[0] ? `record ${found[0].table} ${found[0].id}` : searchIn[0] ? `searchin ${searchIn[0].key}` : "";
   const waiting = records.state === "pending";
   // "Nothing found" is about what was searched: not said while records are still coming, and not said when they could not be
   // searched (that would claim there are none). Search in is still offered under it, because a list search can find what a name cannot.
@@ -231,12 +255,24 @@ function CommandPalette() {
         }}
         className="top-24 translate-y-0 gap-0 overflow-hidden rounded-xl p-0 shadow-2xl max-sm:top-2 max-sm:max-w-[calc(100%-1rem)] sm:max-w-xl"
       >
-        <Command shouldFilter={false} loop className="rounded-xl">
+        <Command
+          shouldFilter={false}
+          loop
+          className="rounded-xl"
+          value={typed ? (moved ?? firstRow) : (moved ?? undefined)}
+          onValueChange={(value) => {
+            if (byPerson.current) setMoved(value);
+          }}
+          onKeyDownCapture={(event) => {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") personActed();
+          }}
+          onPointerMoveCapture={personActed}
+        >
           <div className="flex h-12 items-center gap-2.5 border-b border-border px-3.5">
             <Icon name="search" className="size-4 shrink-0 text-muted-foreground" />
             <CommandPrimitive.Input
               value={query}
-              onValueChange={setQuery}
+              onValueChange={type}
               placeholder="Search records, models and pages"
               aria-label="Search"
               className="w-full bg-transparent text-sm text-foreground outline-hidden placeholder:text-muted-foreground"
