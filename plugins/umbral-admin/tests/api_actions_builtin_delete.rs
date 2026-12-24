@@ -104,9 +104,9 @@ async fn seed(table: &str, titles: &[&str]) -> Vec<i64> {
     boot().await;
     let mut ids = Vec::new();
     for title in titles {
-        let id: i64 = sqlx::query_scalar(&format!(
+        let id: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "INSERT INTO {table} (title) VALUES (?) RETURNING id"
-        ))
+        )))
         .bind(title)
         .fetch_one(&umbral::db::pool())
         .await
@@ -117,10 +117,12 @@ async fn seed(table: &str, titles: &[&str]) -> Vec<i64> {
 }
 
 async fn remaining(table: &str) -> Vec<i64> {
-    sqlx::query_scalar(&format!("SELECT id FROM {table} ORDER BY id"))
-        .fetch_all(&umbral::db::pool())
-        .await
-        .expect("read the rows left")
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT id FROM {table} ORDER BY id"
+    )))
+    .fetch_all(&umbral::db::pool())
+    .await
+    .expect("read the rows left")
 }
 
 async fn run_delete(table: &str, ids: &[i64]) -> Reply {

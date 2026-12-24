@@ -1203,32 +1203,32 @@ mod tests {
         let url = std::env::var("UMBRAL_TEST_POSTGRES_URL").expect("UMBRAL_TEST_POSTGRES_URL");
         let pool = sqlx::PgPool::connect(&url).await.expect("connect");
         let ident = quoted_ident(table);
-        sqlx::query(&format!("DROP TABLE IF EXISTS {ident}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {ident}")))
             .execute(&pool)
             .await
             .expect("drop");
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE TABLE {ident} (id SERIAL PRIMARY KEY, note TEXT)"
-        ))
+        )))
         .execute(&pool)
         .await
         .expect("create");
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO {ident} (id, note) VALUES (1, 'a'), (2, 'b'), (5, 'c')"
-        ))
+        )))
         .execute(&pool)
         .await
         .expect("insert with explicit ids");
         reset_sequence(&DbPool::Postgres(pool.clone()), table, "id")
             .await
             .unwrap_or_else(|e| panic!("{table}: reset_sequence failed: {e}"));
-        let next: i32 = sqlx::query_scalar(&format!(
+        let next: i32 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "INSERT INTO {ident} (note) VALUES ('d') RETURNING id"
-        ))
+        )))
         .fetch_one(&pool)
         .await
         .expect("insert without an id");
-        sqlx::query(&format!("DROP TABLE {ident}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE {ident}")))
             .execute(&pool)
             .await
             .expect("cleanup");
