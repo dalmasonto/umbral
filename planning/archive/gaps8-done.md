@@ -201,3 +201,12 @@ Entries archived from `planning/gaps8.md`.
     **Shipped (0.0.14, verified 2026-12-24, Builder):** the admin API refuses a row id that does not belong to the record (`api/inline_rows.rs`, the ownership check), and `save_inlines_in_tx` itself pins every update and delete to the parent (`filter_eq_string(&inline.fk_field, parent_pk)`). **Tests on `main`:** `plugins/umbral-admin/tests/api_records_inlines.rs`, `a_row_id_that_belongs_to_another_record_is_refused_and_nothing_is_written` (another record's row named in an update and in a delete: refused, untouched, the whole save rolled back) and `a_new_record_cannot_claim_an_existing_row`. Whole `umbral-admin` 706 passed, 0 failed (2026-12-24). In the 0.0.13 advisory draft and the 0.0.14 changelog. **Not verified:** Postgres.
 
     *(src: Builder, 2026-12-24)*
+
+126. [x] **[LOW] workspace (CI) — clippy never builds the `s3` feature of `umbral-storage`, so lint errors in `s3.rs` go unseen**
+    - Where: `s3` is off by default (`plugins/umbral-storage/Cargo.toml`), and the workspace gate (`cargo clippy --all-targets`) builds default features only. On 2026-12-24 a `clippy::doc_lazy_continuation` error in the `presign_blocking` doc comment had sat in `s3.rs` unseen; it surfaced only when Builder ran `cargo clippy -p umbral-storage --features s3`, and was fixed in `b1935ea1`.
+    - Why: the S3 backend carries security-relevant code (#124) whose tests and lints run only when someone remembers the feature.
+    - Close when: the CI workflow (and the pre-commit checklist in CLAUDE.md) runs clippy and the tests for `umbral-storage` with `--features s3` (or `--all-features` where the other features allow it), and it is green.
+
+    *(src: Builder, 2026-12-24)*
+
+    **Shipped (2026-12-24, Builder):** `.github/workflows/ci.yml` has a step "umbral-storage with every feature (s3, images)" that runs `cargo clippy -p umbral-storage --all-features --all-targets -- -D warnings` and `cargo test -p umbral-storage --all-features`; the CLAUDE.md pre-commit checklist names the same two commands. Run locally on `main` `25067059` before committing: clippy rc 0, tests 152 passed, 0 failed. **Not verified:** the step on GitHub's runner (it runs on the next push).
