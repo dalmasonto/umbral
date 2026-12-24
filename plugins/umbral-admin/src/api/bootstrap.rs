@@ -38,7 +38,7 @@ pub(crate) async fn payload(
     let brand = crate::branding::current();
 
     let user_id = user.id.to_string();
-    let avatar_url = crate::branding::resolve_user_avatars(std::slice::from_ref(&user_id))
+    let avatar_url = crate::branding::resolve_user_avatars(std::slice::from_ref(&user_id), user.id)
         .await
         .remove(&user_id);
 

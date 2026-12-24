@@ -489,10 +489,10 @@ fn validate_choices(meta: &ModelMeta, body: &Map<String, Value>) -> Vec<WriteErr
 /// several out-of-bounds numbers surfaces all of them in one response
 /// (TaskFlow #436) instead of stopping at the first.
 ///
-/// Only JSON numbers are checked (`value.as_f64()`); strings, nulls,
-/// and absent keys are skipped — a string that should be numeric is
-/// the coercion step's problem, and null / absent is the
-/// required-field check's. A single value can't be both below `min`
+/// JSON numbers are checked, and on a numeric column a string that
+/// parses as a number too (gaps8 #122: the write parses it, so `"11"`
+/// is 11). Any other string is the coercion step's problem, and null /
+/// absent is the required-field check's. A single value can't be both below `min`
 /// and above `max`, so at most one bound error per field is produced;
 /// the guarantee that matters is that EVERY out-of-range field
 /// surfaces, not that both bounds fire for one field.
@@ -505,7 +505,25 @@ pub fn validate_numeric_bounds(meta: &ModelMeta, body: &Map<String, Value>) -> V
         let Some(value) = body.get(&col.name) else {
             continue;
         };
-        let Some(n) = value.as_f64() else {
+        // gaps8 #122: a numeric column's write parses a numeric string, so a
+        // number sent as text (`"11"`) is the same number here; any other
+        // string is the coercion step's to refuse.
+        let parsed = match value {
+            Value::String(s)
+                if matches!(
+                    col.ty,
+                    SqlType::SmallInt
+                        | SqlType::Integer
+                        | SqlType::BigInt
+                        | SqlType::Real
+                        | SqlType::Double
+                ) =>
+            {
+                s.trim().parse::<f64>().ok().filter(|n| n.is_finite())
+            }
+            _ => value.as_f64(),
+        };
+        let Some(n) = parsed else {
             continue;
         };
         if let Some(min) = col.min {
