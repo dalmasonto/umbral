@@ -459,3 +459,16 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - Close when: the bound check reads a numeric string on a numeric column the way the coercion will (or runs after coercion), and a test sends the bound-breaking value both as a number and as a string and gets the same field error.
 
     *(src: Builder, gaps8 #115 close-out, 2026-12-24)*
+
+123. [x] **[HIGH] umbral-storage — the filesystem backend joined a stored key to its root unchecked, so with file cleanup on, deleting a record or replacing its file deleted any file the server could delete** — archived in `planning/archive/gaps8-done.md` (2026-12-24)
+
+124. [x] **[HIGH] umbral-storage / umbral-core — the S3 backend and the static-files writer did not keep a key inside their prefix or root, and S3 would presign an escaping key** — archived in `planning/archive/gaps8-done.md` (2026-12-24)
+
+125. [x] **[HIGH] umbral-admin — inline rows were updated and deleted by primary key alone, so a post to one parent's inline formset could rewrite, re-parent or delete another parent's child rows** — archived in `planning/archive/gaps8-done.md` (2026-12-24)
+
+126. [ ] **[LOW] workspace (CI) — clippy never builds the `s3` feature of `umbral-storage`, so lint errors in `s3.rs` go unseen**
+    - Where: `s3` is off by default (`plugins/umbral-storage/Cargo.toml`), and the workspace gate (`cargo clippy --all-targets`) builds default features only. On 2026-12-24 a `clippy::doc_lazy_continuation` error in the `presign_blocking` doc comment had sat in `s3.rs` unseen; it surfaced only when Builder ran `cargo clippy -p umbral-storage --features s3`, and was fixed in `b1935ea1`.
+    - Why: the S3 backend carries security-relevant code (#124) whose tests and lints run only when someone remembers the feature.
+    - Close when: the CI workflow (and the pre-commit checklist in CLAUDE.md) runs clippy and the tests for `umbral-storage` with `--features s3` (or `--all-features` where the other features allow it), and it is green.
+
+    *(src: Builder, 2026-12-24)*
