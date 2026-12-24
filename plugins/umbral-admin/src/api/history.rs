@@ -92,7 +92,7 @@ pub(crate) async fn history(
 
 /// The words an entry is told in, taken from the model as it is now: its noun, the labels of its
 /// columns and of the actions it can run.
-struct Words {
+pub(crate) struct Words {
     /// The model's singular label as it reads inside a sentence ("brand").
     noun: String,
     /// `(column, label in prose)`: the labels the lists and the audit sheet give the columns.
@@ -104,6 +104,26 @@ struct Words {
 }
 
 impl Words {
+    /// The words for a caller that has no running admin to ask (a plugin reading
+    /// [`crate::models::AuditEntry`]): the model's noun as the caller names it, its columns'
+    /// labels as the model declares them, and no configured actions or inlines, so an action reads
+    /// as its key read as a label and an inline by its child model's label.
+    pub(crate) fn standalone(model_label: &str, table: &str) -> Self {
+        Self {
+            noun: in_prose(model_label),
+            columns: find_model(table)
+                .map(|(_, meta)| {
+                    meta.fields
+                        .iter()
+                        .map(|c| (c.name.clone(), in_prose(&sentence_case(&c.name))))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            actions: Vec::new(),
+            inlines: Vec::new(),
+        }
+    }
+
     fn of(state: &AdminState, meta: &ModelMeta, table: &str) -> Self {
         let cfg = state.config_for(table);
         Self {
@@ -139,7 +159,7 @@ impl Words {
     /// write records now, or the free-text sentence older versions wrote (which names the table,
     /// the id and "(via api)", and for a failed action the cause). That text is never shown; an
     /// older entry reads in the same words with the fields unknown.
-    fn sentence(&self, action: &str, stored: &str) -> String {
+    pub(crate) fn sentence(&self, action: &str, stored: &str) -> String {
         let noun = &self.noun;
         let change = Change::from_text(stored);
         match action {
@@ -193,7 +213,11 @@ impl Words {
     fn inline_label(&self, table: &str) -> String {
         match self.inlines.iter().find(|(name, _)| name == table) {
             Some((_, label)) => label.clone(),
-            None => in_prose(&sentence_case(table)),
+            // Not configured here: the child model's own plural label, else its table read as one.
+            None => match find_model(table) {
+                Some((_, child)) => in_prose(&super::labels::model_label(&child.display)),
+                None => in_prose(&sentence_case(table)),
+            },
         }
     }
 
