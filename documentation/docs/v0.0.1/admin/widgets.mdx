@@ -327,9 +327,9 @@ Three to four columns, 5-10 rows, optional "View all" link in the header.
 ```rust
 data: WidgetDataFn::new(|_user| async move {
     let columns = vec![
-        TableColumn { key: "number".into(),      label: "Order".into() },
-        TableColumn { key: "status".into(),      label: "Status".into() },
-        TableColumn { key: "grand_total".into(), label: "Total".into() },
+        TableColumn::new("number", "Order"),
+        TableColumn::new("status", "Status").kind(ColumnKind::Status),
+        TableColumn::new("grand_total", "Total").kind(ColumnKind::Money),
     ];
     let rows: Vec<serde_json::Value> = Order::objects()
         .order_by(order::PLACED_AT.desc())
@@ -348,6 +348,8 @@ data: WidgetDataFn::new(|_user| async move {
     )
 }),
 ```
+
+Each column says what it holds with `.kind(ColumnKind::…)`: `Text` (the default: a name or prose, which shares the leftover width and is cut with an ellipsis), `Number` and `Money` (aligned to the right), `Status` and `Date` (never wrap, never cut). The dashboard lays the table out from the kind and never guesses it from the strings, so a string column you leave as `Text` is treated as prose. A cell whose JSON value is a number is still drawn as a number (right-aligned, tabular, never cut) whatever the column's kind, so a widget that never sets kinds keeps its numbers right. It is sent as `"kind": "text" | "number" | "status" | "date" | "money"` on every column. `TableColumn` is `#[non_exhaustive]`: build it with `TableColumn::new(key, label)` and the setters, so a field added later does not break your widget.
 
 The `view_all_for::<T>()` helper takes any `T: Model` and resolves to the admin list of that table (`<base>/models/<table>`, following the admin's base path). No string-typing, rename-safe: a `#[umbral(table = "...")]` change to the model propagates without chasing strings in the widget code. For a non-managed target, set `view_all_url(...)` explicitly. To link to the admin from anywhere else, use `umbral_admin::admin_model_url(table, id)` and `umbral_admin::admin_view_url(path)`, which know where the app lives; a path written by hand does not follow it.
 

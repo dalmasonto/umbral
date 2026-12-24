@@ -8,8 +8,8 @@ use content::models::{Post, PostStatus, Subscriber, post, subscriber};
 use std::collections::HashMap;
 use umbral::orm::ChoiceField;
 use umbral_admin::{
-    CardPayload, DonutPayload, Span, TableColumn, TablePayload, Widget, WidgetDataFn, WidgetKind,
-    WidgetPayload,
+    CardPayload, ColumnKind, DonutPayload, Span, TableColumn, TablePayload, Widget, WidgetDataFn,
+    WidgetKind, WidgetPayload,
 };
 
 use super::aggregates::choice_label;
@@ -27,18 +27,9 @@ pub fn content_recent_posts_table() -> Widget {
         filters: Vec::new(),
         data: WidgetDataFn::new(|_user| async move {
             let columns = vec![
-                TableColumn {
-                    key: "title".to_string(),
-                    label: "Title".to_string(),
-                },
-                TableColumn {
-                    key: "status".to_string(),
-                    label: "Status".to_string(),
-                },
-                TableColumn {
-                    key: "views".to_string(),
-                    label: "Views".to_string(),
-                },
+                TableColumn::new("title", "Title"),
+                TableColumn::new("status", "Status").kind(ColumnKind::Status),
+                TableColumn::new("views", "Views").kind(ColumnKind::Number),
             ];
             let rows: Vec<serde_json::Value> = Post::objects()
                 .order_by(post::CREATED_AT.desc())

@@ -7,7 +7,7 @@
 use ecommerce::models::{Order, OrderStatus, order};
 use umbral::orm::ChoiceField;
 use umbral_admin::{
-    Span, TableColumn, TablePayload, Widget, WidgetDataFn, WidgetKind, WidgetPayload,
+    ColumnKind, Span, TableColumn, TablePayload, Widget, WidgetDataFn, WidgetKind, WidgetPayload,
 };
 
 use super::aggregates::choice_label;
@@ -23,18 +23,9 @@ pub fn shop_recent_orders_table() -> Widget {
         filters: Vec::new(),
         data: WidgetDataFn::new(|_user| async move {
             let columns = vec![
-                TableColumn {
-                    key: "number".to_string(),
-                    label: "Order".to_string(),
-                },
-                TableColumn {
-                    key: "status".to_string(),
-                    label: "Status".to_string(),
-                },
-                TableColumn {
-                    key: "grand_total".to_string(),
-                    label: "Total".to_string(),
-                },
+                TableColumn::new("number", "Order"),
+                TableColumn::new("status", "Status").kind(ColumnKind::Status),
+                TableColumn::new("grand_total", "Total").kind(ColumnKind::Money),
             ];
             let rows: Vec<serde_json::Value> = Order::objects()
                 .order_by(order::PLACED_AT.desc())

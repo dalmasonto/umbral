@@ -22,6 +22,7 @@ import type {
   FileDescriptor,
   LinePayload,
   RadialPayload,
+  TableColumn,
   TablePayload,
   DatabaseInfo,
   DatabasesPayload,
@@ -74,6 +75,7 @@ import type {
   WidgetData,
   WidgetFilterSpec,
   WidgetPayload,
+  ColumnKind,
 } from "@/lib/api-types";
 import { any, arr, bool, dict, either, lit, members, nul, nullable, num, obj, str, tagged, type Check } from "@/__tests__/contract";
 
@@ -367,6 +369,7 @@ const WIDGET_KINDS: Record<WidgetPayload["kind"], true> = {
   feed: true,
 };
 const widgetKind = members<WidgetPayload["kind"]>(WIDGET_KINDS);
+const columnKind = members<ColumnKind>({ text: true, number: true, status: true, date: true, money: true });
 
 export const widgetPayload: Check = tagged("kind", {
   card: obj<CardPayload>(
@@ -407,7 +410,7 @@ export const widgetPayload: Check = tagged("kind", {
     items: arr(obj<{ label: string; display: string; percent: number; color?: string | null }>({ label: str, display: str, percent: num, color: nullable(str) }, ["color"])),
   }),
   table: obj<TablePayload>(
-    { kind: lit("table"), columns: arr(obj<{ key: string; label: string }>({ key: str, label: str })), rows: arr(dict(any)), view_all_url: nullable(str), view_all_label: nullable(str) },
+    { kind: lit("table"), columns: arr(obj<TableColumn>({ key: str, label: str, kind: columnKind })), rows: arr(dict(any)), view_all_url: nullable(str), view_all_label: nullable(str) },
     ["view_all_url", "view_all_label"],
   ),
   feed: obj<FeedPayload>(
