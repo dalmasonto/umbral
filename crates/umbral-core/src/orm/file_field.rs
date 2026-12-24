@@ -409,17 +409,20 @@ macro_rules! impl_string_newtype {
         }
 
         impl<'de> Deserialize<'de> for $ty {
-            /// Read a JSON string into the stored value, rejecting a
-            /// structurally malformed key (absolute path, `..` traversal,
-            /// backslash, control char) as defense-in-depth against a client
-            /// pointing a record at an arbitrary storage key, and a value
-            /// shaped like a URL unless it is a well-formed `https://` link.
-            /// See [`validate_file_value`].
+            /// Read a JSON string into the stored value, whatever it is.
+            ///
+            /// `Deserialize` is how a row the ORM read comes back as its own model (the
+            /// JSON hydration of a related row, a signal payload, a fixture), so it reads
+            /// what the database holds and never judges it: a column that was a plain
+            /// string before it became a file field holds `/static/x.png` and
+            /// `http://...`, and those must not make a row unreadable. The rules for a
+            /// value that is being WRITTEN (a structurally malformed key: absolute path,
+            /// `..` traversal, backslash, control character; a value shaped like a URL
+            /// that is not a well-formed `https://` link) run where a value enters, in
+            /// [`FileField::value_problem`] (gaps8 #116): the ORM's `create`, `save` and
+            /// `update_json`, and the REST and admin input that reach them.
             fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-                let value = String::deserialize(d)?;
-                crate::orm::file_field::validate_file_value(&value)
-                    .map_err(serde::de::Error::custom)?;
-                Ok(<$ty>::from(value))
+                Ok(<$ty>::from(String::deserialize(d)?))
             }
         }
 
@@ -507,7 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn malicious_keys_are_rejected() {
+    fn malicious_keys_are_refused_when_written() {
         let bad = [
             "/etc/passwd",        // absolute path
             "../secret.jpg",      // parent traversal
@@ -517,20 +520,51 @@ mod tests {
             "a\nb.jpg",           // control char
         ];
         for key in bad {
-            let json = serde_json::to_string(key).unwrap();
             assert!(
-                serde_json::from_str::<FileField>(&json).is_err(),
-                "FileField accepted malicious key {key:?}"
+                FileField::value_problem(key).is_some(),
+                "a write accepted malicious key {key:?}"
             );
             assert!(
-                serde_json::from_str::<ImageField>(&json).is_err(),
-                "ImageField accepted malicious key {key:?}"
+                !ImageField::from(key).is_valid(),
+                "an image field holds malicious key {key:?} as valid"
             );
         }
     }
-    /// Parse `value` the way a REST body would arrive.
-    fn parse(value: &str) -> Result<FileField, serde_json::Error> {
-        serde_json::from_str(&serde_json::to_string(value).unwrap())
+
+    /// gaps8 #116: reading is not judging. A row the ORM read comes back through its own
+    /// model's `Deserialize` (the JSON hydration of a related row), and a column that was
+    /// a plain string before it became a file field holds values the write rules refuse.
+    #[test]
+    fn deserialize_reads_whatever_is_stored_and_the_write_rules_are_elsewhere() {
+        for stored in [
+            "/static/x.png",
+            "http://example.com/a.png",
+            "../secret.jpg",
+            "uploads\\x.png",
+            "a\nb.jpg",
+            "javascript:alert(1)",
+            "https://u:pw@example.com/a.png",
+        ] {
+            let json = serde_json::to_string(stored).unwrap();
+            let f: FileField = serde_json::from_str(&json)
+                .unwrap_or_else(|e| panic!("{stored:?} must be readable: {e}"));
+            assert_eq!(f.key(), stored);
+            assert!(!f.is_valid(), "{stored:?} is still reported invalid");
+            let i: ImageField = serde_json::from_str(&json)
+                .unwrap_or_else(|e| panic!("{stored:?} must be readable: {e}"));
+            assert_eq!(i.key(), stored);
+            assert!(
+                FileField::value_problem(stored).is_some(),
+                "{stored:?} is still refused when written"
+            );
+        }
+    }
+    /// `value` as a write sees it: refused with the write rule's sentence, or taken.
+    fn parse(value: &str) -> Result<FileField, &'static str> {
+        match FileField::value_problem(value) {
+            Some(problem) => Err(problem),
+            None => Ok(FileField::from(value)),
+        }
     }
 
     #[test]
@@ -697,7 +731,7 @@ mod tests {
             serde_json::from_str("\"https://example.com/logo.png\"").expect("image link");
         assert!(img.is_link());
         assert_eq!(img.url(), "https://example.com/logo.png");
-        assert!(serde_json::from_str::<ImageField>("\"http://example.com/logo.png\"").is_err());
+        assert!(!ImageField::from("http://example.com/logo.png").is_valid());
     }
 
     #[test]
@@ -782,29 +816,6 @@ mod tests {
             );
             assert!(!FileField::from(unusable).is_valid(), "{unusable:?}");
             assert!(!ImageField::from(unusable).is_valid(), "{unusable:?}");
-        }
-    }
-
-    /// The rule a write is held to and the rule a reader uses are one function, so a
-    /// value is never accepted on the way in and reported invalid on the way out, or
-    /// the other way round.
-    #[test]
-    fn a_value_is_invalid_exactly_when_a_write_refuses_it() {
-        for value in [
-            "",
-            "uploads/a.png",
-            "/static/x.png",
-            "../x.png",
-            "http://example.com/a.png",
-            "https://example.com/a.png",
-            "https://u@example.com/a.png",
-            "javascript:x",
-        ] {
-            assert_eq!(
-                FileField::value_problem(value).is_some(),
-                parse(value).is_err(),
-                "{value:?}"
-            );
         }
     }
 }

@@ -3588,15 +3588,15 @@ impl<'a> DynQuerySet<'a> {
         value_errors.extend(crate::orm::validation::validate_text_format(
             self.meta, body,
         ));
-        // A link for a column that takes none is judged against what the rows hold now:
-        // sending the stored link back unchanged is not a new link. The rows are read
-        // (through the tx) only when the body carries such a link.
-        let stored_links = if crate::orm::validation::links_need_stored_rows(self.meta, body) {
+        // A file value the write rules refuse is judged against what the rows hold now:
+        // sending the stored value back unchanged is not a new value. The rows are read
+        // (through the tx) only when the body carries such a value.
+        let stored_links = if crate::orm::validation::file_values_need_stored_rows(self.meta, body) {
             Some(audit_snapshot_in_tx(self.meta, &self.live_where_clauses(), tx).await?)
         } else {
             None
         };
-        value_errors.extend(crate::orm::validation::validate_file_links(
+        value_errors.extend(crate::orm::validation::validate_file_values(
             self.meta,
             body,
             stored_links.as_deref(),
@@ -3907,15 +3907,15 @@ impl<'a> DynQuerySet<'a> {
         value_errors.extend(crate::orm::validation::validate_text_format(
             self.meta, body,
         ));
-        // A link for a column that takes none is judged against what the rows hold now:
-        // sending the stored link back unchanged is not a new link. The rows are read
-        // only when the body carries such a link.
-        let stored_links = if crate::orm::validation::links_need_stored_rows(self.meta, body) {
+        // A file value the write rules refuse is judged against what the rows hold now:
+        // sending the stored value back unchanged is not a new value. The rows are read
+        // only when the body carries such a value.
+        let stored_links = if crate::orm::validation::file_values_need_stored_rows(self.meta, body) {
             Some(audit_snapshot(self.meta, &self.live_where_clauses()).await?)
         } else {
             None
         };
-        value_errors.extend(crate::orm::validation::validate_file_links(
+        value_errors.extend(crate::orm::validation::validate_file_values(
             self.meta,
             body,
             stored_links.as_deref(),
