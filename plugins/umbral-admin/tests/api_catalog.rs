@@ -213,10 +213,10 @@ async fn the_graph_lists_every_model_with_its_owner_and_database() {
     assert_eq!(node("catpost")["plugin"], "app");
     assert_eq!(node("auth_user")["plugin"], "auth");
     // This app audits nothing, so there is no audit table. Every node opens the
-    // ordinary model screens except the admin's own trail, which is listed but
-    // has no screen of its own.
+    // ordinary model screens except the admin's own trail and its own preferences,
+    // which are listed but have no screen of their own.
     for n in body["nodes"].as_array().expect("nodes") {
-        let expected = if n["table"] == "admin_audit_log" {
+        let expected = if n["table"] == "admin_audit_log" || n["table"] == "admin_user_pref" {
             "none"
         } else {
             "model"

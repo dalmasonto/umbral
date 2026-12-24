@@ -126,7 +126,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     "ecommerce",
                     AdminModel::new("product")
                         .search_fields(&["name", "sku", "slug"])
-                        .list_filter(&["status", "category", "brand", "is_featured", "currency"]),
+                        .list_filter(&["status", "category", "brand", "is_featured", "currency"])
+                        // A product's pictures, edited on the product itself: the shop's
+                        // example of an inline whose child has a required image column.
+                        .inlines(vec![umbral_admin::InlineModel::new(
+                            "product_image",
+                            "product",
+                            &["image", "alt_text", "position"],
+                        )]),
                 )
                 .register_for(
                     "ecommerce",
