@@ -236,17 +236,22 @@ describe("tiles drawn without a chart library", () => {
 });
 
 describe("the grid", () => {
-  it("every tile takes 12 columns on a phone, pairs up from sm when small, and uses its span from lg", () => {
+  it("every tile is a full row in a narrow grid, a small one pairs up from 40rem of the grid's own width, and each uses its span from 56rem", () => {
     show(
       <WidgetGrid>
         <WidgetTile spec={spec({ title: "Small", span: { cols: 3, rows: 1 } })} status="loading" />
         <WidgetTile spec={spec({ title: "Wide", span: { cols: 8, rows: 1 } })} status="loading" />
       </WidgetGrid>,
     );
-    expect(screen.getByRole("region", { name: "Small" })).toHaveClass("col-span-12", "sm:col-span-6", "lg:col-span-3");
+    // The steps answer to the GRID's width (a container named `grid`), not the window's: a full row, half a row from 40rem for a tile of span
+    // 4 or less, then the developer's span from 56rem (`@4xl`). jsdom has no layout, so the measured proof is `check:csp`.
+    expect(screen.getByRole("region", { name: "Small" })).toHaveClass("col-span-12", "@min-[40rem]/grid:col-span-6", "@4xl/grid:col-span-3");
     const wide = screen.getByRole("region", { name: "Wide" });
-    expect(wide).toHaveClass("col-span-12", "lg:col-span-8");
-    expect(wide).not.toHaveClass("sm:col-span-6");
+    expect(wide).toHaveClass("col-span-12", "@4xl/grid:col-span-8");
+    expect(wide).not.toHaveClass("@min-[40rem]/grid:col-span-6");
+    // And none of them is a window breakpoint any more.
+    expect(wide.className).not.toMatch(/(^|\s)(sm|md|lg|xl):col-span/);
+    expect(screen.getByRole("region", { name: "Small" }).parentElement).toHaveClass("@container/grid");
   });
 });
 

@@ -23,7 +23,17 @@ async fn a_note_can_be_created() {
 }
 ```
 
-That's the whole setup. Call it at the top of **every** test in the file — the first call builds the app, the rest are no-ops.
+That's the whole setup. Call it at the top of every test in the file: the first call builds the app, and every later call reuses it and **ignores its closure**. A later call also prints a one-line warning to stderr (`boot() called more than once in this test binary`). To keep the output quiet, boot only when nothing has yet:
+
+```rust
+async fn setup() {
+    if !umbral_testing::booted() {
+        umbral_testing::boot(|b| b.model::<Note>()).await;
+    }
+}
+```
+
+Three helpers sit next to `boot`: `boot_app(configure)` does the same but returns the `&'static App` so a test can inspect what was configured, `booted()` says whether the app exists yet, and `booted_router()` returns a clone of its `Router` (or `None` before the first boot), which pairs with `TestClient::new(booted_router().unwrap())`.
 
 <Callout type="info">
 `App::build()` initialises process-wide state and panics if it runs twice, which is why test files traditionally grow a `OnceCell` + `Mutex` dance. `boot` is that dance, written once, in the library.

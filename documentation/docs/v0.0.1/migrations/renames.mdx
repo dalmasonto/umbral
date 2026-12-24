@@ -31,13 +31,13 @@ UMBRAL_MIGRATIONS_ASSUME_RENAMES=assume ... or =independent ...
 Resolve it with one environment variable:
 
 <Tabs>
-<Tab title="It's a rename">
+<Tab label="It's a rename">
 ```bash
 UMBRAL_MIGRATIONS_ASSUME_RENAMES=assume cargo run -- makemigrations
 ```
 Every shape match becomes a `RenameTable` — the old table's rows move to the new name.
 </Tab>
-<Tab title="They're unrelated">
+<Tab label="They're unrelated">
 ```bash
 UMBRAL_MIGRATIONS_ASSUME_RENAMES=independent cargo run -- makemigrations
 ```

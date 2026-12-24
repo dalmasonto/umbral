@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
+import { isApiError } from "@/lib/api";
 
 interface BoundaryQuery<T> {
   isPending: boolean;
@@ -18,6 +19,7 @@ export function QueryBoundary<T>({
   isEmpty,
   empty,
   loading,
+  notFound,
   what,
   kept,
   children,
@@ -30,9 +32,12 @@ export function QueryBoundary<T>({
   isEmpty?: (data: T) => boolean;
   empty?: ReactNode;
   loading?: ReactNode;
+  /** A page whose address names the thing it shows (a model, a view): the screen for when the server says there is no such thing, instead of the server's sentence. */
+  notFound?: ReactNode;
   children: (data: T) => ReactNode;
 }) {
   if (query.isPending) return <>{loading ?? <LoadingState />}</>;
+  if (query.isError && notFound !== undefined && isApiError(query.error) && query.error.code === "not_found") return <>{notFound}</>;
   if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} {...(what !== undefined ? { what } : {})} {...(kept !== undefined ? { kept } : {})} />;
   const data = query.data as T;
   if (isEmpty?.(data)) return <>{empty ?? <EmptyState title="Nothing here yet" />}</>;

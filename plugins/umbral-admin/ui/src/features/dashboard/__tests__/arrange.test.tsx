@@ -68,8 +68,8 @@ describe("a tile's size", () => {
     const { api } = dashboard(ok);
     renderApp({ api });
     await ready();
-    expect(screen.getByRole("region", { name: "Bravo" })).toHaveClass("lg:col-span-6");
-    expect(screen.getByRole("region", { name: "Alpha" })).toHaveClass("lg:col-span-4");
+    expect(screen.getByRole("region", { name: "Bravo" })).toHaveClass("@4xl/grid:col-span-6");
+    expect(screen.getByRole("region", { name: "Alpha" })).toHaveClass("@4xl/grid:col-span-4");
   });
 });
 

@@ -49,6 +49,6 @@ tracing = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
 sqlx = { version = "0.8", features = ["macros", "sqlite", "postgres", "chrono", "runtime-tokio"] }
 
-# Once you `umbral startapp <plugin>` or `umbral startplugin <plugin>`, add
+# Once you `umbral startplugin <plugin>`, add
 # the plugin crate here:
 # tracker-posts = { path = "plugins/posts" }

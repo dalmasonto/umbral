@@ -48,6 +48,25 @@ cargo run -- migrate
 
 `admin_model()` returns a **read-only** `AdminModel`: operators browse logs, they don't author them. Every column is marked readonly. It's gated behind the crate's `admin` feature (**on by default**); build `umbral-logs` with `default-features = false` for a logs-only app that doesn't pull the admin into its dependency graph.
 
+## Dashboard widgets
+
+Four ready-made widgets summarise recent traffic on the admin dashboard. Register them as a bundle next to the admin model:
+
+```rust
+AdminPlugin::default()
+    .register(umbral_logs::admin_model())
+    .register_widgets(umbral_logs::admin_widgets())
+```
+
+| Widget | What it shows |
+|---|---|
+| **2xx Success Rate** (`logs_2xx_rate`) | The share of requests that succeeded over the last 24 hours, the request count, the median latency, the change against the day before, and an hourly trail. |
+| **4xx Client Errors** (`logs_4xx_summary`) | The client-error rate and count, the path that failed most often, the change against the day before, and an hourly trail. |
+| **5xx Server Spikes** (`logs_5xx_spikes`) | The number of server errors over the last 24 hours, the change against the day before, the endpoint that failed most, and an hourly trail. |
+| **Request Status Distribution (24h)** (`logs_status_distribution`) | A bar chart of 2xx, 4xx and 5xx requests per hour, plus the slow ones (over 200 ms). |
+
+Each widget is also available on its own, so a dashboard can take only the ones it wants. They read the most recent 50,000 `RequestLog` rows from the last 48 hours, so on a very busy app they describe recent traffic, not every request. They are gated on the `logs.view_requestlog` permission: a staff user without it does not see them (and with no `PermissionsPlugin` every staff user does). Like `admin_model()`, they sit behind the crate's `admin` feature, which is on by default. See [Dashboard widgets](/docs/v0.0.1/admin/widgets) for how the dashboard places and arranges them.
+
 ## Exclusions and sampling
 
 By default the logger skips its own/asset traffic - the static mounts (`/static`) and the admin bundle (`/admin/assets`), `/health`, and `/favicon.ico` - and logs every other request. Tune it with the builder:

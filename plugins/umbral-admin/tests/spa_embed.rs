@@ -2,8 +2,9 @@
 //!
 //! Everything goes through the real router built by `App::build`, and the served bytes are
 //! compared with the files in `ui/dist` on disk, so a mismatch between the generated asset table
-//! and the routes cannot hide. The server-rendered admin it replaced is gone: its URLs answer
-//! with a redirect to the page that replaced them, and nothing under the base is a template.
+//! and the routes cannot hide. The server-rendered admin it replaced is gone: its URLs, and the
+//! `<base>/app/` prefix the single-page admin had before it took over the base, answer with a
+//! redirect to the page that replaced them, and nothing under the base is a template.
 //!
 //! The non-default admin base lives in `spa_embed_custom_base.rs`: `App::build` seals process-wide
 //! globals, so each base needs its own test binary.
@@ -316,11 +317,50 @@ async fn an_old_list_or_record_url_redirects_permanently_to_the_screen_that_repl
             "/admin/custom-views/reports/sales/",
             "/admin/views/reports/sales",
         ),
+        // The old "add" link opens the create sheet over the model's list.
+        ("/admin/post/new", "/admin/models/post?mode=create"),
     ] {
         let r = get(old).await;
         assert_eq!(r.status, StatusCode::PERMANENT_REDIRECT, "{old}");
         assert_eq!(r.header(header::LOCATION), new, "{old}");
     }
+}
+
+#[tokio::test]
+async fn the_single_page_admins_old_app_prefix_redirects_to_the_same_screen_without_it() {
+    // It lived under `<base>/app/` before it took over the base. A bookmark of that must land on
+    // the screen it named: the shell answers 200 for any path, but its router has no `/app/...`
+    // screen, so without the redirect the visitor gets a blank page.
+    for (old, new) in [
+        ("/admin/app/models/post/7", "/admin/models/post/7"),
+        (
+            "/admin/app/models/post?page=2&q=a%20b",
+            "/admin/models/post?page=2&q=a%20b",
+        ),
+        ("/admin/app/login", "/admin/login"),
+        ("/admin/app/system/audit", "/admin/system/audit"),
+        ("/admin/app", "/admin/"),
+        ("/admin/app/", "/admin/"),
+    ] {
+        let r = get(old).await;
+        assert_eq!(r.status, StatusCode::PERMANENT_REDIRECT, "{old}");
+        assert_eq!(r.header(header::LOCATION), new, "{old}");
+    }
+
+    // The API is not the old prefix's: `<base>/api/...` is answered by the API itself.
+    let api = get("/admin/api/nav").await;
+    assert_eq!(api.status, StatusCode::UNAUTHORIZED);
+    assert!(api.headers.get(header::LOCATION).is_none());
+
+    // A write to an old URL is not re-aimed.
+    let req = Request::builder()
+        .method("POST")
+        .uri("/admin/app/models/post/7")
+        .body(Body::empty())
+        .expect("request");
+    let resp = boot().await.oneshot(req).await.expect("oneshot");
+    assert_ne!(resp.status(), StatusCode::PERMANENT_REDIRECT);
+    assert!(resp.headers().get(header::LOCATION).is_none());
 }
 
 #[tokio::test]
@@ -333,9 +373,11 @@ async fn only_a_registered_model_and_only_a_get_are_redirected() {
     assert_eq!(moved.header(header::LOCATION), "/admin/models/post/7");
 
     // Not a model: the shell answers (its client-side router shows the not-found page).
-    let r = get("/admin/nonsense/").await;
-    assert_eq!(r.status, StatusCode::OK);
-    assert!(r.headers.get(header::LOCATION).is_none());
+    for path in ["/admin/nonsense/", "/admin/nonsense/new"] {
+        let r = get(path).await;
+        assert_eq!(r.status, StatusCode::OK, "{path}");
+        assert!(r.headers.get(header::LOCATION).is_none(), "{path}");
+    }
 
     // A write to the SAME old URL is not silently re-aimed at a different resource.
     let req = Request::builder()
@@ -353,7 +395,11 @@ async fn nothing_under_the_base_is_a_server_rendered_page_any_more() {
     // The old admin's pages and its static mount no longer exist as such: each answers with the
     // single-page shell (or a redirect), never a template.
     let shell = get("/admin/").await.text();
-    for path in ["/admin/login", "/admin/static/admin.css", "/admin/post/new"] {
+    for path in [
+        "/admin/login",
+        "/admin/static/admin.css",
+        "/admin/post/rows",
+    ] {
         let r = get(path).await;
         assert_eq!(r.status, StatusCode::OK, "{path}");
         let text = r.text();

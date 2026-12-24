@@ -100,9 +100,8 @@ use serde::{Deserialize, Serialize};
 use umbral::orm::{ChoiceField, Model};
 use chrono::{DateTime, Utc};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, umbral::orm::Choices, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, umbral::orm::Choices, Default)]
 #[choices(rename_all = "lowercase")]
-#[serde(rename_all = "lowercase")]
 pub enum ContactStatus {
     #[default]                              // ← Default::default() = New
     New,

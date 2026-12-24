@@ -1311,3 +1311,104 @@ async fn detail_of(f: &Fixture, event: &Value) -> Value {
     assert_eq!(r.status.as_u16(), 200, "{}", r.raw);
     r.body
 }
+
+// ---- The search box (`q`): one term over models, actors and records. ----
+
+async fn searched(f: &Fixture, q: &str, cookie: &str) -> Reply {
+    let q = q.replace(' ', "%20");
+    get(&f.router, &format!("/admin/api/audit?q={q}"), Some(cookie)).await
+}
+
+#[tokio::test]
+async fn the_search_finds_a_model_by_its_name() {
+    let f = boot().await;
+    let r = searched(f, "box", &f.superuser).await;
+    let models: Vec<&str> = rows(&r)
+        .iter()
+        .map(|e| e["model"]["table"].as_str().expect("table"))
+        .collect();
+    assert_eq!(models, ["auditbox"], "{}", r.raw);
+}
+
+#[tokio::test]
+async fn the_search_finds_a_record_by_what_its_own_list_searches() {
+    let f = boot().await;
+    // The first note is titled "Renamed" now: every event about it, and only those.
+    let r = searched(f, "renamed", &f.superuser).await;
+    let found = rows(&r);
+    assert_eq!(found.len(), 4, "{}", r.raw);
+    assert!(
+        found.iter().all(|e| e["model"]["table"] == "auditnote"
+            && e["record"]["id"] == json!(f.note.to_string())),
+        "{}",
+        r.raw
+    );
+}
+
+#[tokio::test]
+async fn the_search_finds_an_actor_by_username() {
+    let f = boot().await;
+    let r = searched(f, "audit_super", &f.superuser).await;
+    let found = rows(&r);
+    assert_eq!(found.len(), 1, "{}", r.raw);
+    assert_eq!(
+        found[0]["actor"]["id"],
+        json!(f.superuser_id.to_string()),
+        "{}",
+        r.raw
+    );
+}
+
+#[tokio::test]
+async fn a_search_that_matches_nothing_shows_nothing() {
+    let f = boot().await;
+    let r = searched(f, "zzz-nothing-has-this", &f.superuser).await;
+    assert!(rows(&r).is_empty(), "{}", r.raw);
+    assert_eq!(r.body["page"]["total"], 0);
+}
+
+#[tokio::test]
+async fn a_secret_value_is_never_searchable() {
+    let f = boot().await;
+    // `api_key` holds "sk-live-AAA": a match would tell the viewer what the secret is.
+    let r = searched(f, "sk-live", &f.superuser).await;
+    assert!(
+        rows(&r).is_empty(),
+        "a secret column must not answer a search: {}",
+        r.raw
+    );
+}
+
+#[tokio::test]
+async fn the_search_stays_inside_what_the_viewer_may_see() {
+    let f = boot().await;
+    // The auditor may not view `auditbox`, so its name finds nothing for them,
+    let r = searched(f, "box", &f.auditor).await;
+    assert!(rows(&r).is_empty(), "{}", r.raw);
+    // and may not view users, so a username is not a way to learn who changed what.
+    let r = searched(f, "audit_super", &f.auditor).await;
+    assert!(rows(&r).is_empty(), "{}", r.raw);
+    // What they may see still answers.
+    let r = searched(f, "renamed", &f.auditor).await;
+    assert_eq!(rows(&r).len(), 4, "{}", r.raw);
+}
+
+#[tokio::test]
+async fn a_search_combines_with_the_filters() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/audit?q=renamed&action=create",
+        Some(&f.superuser),
+    )
+    .await;
+    assert_eq!(actions(&r), ["create"], "{}", r.raw);
+}
+
+#[tokio::test]
+async fn an_overlong_search_is_refused_by_name() {
+    let f = boot().await;
+    let r = searched(f, &"x".repeat(201), &f.superuser).await;
+    assert_eq!(r.status.as_u16(), 422, "{}", r.raw);
+    assert!(r.body["error"]["fields"]["q"].is_array(), "{}", r.raw);
+}

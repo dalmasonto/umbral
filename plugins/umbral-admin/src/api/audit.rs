@@ -32,7 +32,7 @@ use axum::routing::get;
 use serde_json::{Map, Value, json};
 use umbral::migrate::ModelMeta;
 use umbral::orm::audit::AUDIT_TABLE;
-use umbral::orm::{DynQuerySet, Model, typed_timestamp_window};
+use umbral::orm::{DynQuerySet, Model, SearchMatch, typed_timestamp_window};
 use umbral::routes::RouteSpec;
 use umbral::web::{HeaderMap, Json};
 
@@ -44,6 +44,7 @@ use crate::AdminState;
 use crate::discovery::{discover_models, find_model, pk_column};
 use crate::pagination::Pagination;
 use crate::permcheck::{AdminPerms, can_read_audit_log, viewable_tables, viewer_codenames};
+use crate::rows::effective_search_fields_owned;
 
 const DEFAULT_PAGE_SIZE: usize = 25;
 const MAX_PAGE_SIZE: usize = 200;
@@ -216,6 +217,133 @@ fn parse_filters(params: &HashMap<String, String>) -> Result<Filters, ApiError> 
     }
 }
 
+/// The longest search term the audit log takes (`q`).
+const MAX_SEARCH_LEN: usize = 200;
+/// At most this many keys per kind of match, so a one-letter term cannot turn
+/// into an `IN` list of every user or every record.
+const MAX_SEARCH_KEYS: u64 = 500;
+
+/// What the search box (`q`) matched, resolved to the audit table's own
+/// columns: the models whose label or table name contains the term, the users
+/// whose name or email contains it (only for a viewer who may view users, so
+/// the box is not a way to learn who exists), and, per readable audited model,
+/// the records whose searchable fields contain it. The record's own primary key
+/// is matched too (`row_pk`), so an id typed into the box finds its history.
+struct Search {
+    term: String,
+    tables: Vec<String>,
+    actors: Vec<String>,
+    records: Vec<(String, Vec<String>)>,
+}
+
+async fn resolve_search(
+    state: &AdminState,
+    reader: &Reader,
+    params: &HashMap<String, String>,
+) -> Result<Option<Search>, ApiError> {
+    let Some(term) = params.get("q").map(|q| q.trim()).filter(|q| !q.is_empty()) else {
+        return Ok(None);
+    };
+    if term.chars().count() > MAX_SEARCH_LEN {
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            "q".to_string(),
+            vec![format!("Search for at most {MAX_SEARCH_LEN} characters.")],
+        );
+        return Err(ApiError::Validation {
+            fields,
+            non_field: Vec::new(),
+        });
+    }
+    let needle = term.to_lowercase();
+    let readable: Vec<(String, ModelMeta)> = discover_models()
+        .into_iter()
+        .filter(|(_, meta)| meta.table != AUDIT_TABLE && reader.may_read(&meta.table))
+        .collect();
+
+    // Models, by the label the sidebar shows or by table name.
+    let tables = readable
+        .iter()
+        .filter(|(_, meta)| {
+            meta.table.to_lowercase().contains(&needle)
+                || state
+                    .registry
+                    .label_for(meta)
+                    .to_lowercase()
+                    .contains(&needle)
+        })
+        .map(|(_, meta)| meta.table.clone())
+        .collect();
+
+    // Actors, only when the viewer may view users (the list names them anyway).
+    let user_table = <umbral_auth::AuthUser as Model>::TABLE;
+    let mut actors = Vec::new();
+    if let Some((plugin, user_meta)) = find_model(user_table) {
+        if AdminPerms::for_viewer(reader.codenames.as_ref(), &plugin, user_table).can_view {
+            actors = matching_keys(
+                &user_meta,
+                &["username", "email", "first_name", "last_name"],
+                term,
+            )
+            .await;
+        }
+    }
+
+    // Records of audited models, by the fields their own list searches.
+    let mut records = Vec::new();
+    for (_, meta) in readable.iter().filter(|(_, meta)| meta.audited) {
+        let fields = effective_search_fields_owned(state.config_for(&meta.table), meta);
+        if fields.is_empty() {
+            continue;
+        }
+        let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
+        let keys = matching_keys(meta, &fields, term).await;
+        if !keys.is_empty() {
+            records.push((meta.table.clone(), keys));
+        }
+    }
+
+    Ok(Some(Search {
+        term: term.to_string(),
+        tables,
+        actors,
+        records,
+    }))
+}
+
+/// The primary keys of `meta`'s rows whose `fields` (those that exist) contain
+/// `term`, at most [`MAX_SEARCH_KEYS`]. A failed lookup is logged and matches
+/// nothing: the search still answers from what it could resolve.
+async fn matching_keys(meta: &ModelMeta, fields: &[&str], term: &str) -> Vec<String> {
+    let Some(pk) = pk_column(meta) else {
+        return Vec::new();
+    };
+    let fields: Vec<String> = fields
+        .iter()
+        .filter(|name| meta.fields.iter().any(|c| c.name == **name))
+        .map(|name| (*name).to_string())
+        .collect();
+    if fields.is_empty() {
+        return Vec::new();
+    }
+    match DynQuerySet::for_meta(meta)
+        .select_cols(std::slice::from_ref(&pk.name))
+        .search_or_in(&fields, term, &[])
+        .limit(MAX_SEARCH_KEYS)
+        .fetch_as_strings()
+        .await
+    {
+        Ok(rows) => rows
+            .into_iter()
+            .filter_map(|mut row| row.remove(&pk.name))
+            .collect(),
+        Err(e) => {
+            tracing::warn!(table = %meta.table, error = %e, "umbral-admin: api audit: search lookup failed");
+            Vec::new()
+        }
+    }
+}
+
 /// The audit query for this viewer and these filters, or `None` when it can
 /// match nothing (the viewer may read no model's history).
 ///
@@ -228,6 +356,7 @@ fn query<'a>(
     reader: &'a Reader,
     params: &HashMap<String, String>,
     filters: &Filters,
+    search: Option<&Search>,
 ) -> Result<Option<DynQuerySet<'a>>, ApiError> {
     let window = &filters.window;
     let mut qs = DynQuerySet::for_meta(&reader.audit);
@@ -263,6 +392,27 @@ fn query<'a>(
     if filters.no_actor {
         qs = qs.filter_is_null("actor");
     }
+    if let Some(search) = search {
+        let mut matches = vec![
+            SearchMatch::In {
+                column: "table_name",
+                values: &search.tables,
+            },
+            SearchMatch::In {
+                column: "actor",
+                values: &search.actors,
+            },
+        ];
+        for (table, keys) in &search.records {
+            matches.push(SearchMatch::InWhere {
+                column: "row_pk",
+                values: keys,
+                scope_column: "table_name",
+                scope_value: table,
+            });
+        }
+        qs = qs.search_or_in(&["row_pk".to_string()], &search.term, &matches);
+    }
     if window.start.is_some() || window.end.is_some() {
         // `at` is the audit table's own timestamptz column, so a missing
         // condition here is a bug in this module, not a bad request: say so
@@ -290,14 +440,15 @@ pub(crate) async fn list(
     };
     let (page, page_size) = paging(&params);
     let filters = parse_filters(&params)?;
+    let search = resolve_search(&state, &reader, &params).await?;
 
-    let total = match query(&reader, &params, &filters)? {
+    let total = match query(&reader, &params, &filters, search.as_ref())? {
         Some(qs) => qs.count().await.map_err(|e| internal("count", e))? as usize,
         None => 0,
     };
     let pager = Pagination::new(total, page, page_size);
 
-    let rows = match query(&reader, &params, &filters)? {
+    let rows = match query(&reader, &params, &filters, search.as_ref())? {
         None => Vec::new(),
         Some(qs) => qs
             .order_by_col("at", true)

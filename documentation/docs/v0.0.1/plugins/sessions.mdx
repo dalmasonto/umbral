@@ -196,6 +196,8 @@ Or read the URL from the environment (`UMBRAL_REDIS_URL`):
 let store = RedisStore::from_env().await?;
 ```
 
+The connect is bounded: two retries and a 5 second connection and response timeout, so an unreachable Redis returns an error within a few seconds instead of hanging the boot. The error says `Redis unreachable at <url>: <cause>` with any password in the URL masked (`redis://***@host:6379/0`). Before 0.0.14 the same failure took five to ten minutes to surface. The Redis cache backend and the realtime backplane connect the same way.
+
 How it works:
 
 - **Key format.** `umbral:session:<sha256hex(token)>` - same hash-before-storage invariant as `DbStore`. The raw token never leaves the cookie.
@@ -204,7 +206,9 @@ How it works:
 - **Idempotent destroy.** `DEL` on a non-existent key is a no-op in Redis, so `destroy` is always safe to call regardless of session state.
 
 <Callout type="warning">
-Server-side revocation currently works only with `DbStore`. The built-in `logout()` and `revoke_user_sessions()` helpers (the latter is what a password reset calls to "log out everywhere") delete from the SQL `session` table directly rather than through the active store, so under `RedisStore` they do **not** remove the Redis key and under `CookieStore` there is nothing to remove. With `RedisStore`, a logged-out or password-reset session's cookie keeps authenticating until its TTL fires. Until this is routed through the store, treat `RedisStore`/`CookieStore` as **not** supporting instant server-side revocation via the built-in helpers.
+Server-side revocation goes through the active store. The built-in `logout()` and `revoke_user_sessions()` helpers (the latter is what a password reset calls to "log out everywhere") delete from wherever the sessions live, so under `RedisStore` they remove the Redis keys immediately. Under the stateless `CookieStore` there is nothing server-side to remove and `revoke_user_sessions()` returns `SessionError::RevocationUnsupported`.
+
+`revoke_user_sessions_except`, which `change-password` uses to log out every other device while keeping the caller signed in, is implemented by `DbStore`, `CachedDbStore` and `RedisStore`. A store that cannot revoke (the cookie store, or a custom `SessionStore` that does not override it) leaves the other sessions alive: the password change still succeeds, and it logs a `tracing::warn!` naming the store and the user. A keep-token that names no live session (a stale cookie) revokes every session of that user, as the database store does. Before 0.0.14 the Redis store silently kept every other session on a password change.
 </Callout>
 
 **When to choose `RedisStore` over `DbStore` / `CookieStore`:**
@@ -223,6 +227,7 @@ The spec lives in `docs/specs/02-plugin-contract.md`. Source: `plugins/umbral-se
 
 ## See also
 
+- [Cached session store](/docs/v0.0.1/sessions/cached-store) - `CachedDbStore` and the user identity cache, to take the per-request session read to zero statements.
 - [Auth plugin](/docs/v0.0.1/plugins/auth) - `AuthUser`, password hashing, custom user model.
 - [Auth gating](/docs/v0.0.1/web/auth-gating) - `LoggedIn<U>` extractor and `LoginRequiredLayer` for protecting routes.
 - [Permissions (RBAC)](/docs/v0.0.1/plugins/permissions) - group-based and direct permission grants.

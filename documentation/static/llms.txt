@@ -208,4 +208,4 @@ Config is a typed `Settings` struct loaded from env (12-factor); `Settings::from
 
 - [arch.md](https://github.com/dalmasonto/umbral/blob/main/arch.md): the authoritative internal design spec — architectural pillars, the plugin contract, build order, crate shortlist. Read this to understand *why* umbral is built the way it is.
 - [CLAUDE.md](https://github.com/dalmasonto/umbral/blob/main/CLAUDE.md): repo working conventions for AI/contributors (the "ORM is the single DB interface" rule, "never wipe the DB", commit cadence).
-- [GitHub repository](https://github.com/dalmasonto/umbral): source for all crates and the built-in plugins; `examples/` holds runnable consumer apps (`hello`, `shop`, `derive-demo`, `read-replica`).
+- [GitHub repository](https://github.com/dalmasonto/umbral): source for all crates and the built-in plugins; `examples/` holds runnable consumer apps (`hello`, `derive-demo`, `read-replica`, `shop`, `tracker`, `starknet-explorer`, `umbra-tenants`, `sentinmail`).

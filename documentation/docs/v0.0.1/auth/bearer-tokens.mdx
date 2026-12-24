@@ -1,0 +1,70 @@
+---
+title: Bearer tokens
+description: Mint, expire, prune and revoke opaque bearer tokens - the 30-day default lifetime, token_ttl and token_lifetime, the prune-tokens command, and what a password change revokes.
+sidebar_position: 10
+icon: key-round
+tags: [auth, bearer, tokens, security]
+---
+
+# Bearer tokens
+
+`AuthToken` is the opaque, database-backed credential behind `BearerAuthentication`: a user holds any number of named tokens, each stored as `sha256(plaintext)` so a database leak does not surrender live tokens. The `key_hash` column is marked `#[umbral(secret)]`, so it never appears in an API or admin response and cannot be filtered on. This page is about their **lifecycle** - how long they live, how they are cleaned up, and when they are revoked. For wiring the authentication class into REST see [Authentication](/docs/v0.0.1/rest/authentication).
+
+## Minting
+
+```rust
+use umbral_auth::AuthToken;
+
+let (row, plaintext) = AuthToken::create_for(&user, "laptop").await?;
+println!("Save this: {plaintext}"); // shown once; not recoverable from the row
+```
+
+`create_for` applies the configured lifetime. `create_for_with_ttl(&user, "laptop", ttl)` takes an explicit `Option<chrono::Duration>` instead: `Some(d)` expires `d` from now and `None` never expires.
+
+## Tokens expire
+
+A token minted without an explicit lifetime **expires after 30 days**. An expired token is treated as no credential: the request is anonymous, and the row is deleted the first time it is looked up. A user's expired rows are also removed when they log in.
+
+Change the lifetime on the plugin:
+
+```rust
+use umbral_auth::AuthPlugin;
+
+AuthPlugin::default()
+    .token_ttl(Some(chrono::Duration::days(7)))  // 7 days
+// or `.token_ttl(None)` for tokens that never expire
+```
+
+`token_lifetime(idle, max_age)` sets both limits at once, as `Option<std::time::Duration>`. `max_age` is the absolute lifetime (the same setting as `token_ttl`), and `idle` additionally rejects a token that has not been used for that long. Last use is recorded at most once a minute, so idle limits shorter than that are not meaningful.
+
+<Callout type="warning" title="Upgrading from 0.0.13">
+The `auth_token` table gains a nullable `expires_at` column, so run `umbral makemigrations` and `umbral migrate` after upgrading. **Existing tokens get `NULL` and never expire by date**; the 30-day default applies only to tokens minted afterwards. To age them out, set an idle timeout with `token_lifetime` (below): it applies to every token, including ones that existed before the upgrade, counting from the last use or, for a token never used, from creation, and `umbral prune-tokens` then deletes them. Or revoke the old tokens so their owners mint new ones. A seeded demo token (for example a README `curl` example) now stops working after 30 days unless you mint it with `create_for_with_ttl(.., None)`.
+</Callout>
+
+## Pruning
+
+Lookup only deletes the token it is looking at, so rows that nobody presents again would pile up. The `prune-tokens` command deletes every expired token, and every idle one when an idle limit is set:
+
+```bash
+cargo run -- prune-tokens
+# Pruned 12 expired bearer token(s).
+```
+
+Run it from cron or a scheduled task. `AuthToken::prune_expired()` is the same operation as a function, for use inside your own job.
+
+## Revoking
+
+`token.revoke()` deletes one token's row; the next request with that plaintext is anonymous.
+
+Changing a password revokes the user's **other** credentials. `POST /change-password` deletes every other bearer token and ends every other session of that user while keeping the one the request came in on, so a stolen credential does not survive the change. This is on by default; switch it off with `AuthPlugin::revoke_other_sessions_on_password_change(false)`. Failed attempts on that endpoint are throttled per user (5 failures per 15 minutes by default; tune with `AuthPlugin::password_attempt_throttle(max, window)`), after which it refuses with HTTP 429.
+
+<Callout type="info">
+Revoking other **sessions** depends on the session store. The database, cached database and Redis stores end them. The cookie store and a custom store without revocation cannot: the password change still succeeds, those sessions stay alive, and a warning is logged (see [Sessions](/docs/v0.0.1/plugins/sessions)). Bearer tokens are always revoked.
+</Callout>
+
+## See also
+
+- [Authentication](/docs/v0.0.1/rest/authentication) - `BearerAuthentication` and the other classes.
+- [Users and passwords](/docs/v0.0.1/auth/users-and-passwords) - the password flows around this.
+- [Sessions](/docs/v0.0.1/plugins/sessions) - the stores and what server-side revocation each supports.
+- Design rationale: `arch.md` (the auth plugin).

@@ -218,6 +218,12 @@ run_worker(WorkerOptions {
 .await;
 ```
 
+By default each claimed handler runs on its own tokio task (`WorkerOptions::parallelize`, default `true`), so a panicking or timed-out handler can't stall the worker loop and `concurrency > 1` has something to run concurrently. Set it to `false` only if a handler must stay on the worker's own task, for example because it uses thread-local state.
+
+<Callout type="warning" title="Upgrading from 0.0.13">
+Per-task timeout and backoff overrides and periodic-task priority live in new nullable columns: `task_row.timeout_ms`, `task_row.backoff_base_ms`, `task_row.backoff_max_ms` and `periodic_task.priority`. Run `umbral makemigrations` and `umbral migrate` **before** you deploy the new worker, because it reads and writes them. The worker also now cancels a running handler when `task_timeout` expires (0.0.13 only stopped waiting for it), and the periodic beat disables any enabled `periodic_task` row whose name is not registered in code, including rows created by hand or through the admin.
+</Callout>
+
 `EnqueueOptions` lets you set `max_attempts` (default 3), `scheduled_for`
 (default `Utc::now()`), and the scheduling/timeout knobs below.
 

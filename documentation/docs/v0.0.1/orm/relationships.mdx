@@ -630,7 +630,7 @@ let n = alice.reverse::<Comment>()?.count().await?;
 let authored = user.reverse_via::<Comment>("author")?.fetch().await?;
 ```
 
-`reverse_via` validates that the named column exists on `C` and is an FK to this parent's table. The parent PK is bound through the same JSON-to-SQL coercion as the rest of the relation machinery, so `i64`, `String`, and `Uuid` PKs all work; a PK that genuinely can't be read or bound surfaces as a clean `ReverseError::NonI64Pk` rather than mis-binding.
+`reverse_via` validates that the named column exists on `C` and is an FK to this parent's table. The parent PK is bound through the same JSON-to-SQL coercion as the rest of the relation machinery, so `i64`, `String`, and `Uuid` PKs all work; a PK that genuinely can't be read or bound surfaces as a clean `ReverseError::PkBindFailed` rather than mis-binding.
 
 ### Batched reverse-FK with no declared field: `prefetch_map::<Child>()`
 

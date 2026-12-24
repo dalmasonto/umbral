@@ -81,7 +81,7 @@ A bulk request is capped at **1000 items** (the same ceiling as a list response)
 | Guarantee | How bulk preserves it |
 |---|---|
 | Permissions | Each verb checks `Add` / `Change` / `Delete` via the resource's permission class - a `ReadOnly` resource returns `403` on any bulk write. |
-| Blocked tables | A default-blocked table has no REST surface; bulk create/update/delete all `404`. |
+| Closed tables | An internal or excluded table has no REST surface; bulk create/update/delete all `404`. |
 | Field denylist | `password_hash`, hidden fields, and `noform` columns are stripped from every item before the write - the same as single create/update. |
 | Throttle | The resource's throttles run on the bulk verb just as on the single-object verb. |
 | Atomicity | One transaction per request: any item failing rolls the whole batch back. |
