@@ -48,7 +48,8 @@
       "target": "model"
     },
     "scope": null,
-    "source": null
+    "source": null,
+    "source_label": null
   },
   "request": "GET /admin/api/audit/3",
   "status": 200

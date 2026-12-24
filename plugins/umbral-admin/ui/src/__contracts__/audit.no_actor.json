@@ -38,7 +38,8 @@
           "target": "model"
         },
         "scope": null,
-        "source": null
+        "source": null,
+        "source_label": null
       },
       {
         "action": "update",
@@ -62,7 +63,8 @@
           "target": "model"
         },
         "scope": null,
-        "source": null
+        "source": null,
+        "source_label": null
       },
       {
         "action": "update",
@@ -92,7 +94,8 @@
           "target": "model"
         },
         "scope": null,
-        "source": null
+        "source": null,
+        "source_label": null
       }
     ]
   },
