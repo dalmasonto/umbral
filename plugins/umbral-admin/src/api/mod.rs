@@ -50,7 +50,7 @@ mod csrf;
 mod custom_views;
 mod dashboard;
 mod error;
-mod file_url;
+pub(crate) mod file_url;
 mod gate;
 mod history;
 mod inline_rows;
