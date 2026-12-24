@@ -90,6 +90,18 @@ describe("an empty file field that takes a link", () => {
   });
 });
 
+describe("the tile of an empty field", () => {
+  it("is 56px on an image field and 40px on a file field, as in every other state (FF1)", async () => {
+    renderApp({ api: linkServer().api, entries: edit });
+    await screen.findAllByText("No file");
+    const tile = (name: RegExp) => within(rowOf(name)).getByText("No file").parentElement!.parentElement!.querySelector("svg.lucide-upload")!.parentElement!;
+    expect(tile(/^Photo/)).toHaveClass("size-14");
+    expect(tile(/^Photo/)).not.toHaveClass("size-10");
+    expect(tile(/^Agreement/)).toHaveClass("size-10");
+    expect(tile(/^Agreement/)).not.toHaveClass("size-14");
+  });
+});
+
 describe("pasting a link", () => {
   it("opens a box that takes the place of the two lines and has the focus, and Cancel puts the row back", async () => {
     renderApp({ api: linkServer().api, entries: edit });
@@ -150,6 +162,8 @@ describe("pasting a link", () => {
     await userEvent.type(box(), "http://files.club.example/a.pdf");
     await userEvent.click(within(rowOf(/^Agreement/)).getByRole("button", { name: "Use link" }));
     await screen.findByText("The link must start with https://");
+    // The fix is made in the box, so the focus is in it (not left on "Use link", one Shift+Tab away).
+    expect(box()).toHaveFocus();
 
     await userEvent.type(box(), "{Backspace}");
     expect(screen.queryByText("The link must start with https://")).not.toBeInTheDocument();
@@ -265,6 +279,35 @@ describe("a saved link", () => {
     await userEvent.click(saveButton());
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]!.body).toEqual({ agreement: null });
+  });
+
+  it("Remove hands the focus to Undo and Undo hands it back to Remove: the focus never drops to the sheet (FF2)", async () => {
+    renderApp({ api: linkServer({ doc: saved({ agreement: AGREEMENT }) }).api, entries: edit });
+    await screen.findByRole("link", { name: /files\.club\.example/ });
+    await userEvent.click(within(rowOf(/^Agreement/)).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(within(rowOf(/^Agreement/)).getByRole("button", { name: "Undo" })).toHaveFocus());
+
+    await userEvent.click(within(rowOf(/^Agreement/)).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(within(rowOf(/^Agreement/)).getByRole("button", { name: "Remove" })).toHaveFocus());
+  });
+
+  it("the same for a stored file, and the keyboard does the same (Enter on Remove, Enter on Undo)", async () => {
+    renderApp({ api: linkServer({ doc: saved({ photo: stored }) }).api, entries: edit });
+    await screen.findByRole("link", { name: "ada.png" });
+    within(rowOf(/^Photo/)).getByRole("button", { name: "Remove" }).focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(within(rowOf(/^Photo/)).getByRole("button", { name: "Undo" })).toHaveFocus());
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(within(rowOf(/^Photo/)).getByRole("button", { name: "Remove" })).toHaveFocus());
+  });
+
+  it("removing a draft link (not saved yet) leaves the focus in the row, on the control that gives one again", async () => {
+    renderApp({ api: linkServer().api, entries: edit });
+    await screen.findAllByText("No file");
+    await userEvent.click(within(rowOf(/^Agreement/)).getByRole("button", { name: "Paste link" }));
+    await give(AGREEMENT.url);
+    await userEvent.click(within(rowOf(/^Agreement/)).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(within(rowOf(/^Agreement/)).getByRole("button", { name: "Paste link" })).toHaveFocus());
   });
 
   it("a required field that holds one has no Remove: a link counts as a value", async () => {

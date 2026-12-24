@@ -546,6 +546,35 @@ const PAGE_NO_SIDEWAYS = `(() => {
   return problems;
 })()`;
 
+/**
+ * The record sheet's header on a phone (SH1): the name has its own row and the controls sit under it. Beside four controls at 390px the name got 79 of
+ * the 227px it needs and read "Mecha…", with nothing to hover for the rest.
+ */
+const SHEET_TITLE_NOT_CUT = `(() => {
+  const sheet = document.querySelector("[role=dialog]");
+  if (!sheet) return ["the record did not open in a sheet"];
+  const title = sheet.querySelector("h2");
+  const close = sheet.querySelector("button[aria-label='Close']");
+  if (!title || !close) return ["the sheet has no heading or no Close button"];
+  const problems = [];
+  if (title.scrollWidth > title.clientWidth + 1) problems.push("the name is cut: " + Math.round(title.clientWidth) + "px of the " + Math.round(title.scrollWidth) + "px it needs (" + JSON.stringify(title.textContent) + ")");
+  if (close.getBoundingClientRect().top < title.getBoundingClientRect().bottom - 1) problems.push("the controls share the name's row");
+  const page = document.documentElement;
+  if (page.scrollWidth > page.clientWidth + 1) problems.push("the page scrolls sideways: " + page.scrollWidth + "px of content in " + page.clientWidth + "px");
+  return problems;
+})()`;
+
+/** A record's History (HS2): every time is one line. A fixed 144px column broke "Dec 24, 2026, 12:09 PM" before the "PM". */
+const HISTORY_TIMES_ONE_LINE = `(() => {
+  const times = [...document.querySelectorAll("[role=dialog] time")];
+  if (times.length === 0) return ["no times in the history"];
+  return times.flatMap((time) => {
+    const tall = time.getBoundingClientRect().height;
+    const line = parseFloat(getComputedStyle(time).fontSize) * 2;
+    return tall > line ? [JSON.stringify(time.textContent) + " wraps: " + Math.round(tall) + "px tall"] : [];
+  });
+})()`;
+
 const SCREENS = [
   // Tall, so every tile is on screen (and in the screenshot) at once.
   { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT, TEXT_COLUMNS_SHARE_BY_NEED, TAB_TITLE("Dashboard · umbral admin"), DASHBOARD_GRID_STEPS] },
@@ -579,6 +608,9 @@ const SCREENS = [
   // `cprofile` is the contract fixtures' model with image columns (`schema.file_field`, `record.file_descriptor`).
   // `cprofile` records 2 and 3 hold links and values that are neither (`record.file_link`, `record.file_invalid`).
   { name: "saved links in the edit sheet at 390px", path: "/admin/app/models/cprofile?record=2&mode=edit", viewport: [390, 900], steps: [wait(2800)], checks: [LINK_ROW_FITS] },
+  // `cpost` record 2 is the contract's record with a long name and times a person reads in a column ("12:09 PM", the widest case).
+  { name: "the record sheet's header on a phone (SH1)", path: "/admin/app/models/cpost?record=2", viewport: [390, 900], steps: [wait(2800)], checks: [SHEET_TITLE_NOT_CUT] },
+  { name: "a record's history times stay on one line (HS2)", path: "/admin/app/models/cpost?record=2&mode=history", steps: [wait(2800)], checks: [HISTORY_TIMES_ONE_LINE] },
   { name: "values that are neither a file nor a link", path: "/admin/app/models/cprofile?record=3&mode=edit", steps: [wait(2800)], checks: [INVALID_VALUE_IS_TEXT] },
   { name: "Paste a link opens the box with the focus", path: "/admin/app/models/cprofile?record=2&mode=edit", steps: [wait(2800), realClickText("Replace"), wait(700), realClickText("Paste a link"), wait(700)], checks: [LINK_BOX_OPEN] },
   { name: "Escape in the link box keeps the sheet open", path: "/admin/app/models/cprofile?record=2&mode=edit", steps: [wait(2800), realClickText("Replace"), wait(700), realClickText("Paste a link"), wait(700), realKey("Escape"), wait(700)], checks: [LINK_BOX_ESCAPE] },
@@ -633,6 +665,15 @@ function serve(dist) {
       }
       if (api === "/models/cpost/1") return json(res, 200, fixture("record.detail"));
       if (api === "/models/cpost/1/history") return json(res, 200, fixture("history"));
+      if (api === "/models/cpost/2") {
+        const doc = fixture("record.detail");
+        return json(res, 200, { ...doc, label: "Mechanical Dev Keyboard", record: { ...doc.record, id: 2 } });
+      }
+      if (api === "/models/cpost/2/history") {
+        const history = fixture("history");
+        // The fixtures keep an instant as `<timestamp>`; the screen is given real ones (the widest a column holds: a two-digit day and hour, PM).
+        return json(res, 200, { ...history, entries: history.entries.map((entry, i) => ({ ...entry, at: i === 0 ? "2026-12-24T21:09:00Z" : "2026-12-23T12:09:00Z" })) });
+      }
       if (api === "/models/cprofile/schema") return json(res, 200, fixture("schema.file_field"));
       if (api === "/models/cprofile") return json(res, 200, { ...fixture("list.page_1"), rows: [], row_actions: {}, facets: [], searchable: false, page: { page: 1, page_size: 10, total: 0, total_pages: 1 } });
       if (api === "/models/cprofile/1") return json(res, 200, fixture("record.file_descriptor"));
