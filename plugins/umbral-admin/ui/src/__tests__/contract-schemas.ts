@@ -67,7 +67,7 @@ import type {
   RunActionResponse,
   SchemaField,
   SchemaGraph,
-  SchemaViews,
+  SchemaModel, SchemaViews,
   Series,
   SessionUser,
   WidgetCatalogEntry,
@@ -534,6 +534,34 @@ export const schemaGraph: Check = obj<SchemaGraph>({
       },
       ["from_target", "to_target"],
     ),
+  ),
+});
+
+const perBackend = obj<Record<"postgres" | "sqlite", string | null>>({ postgres: nullable(str), sqlite: nullable(str) });
+const schemaTarget = nullable(obj<{ table: string; label: string }>({ table: str, label: str }));
+
+export const schemaModel: Check = obj<SchemaModel>({
+  model: obj<SchemaModel["model"]>({ name: str, label: str, table: str, plugin: str, database: str, audited: bool, soft_delete: bool, view: bool, hidden_columns: num }),
+  backends: arr(lit("postgres", "sqlite")),
+  active_backend: lit("postgres", "sqlite"),
+  open: obj<SchemaModel["open"]>({ rust: arr(str), sql: nullable(perBackend), ts: str }),
+  close: obj<SchemaModel["close"]>({ rust: str, sql: nullable(perBackend), ts: str }),
+  fields: arr(
+    obj<SchemaModel["fields"][number]>({
+      name: str,
+      rust: obj<SchemaModel["fields"][number]["rust"]>({ attrs: arr(str), type: str, target: schemaTarget }),
+      sql: nullable(perBackend),
+      sql_note: nullable(str),
+      ts: str,
+      sql_type: nullable(perBackend),
+      nullable: bool,
+      key: nullable(lit("primary", "unique", "foreign")),
+      default: nullable(str),
+      notes: arr(str),
+    }),
+  ),
+  constraints: arr(
+    obj<SchemaModel["constraints"][number]>({ column: str, kind: lit("primary", "unique", "foreign", "check"), target: schemaTarget, detail: str }),
   ),
 });
 

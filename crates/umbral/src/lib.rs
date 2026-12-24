@@ -326,8 +326,9 @@ pub mod timezone {
 /// reads the live registry; [`typescript_for`] is the pure function behind it.
 pub mod typegen {
     pub use umbral_core::typegen::{
-        DtoField, DtoMeta, registered_dtos, ts_base_type, typescript, typescript_for,
-        typescript_for_dtos, typescript_for_with_optional, typescript_resolving,
+        DtoField, DtoMeta, registered_dtos, ts_base_type, ts_field_type, ts_field_type_inline,
+        ts_interface_open, ts_m2m_type, typescript, typescript_for, typescript_for_dtos,
+        typescript_for_with_optional, typescript_resolving,
     };
 
     /// The `#[derive(Dto)]` proc macro — put a hand-shaped response struct into the
@@ -486,17 +487,19 @@ pub mod migrate {
     //! ambient pool inside one transaction per file.
 
     pub use umbral_core::migrate::{
-        ALLOW_DESTRUCTIVE_ENV, APP_PLUGIN_NAME, ClassifiedOp, Column, DriftReport, M2MRelation,
-        MIGRATIONS_DIR, MigrateError, MigrationEntry, MigrationFile, MigrationRef, MigrationStatus,
-        ModelMeta, ModelRegistration, OpSafety, Operation, Snapshot, SquashOutcome,
-        check_pending_safety, check_pending_safety_in, classify_file_safety, classify_operation,
-        create_tables_for_tests, create_tables_for_tests_on, detect_all_drift, detect_drift, diff,
-        drift_report, drift_report_in, fake_apply, fake_apply_in, fake_initial, fake_initial_in,
+        ALLOW_DESTRUCTIVE_ENV, APP_PLUGIN_NAME, ClassifiedOp, Column, CreateTableParts,
+        DriftReport, M2MRelation, MIGRATIONS_DIR, MigrateError, MigrationEntry, MigrationFile,
+        MigrationRef, MigrationStatus, ModelMeta, ModelRegistration, OpSafety, Operation, Snapshot,
+        SquashOutcome, check_pending_safety, check_pending_safety_in, classify_file_safety,
+        classify_operation, column_supported_on, create_tables_for_tests,
+        create_tables_for_tests_on, detect_all_drift, detect_drift, diff, drift_report,
+        drift_report_in, fake_apply, fake_apply_in, fake_initial, fake_initial_in,
         fk_effective_type, is_initialised, link_registered_models, make, make_empty, make_empty_in,
         make_in, migrate_apps_into_pool, migrate_apps_into_pool_in, model_alias,
         model_meta_for_table, models_for_plugin, models_registered_in, pk_meta_for_table,
         plugin_info, plugin_order, plugin_order_opt, plugin_title, record_applied,
         registered_api_endpoints, registered_models, registered_models_opt, registered_plugins,
+        render_column_sql, render_column_type_sql, render_create_table_parts_for,
         render_operation_for, run, run_checked, run_checked_in, run_for_schema, run_for_schema_in,
         run_in, run_shared, run_shared_in, show, show_in, squash_in, table_alias,
         table_is_internal,

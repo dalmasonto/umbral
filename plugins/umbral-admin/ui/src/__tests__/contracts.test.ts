@@ -75,6 +75,7 @@ const CONSUMERS: Record<string, { status: number; check: Check }> = {
   "record.update": { status: 200, check: shape.recordDoc },
   "schema.cpost": { status: 200, check: shape.modelSchema },
   "schema.graph": { status: 200, check: shape.schemaGraph },
+  "schema.model_ctpost": { status: 200, check: shape.schemaModel },
   "schema.views": { status: 200, check: shape.schemaViews },
   "search.results": { status: 200, check: shape.searchResponse },
   "search.too_short": { status: 200, check: shape.searchResponse },
