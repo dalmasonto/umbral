@@ -54,12 +54,7 @@ async fn boot() -> &'static axum::Router {
             default_period: None,
             filters: Vec::new(),
             data: WidgetDataFn::new(|_user| async move {
-                WidgetPayload::Kpi(KpiPayload {
-                    value: "99".to_string(),
-                    unit: Some("items".to_string()),
-                    delta: Some(5.2),
-                    sparkline: None,
-                })
+                WidgetPayload::Kpi(KpiPayload::new("99").unit("items").delta(5.2))
             }),
         };
 
@@ -111,17 +106,13 @@ async fn boot() -> &'static axum::Router {
                     .date_range()
                     .map(|(s, e)| format!("{s}..{e}"))
                     .unwrap_or_else(|| "none".into());
-                WidgetPayload::Bar(BarPayload {
-                    series: vec![Series {
-                        name: format!("status={status};period={period};range={range}"),
-                        points: vec![ChartPoint {
-                            x: "x".to_string(),
-                            y: 1.0,
-                        }],
-                    }],
-                    x_type: "t".to_string(),
-                    ..Default::default()
-                })
+                WidgetPayload::Bar(
+                    BarPayload::new(vec![Series::new(
+                        format!("status={status};period={period};range={range}"),
+                        vec![ChartPoint::new("x", 1.0)],
+                    )])
+                    .x_type("t"),
+                )
             }),
         )
         .filter(WidgetFilter::period_default())

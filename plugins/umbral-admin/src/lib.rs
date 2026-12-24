@@ -316,10 +316,7 @@ impl AdminPlugin {
     ///         default_span: Span { cols: 3, rows: 1 },
     ///         permission:   None,
     ///         data:         WidgetDataFn::new(|_user| async move {
-    ///             WidgetPayload::Kpi(KpiPayload {
-    ///                 value: "0".to_string(),
-    ///                 unit: None, delta: None, sparkline: None,
-    ///             })
+    ///             WidgetPayload::Kpi(KpiPayload::new("0"))
     ///         }),
     ///     });
     /// ```

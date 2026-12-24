@@ -42,17 +42,13 @@ fn echo_widget() -> Widget {
                 .date_range()
                 .map(|(s, e)| format!("{s}..{e}"))
                 .unwrap_or_else(|| "none".into());
-            WidgetPayload::Bar(BarPayload {
-                series: vec![Series {
-                    name: format!("status={status};period={period};range={range}"),
-                    points: vec![ChartPoint {
-                        x: "x".to_string(),
-                        y: 1.0,
-                    }],
-                }],
-                x_type: "t".to_string(),
-                ..Default::default()
-            })
+            WidgetPayload::Bar(
+                BarPayload::new(vec![Series::new(
+                    format!("status={status};period={period};range={range}"),
+                    vec![ChartPoint::new("x", 1.0)],
+                )])
+                .x_type("t"),
+            )
         }),
     )
     .filter(WidgetFilter::period_default())
@@ -73,14 +69,7 @@ fn plain_kpi() -> Widget {
         permission: None,
         default_period: None,
         filters: Vec::new(),
-        data: WidgetDataFn::new(|_user| async move {
-            WidgetPayload::Kpi(KpiPayload {
-                value: "7".to_string(),
-                unit: None,
-                delta: None,
-                sparkline: None,
-            })
-        }),
+        data: WidgetDataFn::new(|_user| async move { WidgetPayload::Kpi(KpiPayload::new("7")) }),
     }
 }
 
@@ -92,11 +81,7 @@ fn plain_line() -> Widget {
         "Plain line",
         WidgetKind::Line,
         WidgetDataFn::new(|_user| async move {
-            WidgetPayload::Bar(BarPayload {
-                series: Vec::new(),
-                x_type: "t".to_string(),
-                ..Default::default()
-            })
+            WidgetPayload::Bar(BarPayload::new(Vec::new()).x_type("t"))
         }),
     )
 }

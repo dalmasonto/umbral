@@ -39,6 +39,10 @@ pub fn shop_customers_card() -> Widget {
 Prefer `Widget::new(..)` over a `Widget { .. }` struct literal. `Widget` grows fields as the dashboard grows — `filters` was added this way — and every new field breaks every literal that spells out the old ones. The builder makes the next field free.
 </Callout>
 
+<Callout type="info">
+The payload types you build a widget's data from are `#[non_exhaustive]` too, so a field added to one later breaks nobody: build each with its `new` and chain the optional parts. `ChartPoint::new(x, y)`, `Series::new(name, points)`, `LinePayload::new(series).x_type("date")` (and `.area()`), `BarPayload::new(series).x_type("category")` (and `.horizontal()`, `.view_all_url(..)`), `KpiPayload::new("42").unit("rows")`, `DonutSlice::new(label, value)`, `RadialTrack::new(label, value)`, `HeatmapCell::new(x, y)`, `HeatmapRow::new(name, cells)`, `ProgressItem::new(label, display, percent)` and `FeedItem::new(actor, verb, object, at)`. A struct literal of one of them outside `umbral-admin` no longer compiles.
+</Callout>
+
 Then register it in the dashboard:
 
 ```rust
@@ -151,29 +155,24 @@ data: WidgetDataFn::with_params(|_user, params| async move {
         .map(|(i, y)| {
             let back = (days - 1 - i as i64).max(0);
             let day  = now - chrono::Duration::days(back);
-            ChartPoint { x: day.format("%b %-d").to_string(), y }
+            ChartPoint::new(day.format("%b %-d").to_string(), y)
         })
         .collect();
-    WidgetPayload::Line(LinePayload {
-        series: vec![Series { name: "USD".to_string(), points }],
-        x_type: "date".to_string(),
-        ..Default::default()
-    })
+    WidgetPayload::Line(LinePayload::new(vec![Series::new("USD", points)]).x_type("date"))
 }),
 ```
 
 For multi-series, pass two or more `Series`. The renderer drops the heavy gradient fill so overlaid lines stay readable and surfaces a legend strip in the header:
 
 ```rust
-WidgetPayload::Line(LinePayload {
-    series: vec![
-        Series { name: "Orders".into(),         points: orders_points },
-        Series { name: "Items sold".into(),     points: items_points },
-        Series { name: "New customers".into(),  points: customers_points },
-    ],
-    x_type: "date".to_string(),
-    ..Default::default()
-})
+WidgetPayload::Line(
+    LinePayload::new(vec![
+        Series::new("Orders", orders_points),
+        Series::new("Items sold", items_points),
+        Series::new("New customers", customers_points),
+    ])
+    .x_type("date"),
+)
 ```
 
 ### Period chips
@@ -238,16 +237,15 @@ The chart center shows the total automatically. Legend renders to the right (or 
 Same `Series` shape as Line, rendered as vertical bars. Use for low-cardinality categorical counts that exceed donut's 6-slice readability.
 
 ```rust
-WidgetPayload::Bar(BarPayload {
-    series: vec![Series {
-        name: "Models".into(),
-        points: counts.into_iter()
-            .map(|(plugin, n)| ChartPoint { x: plugin, y: n as f64 })
+WidgetPayload::Bar(
+    BarPayload::new(vec![Series::new(
+        "Models",
+        counts.into_iter()
+            .map(|(plugin, n)| ChartPoint::new(plugin, n as f64))
             .collect(),
-    }],
-    x_type: "category".to_string(),
-    ..Default::default()
-})
+    )])
+    .x_type("category"),
+)
 ```
 
 ## Radial
@@ -367,13 +365,7 @@ WidgetPayload::Feed(FeedPayload {
         .limit(5)
         .fetch().await.unwrap_or_default()
         .into_iter()
-        .map(|u| FeedItem {
-            actor: u.username.clone(),
-            verb: "signed".into(),
-            object: "up".into(),
-            object_link: None,
-            at: u.date_joined.to_rfc3339(),
-        })
+        .map(|u| FeedItem::new(u.username.clone(), "signed", "up", u.date_joined.to_rfc3339()))
         .collect(),
     view_all_url: Some(umbral_admin::admin_model_url("auth_user", None)),
     view_all_label: Some("View all users".into()),
