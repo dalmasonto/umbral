@@ -1,9 +1,13 @@
 //! Small shared helpers for turning model metadata and rows into the labels,
 //! keys and visibility decisions the JSON API reports.
 
+use std::collections::HashMap;
+
 use serde_json::{Map, Value};
 use umbral::migrate::{Column, ModelMeta};
-use umbral::orm::SqlType;
+use umbral::orm::{DynQuerySet, SqlType};
+
+use crate::discovery::pk_column;
 
 /// Upper-case the first letter of `word` and leave the rest as written, so a
 /// token that is already in capitals (`USD`, `SKU`) stays in capitals.
@@ -177,6 +181,43 @@ pub(crate) fn label_for_row(model: &ModelMeta, row: &Map<String, Value>) -> Opti
         Value::String(s) => Some(s.clone()),
         Value::Null => None,
         other => Some(other.to_string()),
+    }
+}
+
+/// Which of a set of primary keys still exist in a table, each with the label the record would
+/// show (when one can be derived). `None` when the lookup could not be made, so a caller can say
+/// "unknown" instead of guessing.
+pub(crate) type RecordLabels = Option<HashMap<String, Option<String>>>;
+
+/// `pk -> label` for those of `ids` that exist in `meta`'s table (a row whose label cannot be
+/// derived maps to `None`), or `None` when the lookup failed.
+///
+/// The one place a history entry (the audit log, the dashboard's recent-changes feed) turns a
+/// stored primary key into the name a person knows the record by, so the two cannot drift. It
+/// only reads; whether the viewer may see this table's records is the caller's decision.
+pub(crate) async fn existing_labels(meta: &ModelMeta, ids: &[String]) -> RecordLabels {
+    let pk = pk_column(meta)?;
+    let found = DynQuerySet::for_meta(meta)
+        .filter_in_strings(&pk.name, ids)
+        .fetch_as_json()
+        .await;
+    match found {
+        Ok(rows) => Some(
+            rows.iter()
+                .filter_map(|row| {
+                    let key = row.get(&pk.name).and_then(value_key)?;
+                    Some((key, label_for_row(meta, row)))
+                })
+                .collect(),
+        ),
+        Err(e) => {
+            tracing::warn!(
+                table = %meta.table,
+                error = %e,
+                "umbral-admin: record label lookup failed"
+            );
+            None
+        }
     }
 }
 

@@ -458,10 +458,18 @@ async fn recent_signups_lists_the_newest_first_and_links_to_all_of_them() {
     );
     assert_eq!(rows[5]["username"], "dw_root", "the oldest last");
     assert_eq!(rows[0]["email"], "dw_member_2@example.com");
+    // A `date` column carries RFC 3339 on the wire, as the feed's times do: the client formats it
+    // in the viewer's zone (relative, with the full date as its title). The server sends no
+    // ready-made string such as "2026-12-23 13:03 UTC".
+    let joined = rows[0]["joined"].as_str().unwrap();
+    let parsed = chrono::DateTime::parse_from_rfc3339(joined)
+        .unwrap_or_else(|e| panic!("`joined` must be RFC 3339, got {joined:?}: {e}"));
     assert!(
-        rows[0]["joined"].as_str().unwrap().ends_with(" UTC"),
-        "{}",
-        rows[0]
+        (Utc::now() - parsed.with_timezone(&Utc))
+            .num_minutes()
+            .abs()
+            < 60,
+        "the newest account joined moments ago: {joined}"
     );
     assert_eq!(p["view_all_label"], "View all users");
     assert!(ends_with(&p["view_all_url"], "/models/auth_user"), "{p}");
@@ -535,8 +543,8 @@ async fn the_audit_widgets_only_count_what_the_viewer_may_see_into() {
         .collect();
     assert_eq!(objects.len(), 4, "{objects:?}");
     assert!(
-        objects.iter().all(|o| o.starts_with("dwnote #")),
-        "{objects:?}"
+        objects.iter().all(|o| o.starts_with("dwnote ")),
+        "every event the auditor sees is about a note, never the user: {objects:?}"
     );
 }
 
@@ -550,16 +558,19 @@ async fn recent_changes_names_who_acted_and_links_only_what_still_exists() {
 
     // Newest first: the two real creates (no one was signed in, so the actor is empty), then
     // the delete, the update of a user and the update of a note.
+    // A record is named the way the audit log names it (its own label: here the note's title), not
+    // by its number.
     assert_eq!(items[0]["verb"], "created");
-    assert_eq!(items[0]["object"], "dwnote #2");
+    assert_eq!(items[0]["object"], "dwnote second");
     assert_eq!(items[0]["actor"], "");
     assert!(
         ends_with(&items[0]["object_link"], "/models/dwnote/2"),
         "{}",
         items[0]
     );
-    assert_eq!(items[1]["object"], "dwnote #1");
+    assert_eq!(items[1]["object"], "dwnote first");
 
+    // A deleted record has no row left to read a label from, so it keeps its number.
     assert_eq!(items[2]["verb"], "deleted");
     assert_eq!(items[2]["object"], "dwnote #9");
     assert!(
@@ -573,7 +584,12 @@ async fn recent_changes_names_who_acted_and_links_only_what_still_exists() {
         items[3]["actor"], "dw_root",
         "an id becomes the person's name"
     );
-    assert_eq!(items[3]["object"], format!("auth_user #{}", fx.root_id));
+    let user_object = items[3]["object"].as_str().unwrap();
+    assert!(
+        user_object.starts_with("auth_user ") && !user_object.contains('#'),
+        "a user is named by its label, not `auth_user #{}`: {user_object:?}",
+        fx.root_id
+    );
     assert!(ends_with(&items[4]["object_link"], "/models/dwnote/1"));
 
     assert_eq!(p["view_all_label"], "Open audit log");
@@ -585,15 +601,13 @@ async fn migrations_reads_as_a_gauge_with_a_status_line_and_a_link_for_a_superus
     let fx = boot().await;
     let p = ok(fx, &fx.root, "default_migrations").await;
     assert_eq!(p["kind"], "radial");
-    assert!(p["tracks"][0]["label"].is_string(), "{p}");
-    assert!(
-        matches!(
-            p["status"]["tone"].as_str(),
-            Some("ok" | "warning" | "error")
-        ),
-        "{p}"
-    );
-    assert!(p["status"]["text"].is_string(), "{p}");
+    // The ring says what it measures; the count is the sentence under it.
+    assert_eq!(p["tracks"][0]["label"], "Applied", "{p}");
+    // This app has no migrations, so there is no count to give; the unit test of the gauge pins the
+    // `N of M applied` wording for every state that has one.
+    assert_eq!(p["tracks"][0]["value"], 0.0, "{p}");
+    assert_eq!(p["status"]["tone"], "ok", "{p}");
+    assert_eq!(p["status"]["text"], "Nothing to apply", "{p}");
     assert_eq!(p["view_all_label"], "Open databases");
     assert!(ends_with(&p["view_all_url"], "/system/databases"), "{p}");
 }
@@ -641,7 +655,19 @@ async fn models_counts_what_the_viewer_can_open_and_the_plugin_bars_end_on_the_a
     assert_eq!(bars["horizontal"], true);
     let points = bars["series"][0]["points"].as_array().unwrap();
     let last = points.last().unwrap();
-    assert_eq!(last["x"], "app", "the app's own models come last");
+    assert_eq!(
+        last["x"], "App",
+        "the app's own models come last, under the plugin's title"
+    );
+    // Each bar is named by what its plugin says it is called ("Auth", "Sessions"), not by the
+    // key it is registered under ("auth", "sessions").
+    for point in points {
+        let name = point["x"].as_str().unwrap();
+        assert!(
+            name.chars().next().is_some_and(char::is_uppercase),
+            "a bar is labelled by its plugin's title, not its key: {name:?} in {bars}"
+        );
+    }
     assert_eq!(
         last["y"].as_f64(),
         Some(1.0),
