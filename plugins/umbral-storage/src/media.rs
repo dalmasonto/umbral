@@ -229,9 +229,39 @@ impl FsStorage {
         &self.mount
     }
 
-    /// Resolve a key to its on-disk path under `dir`.
-    fn path_for(&self, key: &str) -> PathBuf {
-        self.dir.join(key)
+    /// Resolve a key to its on-disk path under `dir`, or `None` when the key
+    /// could name anything outside `dir`.
+    ///
+    /// `PathBuf::join` is not a containment check: joining an absolute key
+    /// (`/etc/passwd`) REPLACES the base, and `..` climbs out of it. Every
+    /// read, write, stat and delete goes through here, so this is the one
+    /// place the storage root is enforced, whatever the caller validated
+    /// (a key stored before 0.0.14 never passed the write-path key rules).
+    /// Only plain relative components are accepted: no root, no prefix, no
+    /// `.`/`..`, no backslash, no NUL or other control character, not empty.
+    fn path_for(&self, key: &str) -> Option<PathBuf> {
+        use std::path::Component;
+        if key.is_empty() || key.contains('\\') || key.chars().any(char::is_control) {
+            return None;
+        }
+        let relative = Path::new(key);
+        if !relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+        {
+            return None;
+        }
+        Some(self.dir.join(relative))
+    }
+
+    /// [`path_for`](Self::path_for) for a write: a key that escapes the root
+    /// is an error, never a write somewhere else.
+    fn write_path_for(&self, key: &str) -> Result<PathBuf, StorageError> {
+        self.path_for(key).ok_or_else(|| {
+            StorageError::Backend(format!(
+                "storage key `{key}` is not a plain relative path under the storage root"
+            ))
+        })
     }
 }
 
@@ -531,7 +561,7 @@ impl Storage for FsStorage {
         // serving reads the extension, not a stored type.
         let (safe_name, _) = neutralised_upload(filename, _content_type);
         let key = format!("{}-{safe_name}", uuid::Uuid::new_v4());
-        let path = self.path_for(&key);
+        let path = self.write_path_for(&key)?;
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
@@ -550,7 +580,7 @@ impl Storage for FsStorage {
         _content_type: &str,
         bytes: &[u8],
     ) -> Result<StoredFile, StorageError> {
-        let path = self.path_for(key);
+        let path = self.write_path_for(key)?;
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
@@ -563,7 +593,11 @@ impl Storage for FsStorage {
     }
 
     async fn retrieve(&self, key: &str) -> Result<Vec<u8>, StorageError> {
-        match tokio::fs::read(self.path_for(key)).await {
+        // A key that escapes the root names nothing this storage holds.
+        let Some(path) = self.path_for(key) else {
+            return Err(StorageError::NotFound);
+        };
+        match tokio::fs::read(path).await {
             Ok(bytes) => Ok(bytes),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(StorageError::NotFound),
             Err(e) => Err(StorageError::Io(e)),
@@ -590,7 +624,7 @@ impl Storage for FsStorage {
         // name>`) can't drift between the buffered and streaming paths.
         let (safe_name, _) = neutralised_upload(filename, _content_type);
         let key = format!("{}-{safe_name}", uuid::Uuid::new_v4());
-        let path = self.path_for(&key);
+        let path = self.write_path_for(&key)?;
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
@@ -627,7 +661,10 @@ impl Storage for FsStorage {
     /// never loading the whole blob into memory. Maps a missing key to
     /// [`StorageError::NotFound`].
     async fn retrieve_stream(&self, key: &str) -> Result<ByteStream, StorageError> {
-        let file = match tokio::fs::File::open(self.path_for(key)).await {
+        let Some(path) = self.path_for(key) else {
+            return Err(StorageError::NotFound);
+        };
+        let file = match tokio::fs::File::open(path).await {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Err(StorageError::NotFound);
@@ -648,7 +685,7 @@ impl Storage for FsStorage {
         _content_type: &str,
         bytes: &[u8],
     ) -> Result<StoredFile, StorageError> {
-        let path = self.path_for(key);
+        let path = self.write_path_for(key)?;
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
@@ -663,7 +700,10 @@ impl Storage for FsStorage {
 
     /// Cheap presence check via a filesystem stat — never reads the blob.
     async fn exists(&self, key: &str) -> Result<bool, StorageError> {
-        match tokio::fs::metadata(self.path_for(key)).await {
+        let Some(path) = self.path_for(key) else {
+            return Ok(false);
+        };
+        match tokio::fs::metadata(path).await {
             Ok(_) => Ok(true),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(StorageError::Io(e)),
@@ -671,7 +711,12 @@ impl Storage for FsStorage {
     }
 
     async fn delete(&self, key: &str) -> Result<(), StorageError> {
-        match tokio::fs::remove_file(self.path_for(key)).await {
+        // Never delete outside the root: a stored value that escapes it (a key
+        // written before 0.0.14's write-path checks) is simply not ours.
+        let Some(path) = self.path_for(key) else {
+            return Err(StorageError::NotFound);
+        };
+        match tokio::fs::remove_file(path).await {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(StorageError::NotFound),
             Err(e) => Err(StorageError::Io(e)),

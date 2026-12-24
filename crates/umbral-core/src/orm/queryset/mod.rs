@@ -4532,6 +4532,15 @@ impl<T: Model> QuerySet<T> {
     /// false, actor }` when at least one row matched. Per-row
     /// `pre_save` / `post_save` are NOT fired — use [`Manager::save`]
     /// when per-row signal semantics are required.
+    ///
+    /// **The unchecked bulk write (gaps8 #115).** Values here are the
+    /// program's own, not a client's, so the pre-write checks that every
+    /// client-input write runs (required and blank, `choices`, text
+    /// length, numeric bounds, text format, foreign-key existence) do not
+    /// run: each value is only converted to its column's type, and the
+    /// database's own constraints are the last word. Never pass request
+    /// input through it; send that through `DynQuerySet::update_json` or
+    /// `update_form`, which run the checks.
     pub async fn update_values(
         self,
         values: serde_json::Map<String, serde_json::Value>,

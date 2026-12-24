@@ -26,7 +26,7 @@ let app = App::builder()
     .build()?;
 ```
 
-Running `migrate` after registration creates the `auth_user` and `auth_token` tables.
+Running `migrate` after registration creates the `auth_user`, `auth_token` and `auth_challenge` tables.
 
 ## Reserved table names
 
@@ -34,16 +34,22 @@ Built-in Umbral plugins claim a small set of table names when registered:
 
 | Plugin | Reserved tables |
 |---|---|
-| `umbral-auth` | `auth_user`, `auth_token` |
+| `umbral-auth` | `auth_user`, `auth_token`, `auth_challenge` |
 | `umbral-sessions` | `session` |
-| `umbral-permissions` | `permissions_group`, `permissions_permission`, `permissions_user_group`, `permissions_group_permission`, `permissions_user_permission` |
+| `umbral-permissions` | `permissions_contenttype`, `permissions_permission`, `permissions_group`, `permissions_usergroup`, `permissions_userpermission`, `permissions_objectpermission`, plus the auto-generated junction `permissions_group_permissions` |
+| `umbral-admin` | `admin_user_pref`, `admin_audit_log` |
 | `umbral-storage` | `media_file` |
 | `umbral-logs` | `logs_requestlog` |
 | `umbral-tenants` | `tenant` |
-| `umbral-tasks` | `umbral_tasks_job`, `umbral_tasks_cron` |
+| `umbral-oauth` | `social_account` |
+| `umbral-tasks` | `task_row`, `periodic_task` |
 | `umbral-core` (audited models) | `umbral_audit` |
 
 If an application model would generate the same snake-case table name (for example a custom `struct AuthToken`), override its table name with `#[umbral(table = "app_auth_token")]`. `App::build()` catches table collisions immediately at startup with `BuildError::DuplicateTableName` instead of failing later during `migrate`.
+
+Every table in this list is marked `#[umbral(internal)]`, so `RestPlugin` does not serve it unless you name it with `.expose([...])`; see [Model exposure](/docs/v0.0.1/rest/exposure) and [Internal models](/docs/v0.0.1/orm/internal-models).
+
+The two digest columns, `auth_token.key_hash` and `auth_challenge.secret_hash`, are also marked `#[umbral(secret)]`: they never appear in a REST, GraphQL, OpenAPI or admin response, and a filter, search or ordering on them is refused (a REST filter answers 400 `unknown field`). That matters most for `auth_challenge`, because an email-verification code is a six-digit value whose digest could be recovered offline; a password-reset token is 256 bits and was never at risk.
 
 ## The AuthUser model
 
@@ -143,6 +149,11 @@ cargo run -- createsuperuser --username admin --email admin@example.com --noinpu
 | `disable_password_validation()` | Explicit opt-out: install an empty policy so no validation runs. |
 | `login_throttle(max, window)` / `register_throttle(max, window)` | Tune the login / register rate-limit budgets. |
 | `disable_throttle()` | Explicit opt-out: turn login + register throttling off entirely. |
+| `token_ttl(Option<Duration>)` / `token_lifetime(idle, max_age)` | Bearer-token lifetime: 30 days by default; `None` for tokens that never expire; `token_lifetime` adds an idle timeout. See [Bearer tokens](/docs/v0.0.1/auth/bearer-tokens). |
+| `username_pattern(regex)` | Replace the signup username rule (default 2-40 characters of letters, digits, `_`, `.`, `-`). An invalid regex stops the app at boot. |
+| `revoke_other_sessions_on_password_change(bool)` | Whether `POST /change-password` ends the user's other sessions and tokens (default `true`). |
+| `password_attempt_throttle(max, window)` | Failed current-password budget for `POST /change-password` (default 5 per 15 minutes). |
+| `with_user_identity_cache()` / `user_identity_cache(config)` | Cache the slim user projection so an authenticated request needs no auth query on a hit; off by default. See [Cached session store](/docs/v0.0.1/sessions/cached-store). |
 
 Password strength and rate limiting are both **on by default** and run at the registration / login boundary, not in the low-level creation helpers. Full coverage of the validators, the throttle budgets, and the opt-outs is on the [Users and passwords](/docs/v0.0.1/auth/users-and-passwords) page.
 

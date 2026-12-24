@@ -68,8 +68,8 @@ describe("the Dashboard on a saved layout", () => {
     // The fixture was generated with `daily` resized to 12 columns and `orders` to 6: each differs from its default.
     for (const entry of catalog) {
       const tile = await screen.findByRole("region", { name: entry.title });
-      expect(tile).toHaveClass(`lg:col-span-${entry.span.cols}`);
-      if (entry.span.cols !== entry.default_span.cols) expect(tile).not.toHaveClass(`lg:col-span-${entry.default_span.cols}`);
+      expect(tile).toHaveClass(`@4xl/grid:col-span-${entry.span.cols}`);
+      if (entry.span.cols !== entry.default_span.cols) expect(tile).not.toHaveClass(`@4xl/grid:col-span-${entry.default_span.cols}`);
     }
   });
 
@@ -310,11 +310,11 @@ describe("the audit log on the server's real events", () => {
     const shown = detail.changes.filter((change) => !("redacted" in change));
     const table = screen.getByRole("table", { name: "" });
     for (const change of shown) {
-      const row = within(table).getByText(String(change["field"])).closest("tr")!;
+      const row = within(table).getByText(String(change["label"])).closest("tr")!;
       expect(within(row).getByText("Not recorded")).toBeInTheDocument();
     }
     for (const change of detail.changes.filter((c) => "redacted" in c)) {
-      expect(within(within(table).getByText(String(change["field"])).closest("tr")!).getByText("Changed. Value not recorded.")).toBeInTheDocument();
+      expect(within(within(table).getByText(String(change["label"])).closest("tr")!).getByText("Hidden. This field's values are never recorded.")).toBeInTheDocument();
     }
   });
 
@@ -326,14 +326,15 @@ describe("the audit log on the server's real events", () => {
 
   it("an erased event says so and shows no note", async () => {
     renderApp({ api: audit(), entries: ["/staff/app/system/audit?entry=6"] });
-    expect(await screen.findByText("Values erased.")).toBeInTheDocument();
+    expect(await screen.findByText("The values of this entry were erased for privacy.")).toBeInTheDocument();
     expect(screen.queryByText("The new values were not recorded for this change.")).not.toBeInTheDocument();
   });
 
   it("an ordinary update shows its before and after values", async () => {
     renderApp({ api: audit(), entries: ["/staff/app/system/audit?entry=2"] });
-    const change = (fixture("audit.detail").body as { changes: Array<{ field: string; before: string; after: string }> }).changes[0]!;
-    const row = (await screen.findByText(change.field)).closest("tr")!;
+    const change = (fixture("audit.detail").body as { changes: Array<{ field: string; label: string; before: string; after: string }> }).changes[0]!;
+    // The list's Changes cell names the field too; the sheet's change table is the one under test.
+    const row = (await within(await screen.findByRole("dialog")).findByText(change.label)).closest("tr")!;
     expect(within(row).getByText(change.before)).toBeInTheDocument();
     expect(within(row).getByText(change.after)).toBeInTheDocument();
   });
@@ -492,10 +493,12 @@ describe("a custom view on the server's real answers", () => {
     expect(screen.getByText(body<{ error: { message: string } }>("views.forbidden").error.message)).toBeInTheDocument();
   });
 
-  it("says a page that does not exist is not found, in the server's words", async () => {
+  it("says a page that does not exist is not found, in the admin's own words and not the server's", async () => {
     renderApp({ api: signedInServer({ "GET /staff/api/views/no/such/view": () => reply("views.not_found") }), entries: ["/staff/app/views/no/such/view"] });
-    expect(await screen.findByText("Not found")).toBeInTheDocument();
-    expect(screen.getByText(body<{ error: { message: string } }>("views.not_found").error.message)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Not found" })).toBeInTheDocument();
+    expect(screen.getByText("There is nothing at this address.")).toBeInTheDocument();
+    // The fixture's sentence names the view in backticks ("There is no view `no/such/view`."): the screen does not carry it.
+    expect(screen.queryByText(body<{ error: { message: string } }>("views.not_found").error.message)).not.toBeInTheDocument();
   });
 
   it("with one section there is no heading, and two sections with the same title stay two", async () => {

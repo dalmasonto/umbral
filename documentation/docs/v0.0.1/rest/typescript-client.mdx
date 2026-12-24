@@ -158,7 +158,7 @@ The `id` in `get` / `update` / `delete` is **the model's own primary-key type** 
 The list builder exposes exactly the paging controls your paginator reads, and `list()` returns the envelope your paginator emits — both typed:
 
 <Tabs>
-  <Tab title="Page number">
+  <Tab label="Page number">
     ```ts
     const page = await api.from("post").page(2).pageSize(50).list();
     page.results;        // Post[]
@@ -166,14 +166,14 @@ The list builder exposes exactly the paging controls your paginator reads, and `
     page.next;           // number | null  — next page, or null on the last
     ```
   </Tab>
-  <Tab title="Limit / offset">
+  <Tab label="Limit / offset">
     ```ts
     const page = await api.from("post").limit(50).offset(100).list();
     page.results;
     page.count;          // total matching rows
     ```
   </Tab>
-  <Tab title="Custom (cursor)">
+  <Tab label="Custom (cursor)">
     ```ts
     // A custom paginator that declared its shape emits its own methods + keys.
     const page = await api.from("post").cursor(token).pageSize(50).list();

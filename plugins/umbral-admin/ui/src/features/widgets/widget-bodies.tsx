@@ -210,6 +210,9 @@ function TableBody({ payload }: { payload: TablePayload }) {
   // other column keeps its content's width, so a status or a number is never cut. There is no width in characters or pixels, so the table
   // is never wider than its card, at any width (D7: a 32-character cap could not shrink, and pushed the Total column out of a 304px card).
   const textColumn = payload.columns.find((column) => !right.has(column.key))?.key;
+  // 16px on the table's outer edges, so the first column lines up with the tile's title, and 8px between columns: that returns 32px to a
+  // three-column table, which is what "CANCEL-005" needs to fit a 304px tile (D8). A one-column table has no inner edge.
+  const padding = (index: number) => (payload.columns.length === 1 ? "px-4" : index === 0 ? "pl-4 pr-2" : index === payload.columns.length - 1 ? "pl-2 pr-4" : "px-2");
   const cell = (value: unknown, flexes: boolean) => {
     if (value === null || value === undefined) return <span className="text-muted-foreground">—</span>;
     const text = typeof value === "number" ? formatNumber(value) : typeof value === "object" ? JSON.stringify(value) : String(value);
@@ -226,8 +229,8 @@ function TableBody({ payload }: { payload: TablePayload }) {
       <table className="w-full text-left text-sm">
         <thead>
           <tr className="border-y border-border bg-muted/40 text-xs text-muted-foreground">
-            {payload.columns.map((column) => (
-              <th key={column.key} scope="col" className={cn("h-9 px-4 font-medium", right.has(column.key) && "text-right")}>
+            {payload.columns.map((column, index) => (
+              <th key={column.key} scope="col" className={cn("h-9 font-medium", padding(index), right.has(column.key) && "text-right")}>
                 {column.label}
               </th>
             ))}
@@ -236,8 +239,8 @@ function TableBody({ payload }: { payload: TablePayload }) {
         <tbody>
           {payload.rows.map((row, index) => (
             <tr key={index} className="border-b border-border last:border-0">
-              {payload.columns.map((column) => (
-                <td key={column.key} className={cn("px-4 py-2", right.has(column.key) && "text-right tabular-nums", column.key === textColumn ? "w-full max-w-0" : "whitespace-nowrap")}>
+              {payload.columns.map((column, index) => (
+                <td key={column.key} className={cn("py-2", padding(index), right.has(column.key) && "text-right tabular-nums", column.key === textColumn ? "w-full max-w-0" : "whitespace-nowrap")}>
                   {cell(row[column.key], column.key === textColumn)}
                 </td>
               ))}

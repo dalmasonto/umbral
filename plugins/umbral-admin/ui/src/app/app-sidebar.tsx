@@ -33,6 +33,7 @@ import { useNav } from "@/app/nav";
 import { useBootstrapData, useLogout } from "@/app/session";
 import type { NavApp, NavModel, NavViewGroup } from "@/lib/api-types";
 import { paths } from "@/lib/links";
+import { siteTitle } from "@/lib/branding";
 import { isThemeChoice } from "@/lib/theme";
 import { useTheme } from "@/lib/theme-provider";
 import { cn } from "@/lib/utils";
@@ -298,7 +299,7 @@ export function AppSidebar() {
           </span>
           <span className="min-w-0 leading-tight">
             <span className="block truncate text-sm font-semibold tracking-tight" translate="no">
-              {branding.site_title || "umbral admin"}
+              {siteTitle(branding)}
             </span>
             {branding.version_label && <span className="block truncate text-xs text-muted-foreground">{branding.version_label}</span>}
           </span>

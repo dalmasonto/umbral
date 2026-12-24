@@ -17,7 +17,7 @@ Once resolved, the version is exposed on the request context (`RequestContext::v
 ## The two schemes
 
 <Tabs>
-<Tab title="URL path">
+<Tab label="URL path">
 
 `VersioningScheme::url_path()` puts the version in the path, right after the base path: `/api/v1/<table>/`. The resource route-set mounts under `{base}/{version}/...` for **each** allowed version, so `/api/v1/post/` and `/api/v2/post/` both resolve when both are allowed.
 
@@ -35,7 +35,7 @@ RestPlugin::default().versioning(
 ```
 
 </Tab>
-<Tab title="Accept header">
+<Tab label="Accept header">
 
 `VersioningScheme::accept_header()` keeps paths unversioned (`/api/<table>/`) and reads the version from the `Accept` header's media-type `version` parameter:
 

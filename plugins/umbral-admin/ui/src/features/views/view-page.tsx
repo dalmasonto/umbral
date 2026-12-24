@@ -3,6 +3,7 @@ import { Icon } from "@/components/icon";
 import { QueryBoundary } from "@/components/query-boundary";
 import { EmptyState, LoadingState } from "@/components/states";
 import { WidgetCard } from "@/features/dashboard/widget-card";
+import { NotFoundPage } from "@/features/not-found/not-found-page";
 import { useCustomView } from "@/features/views/api";
 import { SectionGrid } from "@/features/widgets/section-grid";
 import type { CustomView } from "@/lib/api-types";
@@ -36,6 +37,7 @@ export function ViewPage() {
       <QueryBoundary
         query={query}
         what="This page"
+        notFound={<NotFoundPage />}
         loading={<LoadingState label="Loading the page" rows={3} />}
         isEmpty={(view) => view.sections.every((section) => section.widgets.length === 0)}
         empty={<EmptyState icon="layout-dashboard" title="Nothing to show here" description="This page has no widgets, or none of them is open to your account." />}

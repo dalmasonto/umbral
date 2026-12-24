@@ -52,7 +52,7 @@ A client then subscribes to `post:42` to follow just that post. The computed gro
 The projection is the core safety control. There are three modes:
 
 <Tabs>
-<Tab title="Whitelist (recommended)">
+<Tab label="Whitelist (recommended)">
 
 `.fields(&[...])` lists exactly the columns to include. Every other key in the row - including secrets you never list - is dropped:
 
@@ -61,7 +61,7 @@ Expose::to_group("public:posts").fields(&["id", "title", "slug"])
 ```
 
 </Tab>
-<Tab title="Id-only (the default)">
+<Tab label="Id-only (the default)">
 
 If you call neither `.fields(...)` nor `.all_fields()`, the payload carries the **primary key alone**. The client treats it as "row N changed - refetch it through your normal authorized endpoint" (the notify-then-refetch pattern):
 
@@ -70,7 +70,7 @@ Expose::to_group("public:posts")   // payload is { "id": <pk> }
 ```
 
 </Tab>
-<Tab title="All fields (explicit opt-in)">
+<Tab label="All fields (explicit opt-in)">
 
 `.all_fields()` broadcasts the entire row. It's conspicuously named so it can't happen by accident - by calling it you knowingly accept that every column reaches every subscriber:
 

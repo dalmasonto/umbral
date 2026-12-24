@@ -38,6 +38,28 @@ let store = CachedDbStore::new(SessionCacheConfig {
 });
 ```
 
+## Pair it with the user identity cache
+
+The session read is one of two lookups on an authenticated request. The other loads the user row to build the caller's identity and check `is_active`. `AuthPlugin::with_user_identity_cache()` caches a slim projection of that row (the id plus `is_active`, `is_staff` and `is_superuser`), so with both caches a cache hit costs **no database queries for authentication**:
+
+```rust
+use std::time::Duration;
+use umbral_auth::{AuthPlugin, AuthUser, UserIdentityCacheConfig};
+use umbral_sessions::{CachedDbStore, SessionsPlugin};
+
+App::builder()
+    .plugin(SessionsPlugin::default().store(CachedDbStore::default()))
+    .plugin(AuthPlugin::<AuthUser>::default().with_user_identity_cache())
+    // or tune it: TTL and capacity
+    // .plugin(AuthPlugin::<AuthUser>::default().user_identity_cache(UserIdentityCacheConfig {
+    //     ttl: Duration::from_secs(60),
+    //     max_entries: 10_000,
+    // }))
+    .build()?;
+```
+
+It is **off by default** and follows the same two rules as the session cache. The ORM's save and delete signals for the user table (single-row and bulk) evict an entry the instant the change goes through the ORM, so deactivating a user, changing their role or password, or deleting them takes effect on the next request in that process. A **60 second TTL** (10,000 entries) bounds everything the signals cannot see: a write from another process or raw SQL. With several processes, a deactivated user can stay authenticated in the others for up to that TTL, and a revoked session for up to the session cache's TTL (5 minutes by default), so keep both short if you need prompt revocation across processes.
+
 ## When not to use it
 
 - **Multiple app processes sharing one sessions table**: each process caches independently; a write in process A invalidates A immediately and reaches B only after B's TTL. Use a short TTL, or the `RedisStore` (feature `redis`) for cross-process correctness.
