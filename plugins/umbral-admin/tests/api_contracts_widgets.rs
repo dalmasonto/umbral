@@ -18,7 +18,7 @@ mod api_support;
 use api_support::{Contracts, signed_in, sqlite_pool};
 
 use umbral_admin::{
-    AdminPlugin, BarPayload, CardPayload, CardState, ChartPoint, FeedItem, FeedPayload,
+    AdminPlugin, BarPayload, CardPayload, CardState, ChartPoint, ColumnKind, FeedItem, FeedPayload,
     LinePayload, RadialPayload, Series, StatusTone, TableColumn, TablePayload, Widget,
     WidgetDataFn, WidgetKind, WidgetPayload, admin_model_url, admin_system_url,
 };
@@ -49,10 +49,6 @@ fn points(pairs: &[(&str, f64)]) -> Vec<ChartPoint> {
 }
 
 fn widgets() -> Vec<Widget> {
-    let column = |key: &str, label: &str| TableColumn {
-        key: key.to_string(),
-        label: label.to_string(),
-    };
     vec![
         // A card's title is its link.
         fixed(
@@ -181,7 +177,10 @@ fn widgets() -> Vec<Widget> {
             WidgetKind::Table,
             WidgetPayload::Table(
                 TablePayload::new(
-                    vec![column("username", "User"), column("joined", "Joined")],
+                    vec![
+                        TableColumn::new("username", "User"),
+                        TableColumn::new("joined", "Joined").kind(ColumnKind::Date),
+                    ],
                     vec![
                         serde_json::json!({ "username": "ada", "joined": "2026-12-23 10:00 UTC" }),
                     ],

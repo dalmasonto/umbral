@@ -45,7 +45,7 @@ use crate::permcheck::{AdminPerms, viewable_tables, viewer_codenames};
 #[cfg(test)]
 use crate::widgets::WidgetStatus;
 use crate::widgets::{
-    BarPayload, CardPayload, CardState, ChartPoint, FeedItem, FeedPayload, LinePayload,
+    BarPayload, CardPayload, CardState, ChartPoint, ColumnKind, FeedItem, FeedPayload, LinePayload,
     RadialPayload, Series, StatusTone, TableColumn, TablePayload, Widget, WidgetDataFn, WidgetKind,
     WidgetPayload, WidgetSection, format_thousands,
 };
@@ -560,16 +560,13 @@ pub fn recent_signups() -> DefaultWidget {
                         Vec::new()
                     }
                 };
-                let column = |key: &str, label: &str| TableColumn {
-                    key: key.to_string(),
-                    label: label.to_string(),
-                };
                 WidgetPayload::Table(
                     TablePayload::new(
                         vec![
-                            column("username", "User"),
-                            column("email", "Email"),
-                            column("joined", "Joined"),
+                            TableColumn::new("username", "User"),
+                            TableColumn::new("email", "Email"),
+                            // A time: the table never wraps or cuts it.
+                            TableColumn::new("joined", "Joined").kind(ColumnKind::Date),
                         ],
                         rows,
                     )

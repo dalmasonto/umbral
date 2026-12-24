@@ -441,6 +441,15 @@ async fn recent_signups_lists_the_newest_first_and_links_to_all_of_them() {
         .map(|c| c["key"].as_str().unwrap())
         .collect();
     assert_eq!(columns, ["username", "email", "joined"]);
+    // Each column says what it holds, so the client never guesses from the value: names and
+    // addresses are text, the join time is a date. Read from the served JSON, not the struct.
+    let kinds: Vec<&str> = p["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["kind"].as_str().expect("every column names its kind"))
+        .collect();
+    assert_eq!(kinds, ["text", "text", "date"]);
     let rows = p["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 6);
     assert_eq!(
