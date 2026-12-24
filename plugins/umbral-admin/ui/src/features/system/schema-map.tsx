@@ -80,7 +80,9 @@ export function SchemaMap({ schema, href }: { schema: SchemaModel; href: (table:
   const lines = sqlColumnLines(schema, backend);
   // Said in words, so which dialect is on screen is never told by colour alone.
   const usedHere = backend === schema.active_backend ? "Used by this app" : "For comparison";
-  const closeSql = schema.close.sql[backend].split("\n");
+  const statement = sqlText(schema, backend);
+  // Why there is no CREATE TABLE on this database: a view is its SELECT; otherwise the database cannot store a column.
+  const noTable = schema.model.view ? "A view: its columns come from its SELECT, not a CREATE TABLE." : `${BACKEND_LABEL[backend]} cannot create this table as declared.`;
 
   const toggle = (
     <div role="group" aria-label="Database" className="inline-flex h-7 shrink-0 items-center rounded-md border border-input bg-background p-0.5">
@@ -119,7 +121,7 @@ export function SchemaMap({ schema, href }: { schema: SchemaModel; href: (table:
             usedHere,
             <>
               {toggle}
-              <CopyButton what="CREATE TABLE statement" text={sqlText(schema, backend)} />
+              {statement && <CopyButton what="CREATE TABLE statement" text={statement} />}
             </>,
           )}
           {head(TS, "TypeScript", "What typegen writes", <CopyButton what="TypeScript type" text={tsText(schema)} />)}
@@ -135,7 +137,7 @@ export function SchemaMap({ schema, href }: { schema: SchemaModel; href: (table:
         <Row
           className="items-end"
           rust={<code className={CODE}>{schema.open.rust.map((line, i) => (i === schema.open.rust.length - 1 ? line : muted(`${line}\n`)))}</code>}
-          sql={<code className={CODE}>{schema.open.sql[backend]}</code>}
+          sql={schema.open.sql?.[backend] ? <code className={CODE}>{schema.open.sql[backend]}</code> : <code className={cn(CODE, "text-muted-foreground")}>-- {noTable}</code>}
           ts={<code className={CODE}>{schema.open.ts}</code>}
         />
         {schema.fields.map((field) => (
@@ -149,7 +151,7 @@ export function SchemaMap({ schema, href }: { schema: SchemaModel; href: (table:
               </code>
             }
             sql={
-              field.sql ? (
+              lines.has(field.name) ? (
                 <code className={cn(CODE, "lg:pl-4")}>{lines.get(field.name)}</code>
               ) : (
                 <code className={cn(CODE, "text-muted-foreground lg:pl-4")}>-- {field.sql_note ?? "no column"}</code>
@@ -164,16 +166,13 @@ export function SchemaMap({ schema, href }: { schema: SchemaModel; href: (table:
         ))}
         <Row
           rust={<code className={CODE}>{schema.close.rust}</code>}
-          sql={
-            <code className={CODE}>
-              {closeSql.slice(0, -1).map((line, i, table) => `  ${line}${i < table.length - 1 ? "," : ""}\n`)}
-              {closeSql[closeSql.length - 1]}
-            </code>
-          }
+          sql={<code className={CODE}>{schema.close.sql?.[backend] ?? ""}</code>}
           ts={<code className={CODE}>{schema.close.ts}</code>}
         />
         <p className="border-t border-border px-4 py-2.5 text-xs text-muted-foreground">
           Rendered from the model registry and the migration engine, not copied from your source file. The SQL is what migrate runs. Comments, other derives and methods are not shown.
+          {schema.model.hidden_columns > 0 &&
+            ` ${schema.model.hidden_columns} secret or private ${schema.model.hidden_columns === 1 ? "column is" : "columns are"} left out, so the statement is not the whole table.`}
         </p>
       </section>
 

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SchemaGraph, SchemaModel, SchemaViews } from "@/lib/api-types";
 import { superuserBootstrap, json, renderApp, signedInServer } from "@/__tests__/harness";
+import { fixture } from "@/__tests__/fixtures";
 import { sqlColumnLines, sqlText, splitTarget } from "@/features/system/schema-text";
 import { incomingOf, modelsInScope, mostRelated, outgoingKind, incomingKind, relationsInScope } from "@/features/system/schema-relations";
 
@@ -37,7 +38,7 @@ describe("reading the graph", () => {
 const superuser = superuserBootstrap();
 /** A model's schema as the server sends it: the shape of `GET /schema/models/{table}`. */
 export const membershipSchema: SchemaModel = {
-  model: { name: "Membership", label: "Memberships", table: "membership", plugin: "club", database: "default", audited: true, soft_delete: false, view: false },
+  model: { name: "Membership", label: "Memberships", table: "membership", plugin: "club", database: "default", audited: true, soft_delete: false, view: false, hidden_columns: 0 },
   backends: ["postgres", "sqlite"],
   active_backend: "postgres",
   open: {
@@ -314,16 +315,63 @@ describe("a model as Rust, SQL and TypeScript", () => {
 });
 
 describe("the CREATE TABLE text", () => {
-  it("puts table-level lines after the last column, each separated by a comma, before the closing paren", () => {
-    const withUnique: SchemaModel = { ...membershipSchema, close: { ...membershipSchema.close, sql: { postgres: 'UNIQUE ("account", "tier")\n);', sqlite: ");" } } };
-    expect(sqlText(withUnique, "postgres").endsWith('  "joined_at" timestamptz NOT NULL,\n  UNIQUE ("account", "tier")\n);')).toBe(true);
-    expect(sqlColumnLines(withUnique, "postgres").get("joined_at")).toBe('"joined_at" timestamptz NOT NULL,');
-    expect(sqlColumnLines(withUnique, "sqlite").get("joined_at")).toBe('"joined_at" timestamp_with_timezone_text NOT NULL');
+  it("draws the statements after the table verbatim, and skips a column one database cannot store, fixing the commas", () => {
+    const decimalField = { ...membershipSchema.fields[5]!, name: "price", sql: { postgres: '"price" numeric(10, 2) NOT NULL', sqlite: null }, sql_type: { postgres: "numeric(10, 2)", sqlite: null }, sql_note: "SQLite cannot store this column." };
+    const m: SchemaModel = {
+      ...membershipSchema,
+      fields: [...membershipSchema.fields, decimalField],
+      close: { ...membershipSchema.close, sql: { postgres: ');\nCREATE INDEX IF NOT EXISTS "idx_m_account" ON "membership" ("account");', sqlite: null } },
+      open: { ...membershipSchema.open, sql: { postgres: 'CREATE TABLE "membership" (', sqlite: null } },
+    };
+    expect(sqlText(m, "postgres")!.endsWith('  "joined_at" timestamptz NOT NULL,\n  "price" numeric(10, 2) NOT NULL\n);\nCREATE INDEX IF NOT EXISTS "idx_m_account" ON "membership" ("account");')).toBe(true);
+    expect(sqlText(m, "sqlite")).toBeNull();
+    // On SQLite the decimal column is absent, so joined_at is the last column there and has no comma.
+    expect(sqlColumnLines(m, "sqlite").get("joined_at")).toBe('"joined_at" timestamp_with_timezone_text NOT NULL');
+    expect(sqlColumnLines(m, "postgres").get("joined_at")).toBe('"joined_at" timestamptz NOT NULL,');
   });
 
   it("splits a Rust type around the model it names, and leaves a plain type alone", () => {
     expect(splitTarget("ForeignKey<Account>")).toEqual(["ForeignKey<", "Account", ">"]);
-    expect(splitTarget("Option<ForeignKey<Account>>")).toEqual(["Option<", "ForeignKey<Account>", ">"]);
+    expect(splitTarget("Option<ForeignKey<Account>>")).toEqual(["Option<ForeignKey<", "Account", ">>"]);
     expect(splitTarget("i64")).toBeNull();
+  });
+});
+
+describe("the server's real schema response (contract fixture schema.model_ctpost)", () => {
+  const real = (fixture("schema.model_ctpost") as { body: SchemaModel }).body;
+  const ctGraph: SchemaGraph = {
+    nodes: [node("ctpost", "Ct posts", "app"), node("ctauthor", "Ct authors", "app"), node("ctvault", "Ct vaults", "app"), node("cttag", "Ct tags", "app")],
+    edges: [{ from: "ctpost", field: "author", to: "ctauthor", kind: "fk", nullable: false, on_delete: "cascade" }],
+  };
+  const api = () =>
+    server({
+      "GET /staff/api/schema/graph": () => json(200, ctGraph),
+      "GET /staff/api/schema/models/ctpost": () => json(200, real),
+    });
+
+  it("assembles exactly the statements migrate runs, indexes after the table", () => {
+    expect(sqlText(real, "sqlite")).toBe(
+      [
+        'CREATE TABLE "ctpost" (',
+        '  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,',
+        '  "title" text NOT NULL,',
+        '  "author" text NOT NULL REFERENCES "ctauthor"("slug"),',
+        '  "vault" bigint REFERENCES "ctvault"("id")',
+        ");",
+        'CREATE INDEX IF NOT EXISTS "idx_ctpost_author" ON "ctpost" ("author");',
+        'CREATE INDEX IF NOT EXISTS "idx_ctpost_vault" ON "ctpost" ("vault");',
+      ].join("\n"),
+    );
+  });
+
+  it("draws it: SQLite first as the app's database, the inner model of an optional key as the link, and the left-out column said", async () => {
+    renderApp({ api: api(), entries: ["/staff/app/system/schema?model=ctpost"] });
+    const mapping = await screen.findByRole("region", { name: "Type mapping" });
+    // The switch is drawn for the wide and the narrow layout; CSS shows one. Both say SQLite is on.
+    for (const sqlite of within(mapping).getAllByRole("button", { name: "SQLite" })) expect(sqlite).toHaveAttribute("aria-pressed", "true");
+    expect(within(mapping).getByRole("link", { name: "CtVault" })).toHaveAttribute("href", "/staff/app/system/schema?model=ctvault");
+    expect(within(mapping).getByText('-- Stored in the join table "ctpost_tags", not in a column here.')).toBeInTheDocument();
+    expect(within(mapping).getByText(/1 secret or private column is left out/)).toBeInTheDocument();
+    expect(within(mapping).getByText(/CREATE INDEX IF NOT EXISTS "idx_ctpost_vault"/)).toBeInTheDocument();
   });
 });

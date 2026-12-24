@@ -831,7 +831,8 @@ export interface SchemaViews {
 
 /** The two SQL dialects umbral renders. */
 export type SqlBackend = "postgres" | "sqlite";
-type PerBackend = Record<SqlBackend, string>;
+/** One text per database; null where that database has none (SQLite cannot store a decimal; a view has no CREATE TABLE). */
+type PerBackend = Record<SqlBackend, string | null>;
 /** A model a schema text names, which opens that model on the Schema screen. */
 export interface SchemaTarget {
   table: string;
@@ -844,19 +845,31 @@ export interface SchemaTarget {
  * engine, never read from the database.
  */
 export interface SchemaModel {
-  model: { name: string; label: string; table: string; plugin: string; database: string; audited: boolean; soft_delete: boolean; view: boolean };
+  model: {
+    name: string;
+    label: string;
+    table: string;
+    plugin: string;
+    database: string;
+    audited: boolean;
+    soft_delete: boolean;
+    view: boolean;
+    /** Secret or private columns left out of every text here, so a copied statement is not the whole table. */
+    hidden_columns: number;
+  };
   backends: SqlBackend[];
   /** The database this app runs on: its SQL is shown first and marked "Used by this app". */
   active_backend: SqlBackend;
-  open: { rust: string[]; sql: PerBackend; ts: string };
-  /** `close.sql` may carry table-level lines before `);`, separated by newlines. */
-  close: { rust: string; sql: PerBackend; ts: string };
+  /** `open.sql` is `CREATE TABLE "t" (`, preceded by any statement the table needs first (`CREATE EXTENSION ...;`). */
+  open: { rust: string[]; sql: PerBackend | null; ts: string };
+  /** `close.sql` is `);`, then the statements that follow the table (indexes, comments), one per line. Drawn verbatim. */
+  close: { rust: string; sql: PerBackend | null; ts: string };
   fields: Array<{
     name: string;
     rust: { attrs: string[]; type: string; target: SchemaTarget | null };
-    /** The whole column definition, quoted name included, no trailing comma. Null: the field has no column (many to many). */
+    /** The whole column definition, quoted name included, no trailing comma. Null: no column (many to many, a view). */
     sql: PerBackend | null;
-    /** Why there is no column, e.g. the join table's name. */
+    /** Why a database has no column for it: the join table, a type that database cannot store, a view. */
     sql_note: string | null;
     /** The TypeScript type alone, without the name. */
     ts: string;
