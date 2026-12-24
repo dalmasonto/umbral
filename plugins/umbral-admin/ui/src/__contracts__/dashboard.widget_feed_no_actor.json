@@ -1,0 +1,32 @@
+{
+  "body": {
+    "exportable": false,
+    "filters": [],
+    "key": "feed_no_actor",
+    "kind": "feed",
+    "payload": {
+      "items": [
+        {
+          "actor": "",
+          "at": "<timestamp>",
+          "object": "note #2",
+          "object_link": "/admin/models/note/2",
+          "verb": "created"
+        },
+        {
+          "actor": "ada",
+          "at": "<timestamp>",
+          "object": "note #1",
+          "object_link": null,
+          "verb": "deleted"
+        }
+      ],
+      "kind": "feed",
+      "view_all_label": "Open audit log",
+      "view_all_url": "/admin/system/audit"
+    },
+    "title": "feed_no_actor"
+  },
+  "request": "GET /admin/api/dashboard/widgets/feed_no_actor/data",
+  "status": 200
+}

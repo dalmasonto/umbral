@@ -1,0 +1,37 @@
+{
+  "body": {
+    "exportable": true,
+    "filters": [],
+    "key": "bar_horizontal",
+    "kind": "bar",
+    "payload": {
+      "horizontal": true,
+      "kind": "bar",
+      "series": [
+        {
+          "name": "models",
+          "points": [
+            {
+              "x": "auth",
+              "y": 3.0
+            },
+            {
+              "x": "sessions",
+              "y": 1.0
+            },
+            {
+              "x": "app",
+              "y": 2.0
+            }
+          ]
+        }
+      ],
+      "view_all_label": "Open plugins",
+      "view_all_url": "/admin/system/plugins",
+      "x_type": "plugin"
+    },
+    "title": "bar_horizontal"
+  },
+  "request": "GET /admin/api/dashboard/widgets/bar_horizontal/data",
+  "status": 200
+}

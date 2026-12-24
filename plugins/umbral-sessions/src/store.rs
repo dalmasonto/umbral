@@ -141,6 +141,20 @@ pub trait SessionStore: Send + Sync + std::fmt::Debug {
         Ok(0)
     }
 
+    /// How many sessions are live right now (not expired, signed in or not), or
+    /// `None` when this store cannot say.
+    ///
+    /// `None` is an answer, not an error: a stateless store ([`CookieStore`])
+    /// keeps nothing server-side to count, and a store that lives outside the
+    /// database ([`RedisStore`]) has no `session` rows, so reading the table
+    /// would report 0 while people are signed in. A caller (the admin dashboard's
+    /// "Active sessions" card) shows "this store can't count sessions" for
+    /// `None` instead of a number that is wrong. A store that can enumerate its
+    /// live sessions overrides this; [`DbStore`] and [`CachedDbStore`] do.
+    async fn active_count(&self) -> Result<Option<u64>, SessionError> {
+        Ok(None)
+    }
+
     /// Whether this store's security depends on the ambient `secret_key`.
     ///
     /// A stateless store that seals the whole session into the cookie (the
@@ -296,6 +310,17 @@ impl SessionStore for DbStore {
             .delete()
             .await?;
         Ok(deleted)
+    }
+
+    async fn active_count(&self) -> Result<Option<u64>, SessionError> {
+        use crate::{Session, session};
+        // A row past `expires_at` is dead even before `clearsessions` sweeps it,
+        // so only unexpired rows count (the same boundary `load` uses).
+        let live = Session::objects()
+            .filter(session::EXPIRES_AT.gt(Utc::now()))
+            .count()
+            .await?;
+        Ok(Some(live.max(0) as u64))
     }
 }
 
@@ -481,6 +506,11 @@ impl SessionStore for CachedDbStore {
         let now = Utc::now();
         self.lock().retain(|_, e| e.record.expires_at > now);
         Ok(deleted)
+    }
+
+    /// The cache holds only what the table holds, so the table is the truth.
+    async fn active_count(&self) -> Result<Option<u64>, SessionError> {
+        self.inner.active_count().await
     }
 
     fn invalidate(&self, stored_id: &str) {
