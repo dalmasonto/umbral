@@ -272,7 +272,10 @@ pub(crate) fn label_for_row(model: &ModelMeta, row: &Map<String, Value>) -> Opti
 
 #[cfg(test)]
 mod tests {
-    use super::{display_words, humanize, model_label, plugin_title, sentence_case};
+    use super::{
+        display_words, humanize, in_prose, model_label, model_label_singular, plugin_title,
+        sentence_case, singularize_label,
+    };
 
     #[test]
     fn humanize_title_cases_snake_case() {
