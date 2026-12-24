@@ -414,6 +414,7 @@ mod readonly_set_tests {
             secret: false,
             db_constraint: true,
             noedit,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,

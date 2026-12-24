@@ -789,6 +789,8 @@ pub struct AdminModel {
     pub(crate) list_per_page: usize,
     pub(crate) inlines: Vec<InlineModel>,
     pub(crate) label: Option<String>,
+    /// What ONE record is called ("User"), when the developer says so. See [`AdminModel::label_singular`].
+    pub(crate) label_singular: Option<String>,
     pub(crate) icon: Option<String>,
     /// Fields that support double-click inline edit in the DataTable.
     pub(crate) inline_edit_fields: Vec<String>,
@@ -866,6 +868,7 @@ impl AdminModel {
             list_per_page: 25,
             inlines: Vec::new(),
             label: None,
+            label_singular: None,
             icon: None,
             inline_edit_fields: Vec::new(),
             column_widths: Vec::new(),
@@ -974,8 +977,19 @@ impl AdminModel {
         self
     }
 
+    /// What the sidebar and the model's pages call the model, in the plural
+    /// ("Users"). Without [`Self::label_singular`], one record of it is called the
+    /// singular of this word ("User"), so the two cannot disagree.
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// What ONE record is called ("User"): the "New user" button, "Created the
+    /// user.", "Delete the user". Optional: with only [`Self::label`] set it is that
+    /// plural's singular, and with neither it is the model's display name.
+    pub fn label_singular(mut self, label: impl Into<String>) -> Self {
+        self.label_singular = Some(label.into());
         self
     }
 

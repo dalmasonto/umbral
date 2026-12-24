@@ -285,6 +285,7 @@ pub(super) fn field_json(col: &Column) -> Value {
         "type": "text",
         "kind": "password",
         "widget": null,
+        "takes_link": false,
         "nullable": col.nullable,
         "readonly": false,
         "readonly_on_create": false,

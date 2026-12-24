@@ -642,6 +642,7 @@ impl Default for Column {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             is_string_repr: false,
             max_length: 0,
             choices: Vec::new(),
@@ -1243,6 +1244,12 @@ pub struct Column {
     /// Propagated from `FieldSpec::noedit`.
     #[serde(default)]
     pub noedit: bool,
+    /// When `true`, a file or image column refuses a link and takes an upload only.
+    /// Propagated from `FieldSpec::nolink`. A runtime rule with no DDL: it is omitted
+    /// from a snapshot at its default, so an existing snapshot reads back unchanged
+    /// and its hash does not move.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub nolink: bool,
     /// Display-string marker — propagated from
     /// `FieldSpec::is_string_repr`. The admin uses the first column
     /// with this flag as the default `list_display` label when no
@@ -1693,6 +1700,7 @@ impl From<&FieldSpec> for Column {
             secret: f.secret,
             db_constraint: f.db_constraint,
             noedit: f.noedit,
+            nolink: f.nolink,
             is_string_repr: f.is_string_repr,
             max_length: f.max_length,
             choices: f.choices.iter().map(|s| s.to_string()).collect(),
@@ -7902,6 +7910,7 @@ mod tests {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,
@@ -7943,6 +7952,7 @@ mod tests {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,
@@ -7982,6 +7992,7 @@ mod tests {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,
@@ -8091,6 +8102,7 @@ mod tests {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,
@@ -8220,6 +8232,7 @@ mod tests {
                 secret: false,
                 db_constraint: true,
                 noedit: false,
+                nolink: false,
                 auto_user_add: false,
                 auto_user: false,
                 is_string_repr: false,
@@ -8389,6 +8402,7 @@ mod tests {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,
@@ -8514,6 +8528,7 @@ mod tests {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,
@@ -8602,6 +8617,7 @@ mod tests {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,
@@ -8721,6 +8737,7 @@ mod tests {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,
@@ -8833,6 +8850,7 @@ mod tests {
                 secret: false,
                 db_constraint: true,
                 noedit: false,
+                nolink: false,
                 auto_user_add: false,
                 auto_user: false,
                 is_string_repr: false,

@@ -352,7 +352,9 @@ pub trait UserModel: Model + Send + Sync + 'static {
 // gaps8 #31: user rows (emails, staff flags, last-login times) are framework
 // state, closed to REST by default. `RestPlugin::expose(["auth_user"])` is the
 // explicit opt-in, and `password_hash` is stripped even then.
-#[umbral(internal)]
+// The display name is what a person calls ONE user: the admin's sidebar says "Users", its
+// button "New user", from this one word (the table is `auth_user`, never a label).
+#[umbral(internal, display = "User")]
 pub struct AuthUser {
     pub id: i64,
     /// `trim` + `lowercase` (gaps3 #34) canonicalize the username on the

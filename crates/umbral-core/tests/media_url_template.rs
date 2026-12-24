@@ -67,6 +67,22 @@ fn media_url_resolves_through_ambient_storage() {
     let empty = render("m.txt", &json!({ "key": "" })).expect("render empty key");
     assert_eq!(empty, "");
 
+    // A stored value that looks like a URL but is no valid link (a `javascript:` string a
+    // column held before the rules, an `http://` one) is never put in an `href`: with no
+    // backend the raw value used to come straight back out of the template.
+    for hostile in [
+        "javascript:alert(1)",
+        " javascript:alert(1)",
+        "java\tscript:alert(1)",
+        "http://example.com/a.png",
+        "data:text/html,<script>x</script>",
+    ] {
+        let out = render("m.txt", &json!({ "key": hostile })).expect("render a hostile value");
+        assert_eq!(
+            out, "",
+            "{hostile:?} must not reach the page without a backend"
+        );
+    }
     // Register a backend; now the same key resolves to its public URL.
     assert!(
         set_storage(Arc::new(DummyStorage)),
@@ -74,4 +90,32 @@ fn media_url_resolves_through_ambient_storage() {
     );
     let resolved = render("m.txt", &json!({ "key": "k.png" })).expect("render with backend");
     assert_eq!(resolved, "http://localhost:8100/media/k.png");
+
+    // A file field can hold an `https://` link instead of a key: it is already the URL,
+    // so the backend is not asked and it never becomes `.../media/https://...`.
+    let link = render(
+        "m.txt",
+        &json!({ "key": "https://cdn.example.com/files/report.pdf" }),
+    )
+    .expect("render a link");
+    assert_eq!(link, "https://cdn.example.com/files/report.pdf");
+    // The same values with a backend registered: it would build `/media/javascript:...`
+    // (or, for a backend that returns the key as it is, the bare `javascript:...`), so the
+    // helper never asks it.
+    for hostile in [
+        "javascript:alert(1)",
+        " javascript:alert(1)",
+        "java\tscript:alert(1)",
+        "http://example.com/a.png",
+        "data:text/html,<script>x</script>",
+    ] {
+        let out = render("m.txt", &json!({ "key": hostile })).expect("render a hostile value");
+        assert_eq!(
+            out, "",
+            "{hostile:?} must not reach the page with a backend either"
+        );
+    }
+    // A key with a colon in its filename is still a key.
+    let colon = render("m.txt", &json!({ "key": "a1b2-report:v2.pdf" })).expect("render a key");
+    assert_eq!(colon, "http://localhost:8100/media/a1b2-report:v2.pdf");
 }

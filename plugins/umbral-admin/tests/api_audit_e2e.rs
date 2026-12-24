@@ -78,6 +78,22 @@ struct E2eAccount {
     pw: String,
 }
 
+/// Audited, with its columns declared in an order that is NOT alphabetical, so
+/// "in the model's order" and "in the order the stored JSON is read" differ.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "e2eticket", audited)]
+struct E2eTicket {
+    id: i64,
+    #[umbral(max_length = 40)]
+    subject: String,
+    #[umbral(max_length = 20)]
+    status: String,
+    #[umbral(max_length = 40)]
+    assignee: String,
+    #[umbral(max_length = 80)]
+    body: String,
+}
+
 struct Fixture {
     router: axum::Router,
     alice: Browser,
@@ -108,6 +124,7 @@ async fn boot() -> &'static Fixture {
             .model::<E2eOrder>()
             .model::<E2eLine>()
             .model::<E2eAccount>()
+            .model::<E2eTicket>()
             .build()
             .expect("App::build");
 
@@ -276,6 +293,77 @@ async fn an_update_is_recorded_against_the_person_who_made_it_not_the_creator() 
         json!([{ "field": "title", "label": "Title", "before": "before", "after": "after" }]),
         "{detail}"
     );
+}
+
+/// The fields of one event, as the list names them and as the detail shows them,
+/// are in the order the model declares its columns, whatever order they are stored in.
+#[tokio::test]
+async fn an_events_fields_come_in_the_models_order_in_the_list_and_in_the_detail() {
+    let f = boot().await;
+    let (_, id) = create_as(
+        &f.alice,
+        "e2eticket",
+        json!({ "subject": "s", "status": "open", "assignee": "a", "body": "b" }),
+    )
+    .await;
+    let r = patch_as(
+        &f.bob,
+        "e2eticket",
+        id,
+        json!({ "subject": "s2", "status": "closed", "assignee": "a2", "body": "b2" }),
+    )
+    .await;
+    assert_eq!(r.status.as_u16(), 200, "{}", r.raw);
+
+    let events = history("e2eticket", id).await;
+    assert_eq!(actions(&events), vec!["create", "update"], "{events:?}");
+    for event in &events {
+        let action = event["action"].as_str().expect("action");
+        // A create records every column, the key first; an update records the ones it changed.
+        let (declared, labels) = if action == "create" {
+            (
+                json!(["id", "subject", "status", "assignee", "body"]),
+                json!(["ID", "Subject", "Status", "Assignee", "Body"]),
+            )
+        } else {
+            (
+                json!(["subject", "status", "assignee", "body"]),
+                json!(["Subject", "Status", "Assignee", "Body"]),
+            )
+        };
+        assert_eq!(event["fields"], declared, "{action} list: {event}");
+        assert_eq!(event["field_labels"], labels, "{action} list: {event}");
+
+        let detail = event_detail(event).await;
+        let in_detail: Vec<&Value> = detail["changes"]
+            .as_array()
+            .expect("changes")
+            .iter()
+            .map(|c| &c["field"])
+            .collect();
+        assert_eq!(
+            json!(in_detail),
+            declared,
+            "{action} detail names them in the same order: {detail}"
+        );
+        assert_eq!(detail["fields"], declared, "{action} detail: {detail}");
+    }
+}
+
+/// An event made in the admin is "Admin" to a person; the tag the filter takes
+/// is still the stored `admin`.
+#[tokio::test]
+async fn an_event_made_in_the_admin_says_it_came_from_admin_in_words() {
+    let f = boot().await;
+    let (_, id) = create_as(&f.alice, "e2enote", json!({ "title": "sourced" })).await;
+    let events = history("e2enote", id).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["source"], "admin", "{}", events[0]);
+    assert_eq!(events[0]["source_label"], "Admin", "{}", events[0]);
+
+    let detail = event_detail(&events[0]).await;
+    assert_eq!(detail["source"], "admin", "{detail}");
+    assert_eq!(detail["source_label"], "Admin", "{detail}");
 }
 
 #[tokio::test]
