@@ -510,6 +510,23 @@ struct Context {
     records: HashMap<String, labels::RecordLabels>,
     /// `user id -> username` for the actors the viewer may name.
     actors: HashMap<String, Option<String>>,
+    /// `source tag -> how a person reads it`, for the sources this page's events carry.
+    source_labels: HashMap<String, String>,
+}
+
+/// Where an event came from, in words. `source` is the tag the writer recorded
+/// (`"admin"` for the admin's own writes, whatever a program passed to
+/// `with_audit_source` otherwise). A tag that names an installed plugin is read as
+/// that plugin is everywhere else in the admin, by the title it gives itself; any
+/// other tag is a label built the way a field's is (`"nightly_job"` is "Nightly job").
+fn source_label(installed: &[umbral::plugin::PluginInfo], source: &str) -> String {
+    installed
+        .iter()
+        .find(|plugin| plugin.name == source)
+        .map_or_else(
+            || labels::sentence_case(source),
+            |plugin| plugin.title.clone(),
+        )
 }
 
 impl Context {
@@ -563,11 +580,26 @@ impl Context {
             .map(|meta| (meta.table.clone(), state.registry.label_for(meta)))
             .collect();
 
+        // One lookup of the installed plugins for the page, one label per distinct source.
+        let installed = umbral::migrate::plugin_info();
+        let source_labels = rows
+            .iter()
+            .filter_map(|row| text_opt(row, "source"))
+            .filter(|source| !source.is_empty())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|source| {
+                let label = source_label(&installed, &source);
+                (source, label)
+            })
+            .collect();
+
         Self {
             model_labels,
             metas,
             records,
             actors,
+            source_labels,
         }
     }
 }
@@ -630,7 +662,9 @@ fn shape(row: &Map<String, Value>, ctx: &Context, with_changes: bool) -> Value {
             "label": label,
             "exists": exists,
         },
+        // The tag as recorded (what the `source` filter takes), and how a person reads it.
         "source": row.get("source").cloned().unwrap_or(Value::Null),
+        "source_label": text_opt(row, "source").and_then(|source| ctx.source_labels.get(&source).cloned()),
         "scope": row.get("scope").cloned().unwrap_or(Value::Null),
         "erased": erased,
         "after_unavailable": after_unavailable,
@@ -787,7 +821,7 @@ fn parse_changes(raw: Option<&Value>, meta: Option<&ModelMeta>) -> Parsed {
         };
     }
     let after_unavailable = map.get("_after_unavailable") == Some(&Value::Bool(true));
-    let changes = map
+    let mut changes: Vec<Change> = map
         .iter()
         // Event metadata, whatever its value: never a field.
         .filter(|(key, _)| key.as_str() != "_after_unavailable")
@@ -813,11 +847,24 @@ fn parse_changes(raw: Option<&Value>, meta: Option<&ModelMeta>) -> Parsed {
             }
         })
         .collect();
+    // The stored object is read in key order, which is alphabetical and nobody's
+    // order. A person reads the fields as the model declares them, the order its own
+    // form and list show them in. The sort is stable, so the columns the model no
+    // longer has (or every column, when the model is gone) follow the ones it has, in
+    // the order they were stored.
+    changes.sort_by_key(|change| declared_position(meta, change.field()));
     Parsed {
         erased: false,
         after_unavailable,
         changes,
     }
+}
+
+/// Where `meta` declares the column `field`; a column it does not have sorts after
+/// every column it does.
+fn declared_position(meta: Option<&ModelMeta>, field: &str) -> usize {
+    meta.and_then(|m| m.fields.iter().position(|c| c.name == field))
+        .unwrap_or(usize::MAX)
 }
 
 #[cfg(test)]
@@ -1031,7 +1078,8 @@ mod tests {
         let names: Vec<&str> = parsed.changes.iter().map(Change::field).collect();
         assert_eq!(
             names,
-            vec!["api_key", "title"],
+            // In the model's order (`title` is declared before `api_key`).
+            vec!["title", "api_key"],
             "no `_after_unavailable` field"
         );
     }
@@ -1107,6 +1155,88 @@ mod tests {
             parsed.changes[0].json(),
             json!({ "field": "title", "label": "Title", "before": "a", "after": "b" })
         );
+    }
+
+    fn field_order(changes: &[Change]) -> Vec<&str> {
+        changes.iter().map(Change::field).collect()
+    }
+
+    /// The stored JSON is read in key order (alphabetical), which is nobody's order:
+    /// a person reads the fields in the order the model declares them, the order
+    /// its own form and list show them in.
+    #[test]
+    fn the_changes_follow_the_order_the_model_declares_its_fields() {
+        let parsed = parse_changes(Some(&stored()), Some(&model()));
+        assert_eq!(
+            field_order(&parsed.changes),
+            [
+                "title",
+                "api_key",
+                "internal_note",
+                "password_hash",
+                "ssn",
+                "nickname",
+                // The model no longer has this column: after every column it has.
+                "dropped_column",
+            ]
+        );
+    }
+
+    /// The order is a property of the model's declaration, so a withheld field
+    /// (which is listed, without its values) sits where it is declared, not at the
+    /// end.
+    #[test]
+    fn a_withheld_field_keeps_its_declared_place() {
+        let parsed = parse_changes(Some(&stored()), Some(&model()));
+        let secret = parsed
+            .changes
+            .iter()
+            .position(|c| c.field() == "api_key")
+            .expect("api_key");
+        let title = parsed
+            .changes
+            .iter()
+            .position(|c| c.field() == "title")
+            .expect("title");
+        assert!(matches!(parsed.changes[secret], Change::Withheld { .. }));
+        assert_eq!(
+            (title, secret),
+            (0, 1),
+            "{:?}",
+            field_order(&parsed.changes)
+        );
+    }
+
+    /// Columns the model has no longer (or a model that is gone) have no declared
+    /// place, so they keep the order they were stored in rather than being shuffled.
+    #[test]
+    fn columns_the_model_does_not_know_keep_their_stored_order() {
+        let raw = json!({
+            "zebra": { "from": 1, "to": 2 },
+            "title": { "from": "a", "to": "b" },
+            "apple": { "from": 1, "to": 2 },
+        });
+        let known = parse_changes(Some(&raw), Some(&model())).changes;
+        assert_eq!(field_order(&known), ["title", "apple", "zebra"]);
+        let gone = parse_changes(Some(&raw), None).changes;
+        assert_eq!(field_order(&gone), ["apple", "title", "zebra"]);
+    }
+
+    /// An event says where it came from in words: an installed plugin by the title
+    /// it gives itself, anything else (a tag a program chose, such as `"cli"`) as a
+    /// label built the way a field's is.
+    #[test]
+    fn a_source_is_named_by_its_plugins_title_else_as_a_label() {
+        use umbral::plugin::PluginInfo;
+        let installed = [
+            PluginInfo::new("admin"),
+            PluginInfo::new("storage").title("File storage"),
+        ];
+        assert_eq!(source_label(&installed, "admin"), "Admin");
+        assert_eq!(source_label(&installed, "storage"), "File storage");
+        assert_eq!(source_label(&installed, "api"), "API");
+        assert_eq!(source_label(&installed, "nightly_job"), "Nightly job");
+        assert_eq!(source_label(&[], "admin"), "Admin");
     }
 
     fn query_params(pairs: &[(&str, &str)]) -> HashMap<String, String> {

@@ -2294,6 +2294,7 @@ impl From<&IntrospectedColumn> for Column {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             is_string_repr: false,
             max_length: 0,
             // Recovered native-enum labels: the closed set drives the migration's

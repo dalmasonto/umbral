@@ -44,7 +44,7 @@
             "target": "model"
           },
           {
-            "label": "Auth users",
+            "label": "Users",
             "table": "auth_user",
             "target": "model"
           }

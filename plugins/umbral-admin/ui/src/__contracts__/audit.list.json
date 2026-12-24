@@ -38,7 +38,8 @@
           "target": "model"
         },
         "scope": null,
-        "source": null
+        "source": null,
+        "source_label": null
       },
       {
         "action": "update",
@@ -71,7 +72,8 @@
           "target": "model"
         },
         "scope": null,
-        "source": "admin"
+        "source": "admin",
+        "source_label": "Admin"
       },
       {
         "action": "create",
@@ -108,7 +110,8 @@
           "target": "model"
         },
         "scope": null,
-        "source": "admin"
+        "source": "admin",
+        "source_label": "Admin"
       },
       {
         "action": "update",
@@ -132,7 +135,8 @@
           "target": "model"
         },
         "scope": null,
-        "source": null
+        "source": null,
+        "source_label": null
       },
       {
         "action": "update",
@@ -162,7 +166,8 @@
           "target": "model"
         },
         "scope": null,
-        "source": null
+        "source": null,
+        "source_label": null
       },
       {
         "action": "update",
@@ -171,12 +176,12 @@
         "at": "<timestamp>",
         "erased": false,
         "field_labels": [
-          "Code",
-          "Label"
+          "Label",
+          "Code"
         ],
         "fields": [
-          "code",
-          "label"
+          "label",
+          "code"
         ],
         "id": 4,
         "model": {
@@ -192,7 +197,8 @@
           "target": "model"
         },
         "scope": null,
-        "source": null
+        "source": null,
+        "source_label": null
       }
     ]
   },

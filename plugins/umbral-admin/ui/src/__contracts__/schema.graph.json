@@ -234,7 +234,7 @@
       },
       {
         "database": "default",
-        "label": "Auth users",
+        "label": "Users",
         "plugin": "auth",
         "primary_key": "id",
         "table": "auth_user",

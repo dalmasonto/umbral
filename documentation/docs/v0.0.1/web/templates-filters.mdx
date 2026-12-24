@@ -118,7 +118,7 @@ Resolve a stored file or image key through the configured storage backend (local
 {% endif %}
 ```
 
-An empty key returns an empty string. When no storage backend is configured, the key falls through unchanged.
+An empty key returns an empty string. When no storage backend is configured, the key falls through unchanged. A field can also hold an `https://` link: `media_url` returns it as it is, without asking the backend. A stored value that is shaped like a URL but is not a valid link (`javascript:alert(1)`, an `http://` string, one that starts with a space) renders as an empty string, with or without a backend, so it never lands in an `href`.
 
 ### `now(fmt?)` - current UTC timestamp
 

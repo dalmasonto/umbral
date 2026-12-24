@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "validation_failed",
+      "fields": {
+        "inlines.cfolderfile.0.file": [
+          "Upload a file, send an https link, or send null to remove it."
+        ]
+      },
+      "message": "Some fields need attention.",
+      "non_field": []
+    }
+  },
+  "request": "PATCH /admin/api/models/cfolder/1 (JSON: an inline row names a storage key)",
+  "status": 422
+}

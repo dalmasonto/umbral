@@ -253,7 +253,7 @@ async fn the_record_document_lists_each_inline_with_its_rows_and_field_entries()
     assert_eq!(inline["kind"], "tabular");
     assert_eq!(inline["extra"], 1);
     assert_eq!(inline["can_delete"], true);
-    assert_eq!(inline["label_singular"], "Inl Line");
+    assert_eq!(inline["label_singular"], "Inl line");
     assert_eq!(inline["label"], "Inl lines", "{}", r.raw);
     assert_eq!(
         inline["perms"],
