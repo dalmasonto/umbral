@@ -108,6 +108,37 @@ describe("editing inline rows", () => {
     expect(screen.getByText(/Contact 2: This row belongs to another record\./)).toBeInTheDocument();
   });
 
+  it("focus goes to the cell the server names (W3), and to a field of the record itself before any row", async () => {
+    const cell = server({ patch: () => envelope(422, "validation_failed", "Fix.", { fields: { "inlines.contact.0.phone": ["Not a phone number."] } }) });
+    renderApp({ api: cell, entries: edit });
+    await userEvent.type(await screen.findByLabelText("Phone, Contact 1"), "x");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Not a phone number.");
+    await waitFor(() => expect(screen.getByLabelText("Phone, Contact 1")).toHaveFocus());
+  });
+
+  it("focus goes to a field of the record before any inline row when both are refused", async () => {
+    const both = server({
+      patch: () => envelope(422, "validation_failed", "Fix.", { fields: { "inlines.contact.0.phone": ["Not a phone number."], title: ["A post with this title already exists."] } }),
+    });
+    renderApp({ api: both, entries: edit });
+    await userEvent.type(await screen.findByLabelText("Phone, Contact 1"), "x");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("A post with this title already exists.");
+    await waitFor(() => expect(screen.getByLabelText(/^Title/)).toHaveFocus());
+  });
+
+  it("focus goes to a row's own message when the whole row is refused and no cell is", async () => {
+    const row = server({ patch: () => envelope(422, "validation_failed", "Fix.", { fields: { "inlines.contact.1": ["This row belongs to another record."] } }) });
+    renderApp({ api: row, entries: edit });
+    // The server names a row by its place among the rows SENT, so both rows are changed: the second is `inlines.contact.1`.
+    await userEvent.type(await screen.findByLabelText("Phone, Contact 1"), "x");
+    await userEvent.type(screen.getByLabelText("Name, Contact 2"), "!");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    const message = await screen.findByText(/Contact 2: This row belongs to another record\./);
+    await waitFor(() => expect(message).toHaveFocus());
+  });
+
   it("a viewer who may not delete is offered no Remove on saved rows, and one who may not add gets no Add button", async () => {
     const api = server({ inline: contacts({ can_delete: false, perms: { add: false, change: true, delete: false } }) });
     renderApp({ api, entries: edit });

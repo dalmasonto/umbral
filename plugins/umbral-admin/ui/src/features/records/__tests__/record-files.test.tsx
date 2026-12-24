@@ -295,6 +295,18 @@ describe("what the server says about a file", () => {
     expect(await screen.findByText("This file is required.")).toBeInTheDocument();
     expect(rowOf(/^Agreement/)).toHaveClass("border-destructive");
   });
+
+  it("a file the server refused takes focus on the row's own button (W3): the input behind it is hidden and cannot", async () => {
+    const refuse = envelope(422, "validation_failed", "Some fields need attention.", { fields: { agreement: ["This file is required."] }, non_field: [] });
+    const { api, writes } = fileServer({ refuse });
+    renderApp({ api, entries: create });
+    await screen.findAllByText("No file");
+    await userEvent.type(screen.getByLabelText(/^Title/), "x");
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await screen.findByText("This file is required.");
+    await waitFor(() => expect(within(rowOf(/^Agreement/)).getByRole("button", { name: "Choose file" })).toHaveFocus());
+  });
 });
 
 describe("a chosen picture", () => {

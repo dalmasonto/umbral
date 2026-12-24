@@ -29,7 +29,7 @@ const BASE = "/admin";
 const CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 /** What the mock server answers for the current screen: whether the account's sidebar is collapsed (D8 measures the dashboard both ways). */
-const mock = { collapsed: false };
+const mock = { collapsed: false, /** Posts the screen has deleted: the list stops showing them, as a server that forgot them would. */ deleted: new Set() };
 const fixture = (name) => JSON.parse(readFileSync(join(CONTRACTS, `${name}.json`), "utf8")).body;
 
 /** A solid, opaque PNG of the given size and colour: a real file for the file input to be given, with a width and height a test can name. */
@@ -196,6 +196,8 @@ const chooseFile = (selector) => ({ choose: selector });
 const realClick = (selector) => ({ realClick: selector });
 /** A real key press, sent to whatever has focus (only Escape is mapped: the protocol wants its virtual key code). */
 const realKey = (key) => ({ realKey: key });
+/** Click the element, then type into it (the text is inserted as typed text is, into whatever the click focused). */
+const realType = (selector, text) => ({ realType: [selector, text] });
 const KEY_CODES = { Escape: 27 };
 /** No chart label reads "NaN", "undefined" or "Infinity": a formatter given the wrong kind of value (a number formatter on category names) prints that. */
 const NO_BROKEN_LABELS = `(() => [...document.querySelectorAll("svg text")].map((t) => t.textContent.trim()).filter((text) => /^(NaN|undefined|Infinity|-Infinity|null)$/.test(text)).slice(0, 3).map((text) => "a chart label reads " + JSON.stringify(text)))()`;
@@ -259,6 +261,30 @@ const FOCUS_BACK_ON_ROW = `(() => {
   const now = document.activeElement;
   if (now !== row) problems.push("focus is on " + (now ? now.tagName.toLowerCase() + (now.getAttribute("href") ? " " + now.getAttribute("href") : "") : "nothing") + ", not on the row link that opened the sheet");
   return problems;
+})()`;
+
+/**
+ * W2: a row deleted from its menu leaves the page with the control that held focus. Once the confirm dialog has finished leaving and the list has
+ * been drawn again, focus is on the name link of the row that took the deleted row's place, not on <body> (where Chrome puts it: the row's "⋯" and
+ * the dialog's disabled confirm button are both gone). Putting the focus code back to doing nothing turns this screen red.
+ */
+const FOCUS_AFTER_DELETE = `(() => {
+  const problems = [];
+  if (document.querySelector("[role=alertdialog]")) problems.push("the confirm dialog is still open");
+  if (document.querySelector("a[href$='?record=2']")) problems.push("the deleted row is still listed");
+  const next = document.querySelector("a[href$='?record=3']");
+  if (!next) return [...problems, "the row that took the deleted row's place (record 3) is not listed"];
+  const now = document.activeElement;
+  if (now !== next) problems.push("focus is on " + (now ? now.tagName.toLowerCase() + (now.getAttribute("href") ? " " + now.getAttribute("href") : "") + (now === document.body ? " (the page)" : "") : "nothing") + ", not on the row link that took the deleted row's place");
+  return problems;
+})()`;
+
+/** W3: a refused save puts focus on the first field the server refused (here Views), not on Save. */
+const FOCUS_ON_REFUSED_FIELD = `(() => {
+  const now = document.activeElement;
+  if (!now || now.getAttribute("aria-invalid") !== "true") return ["focus is on " + (now ? now.tagName.toLowerCase() + (now.getAttribute("type") ? "[" + now.getAttribute("type") + "]" : "") : "nothing") + ", not on the field the server refused"];
+  const label = (now.labels && now.labels[0] ? now.labels[0].textContent : "").trim();
+  return /^Views/.test(label) ? [] : ["focus is on the " + JSON.stringify(label) + " field, not on Views"];
 })()`;
 
 /**
@@ -488,6 +514,12 @@ const SCREENS = [
   { name: "audit log, entry open in the sheet, at 1280px", path: "/admin/app/system/audit?entry=1", viewport: [1280, 800], steps: [wait(2500)], checks: [AUDIT_SHEET_FITS] },
   { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)], checks: [MENU_LABELS_QUIET] },
   { name: "record sheet closed with Esc, focus back on its row", path: "/admin/app/models/cpost", steps: [wait(2500), realClick("a[href$='?record=1']"), wait(2500), realKey("Escape"), wait(1500)], checks: [FOCUS_BACK_ON_ROW] },
+  // K1, the other way in: nothing on the page opened this sheet (a link on another screen, a pasted address), so there is no row to go back to; focus goes to the record's own row.
+  { name: "record sheet opened from an address, closed with Esc, focus on the record's row", path: "/admin/app/models/cpost?record=1", steps: [wait(3000), realKey("Escape"), wait(1500)], checks: [FOCUS_BACK_ON_ROW] },
+  // W2 in a real browser, with real clicks: the menu, its Delete item, and the confirm dialog's button.
+  { name: "row deleted from its menu, focus on the row that took its place", path: "/admin/app/models/cpost", steps: [wait(2500), realClick("button[aria-label='Actions for Post 02']"), wait(600), realClick("[role=menuitem][data-variant=destructive]"), wait(800), realClick("[data-slot=alert-dialog-action]"), wait(2500)], checks: [FOCUS_AFTER_DELETE] },
+  // W3 in a real browser: the server refuses Views; the person pressed Save with the mouse.
+  { name: "save refused by the server, focus on the field it names", path: "/admin/app/models/cpost?record=1&mode=edit", steps: [wait(3000), realType("input[id$='-views']", "5"), realClick("button[type=submit]"), wait(2000)], checks: [FOCUS_ON_REFUSED_FIELD] },
   // `cprofile` is the contract fixtures' model with image columns (`schema.file_field`, `record.file_descriptor`).
   { name: "file row, an image chosen", path: "/admin/app/models/cprofile?record=1", steps: [wait(3000), clickText("Edit"), wait(1500), chooseFile("input[type=file]"), wait(2000)], checks: [FILE_PICK_DRAWN, STORED_PICTURE_FAILED] },
 ];
@@ -520,7 +552,24 @@ function serve(dist) {
       if (api === "/models/cpost/schema") return json(res, 200, fixture("schema.cpost"));
       if (api === "/schema/graph") return json(res, 200, fixture("schema.graph"));
       if (api === "/schema/models/ctpost") return json(res, 200, WIDE_SCHEMA());
-      if (api === "/models/cpost") return json(res, 200, fixture("list.page_1"));
+      if (req.method === "POST" && api === "/models/cpost/actions/delete") {
+        let raw = "";
+        req.on("data", (chunk) => (raw += chunk)).on("end", () => {
+          const ids = JSON.parse(raw || "{}").ids ?? [];
+          for (const id of ids) mock.deleted.add(String(id));
+          json(res, 200, { result: { kind: "toast", level: "success", message: "Deleted." }, matched: ids.length });
+        });
+        return;
+      }
+      if (req.method === "PATCH" && api === "/models/cpost/1") {
+        req.resume().on("end", () => json(res, 422, { error: { code: "validation_failed", message: "Some fields need attention.", fields: { views: ["Views cannot be negative."] }, non_field: [] } }));
+        return;
+      }
+      if (api === "/models/cpost") {
+        const list = fixture("list.page_1");
+        const rows = list.rows.filter((row) => !mock.deleted.has(String(row.id)));
+        return json(res, 200, { ...list, rows, page: { ...list.page, total: list.page.total - mock.deleted.size } });
+      }
       if (api === "/models/cpost/1") return json(res, 200, fixture("record.detail"));
       if (api === "/models/cpost/1/history") return json(res, 200, fixture("history"));
       if (api === "/models/cprofile/schema") return json(res, 200, fixture("schema.file_field"));
@@ -577,13 +626,17 @@ function client(url) {
   const socket = new WebSocket(url);
   let id = 0;
   const pending = new Map();
+  const listeners = new Map();
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
     if (message.id !== undefined) pending.get(message.id)?.(message);
+    else listeners.get(message.method)?.(message.params);
   });
   const opened = new Promise((ok) => socket.addEventListener("open", ok));
   return opened.then(() => ({
     call: (method, params = {}) => new Promise((ok) => { id += 1; pending.set(id, ok); socket.send(JSON.stringify({ id, method, params })); }),
+    /** Run `handler` for every protocol event of this name (one handler per event). */
+    on: (method, handler) => listeners.set(method, handler),
     close: () => socket.close(),
   }));
 }
@@ -605,6 +658,16 @@ const PICK = join(work, "pick.png");
 writeFileSync(PICK, solidPng(PICK_WIDTH, PICK_HEIGHT, [200, 40, 40]));
 let chrome;
 let server;
+/** A real mouse move, press and release at the centre of the element (the browser focuses what is clicked, which a synthetic `click` event does not). */
+async function realClickAt(cdp, screenName, selector) {
+  const at = (await cdp.call("Runtime.evaluate", { expression: `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`, returnByValue: true })).result.result.value;
+  if (!at) throw new Error(`${screenName}: no element matches ${selector}, so there is nothing to click`);
+  const { x, y } = JSON.parse(at);
+  await cdp.call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none" });
+  await cdp.call("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+  await cdp.call("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+}
+
 let failed = false;
 try {
   console.log("building the UI into a scratch directory…");
@@ -619,6 +682,9 @@ try {
   await cdp.call("Page.enable");
   await cdp.call("Runtime.enable");
   await cdp.call("DOM.enable");
+  // A form with unsaved changes asks "Leave site?" when the next screen loads (the leave guard's `beforeunload`). Nobody is here to answer it,
+  // and an unanswered dialog stops the page from navigating at all: leave, as a person who pressed "Leave" would.
+  cdp.on("Page.javascriptDialogOpening", () => void cdp.call("Page.handleJavaScriptDialog", { accept: true }));
   await cdp.call("Page.addScriptToEvaluateOnNewDocument", { source: COLLECT });
   if (process.env.SHOTS) mkdirSync(process.env.SHOTS, { recursive: true });
 
@@ -626,6 +692,7 @@ try {
   for (const screen of SCREENS) {
     const [width, height] = screen.viewport ?? [1400, 1000];
     mock.collapsed = screen.collapsed === true;
+    mock.deleted.clear();
     await cdp.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await cdp.call("Page.navigate", { url: `http://127.0.0.1:${appPort}${screen.path}` });
     for (const step of screen.steps) {
@@ -633,13 +700,10 @@ try {
       if (step.keydown) await cdp.call("Runtime.evaluate", { expression: `document.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(step.keydown)}, ctrlKey: true, bubbles: true }))` });
       // A Radix menu opens on pointerdown, not on click: a bare .click() leaves it shut and the screen measured would be the closed one.
       if (step.clickText) await cdp.call("Runtime.evaluate", { expression: `(() => { const el = [...document.querySelectorAll("[role=dialog] button, [role=dialog] [role=radio]")].find((b) => b.textContent.trim() === ${JSON.stringify(step.clickText)}); if (!el) return; for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" })); })()` });
-      if (step.realClick) {
-        const at = (await cdp.call("Runtime.evaluate", { expression: `(() => { const el = document.querySelector(${JSON.stringify(step.realClick)}); if (!el) return null; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`, returnByValue: true })).result.result.value;
-        if (!at) throw new Error(`${screen.name}: no element matches ${step.realClick}, so there is nothing to click`);
-        const { x, y } = JSON.parse(at);
-        await cdp.call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none" });
-        await cdp.call("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
-        await cdp.call("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+      if (step.realClick) await realClickAt(cdp, screen.name, step.realClick);
+      if (step.realType) {
+        await realClickAt(cdp, screen.name, step.realType[0]);
+        await cdp.call("Input.insertText", { text: step.realType[1] });
       }
       if (step.realKey) {
         const code = KEY_CODES[step.realKey];

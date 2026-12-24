@@ -227,7 +227,7 @@ export function listRequests(api: ReturnType<typeof mockApi>): URLSearchParams[]
 }
 
 /** A signed-in server that also serves the `post` model. `list` answers each list request. */
-export function postServer(list: (query: URLSearchParams) => Response = () => json(200, listPayload()), schema = modelSchema()) {
+export function postServer(list: (query: URLSearchParams) => Response | Promise<Response> = () => json(200, listPayload()), schema = modelSchema()) {
   return signedInServer({
     "GET /staff/api/models/post/schema": () => json(200, schema),
     "GET /staff/api/models/post": (request) => list(new URL(request.url).searchParams),
