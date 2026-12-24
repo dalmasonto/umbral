@@ -1,16 +1,15 @@
-//! umbral-admin — auto-generated CRUD admin for umbral models.
+//! umbral-admin — the admin for umbral models: a single-page app over a JSON Data API.
 //!
-//! Drop-in admin interface for any umbral project. Register the
-//! [`AdminPlugin`] on `App::builder()` and every model the
-//! migration registry knows about gets:
+//! Register the [`AdminPlugin`] on `App::builder()` and every model the migration registry
+//! knows about is browsable, editable and searchable by staff:
 //!
-//! - A list view at `/admin/<table>/` with all rows in a table
-//! - A detail view at `/admin/<table>/<id>` with every field
-//! - A create form at `/admin/<table>/new`
-//! - An edit form at `/admin/<table>/<id>/edit`
-//! - A delete action at `POST /admin/<table>/<id>/delete`
-//!
-//! Plus a registered-models index at `/admin/`.
+//! - **the Data API**, under `<base>/api/` (records, schema, audit, search, the dashboard,
+//!   system screens). It is the one surface the admin's own UI talks to, and a script or any
+//!   other client can use it the same way;
+//! - **the single-page admin** (React, built from `ui/` and embedded in the binary), served by
+//!   [`AdminPlugin`] itself, with no static-file setup;
+//! - **permanent redirects** from the old server-rendered admin's URLs (`<base>/<table>/…`,
+//!   `<base>/custom-views/<path>/`) to the page that replaced them.
 //!
 //! ## Customizing per-model display
 //!
@@ -20,96 +19,127 @@
 //!
 //! ## Auth
 //!
-//! Every admin route requires a session-backed staff user. If the
-//! session is missing or the user is not staff, the handler redirects
-//! to `GET /admin/login?next=<current-url>`. `POST /admin/login` verifies
-//! credentials via [`umbral_auth::authenticate`], creates a session via
-//! [`umbral_sessions::login`], then redirects to `next`.
+//! Every API route requires a session-backed staff user: without one it answers `401` in the
+//! API's error envelope, which names the login screen. `POST <base>/api/login` verifies
+//! credentials via [`umbral_auth::authenticate`] and creates a session via
+//! [`umbral_sessions::login`]; the single-page admin's login screen is the client for it.
 //!
-//! ## Templates
+//! ## What an input is
 //!
-//! Six `include_str!`-embedded Jinja templates live in `templates/`.
-//! The admin owns its own minijinja `Environment`. `admin/base.html`
-//! is the shell (sidebar + topbar + content slot); the other five
-//! extend it.
-//!
-//! ## Form widgets
-//!
-//! Inputs dispatch per [`SqlType`]:
-//!
-//! | SqlType | Input |
-//! |---|---|
-//! | `SmallInt`, `Integer`, `BigInt` | `<input type="number">` |
-//! | `Real`, `Double` | `<input type="number" step="any">` |
-//! | `Boolean` | `<input type="checkbox">` |
-//! | `Text`, `Uuid` | `<input type="text">` |
-//! | `Date` | `<input type="date">` |
-//! | `Time` | `<input type="time">` |
-//! | `Timestamptz` | `<input type="datetime-local">` |
-//!
-//! Nullable fields skip the `required` attribute.
+//! The schema endpoint tells a client how to draw each field (its `editor` kind), decided from
+//! the field's `SqlType` and flags, so the rules live in one place on the server.
 
 #![allow(clippy::result_large_err)] // rich error enums; boxing every Result would be a wide API change
 
 pub mod config;
+pub mod defaults;
 pub mod models;
 pub mod registry;
 mod views;
 pub mod widgets;
 
 mod api;
-mod auth;
 pub mod branding;
+mod dashboard;
 mod discovery;
-mod engine;
 mod error;
-mod handlers;
 mod inlines;
+mod legacy_redirect;
 mod pagination;
 mod permcheck;
 mod rows;
 mod spa;
-mod static_assets;
+mod urls;
 mod util;
 mod view;
+mod write;
 mod write_scope;
 
 pub mod files;
 
-pub(crate) use auth::{login_get, login_post, logout_handler};
 pub(crate) use error::AdminError;
 pub use files::{file_descriptor, resolve_preview_kind};
-pub(crate) use static_assets::admin_static_files;
-pub(crate) use util::q;
 
 pub use branding::{
     AdminBranding, avatar_monogram, avatar_tint_class, resolve_user_avatars, sanitize_avatar_url,
 };
 pub use config::{
     Action, ActionInvocation, ActionResult, ActionScope, ActionVariant, AdminConfig, AdminContext,
-    AdminModel, BadgeMap, BadgeSpec, InlineKind, InlineModel, ToastLevel, Tone,
+    AdminModel, BadgeMap, BadgeSpec, FileOptions, InlineKind, InlineModel, ToastLevel, Tone,
 };
+pub use defaults::DefaultWidget;
 pub use registry::{AdminRegistration, AdminRegistry, App as AdminApp};
+// The states and status lines the default widgets use. Their own `use` line, not part of the
+// long `widgets` list above, so it never collides with another change to that list.
+pub use widgets::{CardState, StatusTone, WidgetStatus};
 // The two builtin dashboard widgets — `Models by Plugin` (bar)
 // and `Recent Signups` (feed). Used to be auto-prepended to the
 // catalog; now exposed as public functions so the caller can
 // register them at the position they want and resize via
 // `.with_span(cols, rows)`. See `AdminPlugin::register_widget`
 // for the wiring shape.
-pub use handlers::dashboard::{builtin_recent_users_widget, builtin_total_models_widget};
+//
+// Deprecated since 0.0.14 in favour of `defaults::models_by_plugin` and `defaults::recent_signups`
+// (the dashboard now shows both on its own). Re-exported until they are removed, so the `use` itself
+// must not warn.
+#[allow(deprecated)]
+pub use dashboard::{builtin_recent_users_widget, builtin_total_models_widget};
 pub use permcheck::SUPERUSER_ONLY_PERMISSION;
 pub use views::AdminView;
 
 /// The configured admin base path (default `"/admin"`), without trailing slash.
-/// Plugin widgets/views can use this to build links into `{base}/custom-views/...`.
+///
+/// To link INTO the admin use [`admin_model_url`] and [`admin_view_url`], which also know
+/// where the single-page admin is mounted under it.
 pub fn admin_base_path() -> String {
     branding::current().base_path
 }
+pub use urls::{admin_model_url, admin_system_url, admin_view_url};
+
+/// The dashboard builder methods deprecated in 0.0.14 stay deprecated: calling one under
+/// `#![deny(deprecated)]` must not compile. The first block is the control, so a typo in the
+/// crate path cannot make the `compile_fail` blocks pass for the wrong reason.
+///
+/// ```
+/// let _ = umbral_admin::AdminPlugin::default().restore_last_path(false);
+/// ```
+///
+/// ```compile_fail
+/// #![deny(deprecated)]
+/// let _ = umbral_admin::AdminPlugin::default().dashboard_models_hidden();
+/// ```
+///
+/// ```compile_fail
+/// #![deny(deprecated)]
+/// let _ = umbral_admin::AdminPlugin::default().dashboard_models_only(&["order"]);
+/// ```
+///
+/// ```compile_fail
+/// #![deny(deprecated)]
+/// let _ = umbral_admin::AdminPlugin::default().dashboard_models_all();
+/// ```
+///
+/// ```compile_fail
+/// #![deny(deprecated)]
+/// let _ = umbral_admin::AdminPlugin::default().dashboard_models_title("Data");
+/// ```
+///
+/// ```compile_fail
+/// #![deny(deprecated)]
+/// let _ = umbral_admin::AdminPlugin::default().dashboard_models_subtitle("Tables");
+/// ```
+///
+/// ```compile_fail
+/// #![deny(deprecated)]
+/// let _ = umbral_admin::AdminPlugin::default().restore_last_path(false);
+/// ```
+#[cfg(doctest)]
+struct DeprecatedDashboardBuilders;
 pub use widgets::{
-    BarPayload, CardPayload, CatalogEntry, ChartPoint, DonutPayload, DonutSlice, FeedItem,
-    FeedPayload, FilterOption, FilterSpec, HeatmapCell, HeatmapPayload, HeatmapRow, KpiPayload,
-    LinePayload, ProgressItem, ProgressPayload, RadialPayload, RadialTrack, Series, Span,
-    TableColumn, TablePayload, Widget, WidgetDataFn, WidgetFilter, WidgetFilterKind,
+    BarPayload, CardPayload, CatalogEntry, CatalogSection, ChartPoint, ColumnKind, DonutPayload,
+    DonutSlice, FeedItem, FeedPayload, FilterOption, FilterSpec, HeatmapCell, HeatmapPayload,
+    HeatmapRow, KpiPayload, LinePayload, ProgressItem, ProgressPayload, RadialPayload, RadialTrack,
+    Series, Span, TableColumn, TablePayload, Widget, WidgetDataFn, WidgetFilter, WidgetFilterKind,
     WidgetInstance, WidgetKind, WidgetParams, WidgetPayload, WidgetSection, format_thousands,
     humanize_number,
 };
@@ -117,7 +147,6 @@ pub use widgets::{
 use std::sync::Arc;
 
 use umbral::prelude::*;
-use umbral::web::post;
 
 // =========================================================================
 // Plugin struct
@@ -147,18 +176,24 @@ use umbral::web::post;
 ///     .plugin(admin)
 ///     .build()?;
 /// ```
-/// How the dashboard renders its "Models" cards section.
+/// **Deprecated since 0.0.14, and unused.** It configured the template dashboard's
+/// "Models" cards section, which is removed; nothing reads it now.
 ///
-/// Default: [`Self::All`] — every registered model gets a card.
+/// How the dashboard rendered its "Models" cards section.
+///
+/// [`Self::All`] gave every registered model a card.
 /// This works for a 5-20 model app but turns into a wall of 200
 /// cards on a real-world enterprise install. Use [`Self::Only`]
 /// to pick a curated subset, or [`Self::Hidden`] to drop the
 /// section entirely (e.g. when the operator's primary view is
 /// purely widget-driven).
-#[derive(Debug, Clone, Default)]
+#[deprecated(
+    since = "0.0.14",
+    note = "it configured the template dashboard, which is removed; nothing reads it"
+)]
+#[derive(Debug, Clone)]
 pub enum DashboardModelsConfig {
-    /// Default — show a card for every registered model.
-    #[default]
+    /// Show a card for every registered model.
     All,
     /// Hide the section entirely. The dashboard becomes:
     /// greeting → quick stats → widgets, no model grid.
@@ -180,27 +215,15 @@ pub struct AdminPlugin {
     /// dashboard renders these sections first; any widgets in
     /// `widget_catalog` get an implicit final "Widgets" section.
     dashboard_sections: Vec<WidgetSection>,
+    /// The default widgets (the "At a glance" section). `None`, the usual case, is the
+    /// standard set ([`defaults::all`]); `Some(list)` is exactly that list, so an empty list is
+    /// none of them. See [`AdminPlugin::default_widgets`].
+    default_widgets: Option<Vec<DefaultWidget>>,
     branding: branding::AdminBranding,
     /// Gap 107: base URL prefix for every admin route. Default
     /// `/admin`. Override with `AdminPlugin::default().at("/myadmin")`.
     /// Always normalised to one leading slash, no trailing slash.
     base_path: String,
-    /// Dashboard model-cards config. Defaults to `All` so the
-    /// dashboard does something sensible on a fresh install.
-    dashboard_models: DashboardModelsConfig,
-    /// Heading shown above the model-cards section. Default
-    /// "Models" — override with `.dashboard_models_title(...)`.
-    dashboard_models_title: String,
-    /// Optional one-line subtitle under the heading.
-    dashboard_models_subtitle: Option<String>,
-    /// gaps2 #33 — "restore where I left off" feature flag. Default
-    /// `true` (on by default; opt out to disable).
-    /// When `true`: `/admin/` 302-redirects to `last_path` if one is
-    /// stored; the changelist handler writes `last_path` on every visit;
-    /// the "Home" breadcrumb carries `?dashboard=1` as an escape hatch.
-    /// When `false`: `/admin/` always renders the dashboard; the
-    /// changelist handler skips the `last_path` write (no dead data).
-    restore_last_path: bool,
     /// Developer-registered custom views (widget pages at arbitrary paths).
     custom_views: Vec<AdminView>,
 }
@@ -211,12 +234,9 @@ impl Default for AdminPlugin {
             registry: AdminRegistry::default(),
             widget_catalog: Vec::new(),
             dashboard_sections: Vec::new(),
+            default_widgets: None,
             branding: branding::AdminBranding::default(),
             base_path: "/admin".to_string(),
-            dashboard_models: DashboardModelsConfig::default(),
-            dashboard_models_title: "Models".to_string(),
-            dashboard_models_subtitle: None,
-            restore_last_path: true,
             custom_views: Vec::new(),
         }
     }
@@ -296,10 +316,7 @@ impl AdminPlugin {
     ///         default_span: Span { cols: 3, rows: 1 },
     ///         permission:   None,
     ///         data:         WidgetDataFn::new(|_user| async move {
-    ///             WidgetPayload::Kpi(KpiPayload {
-    ///                 value: "0".to_string(),
-    ///                 unit: None, delta: None, sparkline: None,
-    ///             })
+    ///             WidgetPayload::Kpi(KpiPayload::new("0"))
     ///         }),
     ///     });
     /// ```
@@ -437,6 +454,9 @@ impl AdminPlugin {
         &self.base_path
     }
 
+    /// **Deprecated since 0.0.14.** The single-page admin does not read this; it shaped only the
+    /// template dashboard, which is removed in 0.0.14, so from then on the call changes nothing.
+    ///
     /// Hide the dashboard's "Models" cards section entirely. Use
     /// when the operator's primary view is widget-driven and a
     /// long model grid would be noise (200-model enterprise
@@ -445,11 +465,21 @@ impl AdminPlugin {
     /// ```ignore
     /// AdminPlugin::default().dashboard_models_hidden()
     /// ```
-    pub fn dashboard_models_hidden(mut self) -> Self {
-        self.dashboard_models = DashboardModelsConfig::Hidden;
+    #[deprecated(
+        since = "0.0.14",
+        note = "the single-page admin does not read this: its sidebar lists every model the \
+            viewer may view and its dashboard is made of widgets. Feature a model with \
+            `dashboard_section` and `register_widget` (link to it with \
+            `admin_model_url`), and hide one with permissions. It shaped only the \
+            template dashboard, which is removed in 0.0.14"
+    )]
+    pub fn dashboard_models_hidden(self) -> Self {
         self
     }
 
+    /// **Deprecated since 0.0.14.** The single-page admin does not read this; it shaped only the
+    /// template dashboard, which is removed in 0.0.14, so from then on the call changes nothing.
+    ///
     /// Show only a curated subset of models on the dashboard, in
     /// the given order. Unknown table names are dropped silently
     /// (typo-safe — if one plugin is unregistered the rest still
@@ -465,18 +495,69 @@ impl AdminPlugin {
     /// `models![Product, Order, Customer]` macro that resolves
     /// each type to its `Model::TABLE` so a rename in the
     /// struct doesn't require updating string references here.
-    pub fn dashboard_models_only<S: Into<String> + Clone>(mut self, tables: &[S]) -> Self {
-        self.dashboard_models =
-            DashboardModelsConfig::Only(tables.iter().cloned().map(Into::into).collect());
+    #[deprecated(
+        since = "0.0.14",
+        note = "the single-page admin does not read this: its sidebar lists every model the \
+            viewer may view and its dashboard is made of widgets. Feature a model with \
+            `dashboard_section` and `register_widget` (link to it with \
+            `admin_model_url`), and hide one with permissions. It shaped only the \
+            template dashboard, which is removed in 0.0.14"
+    )]
+    pub fn dashboard_models_only<S: Into<String> + Clone>(self, _tables: &[S]) -> Self {
         self
     }
 
+    /// **Deprecated since 0.0.14.** The single-page admin does not read this; it shaped only the
+    /// template dashboard, which is removed in 0.0.14, so from then on the call changes nothing.
+    ///
     /// Explicit reset to the default — show every registered
     /// model. Useful when a wrapper builder has previously
     /// configured a subset / hidden and you want the full grid
     /// back.
-    pub fn dashboard_models_all(mut self) -> Self {
-        self.dashboard_models = DashboardModelsConfig::All;
+    #[deprecated(
+        since = "0.0.14",
+        note = "the single-page admin does not read this: its sidebar lists every model the \
+            viewer may view and its dashboard is made of widgets. Feature a model with \
+            `dashboard_section` and `register_widget` (link to it with \
+            `admin_model_url`), and hide one with permissions. It shaped only the \
+            template dashboard, which is removed in 0.0.14"
+    )]
+    pub fn dashboard_models_all(self) -> Self {
+        self
+    }
+
+    /// Choose which default widgets the dashboard shows, instead of the standard set.
+    ///
+    /// `AdminPlugin::default()` fills an "At a glance" section with every widget in
+    /// [`defaults`]: models, users and signups, sessions, audit events, migrations, the
+    /// database and stored files. Naming the ones you want replaces that set with exactly
+    /// your list, so commenting a line out removes the widget:
+    ///
+    /// ```rust,ignore
+    /// use umbral_admin::{AdminPlugin, defaults};
+    ///
+    /// AdminPlugin::default().default_widgets([
+    ///     defaults::models(),
+    ///     defaults::users(),
+    ///     defaults::signups(),
+    ///     // defaults::sessions(),
+    ///     defaults::migrations(),
+    /// ]);
+    /// ```
+    ///
+    /// A widget whose source is missing (no audited model for the audit widgets, no
+    /// `umbral-storage` for stored files) is left out; one you listed that way gets a warning
+    /// at boot, so a typo does not pass quietly. Calling this again replaces the list.
+    /// `default_widgets([])` is [`Self::no_default_widgets`].
+    pub fn default_widgets(mut self, widgets: impl IntoIterator<Item = DefaultWidget>) -> Self {
+        self.default_widgets = Some(widgets.into_iter().collect());
+        self
+    }
+
+    /// Turn the default widgets off: no "At a glance" section. The dashboard shows only the
+    /// sections and widgets you register.
+    pub fn no_default_widgets(mut self) -> Self {
+        self.default_widgets = Some(Vec::new());
         self
     }
 
@@ -493,7 +574,7 @@ impl AdminPlugin {
     ///           .widget(shop_orders_widget()))
     ///   .dashboard_section(
     ///       WidgetSection::new("Engagement")
-    ///           .widget(umbral_admin::builtin_recent_users_widget()))
+    ///           .widget(shop_new_customers_widget()))
     /// ```
     ///
     /// Widgets registered via the legacy `register_widget(...)`
@@ -523,20 +604,41 @@ impl AdminPlugin {
         self
     }
 
+    /// **Deprecated since 0.0.14.** The single-page admin does not read this; it shaped only the
+    /// template dashboard, which is removed in 0.0.14, so from then on the call changes nothing.
+    ///
     /// Override the heading shown above the model-cards section.
     /// Default "Models". Pair with `dashboard_models_subtitle`
     /// for a one-line explainer.
-    pub fn dashboard_models_title(mut self, title: impl Into<String>) -> Self {
-        self.dashboard_models_title = title.into();
+    #[deprecated(
+        since = "0.0.14",
+        note = "the single-page admin does not read this. A dashboard heading is a section \
+            title: use `WidgetSection::new(title).subtitle(..)` with `dashboard_section`. \
+            It labelled only the template dashboard's model grid, which is removed in \
+            0.0.14"
+    )]
+    pub fn dashboard_models_title(self, _title: impl Into<String>) -> Self {
         self
     }
 
+    /// **Deprecated since 0.0.14.** The single-page admin does not read this; it shaped only the
+    /// template dashboard, which is removed in 0.0.14, so from then on the call changes nothing.
+    ///
     /// Optional one-line caption under the model-cards heading.
-    pub fn dashboard_models_subtitle(mut self, subtitle: impl Into<String>) -> Self {
-        self.dashboard_models_subtitle = Some(subtitle.into());
+    #[deprecated(
+        since = "0.0.14",
+        note = "the single-page admin does not read this. A dashboard heading is a section \
+            title: use `WidgetSection::new(title).subtitle(..)` with `dashboard_section`. \
+            It labelled only the template dashboard's model grid, which is removed in \
+            0.0.14"
+    )]
+    pub fn dashboard_models_subtitle(self, _subtitle: impl Into<String>) -> Self {
         self
     }
 
+    /// **Deprecated since 0.0.14.** The single-page admin does not read this; it shaped only the
+    /// template dashboard, which is removed in 0.0.14, so from then on the call changes nothing.
+    ///
     /// Control whether the admin "restore where I left off" feature is
     /// active (default: **`true`** — on by default, opt out to disable).
     ///
@@ -555,8 +657,13 @@ impl AdminPlugin {
     /// ```ignore
     /// AdminPlugin::default().restore_last_path(false)
     /// ```
-    pub fn restore_last_path(mut self, enabled: bool) -> Self {
-        self.restore_last_path = enabled;
+    #[deprecated(
+        since = "0.0.14",
+        note = "the single-page admin does not read this and nothing replaces it. It \
+            controlled only the template admin's redirect to the last visited list, which \
+            is removed in 0.0.14"
+    )]
+    pub fn restore_last_path(self, _enabled: bool) -> Self {
         self
     }
 
@@ -588,11 +695,11 @@ impl AdminPlugin {
     /// keeps the rest of the admin serving (the rejected view is absent
     /// from the router AND the sidebar, both of which read this list).
     ///
-    /// Views mount under the dedicated `/custom-views/` URL namespace (see
-    /// `Plugin::routes`), which is hyphenated and therefore can never be a
-    /// model table name (tables are snake_case) — so a view can NOT collide
-    /// with a built-in admin route or shadow a changelist. That's why the
-    /// only checks here are empty-path and duplicate-path.
+    /// A view is a screen of the single-page admin at `<base>/views/<path>`
+    /// (its sections come from `GET <base>/api/views/<path>`), while a model's
+    /// screens live under `<base>/models/` — so a view can NOT collide with a
+    /// model or shadow a changelist. That's why the only checks here are
+    /// empty-path and duplicate-path.
     fn resolved_custom_views(&self) -> Vec<AdminView> {
         let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let mut out = Vec::with_capacity(self.custom_views.len());
@@ -626,23 +733,13 @@ struct AdminState {
     /// title + subtitle + widgets. The implicit "Widgets" section
     /// (from legacy `register_widget(...)` calls) lives at the end.
     dashboard_sections: Arc<Vec<WidgetSection>>,
-    /// Dashboard model-cards section config. Read by the
-    /// dashboard handler to filter (or skip) the model grid.
-    dashboard_models: DashboardModelsConfig,
-    /// Heading + optional subtitle for the model-cards section.
-    dashboard_models_title: String,
-    dashboard_models_subtitle: Option<String>,
-    /// gaps2 #33 — mirrors `AdminPlugin::restore_last_path`. The index
-    /// handler reads this to decide whether to redirect; the list handler
-    /// reads it to decide whether to write `last_path`.
-    restore_last_path: bool,
     /// Developer-registered custom views, for the page handler + sidebar.
     custom_views: Arc<Vec<AdminView>>,
     /// Gate map: widget key → view permission codename, for every widget
     /// that belongs to a `.with_permission()`-gated custom view.
     ///
     /// Built at `routes()` time from the custom-view registration list and
-    /// checked by `dashboard_widget_data` after `require_staff` — if the
+    /// checked by the dashboard data endpoint after the staff gate — if the
     /// widget's key is present, the requesting user must also hold the mapped
     /// codename, or the endpoint returns 403.
     ///
@@ -658,20 +755,6 @@ impl AdminState {
     }
 }
 
-/// Gap 107 — join an admin sub-path with the configured base.
-///
-/// `route("/login", "/admin")` → `"/admin/login"`. Used at routes()
-/// construction so every `.route(...)` call honours the
-/// `AdminPlugin::at()` override without hardcoding `/admin` anywhere.
-/// An empty `sub` (the index page) returns the base path itself, so
-/// `route("", "/admin")` → `"/admin"` and not `"/admin/"`.
-fn route(sub: &str, base: &str) -> String {
-    if sub.is_empty() {
-        return base.to_string();
-    }
-    format!("{base}{sub}")
-}
-
 impl Plugin for AdminPlugin {
     fn name(&self) -> &'static str {
         "admin"
@@ -683,28 +766,6 @@ impl Plugin for AdminPlugin {
         &["auth", "sessions"]
     }
 
-    fn static_files(&self) -> Vec<umbral::plugin::StaticFile> {
-        admin_static_files()
-    }
-
-    fn static_dirs(&self) -> Vec<umbral::plugin::StaticDir> {
-        // The admin ships its assets EMBEDDED (see `static_files()`), so it
-        // works with zero config. This `static_dirs()` entry additionally
-        // exposes the on-disk source so `collect_static` can gather the
-        // admin's `admin.css` / `admin.js` into `<static_root>/admin/` for
-        // CDN / disk serving. Both modes coexist: the embedded specific
-        // route wins in-binary, the collected files serve when a deployment
-        // customises `static_url` or fronts assets with a CDN.
-        //
-        // Because the embedded specific route shadows the pipeline in-binary,
-        // live-editing admin.css won't hot-reload — acceptable for these
-        // framework-internal assets.
-        let source_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("src")
-            .join("assets");
-        vec![umbral::plugin::StaticDir::new("admin", source_dir)]
-    }
-
     fn models(&self) -> Vec<umbral::migrate::ModelMeta> {
         vec![
             umbral::migrate::ModelMeta::for_::<crate::models::AdminUserPref>(),
@@ -713,19 +774,14 @@ impl Plugin for AdminPlugin {
     }
 
     fn routes(&self) -> Router {
-        // Seal the developer-configured branding into the global so
-        // the template engine picks it up on first init. Subsequent
-        // attempts to set it are silent no-ops; the typical flow is
+        // Seal the developer-configured branding into the global so the API reads it from
+        // one place. Subsequent attempts to set it are silent no-ops; the typical flow is
         // exactly one Plugin::routes() call per process.
         //
-        // Gap 107: the configured `base_path` rides along with the
-        // branding so templates and handlers read it from one place.
-        // gaps2 #33: `restore_last_path` joins the branding cell so
-        // templates can query the flag (e.g. to emit `?dashboard=1`
-        // on the "Home" breadcrumb link) without a handler pass-through.
+        // Gap 107: the configured `base_path` rides along with the branding so every
+        // handler derives its URLs from it.
         let mut sealed_branding = self.branding.clone();
         sealed_branding.base_path = self.base_path.clone();
-        sealed_branding.restore_last_path = self.restore_last_path;
         let _ = branding::BRANDING.set(sealed_branding);
 
         // Final section list: developer-declared sections first
@@ -738,6 +794,14 @@ impl Plugin for AdminPlugin {
         // mixed-mode apps see explicit sections first and a
         // catch-all at the bottom.
         let mut sections: Vec<WidgetSection> = self.dashboard_sections.clone();
+        // The default widgets lead: an overview on top, the developer's own sections below.
+        // `assemble` leaves out the ones whose source this app does not have, and returns
+        // `None` when nothing is left, so there is never an empty heading.
+        let explicit = self.default_widgets.is_some();
+        let wanted = self.default_widgets.clone().unwrap_or_else(defaults::all);
+        if let Some(section) = defaults::assemble(wanted, explicit) {
+            sections.insert(0, section);
+        }
         if !self.widget_catalog.is_empty() {
             sections
                 .push(WidgetSection::new("Widgets").widgets(self.widget_catalog.iter().cloned()));
@@ -754,7 +818,7 @@ impl Plugin for AdminPlugin {
         // data endpoint resolves them unchanged. Keys are global → warn on dups.
         // The gate map is built alongside the catalog: for every widget in a
         // permission-gated view (`.with_permission(codename)`), record
-        // `widget_key → codename` so `dashboard_widget_data` can enforce the
+        // `widget_key → codename` so the dashboard data endpoint can enforce the
         // same codename check on the API call, not just on the page load.
         // gaps3 #7: validate custom-view paths ONCE, up front. Everything
         // downstream (widget flatten, gate map, sidebar state, route mount)
@@ -786,267 +850,47 @@ impl Plugin for AdminPlugin {
             registry: Arc::new(self.registry.clone()),
             widget_catalog: Arc::new(catalog),
             dashboard_sections: Arc::new(sections),
-            dashboard_models: self.dashboard_models.clone(),
-            dashboard_models_title: self.dashboard_models_title.clone(),
-            dashboard_models_subtitle: self.dashboard_models_subtitle.clone(),
-            restore_last_path: self.restore_last_path,
             custom_views: Arc::new(resolved_views.clone()),
             widget_gates: Arc::new(widget_gates),
         };
-        let mut router = Router::new()
-            // Login / logout (no auth required)
-            .route(
-                &route("/login", &self.base_path),
-                axum::routing::get(login_get).post(login_post),
-            )
-            .route(
-                &route("/logout", &self.base_path),
-                axum::routing::get(logout_handler),
-            )
-            // Index + CRUD routes (all require staff session)
-            .route(
-                &route("", &self.base_path),
-                axum::routing::get(handlers::list::index),
-            )
-            .route(
-                &route("/", &self.base_path),
-                axum::routing::get(handlers::list::index),
-            )
-            .route(
-                &route("/{table}/", &self.base_path),
-                axum::routing::get(handlers::list::list),
-            )
-            .route(
-                &route("/{table}/new", &self.base_path),
-                axum::routing::get(handlers::crud::new_form).post(handlers::crud::create),
-            )
-            .route(
-                &route("/{table}/action", &self.base_path),
-                post(handlers::actions::run_action),
-            )
-            // Phase 2: fragment-only rows endpoint (search/sort/filter/paginate)
-            .route(
-                &route("/{table}/rows", &self.base_path),
-                axum::routing::get(handlers::list::rows_fragment),
-            )
-            // gaps2 #11 round 2: toggle a column's visibility on
-            // the persisted per-table prefs.
-            .route(
-                &route("/{table}/columns/{column}/toggle", &self.base_path),
-                post(handlers::list::toggle_column_visibility),
-            )
-            // Filter dialog fragment
-            .route(
-                &route("/{table}/filter-dialog", &self.base_path),
-                axum::routing::get(handlers::list::filter_dialog_handler),
-            )
-            // Phase 2: new-record sheet (create mode)
-            .route(
-                &route("/{table}/new-sheet", &self.base_path),
-                axum::routing::get(handlers::sheet::new_sheet),
-            )
-            // Phase 2: delete confirm dialog fragment
-            .route(
-                &route("/{table}/{id}/_confirm-delete", &self.base_path),
-                axum::routing::get(handlers::sheet::confirm_delete_dialog),
-            )
-            // Phase 2: sheet fragments (preview + edit)
-            .route(
-                &route("/{table}/{id}/sheet", &self.base_path),
-                axum::routing::get(handlers::sheet::preview_sheet),
-            )
-            .route(
-                &route("/{table}/{id}/edit-sheet", &self.base_path),
-                axum::routing::get(handlers::sheet::edit_sheet_handler),
-            )
-            .route(
-                &route("/{table}/{id}", &self.base_path),
-                axum::routing::get(handlers::crud::detail),
-            )
-            .route(
-                &route("/{table}/{id}/edit", &self.base_path),
-                axum::routing::get(handlers::crud::edit_form).post(handlers::crud::update),
-            )
-            // Phase 2: create via sheet (POST)
-            .route(
-                &route("/{table}/create", &self.base_path),
-                axum::routing::post(handlers::sheet::sheet_create),
-            )
-            // Phase 2: DELETE method for HTMX delete button
-            .route(
-                &route("/{table}/{id}", &self.base_path),
-                axum::routing::delete(handlers::crud::htmx_delete),
-            )
-            .route(
-                &route("/{table}/{id}/delete", &self.base_path),
-                post(handlers::crud::delete),
-            )
-            // Phase 3: per-key action dispatch
-            .route(
-                &route("/{table}/actions/{key}", &self.base_path),
-                axum::routing::post(handlers::actions::dispatch_action),
-            )
-            // Phase 3: FK/M2M async picker endpoints
-            .route(
-                &route("/api/{table}/{field}/options/resolve", &self.base_path),
-                axum::routing::get(handlers::fk_picker::fk_options_resolve),
-            )
-            .route(
-                &route("/api/{table}/{field}/options", &self.base_path),
-                axum::routing::get(handlers::fk_picker::fk_options),
-            )
-            // Phase 3: inline cell edit
-            .route(
-                &route("/{table}/{id}/cell/{field}/edit", &self.base_path),
-                axum::routing::get(handlers::inline_edit::cell_edit_get),
-            )
-            .route(
-                &route("/{table}/{id}/cell/{field}", &self.base_path),
-                axum::routing::post(handlers::inline_edit::cell_edit_post),
-            )
-            // Password change for models with password_field set
-            .route(
-                &route("/{table}/{id}/change-password", &self.base_path),
-                axum::routing::post(handlers::sheet::change_password_handler),
-            )
-            // Phase 4: user prefs
-            .route(
-                &route("/api/prefs", &self.base_path),
-                axum::routing::get(handlers::prefs::get_prefs_handler)
-                    .put(handlers::prefs::put_prefs_handler),
-            )
-            // Phase 4: audit history
-            .route(
-                &route("/{table}/{id}/history", &self.base_path),
-                axum::routing::get(handlers::history::history_handler),
-            )
-            // The dashboard's catalog, layout, widget data and CSV export are
-            // mounted by `api::mount` (they answer in the Data API's envelope).
-            // gaps2 #36: EasyMDE markdown-editor image upload. Staff-gated
-            // (no `{table}` — a media upload isn't scoped to one model), and
-            // stores through the ambient `umbral::storage` seam. Returns
-            // `{ "url": ... }` for the editor's `imageUploadFunction`.
-            .route(
-                &route("/upload-image", &self.base_path),
-                post(handlers::upload::upload_image),
-            )
-            // Phase 4: command palette fragment + global record search
-            .route(
-                &route("/api/palette", &self.base_path),
-                axum::routing::get(handlers::palette::palette_fragment),
-            )
-            .route(
-                &route("/api/palette/search", &self.base_path),
-                axum::routing::get(handlers::palette::palette_search),
-            )
-            // Static admin.css is mounted by the framework via
-            // `static_files()` — no manual route needed here.
-            ;
-        // Mount one GET route per registered custom view at
-        // `{base}/{view.path}`. The per-invocation `slug` clone keeps the
-        // handler `Clone` (axum requires the handler future factory to be
-        // cloneable across concurrent requests).
-        for v in &resolved_views {
-            let slug = v.path().to_string();
-            let full = route(&format!("/custom-views/{}/", v.path()), &self.base_path);
-            router = router.route(
-                &full,
-                axum::routing::get({
-                    let slug = slug.clone();
-                    move |state: axum::extract::State<AdminState>,
-                          headers: axum::http::HeaderMap| {
-                        let slug = slug.clone();
-                        async move {
-                            crate::handlers::custom_view::custom_view(state, headers, slug).await
-                        }
-                    }
-                }),
-            );
-        }
-        // The JSON Admin Data API the single-page admin consumes. Mounted
-        // under `{base}/api/…`, where a static `api` segment wins over the
-        // template admin's `/{table}/{id}` param routes.
-        router = api::mount(router, &self.base_path);
+        // The JSON Admin Data API the single-page admin consumes, mounted under `{base}/api/…`.
+        let router = api::mount(Router::new(), &self.base_path);
 
-        // The new admin SPA (React + shadcn), embedded from `ui/dist` and served under
-        // `{base}/app/` next to the classic admin until it reaches parity (see `spa.rs`).
-        router = router.merge(spa::router::<AdminState>(&self.base_path));
-        // Every request that can change data runs as the signed-in user, from the
-        // admin, so an audit row says who and where (gaps8 #82).
+        // The single-page admin (React + shadcn), embedded from `ui/dist` and served by the
+        // admin itself (see `spa.rs`).
+        let router = router.merge(spa::router::<AdminState>(&self.base_path));
         router
             .with_state(state)
+            // The old server-rendered admin's URLs (`{base}/{table}/…`, `{base}/custom-views/…`)
+            // answer with a permanent redirect to the page that replaced them (gaps8 #92). A
+            // layer, so it sees the request before routing.
+            .layer(axum::middleware::from_fn(legacy_redirect::redirect_legacy))
+            // Every request that can change data runs as the signed-in user, from the
+            // admin, so an audit row says who and where (gaps8 #82).
             .layer(axum::middleware::from_fn(write_scope::scope_writes))
     }
 
     fn route_paths(&self) -> Vec<umbral::routes::RouteSpec> {
-        // Companion list to `routes()` — surfaced by the dev-mode
-        // default 404 page. Each entry pairs a path pattern with the
-        // HTTP methods it accepts; keep in sync with the `.route(...)`
-        // calls above. Mismatch is "stale route list," not a routing
-        // bug.
+        // Companion list to `routes()` — surfaced by the dev-mode default 404 page. Each
+        // entry pairs a path pattern with the HTTP methods it accepts; keep in sync with
+        // what `routes()` mounts. Mismatch is "stale route list," not a routing bug.
         use umbral::routes::RouteSpec;
-        // Method shorthands — each constructed once and `clone()`d per
-        // entry so the source list stays one-line-per-route.
-        let g = || vec!["GET"];
-        let p = || vec!["POST"];
-        let gp = || vec!["GET", "POST"];
-        let gpd = || vec!["GET", "POST", "DELETE"];
-        let gput = || vec!["GET", "PUT"];
-        let mut specs = vec![
-            RouteSpec::new(route("", &self.base_path), g()),
-            RouteSpec::new(route("/", &self.base_path), g()),
-            RouteSpec::new(route("/login", &self.base_path), gp()),
-            RouteSpec::new(route("/logout", &self.base_path), g()),
-            RouteSpec::new(route("/{table}/", &self.base_path), g()),
-            RouteSpec::new(route("/{table}/new", &self.base_path), gp()),
-            RouteSpec::new(route("/{table}/action", &self.base_path), p()),
-            RouteSpec::new(route("/{table}/rows", &self.base_path), g()),
-            RouteSpec::new(route("/{table}/filter-dialog", &self.base_path), g()),
-            RouteSpec::new(route("/{table}/new-sheet", &self.base_path), g()),
-            RouteSpec::new(route("/{table}/create", &self.base_path), p()),
-            RouteSpec::new(route("/{table}/{id}", &self.base_path), gpd()),
-            RouteSpec::new(route("/{table}/{id}/edit", &self.base_path), gp()),
-            RouteSpec::new(route("/{table}/{id}/edit-sheet", &self.base_path), g()),
-            RouteSpec::new(route("/{table}/{id}/sheet", &self.base_path), g()),
-            RouteSpec::new(route("/{table}/{id}/delete", &self.base_path), p()),
-            RouteSpec::new(route("/{table}/{id}/_confirm-delete", &self.base_path), g()),
-            RouteSpec::new(route("/{table}/{id}/history", &self.base_path), g()),
-            RouteSpec::new(route("/{table}/{id}/change-password", &self.base_path), p()),
-            RouteSpec::new(route("/{table}/{id}/cell/{field}", &self.base_path), p()),
-            RouteSpec::new(
-                route("/{table}/{id}/cell/{field}/edit", &self.base_path),
-                g(),
-            ),
-            RouteSpec::new(route("/{table}/actions/{key}", &self.base_path), p()),
-            RouteSpec::new(route("/api/{table}/{field}/options", &self.base_path), g()),
-            RouteSpec::new(
-                route("/api/{table}/{field}/options/resolve", &self.base_path),
-                g(),
-            ),
-            RouteSpec::new(route("/api/prefs", &self.base_path), gput()),
-            RouteSpec::new(route("/upload-image", &self.base_path), p()),
-            RouteSpec::new(route("/api/palette", &self.base_path), g()),
-            RouteSpec::new(route("/api/palette/search", &self.base_path), g()),
-        ];
         // The Admin Data API lists its own routes, next to where it mounts them.
-        specs.extend(api::route_specs(&self.base_path));
-        // The embedded SPA (`spa::router`): the redirect, its shell, and the asset/client-route
-        // catch-all.
-        for sub in [
-            spa::SPA_PREFIX.to_string(),
-            format!("{}/", spa::SPA_PREFIX),
-            format!("{}/{{*path}}", spa::SPA_PREFIX),
-        ] {
-            specs.push(RouteSpec::new(route(&sub, &self.base_path), g()));
+        let mut specs = api::route_specs(&self.base_path);
+        // The embedded SPA (`spa::router`): the redirect to the trailing slash (absent at the
+        // root, where the shell is `/`), the shell, and the asset/client-route catch-all.
+        let app_base = format!("{}{}", self.base_path, spa::SPA_PREFIX);
+        let mut paths = Vec::new();
+        if !app_base.is_empty() {
+            paths.push(app_base.clone());
         }
-        // Companion entries for the developer-registered custom views,
-        // mounted in `routes()` as `GET {base}/{view.path}`.
-        for v in &self.resolved_custom_views() {
-            specs.push(RouteSpec::new(
-                format!("{}/custom-views/{}/", self.base_path, v.path()),
-                g(),
-            ));
-        }
+        paths.push(format!("{app_base}/"));
+        paths.push(format!("{app_base}/{{*path}}"));
+        specs.extend(
+            paths
+                .into_iter()
+                .map(|path| RouteSpec::new(path, vec!["GET"])),
+        );
         specs
     }
 
@@ -1058,22 +902,21 @@ impl Plugin for AdminPlugin {
         // `Self::models()` — same path as every other plugin's models.
         // No bootstrap DDL here.
 
-        // CSRF posture (audit_2 admin #5). The admin's mutating handlers
-        // (create / update / delete / bulk-action / inline-edit / upload /
-        // prefs) do NOT self-verify a CSRF token — only `login_post` does — so
-        // cross-site request forgery is defended by the session cookie's
-        // `SameSite` attribute. `SameSite=Lax` (the default) already blocks the
-        // forged cross-site POST/PUT/DELETE that would carry the session
-        // cookie. If an operator sets `SameSite=None` (e.g. to serve a
-        // cross-origin SPA) that defense is gone, so the admin's mutations are
-        // CSRF-forgeable unless a CSRF middleware is mounted. `on_ready` runs in
-        // topological order and the admin depends on `sessions`, so the sealed
-        // value is readable here. Warn loudly rather than fail (a cross-origin
-        // API with a properly-mounted CSRF layer is a legitimate setup).
+        // CSRF posture (audit_2 admin #5). With `SecurityPlugin` mounted its middleware
+        // verifies every mutation's token. Without it the API verifies the
+        // `X-CSRF-Token` header against the cookie itself (`api::csrf`), and the
+        // session cookie's `SameSite` attribute is the second defence. `SameSite=Lax`
+        // (the default) already blocks the forged cross-site POST/PUT/DELETE that would
+        // carry the session cookie. If an operator sets `SameSite=None` (e.g. to serve a
+        // cross-origin SPA) that second defence is gone, and the only one left is the
+        // token check, which a cross-origin client must also be able to satisfy. `on_ready`
+        // runs in topological order and the admin depends on `sessions`, so the sealed
+        // value is readable here. Warn loudly rather than fail (a cross-origin API with a
+        // properly-mounted CSRF layer is a legitimate setup).
         if umbral_sessions::configured_same_site() == umbral_sessions::SameSite::None {
             tracing::warn!(
                 "umbral-admin: the session cookie is SameSite=None, which removes the \
-                 cross-site-request CSRF defense the admin's mutating handlers rely on. \
+                 cross-site-request CSRF defense the admin's mutating routes rely on. \
                  Mount a CSRF middleware (umbral-security's SecurityPlugin) so admin \
                  create/update/delete/upload/prefs actions can't be forged cross-site, \
                  or keep the session cookie at SameSite=Lax/Strict for same-origin admin use."
@@ -1082,15 +925,6 @@ impl Plugin for AdminPlugin {
         Ok(())
     }
 }
-
-// =========================================================================
-// Sidebar context helpers.
-//
-// Every handler that renders the authenticated shell calls `sidebar_apps`
-// to pass the nav tree into the template.
-// =========================================================================
-
-// =========================================================================
 
 #[cfg(test)]
 mod tests {
@@ -1109,51 +943,6 @@ mod tests {
     fn admin_config_alias_compiles() {
         // The type alias must be identical to AdminModel at the Rust level.
         let _: AdminConfig = AdminModel::new("test");
-    }
-
-    #[test]
-    fn static_files_use_unified_static_url() {
-        // The embedded admin assets now mount on the unified `/static/admin/…`
-        // pipeline URL (default `static_url`), not the legacy `/admin/static/…`.
-        let files = AdminPlugin::default().static_files();
-        let paths: Vec<&str> = files.iter().map(|f| f.url_path).collect();
-        assert!(
-            paths.contains(&"/static/admin/admin.css"),
-            "admin.css should mount at /static/admin/admin.css, got {paths:?}"
-        );
-        assert!(
-            paths.contains(&"/static/admin/admin.js"),
-            "admin.js should mount at /static/admin/admin.js, got {paths:?}"
-        );
-        // Both still ship non-trivial embedded bytes (zero-config preserved).
-        for f in &files {
-            assert!(
-                f.body.len() > 100,
-                "{} should ship embedded bytes, got {} bytes",
-                f.url_path,
-                f.body.len()
-            );
-        }
-    }
-
-    #[test]
-    fn static_dirs_maps_admin_namespace_to_existing_assets_dir() {
-        let dirs = AdminPlugin::default().static_dirs();
-        assert_eq!(dirs.len(), 1, "admin contributes exactly one static dir");
-        let dir = &dirs[0];
-        assert_eq!(dir.namespace, "admin");
-        // The source dir actually exists on disk and holds the css/js the
-        // embedded route serves — so `collect_static` has real files to gather.
-        assert!(
-            dir.source_dir.join("admin.css").is_file(),
-            "{} should contain admin.css",
-            dir.source_dir.display()
-        );
-        assert!(
-            dir.source_dir.join("admin.js").is_file(),
-            "{} should contain admin.js",
-            dir.source_dir.display()
-        );
     }
 }
 
@@ -1185,16 +974,14 @@ mod custom_view_wiring_tests {
         }
     }
 
-    // gaps3 #7 — a DUPLICATE view path is dropped (logged), not panicked.
-    // Views mount under the /custom-views/ namespace, so a path that looks
-    // like a built-in route ("login") or a table can't collide — only an
-    // exact duplicate path would make axum's router panic at boot.
+    // gaps3 #7 — a DUPLICATE view path is dropped (logged), first wins: the views
+    // endpoint finds a view by its path, so two views on one path would be ambiguous.
     #[test]
     fn resolved_custom_views_drops_duplicate_paths() {
         let plugin = AdminPlugin::default()
             .view(AdminView::new("reports/sales", "A"))
             .view(AdminView::new("reports/sales", "dup B")) // duplicate → dropped
-            .view(AdminView::new("login", "safe under the namespace")) // /custom-views/login/ — no collision
+            .view(AdminView::new("login", "a path that names a route is fine"))
             .view(AdminView::new("reports/ok", "C")); // valid, distinct
 
         let resolved = plugin.resolved_custom_views();
@@ -1202,11 +989,10 @@ mod custom_view_wiring_tests {
         assert_eq!(
             paths,
             vec!["reports/sales", "login", "reports/ok"],
-            "only the exact duplicate is dropped (first wins); a 'login' path is fine under /custom-views/"
+            "only the exact duplicate is dropped (first wins); a view path never names a route"
         );
 
-        // The real regression: routes() must not panic on the duplicate
-        // registration now that the resolver drops it first.
+        // routes() still builds with the duplicate registration present.
         let _router = plugin.routes();
     }
 

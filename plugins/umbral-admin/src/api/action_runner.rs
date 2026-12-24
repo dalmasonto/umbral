@@ -39,19 +39,26 @@ use super::error::ApiError;
 use super::list::refusal_fields;
 use super::model::{self, ModelCx};
 use super::records::{delete_failure, scalar_id};
-use super::{actions, csrf};
+use super::{actions, csrf, labels};
 use crate::AdminState;
-use crate::config::{Action, ActionInvocation, ActionResult};
+use crate::config::{Action, ActionInvocation, ActionResult, resolve_actions};
 use crate::discovery::pk_column;
-use crate::handlers::actions::resolve_actions;
 use crate::permcheck::Action as Perm;
 use crate::rows::{ColumnFilter, list_queryset};
 
 /// `all_matching` (and `ids`) resolve to at most this many rows.
 const ALL_MATCHING_CAP: usize = 10_000;
 
-/// How many ids an audit entry lists before it says "and N more".
-const AUDIT_IDS: usize = 20;
+/// What the built-in delete says it did: it names the thing, in the same words the confirm
+/// dialog uses ("Deleted the brand." for one, "Deleted 2 brands." for several), not a
+/// count of "record(s)". `singular` and `plural` are the model's labels in sentence case.
+fn deleted_message(deleted: u64, singular: &str, plural: &str) -> String {
+    if deleted == 1 {
+        format!("Deleted the {}.", labels::in_prose(singular))
+    } else {
+        format!("Deleted {deleted} {}.", labels::in_prose(plural))
+    }
+}
 
 const REDIRECT_REJECTED: &str = "Action completed; its redirect target was rejected.";
 
@@ -102,9 +109,10 @@ pub(crate) async fn run(
         // set. `view` and `edit` are navigation: not runnable, so not found.
         None if key == "delete" => {
             if !cx.perms.can_delete {
-                return Err(ApiError::Forbidden(
-                    "You do not have permission to delete from this model.",
-                ));
+                return Err(ApiError::Forbidden(model::refusal(
+                    &cx.meta,
+                    &[Perm::Delete],
+                )));
             }
             Target::Delete
         }
@@ -137,12 +145,16 @@ pub(crate) async fn run(
                 .await;
             match outcome {
                 Ok(deleted) => Ok(ActionResult::Toast {
-                    message: format!("Deleted {deleted} record(s)."),
+                    message: deleted_message(
+                        deleted,
+                        &state.registry.label_singular_for(&cx.meta),
+                        &state.registry.label_for(&cx.meta),
+                    ),
                     level: crate::config::ToastLevel::Success,
                 }),
                 Err(e) => {
-                    let why = e.to_string();
-                    audit(&cx, &key, &pks, Some(why.as_str())).await;
+                    tracing::warn!(error = %e, table = %cx.meta.table, "umbral-admin: api action: delete failed");
+                    audit(&cx, &key, &pks, true).await;
                     return Err(delete_failure(e));
                 }
             }
@@ -161,7 +173,10 @@ pub(crate) async fn run(
 
     // One audit entry per run, whatever the outcome, so the history shows what
     // was invoked and by whom.
-    audit(&cx, &key, &pks, result.as_ref().err().map(String::as_str)).await;
+    if let Err(why) = &result {
+        tracing::warn!(action = %key, table = %cx.meta.table, error = %why, "umbral-admin: api action: failed");
+    }
+    audit(&cx, &key, &pks, result.is_err()).await;
 
     match result {
         Ok(ActionResult::Download {
@@ -479,33 +494,26 @@ fn file_response(key: &str, filename: &str, content_type: &str, bytes: Vec<u8>) 
     response
 }
 
-/// Write the audit entry for a run: `action:<key>`, naming the first row (like
-/// the template dispatcher) and summarising the rest.
-async fn audit(cx: &ModelCx, key: &str, pks: &[String], failure: Option<&str>) {
-    let shown: Vec<&str> = pks.iter().take(AUDIT_IDS).map(String::as_str).collect();
-    let more = pks.len().saturating_sub(AUDIT_IDS);
-    let ids = if more > 0 {
-        format!("{shown:?} and {more} more")
-    } else {
-        format!("{shown:?}")
-    };
-    let summary = match failure {
-        None => format!("ran action `{key}` on {} #{ids} (via api)", cx.meta.table),
-        Some(why) => format!("action `{key}` on {} failed: {why}", cx.meta.table),
+/// Write the log entry for a run: `action:<key>`, against the first row it ran on. Whether it
+/// failed is kept; why is not (the cause goes to the server log, never to a client).
+async fn audit(cx: &ModelCx, key: &str, pks: &[String], failed: bool) {
+    let change = crate::models::Change {
+        failed,
+        ..Default::default()
     };
     crate::models::log(
         cx.user.id,
         &format!("action:{key}"),
         &cx.meta.table,
         pks.first().cloned(),
-        &summary,
+        &change.to_text(),
     )
     .await;
 }
 
 #[cfg(test)]
 mod tests {
-    use super::safe_redirect;
+    use super::{deleted_message, safe_redirect};
 
     #[test]
     fn a_same_origin_path_is_followed() {
@@ -537,5 +545,26 @@ mod tests {
         ] {
             assert_eq!(safe_redirect(url), None, "{url:?} must not be followed");
         }
+    }
+
+    #[test]
+    fn the_delete_sentence_names_the_thing_not_a_count_of_records() {
+        assert_eq!(deleted_message(1, "Brand", "Brands"), "Deleted the brand.");
+        assert_eq!(deleted_message(2, "Brand", "Brands"), "Deleted 2 brands.");
+        assert_eq!(
+            deleted_message(1, "Order line", "Order lines"),
+            "Deleted the order line."
+        );
+        // Nothing left to delete by the time it ran: still plural, still named.
+        assert_eq!(deleted_message(0, "Brand", "Brands"), "Deleted 0 brands.");
+        // A developer's own label, with an acronym kept.
+        assert_eq!(
+            deleted_message(3, "API token", "API tokens"),
+            "Deleted 3 API tokens."
+        );
+        assert!(
+            !deleted_message(2, "Brand", "Brands").contains("record"),
+            "no `record(s)`"
+        );
     }
 }

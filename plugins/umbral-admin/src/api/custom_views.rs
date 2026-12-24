@@ -19,7 +19,7 @@
 //! view needs a superuser, with or without `PermissionsPlugin`); inside an allowed
 //! view a widget the viewer may not see is ABSENT, not an error, and a section
 //! left with no widget is absent too. One rule decides a widget
-//! ([`crate::handlers::dashboard::can_view_widget`]), the same one the dashboard
+//! ([`crate::dashboard::can_view_widget`]), the same one the dashboard
 //! catalog, the data endpoint and the export use.
 //!
 //! A view is a fixed page: its sections and widgets come in the order and at
@@ -39,9 +39,9 @@ use umbral::web::{HeaderMap, Json};
 use super::error::ApiError;
 use super::gate;
 use crate::AdminState;
-use crate::handlers::dashboard::can_view_widget;
+use crate::dashboard::can_view_widget;
 use crate::permcheck;
-use crate::widgets::{CatalogEntry, FilterSpec, Widget};
+use crate::widgets::{CatalogEntry, Widget};
 
 /// Mount the custom-view route under `<base>/api/`. The path of a view contains
 /// slashes (`reports/sales`), so it is captured whole.
@@ -59,19 +59,12 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
 
 /// A widget as the dashboard catalog describes it, at its declared size.
 ///
-/// This repeats the construction in `api::dashboard::catalog`, which is Codex's
-/// and is being reworked for dashboard sections; the two must stay in step until
-/// that module exposes one function both call (asked for in the room, #17128
-/// thread). A test below pins the fields so a drift is caught.
+/// It is `CatalogEntry::for_widget`, the one constructor the dashboard's own
+/// catalog calls, so the two cannot describe the same widget differently. The
+/// entry carries no section: a view's widgets are already listed inside the
+/// view's own sections.
 fn entry(w: &Widget) -> CatalogEntry {
-    CatalogEntry {
-        key: w.key,
-        title: w.title.clone(),
-        kind: w.kind.as_str().to_string(),
-        default_span: w.default_span.clone(),
-        span: w.default_span.clone(),
-        filters: w.effective_filters().iter().map(FilterSpec::from).collect(),
-    }
+    CatalogEntry::for_widget(w, None, w.default_span.clone())
 }
 
 /// `GET views/{path}`, see the module documentation.

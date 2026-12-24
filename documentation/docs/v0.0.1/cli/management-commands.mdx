@@ -63,6 +63,8 @@ Built-in plugins contribute their own subcommands through the `Plugin::commands(
   <Card icon="cpu" title="tasks-worker" description="umbral-tasks. Drain the task queue. --once runs one batch and exits (cron-friendly)." />
   <Card icon="clock" title="tasks-beat" description="umbral-tasks. Run the periodic-task scheduler. --once syncs schedules, runs one tick, exits." />
   <Card icon="trash-2" title="clearsessions" description="umbral-sessions. Delete all expired session rows from the database." />
+  <Card icon="key-round" title="prune-tokens" description="umbral-auth. Delete expired and idle-timed-out bearer tokens from auth_token." />
+  <Card icon="eraser" title="prune-media" description="umbral-storage. List the media_file rows whose stored file is gone, and remove them with --apply. A dry run by default." />
   <Card icon="folder-down" title="collectstatic" description="umbral-storage. Collect every plugin's static assets into static_root. --clear / --hashed / --storage." />
   <Card icon="wand-2" title="startpermission / startauthentication / startpagination / startthrottle" description="umbral-rest. Scaffold one of REST's four extension classes, registered and ready to wire. See rest/scaffolding-classes." />
 </CardGrid>
@@ -395,7 +397,9 @@ UMBRAL_SUPERUSER_PASSWORD='strong-password' \
 | `--email <addr>` | non-interactive | Skip the email prompt; use this value. |
 | `--noinput` | non-interactive | No prompts at all. Username, email, and `UMBRAL_SUPERUSER_PASSWORD` must all be set or the command errors. |
 
-Password is read from `UMBRAL_SUPERUSER_PASSWORD` in `--noinput` mode (never via a flag - flags land in shell history).
+The password is read from `UMBRAL_SUPERUSER_PASSWORD` whenever that variable is set and not empty, with or without `--noinput` (never via a flag - flags land in shell history). `--noinput` only turns a missing password into an error instead of a prompt.
+
+The password is checked against the same password policy a signup uses (the four default rules - length, common passwords, all-digit, similarity to the username and email - unless you configured your own on `AuthPlugin`). A password from the variable that fails the check makes the command fail with the policy's reasons, and no bypass is offered because nobody is there to confirm. A password typed at the prompt that fails shows the reasons and asks `Bypass password validation and create user anyway? [y/N]`; only `y` or `yes` (any case) creates the user, and an empty line or the end of input refuses.
 
 ## tasks-worker - `umbral-tasks`
 
@@ -439,6 +443,37 @@ cargo run -- clearsessions
 ```
 
 No flags. Deletes session rows whose `expires_at` is in the past.
+
+## prune-tokens - `umbral-auth`
+
+Delete every expired bearer token from `auth_token`, and every idle one when an idle limit is configured (`AuthPlugin::token_lifetime`). Lookup only removes the token it is checking, so run this periodically (cron / a scheduled task) to keep rows that nobody presents again from piling up.
+
+```bash
+cargo run -- prune-tokens
+# -> Pruned 12 expired bearer token(s).
+```
+
+No flags. See [Bearer tokens](/docs/v0.0.1/auth/bearer-tokens) for the lifetime settings.
+
+## prune-media - `umbral-storage`
+
+Remove the rows of `media_file` that name a file the storage no longer holds. Deleting a record now deletes the file's row with the file, so new ones do not appear; this clears the rows that versions before 0.0.14 left behind, which the admin's Media files table lists as `ready` for files that answer 404 and, being read-only there, cannot remove. It exists only when the app has a media side.
+
+```bash
+# What would go: nothing is changed
+cargo run -- prune-media
+
+# Remove those rows
+cargo run -- prune-media --apply
+```
+
+The first run prints where it looked (the media root for a filesystem backend), then one line per row it would remove with its id, upload time, key and filename. A row is removed only when the backend says the file is **absent** (not found). A backend that cannot answer (a bucket that is down, a permission error) keeps the row and is listed as `KEPT`, and the command exits with an error so a script notices; run it again once the backend answers. Only `ready` rows are looked at, because a `processing` row can be an upload whose bytes are still being written and a `failed` row records a write that did not finish.
+
+| Flag | Default | Effect |
+|---|---|---|
+| `--apply` | off | Remove the rows listed. Without it nothing is changed. |
+
+Run it from the directory the app runs in: a filesystem media root such as `./media` is relative to it, and from the wrong directory every file looks gone. The line it prints first names the root it used, so check it before `--apply`. From code, `umbral_storage::prune_media(&storage, apply)` does the same and returns what it found.
 
 ## collectstatic - `umbral-storage`
 

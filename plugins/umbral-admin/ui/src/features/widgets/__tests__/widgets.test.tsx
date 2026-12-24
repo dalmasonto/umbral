@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { WidgetPayload, WidgetSpec } from "@/lib/api-types";
+import type { ColumnKind, TableColumn, WidgetPayload, WidgetSpec } from "@/lib/api-types";
+import { formatDate } from "@/lib/format";
 import { WidgetGrid, WidgetTile } from "@/features/widgets/widget-tile";
 import { filterParams, initialFilterStates, type FilterStates } from "@/features/widgets/widget-filters";
 
@@ -45,6 +46,29 @@ describe("a tile's four states", () => {
   });
 });
 
+describe("a tile's header buttons", () => {
+  const arrange = { position: 1, total: 3, onMove: () => {}, ring: false, onDismissRefusal: () => {}, buttonRef: () => {} };
+  const period = { key: "period", kind: "period" as const, label: "Period", presets: [{ label: "7d", value: "7d" }], default: "30d" };
+  const card: WidgetPayload = { kind: "card", value: "9" };
+
+  it("with no filters, Export and Options both sit on the title's line, the same size", () => {
+    show(<WidgetTile spec={spec()} status="ready" payload={card} exportHref="/x.csv" arrange={arrange} />);
+    const exportLink = screen.getByRole("link", { name: "Export Members as CSV" });
+    const options = screen.getByRole("button", { name: "Options for Members" });
+    // Pulled up into the title's line, not centred below it: the old 32px export button left it about 6px low.
+    expect(exportLink).toHaveClass("-my-2", "sm:-my-1", "sm:size-7");
+    expect(options).toHaveClass("sm:size-7");
+  });
+
+  it("beside filters they take the filters' height and line instead", () => {
+    show(<WidgetTile spec={spec({ filters: [period] })} status="ready" payload={card} exportHref="/x.csv" arrange={arrange} />);
+    const exportLink = screen.getByRole("link", { name: "Export Members as CSV" });
+    expect(exportLink).toHaveClass("size-8");
+    expect(exportLink.className).not.toContain("-my-");
+    expect(screen.getByRole("button", { name: "Options for Members" })).toHaveClass("sm:size-8");
+  });
+});
+
 describe("a card", () => {
   const card: WidgetPayload = { kind: "card", value: "6,706", unit: "KES", icon: "users", subtitle: "Active members", delta_percent: 4.2, delta_label: "vs previous 30 days", sparkline: [1, 3, 2, 4] };
 
@@ -59,6 +83,15 @@ describe("a card", () => {
     expect(delta.querySelector(".text-success, .text-destructive")).toBeNull();
   });
 
+  it("reads the figure first and its unit after it, as '6,706 KES', with the unit quieter than the figure", () => {
+    show(<WidgetTile spec={spec()} status="ready" payload={card} />);
+    const value = screen.getByText("6,706");
+    const unit = screen.getByText("KES");
+    expect(value.compareDocumentPosition(unit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(unit).toHaveClass("text-sm", "font-medium", "text-muted-foreground");
+    expect(value).toHaveClass("text-3xl", "font-semibold");
+  });
+
   it("the value and its unit sit on one line, never wrapped apart", () => {
     show(<WidgetTile spec={spec()} status="ready" payload={card} />);
     expect(screen.getByText("6,706").parentElement).toHaveClass("whitespace-nowrap");
@@ -69,6 +102,16 @@ describe("a card", () => {
     expect(screen.getByLabelText("Down 12.5%")).toHaveTextContent("-12.5%");
     rerender(<MemoryRouter><WidgetTile spec={spec()} status="ready" payload={{ kind: "card", value: "9", delta_percent: 0 }} /></MemoryRouter>);
     expect(screen.getByLabelText("No change 0%")).toBeInTheDocument();
+  });
+
+  it("shows the sparkline only on a tile wide enough to hold it beside the figure, instead of spilling past the card", async () => {
+    show(<WidgetTile spec={spec()} status="ready" payload={card} />);
+    await chart();
+    // The tile is a container (`@container`): the sparkline is `hidden` until it is 320px wide. At 15rem it overflowed a 3-column
+    // tile, whose inner width is about 223px against a figure, a unit and a 96px sparkline.
+    const spark = screen.getByTestId("apex").parentElement!;
+    expect(spark).toHaveClass("hidden", "@[20rem]:block", "w-24", "shrink-0");
+    expect(spark.className).not.toContain("@[15rem]");
   });
 
   it("hands the trend to the sparkline chart", async () => {
@@ -131,7 +174,7 @@ describe("tiles drawn without a chart library", () => {
   });
 
   it("a table right-aligns numeric columns, shows null as a dash, and offers View all only for a local path", () => {
-    const payload = { kind: "table" as const, columns: [{ key: "account", label: "Account" }, { key: "seats", label: "Seats" }], rows: [{ account: "Otieno", seats: 120 }, { account: "Peter", seats: null }], view_all_url: "/staff/invoices/" };
+    const payload = { kind: "table" as const, columns: [{ key: "account", label: "Account", kind: "text" as const }, { key: "seats", label: "Seats", kind: "text" as const }], rows: [{ account: "Otieno", seats: 120 }, { account: "Peter", seats: null }], view_all_url: "/staff/invoices/" };
     const first = show(<WidgetTile spec={spec({ kind: "table", title: "Top accounts", span: { cols: 12, rows: 1 } })} status="ready" payload={payload} />);
     expect(screen.getByRole("columnheader", { name: "Seats" })).toHaveClass("text-right");
     expect(screen.getByText("—")).toBeInTheDocument();
@@ -140,6 +183,125 @@ describe("tiles drawn without a chart library", () => {
 
     show(<WidgetTile spec={spec({ kind: "table" })} status="ready" payload={{ ...payload, view_all_url: "javascript:alert(1)" }} />);
     expect(screen.queryByRole("link", { name: "View all" })).not.toBeInTheDocument();
+  });
+
+  describe("a table's columns, by what each holds (D8)", () => {
+    const text = (key: string, label: string) => ({ key, label, kind: "text" as const });
+    const table = (columns: TableColumn[], rows: Array<Record<string, unknown>>) => ({ kind: "table" as const, columns, rows, view_all_url: null });
+    const tile = (payload: ReturnType<typeof table>, cols = 4) => show(<WidgetTile spec={spec({ kind: "table", title: "Recent", span: { cols, rows: 1 } })} status="ready" payload={payload} />);
+    const heading = (name: string) => screen.getByRole("columnheader", { name });
+
+    it("a text column has no width of its own: one line that may break anywhere, never under 4rem, the whole value on hover", () => {
+      const title = "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest";
+      const { container } = tile(table([text("title", "Title"), { key: "status", label: "Status", kind: "status" }], [{ title, status: "Published" }, { title: "CANCEL-005", status: "Draft" }]));
+
+      const long = screen.getByText(title);
+      expect(long).toHaveClass("line-clamp-1", "break-all", "min-w-16");
+      expect(long).toHaveAttribute("title", title);
+      // No width on the cell (a width is what made one column take the card and shove the next one out of it: D7), and none in characters or pixels.
+      expect(long.closest("td")).not.toHaveClass("w-full", "max-w-0", "w-px");
+      expect(container.querySelector("table [class*='max-w-']")).toBeNull();
+      expect(screen.getByText("CANCEL-005")).toHaveAttribute("title", "CANCEL-005");
+      expect(heading("Title")).not.toHaveClass("w-px");
+    });
+
+    it("two text columns are both cut by what each can spare, not given equal shares", () => {
+      const { container } = tile(table([text("user", "User"), text("email", "Email")], [{ user: "wanjiru.k", email: "wanjiru@club.example" }]), 12);
+      for (const value of ["wanjiru.k", "wanjiru@club.example"]) expect(screen.getByText(value)).toHaveClass("line-clamp-1", "break-all", "min-w-16");
+      expect(container.querySelector("td[class*='w-1/'], td[class*='basis-']")).toBeNull();
+    });
+
+    it("a status and a date keep their content's width: never wrapped, never cut, and not right-aligned", () => {
+      tile(table([text("name", "Name"), { key: "tier", label: "Tier", kind: "status" }, { key: "joined", label: "Joined", kind: "date" }], [{ name: "Ada", tier: "Premium", joined: "Dec 20, 2026" }]));
+      for (const value of ["Premium", "Dec 20, 2026"]) {
+        const cell = screen.getByText(value).closest("td")!;
+        expect(cell).toHaveClass("w-px", "whitespace-nowrap");
+        expect(cell).not.toHaveClass("text-right");
+        expect(screen.getByText(value)).not.toHaveAttribute("title");
+        expect(screen.getByText(value)).not.toHaveClass("line-clamp-1");
+      }
+      for (const name of ["Tier", "Joined"]) expect(heading(name)).toHaveClass("w-px", "whitespace-nowrap");
+      expect(heading("Tier")).not.toHaveClass("text-right");
+    });
+
+    it("a date column holding a moment reads relative, with the full date in the viewer's zone as its title; anything else is as the server sent it (G2)", () => {
+      const joined = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+      tile(table([text("name", "Name"), { key: "joined", label: "Joined", kind: "date" }, { key: "on", label: "On", kind: "date" }, { key: "when", label: "When", kind: "date" }], [{ name: "Ada", joined, on: "2026-12-20", when: "2026-12-23 13:03 UTC" }]));
+      const moment = screen.getByText("3 hours ago");
+      expect(moment.tagName).toBe("TIME");
+      expect(moment).toHaveAttribute("datetime", joined);
+      expect(moment).toHaveAttribute("title", formatDate(new Date(joined), "datetime"));
+      // Left aligned and as wide as it is, like every other kind that is not a number.
+      expect(moment.closest("td")).toHaveClass("w-px", "whitespace-nowrap");
+      expect(moment.closest("td")).not.toHaveClass("text-right");
+      // A day on its own is a day, and a ready-made string is not a moment this screen can read: both stay as sent, with no guessed title.
+      for (const sent of ["2026-12-20", "2026-12-23 13:03 UTC"]) {
+        expect(screen.getByText(sent)).not.toHaveAttribute("title");
+        expect(screen.getByText(sent).tagName).not.toBe("TIME");
+      }
+    });
+
+    it("a number and an amount are right aligned in tabular figures, as wide as their content", () => {
+      tile(table([text("name", "Name"), { key: "seats", label: "Seats", kind: "number" }, { key: "billed", label: "Billed, KES", kind: "money" }], [{ name: "Ada", seats: 120, billed: "412,000.00" }]));
+      for (const [value, name] of [["120", "Seats"], ["412,000.00", "Billed, KES"]] as const) {
+        expect(screen.getByText(value).closest("td")).toHaveClass("w-px", "whitespace-nowrap", "text-right", "tabular-nums");
+        expect(heading(name)).toHaveClass("w-px", "whitespace-nowrap", "text-right");
+      }
+    });
+
+    it("every heading is one line, so no column is narrower than its own heading", () => {
+      tile(table([text("a", "Account"), { key: "b", label: "Tier", kind: "status" }, { key: "c", label: "Billed, KES", kind: "money" }], [{ a: "Ada", b: "Pro", c: "1" }]));
+      for (const name of ["Account", "Tier", "Billed, KES"]) expect(heading(name)).toHaveClass("whitespace-nowrap");
+    });
+
+    it("a number is drawn as a number whatever its column says: a text column holding only numbers is a number column", () => {
+      tile(table([text("name", "Name"), text("seats", "Seats")], [{ name: "Ada", seats: 120 }, { name: "Peter", seats: null }]));
+      expect(heading("Seats")).toHaveClass("text-right", "w-px");
+      expect(screen.getByText("120").closest("td")).toHaveClass("text-right", "tabular-nums", "w-px");
+      expect(screen.getByText("—")).toBeInTheDocument();
+    });
+
+    it("a number among strings in a text column is that cell alone drawn as a number; the strings stay text", () => {
+      tile(table([text("note", "Note")], [{ note: 42 }, { note: "Paid in full on delivery" }]));
+      expect(screen.getByText("42")).toHaveClass("text-right", "tabular-nums", "whitespace-nowrap");
+      expect(screen.getByText("42")).not.toHaveAttribute("title");
+      expect(screen.getByText("Paid in full on delivery")).toHaveClass("line-clamp-1", "break-all");
+      expect(heading("Note")).not.toHaveClass("text-right");
+    });
+
+    it("reads the value's type and does not guess its meaning: a string that looks like a number stays text", () => {
+      tile(table([text("name", "Name"), text("total", "Total")], [{ name: "Ada", total: "412,000" }]));
+      expect(screen.getByText("412,000")).toHaveClass("line-clamp-1");
+      expect(heading("Total")).not.toHaveClass("text-right");
+    });
+
+    it("a kind this build does not know is text, as the wire promises more kinds may follow", () => {
+      tile(table([text("name", "Name"), { key: "share", label: "Share", kind: "percent" as unknown as ColumnKind }], [{ name: "Ada", share: "12%" }]));
+      expect(screen.getByText("12%")).toHaveClass("line-clamp-1", "break-all");
+      expect(heading("Share")).toHaveAttribute("data-kind", "text");
+    });
+
+    it("pads 16px at the table's edges and 8px between columns, and a single column is 16px both sides", () => {
+      const first = tile(table([text("a", "A"), { key: "b", label: "B", kind: "status" }, { key: "c", label: "C", kind: "number" }], [{ a: "x", b: "y", c: 1 }]));
+      expect(heading("A")).toHaveClass("pl-4", "pr-2");
+      expect(heading("B")).toHaveClass("px-2");
+      expect(heading("C")).toHaveClass("pl-2", "pr-4");
+      first.unmount();
+      tile(table([text("a", "Only")], [{ a: "x" }]));
+      expect(heading("Only")).toHaveClass("px-4");
+    });
+
+    it("keeps the sideways scroll inside the tile for when the floors alone are wider than it", () => {
+      const { container } = tile(table([text("a", "A"), text("b", "B")], [{ a: "x", b: "y" }]));
+      expect(container.querySelector("table")!.parentElement).toHaveClass("overflow-x-auto");
+    });
+
+    it("shows no value as a dash that is not a title, in a text column or any other", () => {
+      tile(table([text("a", "A"), { key: "b", label: "B", kind: "status" }], [{ a: null, b: null }]));
+      const dashes = screen.getAllByText("—");
+      expect(dashes).toHaveLength(2);
+      for (const dash of dashes) expect(dash).not.toHaveAttribute("title");
+    });
   });
 
   it("a feed names who did what to what, links only local objects, and shows the time", () => {
@@ -164,17 +326,22 @@ describe("tiles drawn without a chart library", () => {
 });
 
 describe("the grid", () => {
-  it("every tile takes 12 columns on a phone, pairs up from sm when small, and uses its span from lg", () => {
+  it("every tile is a full row in a narrow grid, a small one pairs up from 40rem of the grid's own width, and each uses its span from 56rem", () => {
     show(
       <WidgetGrid>
         <WidgetTile spec={spec({ title: "Small", span: { cols: 3, rows: 1 } })} status="loading" />
         <WidgetTile spec={spec({ title: "Wide", span: { cols: 8, rows: 1 } })} status="loading" />
       </WidgetGrid>,
     );
-    expect(screen.getByRole("region", { name: "Small" })).toHaveClass("col-span-12", "sm:col-span-6", "lg:col-span-3");
+    // The steps answer to the GRID's width (a container named `grid`), not the window's: a full row, half a row from 40rem for a tile of span
+    // 4 or less, then the developer's span from 56rem (`@4xl`). jsdom has no layout, so the measured proof is `check:csp`.
+    expect(screen.getByRole("region", { name: "Small" })).toHaveClass("col-span-12", "@min-[40rem]/grid:col-span-6", "@4xl/grid:col-span-3");
     const wide = screen.getByRole("region", { name: "Wide" });
-    expect(wide).toHaveClass("col-span-12", "lg:col-span-8");
-    expect(wide).not.toHaveClass("sm:col-span-6");
+    expect(wide).toHaveClass("col-span-12", "@4xl/grid:col-span-8");
+    expect(wide).not.toHaveClass("@min-[40rem]/grid:col-span-6");
+    // And none of them is a window breakpoint any more.
+    expect(wide.className).not.toMatch(/(^|\s)(sm|md|lg|xl):col-span/);
+    expect(screen.getByRole("region", { name: "Small" }).parentElement).toHaveClass("@container/grid");
   });
 });
 
@@ -275,5 +442,147 @@ describe("a tile's filters", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
     expect(params().start).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(params().end).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+});
+
+describe("what the \"At a glance\" section needs of a payload", () => {
+  const glance = (over: Partial<WidgetSpec> = {}) => spec({ title: "Users", ...over });
+
+  describe("a card's title", () => {
+    it("is the card's link when the payload gives a local path, and its accessible name is the title", () => {
+      show(<WidgetTile spec={glance()} status="ready" payload={{ kind: "card", value: "1,204", href: "/admin/models/auth_user" }} />);
+      const link = screen.getByRole("link", { name: "Users" });
+      expect(link).toHaveAttribute("href", "/admin/models/auth_user");
+      expect(link.closest("h3")).not.toBeNull();
+      // The title is the link, so the card has no footer link (a footer line doubled a small card's height).
+      expect(screen.queryByRole("link", { name: /view all/i })).not.toBeInTheDocument();
+    });
+
+    it("is plain text when there is no link (a viewer who cannot open the target), and never a link to another site", () => {
+      const first = show(<WidgetTile spec={glance()} status="ready" payload={{ kind: "card", value: "1,204" }} />);
+      expect(screen.queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Users" })).toBeInTheDocument();
+      first.unmount();
+      show(<WidgetTile spec={glance()} status="ready" payload={{ kind: "card", value: "1", href: "https://evil.example/" }} />);
+      expect(screen.queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("a card whose figure could not be had", () => {
+    it("shows a muted dash and says it could not be read, with an alert, in place of the figure", () => {
+      show(<WidgetTile spec={glance()} status="ready" payload={{ kind: "card", value: "—", state: "unreadable" }} />);
+      expect(screen.getByLabelText("No value")).toHaveClass("text-muted-foreground");
+      expect(screen.getByRole("alert")).toHaveTextContent("Could not be read");
+    });
+
+    it("says a session store cannot count, with no alert: it is a fact about the store, not a failure", () => {
+      show(<WidgetTile spec={glance({ title: "Signed in now" })} status="ready" payload={{ kind: "card", value: "—", state: "uncountable" }} />);
+      expect(screen.getByText("This session store cannot be counted")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("ignores the placeholder value and the sparkline: nothing of the dead figure is drawn", async () => {
+      show(<WidgetTile spec={glance()} status="ready" payload={{ kind: "card", value: "0", state: "unreadable", sparkline: [1, 2, 3], delta_percent: 5, subtitle: "Last 30 days" }} />);
+      expect(screen.queryByText("0")).not.toBeInTheDocument();
+      expect(screen.queryByText("Last 30 days")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("apex")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("the footer link", () => {
+    const table = { kind: "table" as const, columns: [{ key: "a", label: "User", kind: "text" as const }], rows: [{ a: "Ada" }] };
+
+    it("uses the words the server gave it, and 'View all' when it gave none", () => {
+      const first = show(<WidgetTile spec={glance({ kind: "table" })} status="ready" payload={{ ...table, view_all_url: "/admin/models/auth_user", view_all_label: "View all users" }} />);
+      expect(screen.getByRole("link", { name: "View all users" })).toHaveAttribute("href", "/admin/models/auth_user");
+      first.unmount();
+      show(<WidgetTile spec={glance({ kind: "table" })} status="ready" payload={{ ...table, view_all_url: "/admin/models/auth_user", view_all_label: "  " }} />);
+      expect(screen.getByRole("link", { name: "View all" })).toBeInTheDocument();
+    });
+
+    it("is offered by a bar and a radial too, not only a table and a feed", () => {
+      const bar = show(<WidgetTile spec={glance({ kind: "bar", title: "Models by plugin" })} status="ready" payload={{ kind: "bar", x_type: "category", series: [{ name: "Models", points: [{ x: "blog", y: 3 }] }], view_all_url: "/admin/system/plugins", view_all_label: "Open plugins" }} />);
+      expect(screen.getByRole("link", { name: "Open plugins" })).toHaveAttribute("href", "/admin/system/plugins");
+      bar.unmount();
+      show(<WidgetTile spec={glance({ kind: "radial", title: "Migrations" })} status="ready" payload={{ kind: "radial", tracks: [{ label: "Applied", value: 100 }], view_all_url: "/admin/system/databases", view_all_label: "Open databases" }} />);
+      expect(screen.getByRole("link", { name: "Open databases" })).toBeInTheDocument();
+    });
+  });
+
+  describe("charts", () => {
+    const points = [{ x: "2026-12-01", y: 1 }, { x: "2026-12-02", y: 4 }, { x: "2026-12-03", y: 2 }];
+
+    it("a line that asks for an area is drawn as an area with a fill; without the ask it is the line it was", async () => {
+      const first = show(<WidgetTile spec={glance({ kind: "line", title: "Signups" })} status="ready" payload={{ kind: "line", x_type: "date", area: true, series: [{ name: "Signups", points }] }} />);
+      const area = await chart();
+      expect(area.type).toBe("area");
+      expect(area.options.chart.type).toBe("area");
+      expect(area.options.fill.opacity).toBeGreaterThan(0);
+      first.unmount();
+      show(<WidgetTile spec={glance({ kind: "line", title: "Signups" })} status="ready" payload={{ kind: "line", x_type: "date", series: [{ name: "Signups", points }] }} />);
+      const line = await chart();
+      expect(line.type).toBe("line");
+      expect(line.options.fill).toBeUndefined();
+    });
+
+    it("a bar that asks to run sideways does, with its categories and never a time axis; without the ask it stands up", async () => {
+      const series = [{ name: "Models", points: [{ x: "blog", y: 3 }, { x: "auth", y: 5 }] }];
+      const first = show(<WidgetTile spec={glance({ kind: "bar", title: "Models by plugin" })} status="ready" payload={{ kind: "bar", x_type: "category", horizontal: true, series }} />);
+      const sideways = await chart();
+      expect(sideways.options.plotOptions.bar.horizontal).toBe(true);
+      expect(sideways.options.xaxis.categories).toEqual(["blog", "auth"]);
+      first.unmount();
+      show(<WidgetTile spec={glance({ kind: "bar", title: "Models by plugin" })} status="ready" payload={{ kind: "bar", x_type: "category", series }} />);
+      expect((await chart()).options.plotOptions.bar.horizontal).toBeUndefined();
+    });
+
+    it("a sideways bar of dates stays categories: a time axis is for columns", async () => {
+      show(<WidgetTile spec={glance({ kind: "bar" })} status="ready" payload={{ kind: "bar", x_type: "date", horizontal: true, series: [{ name: "Orders", points }] }} />);
+      const c = await chart();
+      expect(c.options.xaxis.type).not.toBe("datetime");
+      expect(c.options.xaxis.categories).toHaveLength(3);
+    });
+  });
+
+  describe("a gauge's status line", () => {
+    const gauge = (status: RadialStatus | null): WidgetPayload => ({ kind: "radial", tracks: [{ label: "Applied", value: 100 }], ...(status ? { status } : {}) });
+    type RadialStatus = NonNullable<Extract<WidgetPayload, { kind: "radial" }>["status"]>;
+
+    it("says what the gauge adds up to under it, with a mark for how serious it is", () => {
+      const ok = show(<WidgetTile spec={glance({ kind: "radial", title: "Migrations" })} status="ready" payload={gauge({ tone: "ok", text: "All caught up" })} />);
+      expect(screen.getByText("All caught up")).toBeInTheDocument();
+      expect(ok.container.querySelector(".text-success")).not.toBeNull();
+      ok.unmount();
+
+      const warn = show(<WidgetTile spec={glance({ kind: "radial", title: "Migrations" })} status="ready" payload={gauge({ tone: "warning", text: "2 waiting" })} />);
+      expect(screen.getByRole("status")).toHaveTextContent("2 waiting");
+      expect(warn.container.querySelector(".text-warning")).not.toBeNull();
+      warn.unmount();
+
+      const bad = show(<WidgetTile spec={glance({ kind: "radial", title: "Migrations" })} status="ready" payload={gauge({ tone: "error", text: "1 missing on disk" })} />);
+      expect(screen.getByRole("status")).toHaveTextContent("1 missing on disk");
+      expect(bad.container.querySelector(".text-destructive")).not.toBeNull();
+    });
+
+    it("has no status line when the payload has none", () => {
+      show(<WidgetTile spec={glance({ kind: "radial" })} status="ready" payload={gauge(null)} />);
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+  });
+
+  it("a feed item with no actor says 'No user', in muted text, with no initials", () => {
+    show(
+      <WidgetTile
+        spec={glance({ kind: "feed", title: "Recent changes" })}
+        status="ready"
+        payload={{ kind: "feed", items: [{ actor: "", verb: "updated", object: "MBR-01042", at: "2026-12-22T10:00:00Z" }, { actor: "Mary Nyaboga", verb: "created", object: "MBR-01036", at: "2026-12-22T09:00:00Z" }] }}
+      />,
+    );
+    const nobody = screen.getByText("No user");
+    expect(nobody).toHaveClass("text-muted-foreground");
+    expect(nobody.parentElement).toHaveTextContent("No user updated MBR-01042");
+    // The one with an actor still has hers.
+    expect(screen.getByText("MN")).toBeInTheDocument();
+    expect(screen.queryByText("?")).not.toBeInTheDocument();
   });
 });

@@ -28,8 +28,7 @@
 
 mod api_support;
 
-use api_support::{Browser, Reply, session_cookie, signed_in, sqlite_pool};
-use axum::http::Method;
+use api_support::{Browser, Reply, signed_in, sqlite_pool};
 use tokio::sync::OnceCell;
 
 use umbral_admin::{
@@ -42,16 +41,9 @@ use umbral_sessions::SessionsPlugin;
 static BOOT: OnceCell<axum::Router> = OnceCell::const_new();
 
 fn one_bar(name: String) -> WidgetPayload {
-    WidgetPayload::Bar(BarPayload {
-        series: vec![Series {
-            name,
-            points: vec![ChartPoint {
-                x: "x".to_string(),
-                y: 1.0,
-            }],
-        }],
-        x_type: "t".to_string(),
-    })
+    WidgetPayload::Bar(
+        BarPayload::new(vec![Series::new(name, vec![ChartPoint::new("x", 1.0)])]).x_type("t"),
+    )
 }
 
 /// Reports the window its closure was handed, as the series name.
@@ -111,6 +103,9 @@ async fn boot() -> &'static axum::Router {
             .plugin(SessionsPlugin::default().without_auto_layer())
             .plugin(
                 AdminPlugin::default()
+                    // These tests pin the exact widgets they register, so the default "At a glance"
+                    // section stays out of them (it has its own tests in `default_widgets*.rs`).
+                    .no_default_widgets()
                     .register_widget(windowed())
                     .register_widget(carried())
                     .register_widget(dated()),
@@ -308,32 +303,6 @@ async fn the_from_and_to_of_an_earlier_draft_are_not_read() {
 
     let again = data(&who, "").await;
     assert_eq!(window(&again), "window=none", "{}", again.raw);
-}
-
-#[tokio::test]
-async fn another_control_carries_the_window_under_start_and_end() {
-    // Touching the period chips must not reset the window: each chip's URL
-    // carries the window's current ends, under the names the server reads.
-    let cookie = session_cookie("dt_carry", true, false).await;
-
-    let r = api_support::call(
-        boot().await,
-        Method::GET,
-        "/admin/api/dashboard/widgets/carried/data?start=2026-06-01T00:00:00Z&end=2026-06-02T00:00:00Z",
-        Some(&cookie),
-        &[("hx-request", "true")],
-        None,
-    )
-    .await;
-
-    assert_eq!(r.status.as_u16(), 200, "body: {}", r.raw);
-    assert!(r.raw.contains("start=2026-06-01T00"), "{}", r.raw);
-    assert!(r.raw.contains("end=2026-06-02T00"), "{}", r.raw);
-    assert!(
-        !r.raw.contains("from=2026"),
-        "the old pair must not be written: {}",
-        r.raw
-    );
 }
 
 #[tokio::test]

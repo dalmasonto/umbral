@@ -229,9 +229,39 @@ impl FsStorage {
         &self.mount
     }
 
-    /// Resolve a key to its on-disk path under `dir`.
-    fn path_for(&self, key: &str) -> PathBuf {
-        self.dir.join(key)
+    /// Resolve a key to its on-disk path under `dir`, or `None` when the key
+    /// could name anything outside `dir`.
+    ///
+    /// `PathBuf::join` is not a containment check: joining an absolute key
+    /// (`/etc/passwd`) REPLACES the base, and `..` climbs out of it. Every
+    /// read, write, stat and delete goes through here, so this is the one
+    /// place the storage root is enforced, whatever the caller validated
+    /// (a key stored before 0.0.14 never passed the write-path key rules).
+    /// Only plain relative components are accepted: no root, no prefix, no
+    /// `.`/`..`, no backslash, no NUL or other control character, not empty.
+    fn path_for(&self, key: &str) -> Option<PathBuf> {
+        use std::path::Component;
+        if key.is_empty() || key.contains('\\') || key.chars().any(char::is_control) {
+            return None;
+        }
+        let relative = Path::new(key);
+        if !relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+        {
+            return None;
+        }
+        Some(self.dir.join(relative))
+    }
+
+    /// [`path_for`](Self::path_for) for a write: a key that escapes the root
+    /// is an error, never a write somewhere else.
+    fn write_path_for(&self, key: &str) -> Result<PathBuf, StorageError> {
+        self.path_for(key).ok_or_else(|| {
+            StorageError::Backend(format!(
+                "storage key `{key}` is not a plain relative path under the storage root"
+            ))
+        })
     }
 }
 
@@ -245,15 +275,18 @@ const ACTIVE_CONTENT_EXTENSIONS: &[&str] = &[
 /// Sanitise a client-supplied filename for embedding in a generated
 /// storage key: strip path separators, NUL bytes, and every other control
 /// character (a raw `\n`/escape in a stored name is a log-injection
-/// surface — audit `plugin-storage-tasks` #12), capped at 120 chars.
+/// surface — audit `plugin-storage-tasks` #12), and the whitespace at either end
+/// (a key never starts or ends with whitespace, and `report.pdf ` would mint one
+/// that ends with a space), capped at 120 chars.
 /// Shared by every key-generating backend (`FsStorage`, `S3Storage`) and
 /// the deferred-save key generator so the rules can't drift apart.
 pub(crate) fn sanitise_filename(filename: &str) -> String {
-    filename
+    let cleaned: String = filename
         .chars()
         .filter(|c| !matches!(c, '/' | '\\') && !c.is_control())
         .take(120)
-        .collect()
+        .collect();
+    cleaned.trim().to_string()
 }
 
 /// The shared stored-XSS guard for every key-generating upload path
@@ -376,27 +409,53 @@ fn collect_all_variants(extra: &[String]) -> Vec<String> {
     set.into_iter().collect()
 }
 
-/// Best-effort blob delete for one storage key. A missing blob
-/// ([`StorageError::NotFound`]) is success. Any other backend error is
-/// `tracing::warn!`-logged and swallowed: file cleanup must never fail the
-/// row delete that triggered it.
+/// Best-effort delete for one storage key: the blob, and then its row in the `media_file`
+/// ledger. A missing blob ([`StorageError::NotFound`]) is success. Any other backend error is
+/// `tracing::warn!`-logged and swallowed: file cleanup must never fail the row delete that
+/// triggered it.
+///
+/// The ledger row goes only when the blob is gone (deleted, or already absent), so the ledger
+/// never says "ready" about a file that is not there, and never forgets one that still is. The
+/// admin's own release of a replaced or removed file (`umbral-admin`'s `uploads::release`) ends
+/// in the same state, so a file deleted with its record and a file taken off its field agree
+/// (gaps8 #128).
 async fn delete_blob_best_effort(storage: &Arc<dyn Storage>, key: &str) {
     if key.is_empty() {
         return;
     }
-    match storage.delete(key).await {
+    let gone = match storage.delete(key).await {
         Ok(()) => {
             tracing::debug!(key = %key, "umbral-storage: deleted orphaned blob on row delete");
+            true
         }
-        Err(StorageError::NotFound) => {
-            // Already absent — the desired end state. Not an error.
-        }
+        // Already absent — the desired end state. Not an error.
+        Err(StorageError::NotFound) => true,
         Err(e) => {
             tracing::warn!(
                 key = %key,
                 "umbral-storage: failed to delete blob on row delete (orphan may remain): {e}"
             );
+            false
         }
+    };
+    if gone {
+        forget_ledger_row(key).await;
+    }
+}
+
+/// Delete the `media_file` row that names `key`, if there is one (a key written outside the
+/// tracked upload path has none). Best effort, logged: a ledger row left behind costs a stale
+/// entry in the admin's Media files table, never correctness.
+async fn forget_ledger_row(key: &str) {
+    if let Err(e) = MediaFile::objects()
+        .filter(media_file::KEY.eq(key))
+        .delete()
+        .await
+    {
+        tracing::warn!(
+            key = %key,
+            "umbral-storage: deleted the blob but could not delete its media_file row: {e}"
+        );
     }
 }
 
@@ -433,6 +492,18 @@ pub(crate) fn register_cleanup(spec: &CleanupSpec) {
 /// any registered/configured variant keys (best-effort). Shared by the
 /// delete and replace cleanup handlers.
 async fn delete_keys_best_effort(keys: Vec<String>, extra_variants: Vec<String>, context: &str) {
+    // A file column can hold an `https://` link instead of a stored key, or a legacy
+    // value that is neither (a row written before the column was a file field: a path
+    // under `/static`, an `http://` address). Neither names anything in storage, so there
+    // is nothing to delete, and the variant keys derived from one would be nonsense that
+    // a path-joining backend could even resolve.
+    let keys: Vec<String> = keys
+        .into_iter()
+        .filter(|key| {
+            let value = umbral::orm::FileField::from(key.as_str());
+            !value.is_link() && value.is_valid()
+        })
+        .collect();
     if keys.is_empty() {
         return;
     }
@@ -531,7 +602,7 @@ impl Storage for FsStorage {
         // serving reads the extension, not a stored type.
         let (safe_name, _) = neutralised_upload(filename, _content_type);
         let key = format!("{}-{safe_name}", uuid::Uuid::new_v4());
-        let path = self.path_for(&key);
+        let path = self.write_path_for(&key)?;
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
@@ -550,7 +621,7 @@ impl Storage for FsStorage {
         _content_type: &str,
         bytes: &[u8],
     ) -> Result<StoredFile, StorageError> {
-        let path = self.path_for(key);
+        let path = self.write_path_for(key)?;
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
@@ -563,7 +634,11 @@ impl Storage for FsStorage {
     }
 
     async fn retrieve(&self, key: &str) -> Result<Vec<u8>, StorageError> {
-        match tokio::fs::read(self.path_for(key)).await {
+        // A key that escapes the root names nothing this storage holds.
+        let Some(path) = self.path_for(key) else {
+            return Err(StorageError::NotFound);
+        };
+        match tokio::fs::read(path).await {
             Ok(bytes) => Ok(bytes),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(StorageError::NotFound),
             Err(e) => Err(StorageError::Io(e)),
@@ -590,7 +665,7 @@ impl Storage for FsStorage {
         // name>`) can't drift between the buffered and streaming paths.
         let (safe_name, _) = neutralised_upload(filename, _content_type);
         let key = format!("{}-{safe_name}", uuid::Uuid::new_v4());
-        let path = self.path_for(&key);
+        let path = self.write_path_for(&key)?;
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
@@ -627,7 +702,10 @@ impl Storage for FsStorage {
     /// never loading the whole blob into memory. Maps a missing key to
     /// [`StorageError::NotFound`].
     async fn retrieve_stream(&self, key: &str) -> Result<ByteStream, StorageError> {
-        let file = match tokio::fs::File::open(self.path_for(key)).await {
+        let Some(path) = self.path_for(key) else {
+            return Err(StorageError::NotFound);
+        };
+        let file = match tokio::fs::File::open(path).await {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Err(StorageError::NotFound);
@@ -648,7 +726,7 @@ impl Storage for FsStorage {
         _content_type: &str,
         bytes: &[u8],
     ) -> Result<StoredFile, StorageError> {
-        let path = self.path_for(key);
+        let path = self.write_path_for(key)?;
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
@@ -663,7 +741,10 @@ impl Storage for FsStorage {
 
     /// Cheap presence check via a filesystem stat — never reads the blob.
     async fn exists(&self, key: &str) -> Result<bool, StorageError> {
-        match tokio::fs::metadata(self.path_for(key)).await {
+        let Some(path) = self.path_for(key) else {
+            return Ok(false);
+        };
+        match tokio::fs::metadata(path).await {
             Ok(_) => Ok(true),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(StorageError::Io(e)),
@@ -671,7 +752,12 @@ impl Storage for FsStorage {
     }
 
     async fn delete(&self, key: &str) -> Result<(), StorageError> {
-        match tokio::fs::remove_file(self.path_for(key)).await {
+        // Never delete outside the root: a stored value that escapes it (a key
+        // written before 0.0.14's write-path checks) is simply not ours.
+        let Some(path) = self.path_for(key) else {
+            return Err(StorageError::NotFound);
+        };
+        match tokio::fs::remove_file(path).await {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(StorageError::NotFound),
             Err(e) => Err(StorageError::Io(e)),
@@ -919,14 +1005,19 @@ async fn record_tracking_row(filename: &str, content_type: &str, stored: &Stored
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
 // gaps8 #31 `internal`: the media tracking table maps storage keys to owners and
 // feeds the file access gate, so it is closed to REST by default.
-#[umbral(display = "Media file", icon = "file", internal)]
+// gaps8 #91 `admin_create = false`: a row here is how the file access gate learns who
+// owns a stored file, so a row made by hand (an arbitrary `key`, an empty `owner`)
+// would be a way to publish or claim a file. Uploads create these rows.
+#[umbral(display = "Media file", icon = "file", internal, admin_create = false)]
 pub struct MediaFile {
     pub id: i64,
     /// Storage key — the relative path under the media dir.
-    #[umbral(noedit, string)]
+    #[umbral(noedit)]
     pub key: String,
-    /// Original filename the client sent.
-    #[umbral(noedit, max_length = 200)]
+    /// Original filename the client sent. The record is named by it (`string`): the admin's
+    /// sheet title, its list's first column and its search palette show "report.pdf", not the
+    /// `<uuid>-report.pdf` key the file is stored under.
+    #[umbral(noedit, string, max_length = 200)]
     pub filename: String,
     /// MIME type as declared by the client.
     #[umbral(noedit, max_length = 80)]
@@ -1470,6 +1561,17 @@ mod active_content_tests {
         // Length cap preserved from the original inline sanitiser.
         let long = "x".repeat(200);
         assert_eq!(sanitise_filename(&long).len(), 120);
+    }
+
+    /// A key never starts or ends with whitespace (`validate_storage_key`), and the key
+    /// ends with the client's filename, so a name that ends in a space must not mint one
+    /// that the file column would then refuse. A space inside a name is kept.
+    #[test]
+    fn sanitise_filename_drops_whitespace_at_either_end() {
+        assert_eq!(sanitise_filename("report.pdf "), "report.pdf");
+        assert_eq!(sanitise_filename("  my photo.png\t"), "my photo.png");
+        assert_eq!(sanitise_filename("a b.png"), "a b.png");
+        assert_eq!(sanitise_filename("   "), "");
     }
 
     #[test]

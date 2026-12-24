@@ -22,9 +22,10 @@
       "enforced": true
     },
     "prefs": {
-      "density": "comfortable",
+      "density": "compact",
+      "hidden_columns": {},
       "sidebar_collapsed": false,
-      "theme": "dark"
+      "theme": "system"
     },
     "user": {
       "avatar": {

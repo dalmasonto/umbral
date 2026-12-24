@@ -8,14 +8,20 @@
       {
         "after": "New",
         "before": "Old",
-        "field": "title"
+        "field": "title",
+        "label": "Title"
       },
       {
         "field": "token",
+        "label": "Token",
         "redacted": true
       }
     ],
     "erased": false,
+    "field_labels": [
+      "Title",
+      "Token"
+    ],
     "fields": [
       "title",
       "token"
@@ -34,7 +40,8 @@
       "target": "model"
     },
     "scope": null,
-    "source": null
+    "source": null,
+    "source_label": null
   },
   "request": "GET /admin/api/audit/5",
   "status": 200

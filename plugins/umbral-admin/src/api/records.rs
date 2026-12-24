@@ -8,7 +8,7 @@
 //! Writing is a second TRANSPORT onto the template admin's one write pipeline,
 //! not a second implementation of it. A JSON body is turned into the same
 //! `(field, value)` pairs the HTML form posts and handed to
-//! `crud::{create,update}_parent_and_inlines_pub`, so the readonly / `noform` /
+//! `write::{create,update}_parent_and_inlines_pub`, so the readonly / `noform` /
 //! `noedit` / privileged guards, `validate_form`, the atomic parent + inlines +
 //! many-to-many transaction and the audit log are the template admin's own.
 //! The two transports cannot diverge on what they accept or write.
@@ -20,7 +20,11 @@
 //!   let it believe the write landed. A secret column gets the same answer as a
 //!   column that does not exist, so a response never confirms one is there.
 //!   Fields the client may legitimately echo back (the primary key, readonly,
-//!   `noedit`, framework-stamped columns) are skipped silently instead.
+//!   framework-stamped columns) are skipped silently instead. A `noedit` column
+//!   is the value a record is created with, so a create writes it, and an update
+//!   that CHANGES one is refused by name (gaps8 #104): dropping it quietly would
+//!   be the same silent drop an unknown field is refused for. Naming it with the
+//!   value it already holds is an echo and is accepted.
 //! - **PATCH is partial.** A key that is absent keeps its value. The form path
 //!   treats an absent checkbox as "unchecked" and an absent many-to-many field
 //!   as "nothing selected"; neither reading is right for JSON, so only the
@@ -43,16 +47,17 @@ use umbral::web::{HeaderMap, IntoResponse, Json, Response, StatusCode};
 use super::error::ApiError;
 use super::list::{link_foreign_keys, related_labels};
 use super::model::{self, ModelCx};
-use super::{actions, csrf, inline_rows, labels};
+use super::{actions, csrf, inline_rows, labels, password, uploads};
 use crate::AdminState;
 use crate::config::{Action, AdminConfig};
 use crate::discovery::{discover_models, find_model, pk_column};
 use crate::error::AdminError;
-use crate::handlers::crud;
+use crate::models::Change;
 use crate::permcheck::{Action as Perm, AdminPerms};
-use crate::rows::readonly_set;
+use crate::rows::{WriteMode, readonly_set};
 use crate::util::{is_unique_violation, parse_unique_violation_column};
-use crate::view::{input_kind, validate_form};
+use crate::view::{input_kind, validate_form_in};
+use crate::write;
 
 /// `GET /api/models/{table}/{id}`.
 pub(crate) async fn detail(
@@ -76,20 +81,72 @@ pub(crate) async fn create(
     let cx = model::resolve(&headers, &table, Perm::Add).await?;
     let cfg = state.config_for(&table);
     let pk = primary_key(&cx.meta)?;
-    let mut body = json_object(&body)?;
+    let incoming = uploads::read(&headers, body, &cx.meta, cfg).await?;
+    let mut body = incoming.json;
     let inline_body = body.remove("inlines");
-    let mut plan = prepare(&cx.meta, cfg, &body, false).await?;
+    let said = password::take(&mut body, cfg);
+    let cleared = cleared_files(&cx.meta, &body);
+    let mut plan = prepare(&cx.meta, cfg, &body, false, said.as_ref(), None).await?;
+    let checked = uploads::attach(
+        &cx.meta,
+        cfg,
+        WriteMode::Create,
+        incoming.files,
+        &cleared,
+        |field, message| plan.reject(field, message),
+    );
+    for file in &checked {
+        if plan.links.contains_key(&file.field) {
+            plan.reject(&file.field, "Send a file or a link, not both.");
+        }
+    }
+    // A link counts as a value for a required file field, as an upload does.
+    let uploaded: HashSet<String> = checked
+        .iter()
+        .map(|f| f.field.clone())
+        .chain(plan.links.keys().cloned())
+        .collect();
+    uploads::require_files(&cx.meta, cfg, &uploaded, |field, message| {
+        plan.reject(field, message)
+    });
     if let Some(rows) = &inline_body {
         inline_rows::prepare(&cx, cfg, rows, None, &mut plan).await?;
     }
-    let plan = finish(plan)?;
+    let mut plan = finish(plan)?;
+    // Files are stored only once nothing in the request is refused, so a 422
+    // leaves no orphan behind, and removed again if the write itself fails.
+    let stored = uploads::store(checked, &cx.user.id.to_string()).await?;
+    plan.attach_files(&stored);
+    plan.attach_links();
 
-    let id = crud::create_parent_and_inlines_pub(&cx.meta, &plan.form, cfg, &plan.multi, &cx.user)
-        .await
-        .map_err(write_failure)?;
-    audit(&cx, "create", &id, &plan.audit_detail()).await;
+    let id = match write::create_parent_and_inlines_pub(
+        &cx.meta,
+        &plan.form,
+        cfg,
+        &plan.multi,
+        &cx.user,
+    )
+    .await
+    {
+        Ok(id) => id,
+        Err(e) => {
+            uploads::discard(&stored).await;
+            return Err(write_failure(e));
+        }
+    };
+    audit(&cx, "create", &id, &Change::default()).await;
 
-    let document = present(&state, &cx, pk, &id).await?;
+    let mut document = present(&state, &cx, pk, &id).await?;
+    if plan.password.is_some() {
+        add_to_answer(&mut document, "password", password::created());
+    }
+    if !stored.is_empty() {
+        add_to_answer(
+            &mut document,
+            "uploaded",
+            uploaded_json(&stored, cx.user.id),
+        );
+    }
     Ok((StatusCode::CREATED, Json(document)).into_response())
 }
 
@@ -105,20 +162,61 @@ pub(crate) async fn update(
     let cx = model::resolve(&headers, &table, Perm::Change).await?;
     let cfg = state.config_for(&table);
     let pk = primary_key(&cx.meta)?;
-    let mut body = json_object(&body)?;
+    let incoming = uploads::read(&headers, body, &cx.meta, cfg).await?;
+    let mut body = incoming.json;
     let inline_body = body.remove("inlines");
+    let said = password::take(&mut body, cfg);
     // A missing record is a 404 whatever the body says.
     if !exists(&cx.meta, pk, &id).await? {
         return Err(not_found(&table, &id));
     }
-    let mut plan = prepare(&cx.meta, cfg, &body, true).await?;
+    let cleared = cleared_files(&cx.meta, &body);
+    let mut plan = prepare(&cx.meta, cfg, &body, true, said.as_ref(), Some(id.as_str())).await?;
+    refuse_changed_noedit(&cx.meta, pk, &id, &body, &mut plan).await?;
+    let checked = uploads::attach(
+        &cx.meta,
+        cfg,
+        WriteMode::Update,
+        incoming.files,
+        &cleared,
+        |field, message| plan.reject(field, message),
+    );
+    for file in &checked {
+        if plan.links.contains_key(&file.field) {
+            plan.reject(&file.field, "Send a file or a link, not both.");
+        }
+    }
     if let Some(rows) = &inline_body {
         inline_rows::prepare(&cx, cfg, rows, Some(id.as_str()), &mut plan).await?;
     }
-    let plan = finish(plan)?;
+    let mut plan = finish(plan)?;
+
+    // The files this update replaces or removes are read BEFORE it writes, and
+    // deleted only once the record has saved.
+    let touched: Vec<String> = cx
+        .meta
+        .fields
+        .iter()
+        .filter(|c| uploads::is_file_column(c))
+        .filter(|c| {
+            plan.form.contains_key(&c.name)
+                || plan.links.contains_key(&c.name)
+                || checked.iter().any(|f| f.field == c.name)
+        })
+        .map(|c| c.name.clone())
+        .collect();
+    // What this save changes, read before it writes: a field the body names with the value the
+    // record already holds is not a change.
+    let change = update_change(&cx, pk, &id, &body, &plan, &touched).await?;
+    let before = uploads::current_keys(&cx.meta, pk, &id, &touched).await;
+    let stored = uploads::store(checked, &cx.user.id.to_string()).await?;
+    plan.attach_files(&stored);
+    plan.attach_links();
 
     // A body that names nothing writable changes nothing and is not audited.
-    if !plan.form.is_empty() || !plan.named_m2m.is_empty() || !plan.inline_changes.is_empty() {
+    let saved_fields =
+        !plan.form.is_empty() || !plan.named_m2m.is_empty() || !plan.inline_changes.is_empty();
+    if saved_fields {
         // The save path replaces EVERY many-to-many relation of the model it is
         // given (an absent field means "nothing selected" to a form). Giving it
         // only the relations this body names is what makes PATCH partial.
@@ -126,7 +224,7 @@ pub(crate) async fn update(
         write_meta
             .m2m_relations
             .retain(|rel| plan.named_m2m.contains(&rel.field_name));
-        crud::update_parent_and_inlines_pub(
+        if let Err(e) = write::update_parent_and_inlines_pub(
             &write_meta,
             pk,
             &id,
@@ -136,10 +234,73 @@ pub(crate) async fn update(
             &cx.user,
         )
         .await
-        .map_err(write_failure)?;
-        audit(&cx, "update", &id, &plan.audit_detail()).await;
+        {
+            uploads::discard(&stored).await;
+            return Err(write_failure(e));
+        }
+        audit(&cx, "update", &id, &change).await;
     }
-    Ok(Json(present(&state, &cx, pk, &id).await?))
+    // The password goes last, after the fields it was sent with are saved (see
+    // `password::set`). The audit entry says it changed, never to what.
+    let password_outcome = match (
+        plan.password.as_deref(),
+        cfg.and_then(|c| c.password_field.as_deref()),
+    ) {
+        (Some(plaintext), Some(pw_col)) => {
+            let outcome = password::set(&cx, pk, &id, pw_col, plaintext, &headers).await?;
+            if !saved_fields {
+                audit(&cx, "update", &id, &change).await;
+            }
+            Some(outcome)
+        }
+        _ => None,
+    };
+    // The record has saved: the files it let go of can go.
+    let released: Vec<String> = before
+        .into_iter()
+        .map(|(_, key)| key)
+        .filter(|key| !stored.iter().any(|f| &f.key == key))
+        .collect();
+    uploads::release(&released).await;
+
+    let mut document = present(&state, &cx, pk, &id).await?;
+    if let Some(outcome) = password_outcome {
+        add_to_answer(&mut document, "password", outcome);
+    }
+    if !stored.is_empty() {
+        add_to_answer(
+            &mut document,
+            "uploaded",
+            uploaded_json(&stored, cx.user.id),
+        );
+    }
+    Ok(Json(document))
+}
+
+/// Put `value` in the answer under `key`, beside the record.
+fn add_to_answer(document: &mut Value, key: &str, value: Value) {
+    if let Some(object) = document.as_object_mut() {
+        object.insert(key.to_string(), value);
+    }
+}
+
+/// The files a write just stored, by field, with the dimensions of the images.
+fn uploaded_json(stored: &[uploads::Stored], viewer: i64) -> Value {
+    let mut by_field = Map::new();
+    for file in stored {
+        by_field.insert(file.field.clone(), uploads::stored_descriptor(file, viewer));
+    }
+    Value::Object(by_field)
+}
+
+/// The file fields a body sets to `null`: removals.
+fn cleared_files(meta: &ModelMeta, body: &Map<String, Value>) -> HashSet<String> {
+    meta.fields
+        .iter()
+        .filter(|c| uploads::is_file_column(c))
+        .filter(|c| body.get(&c.name).is_some_and(Value::is_null))
+        .map(|c| c.name.clone())
+        .collect()
 }
 
 /// `DELETE /api/models/{table}/{id}`: `204` when the record is gone.
@@ -162,7 +323,7 @@ pub(crate) async fn delete(
     if removed == 0 {
         return Err(not_found(&table, &id));
     }
-    audit(&cx, "delete", &id, "").await;
+    audit(&cx, "delete", &id, &Change::default()).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -236,6 +397,8 @@ async fn document(
             link_foreign_keys(cx, std::slice::from_mut(&mut row), &col.name, target).await;
         }
     }
+
+    uploads::describe_in_place(meta, std::slice::from_mut(&mut row), cx.user.id).await;
 
     let mut m2m = Map::new();
     for rel in &meta.m2m_relations {
@@ -404,34 +567,59 @@ pub(super) struct WritePlan {
     /// The many-to-many relations the body names, with the ids it selects.
     pub(super) named_m2m: HashSet<String>,
     m2m_ids: BTreeMap<String, Vec<String>>,
-    /// What the inline rows do, per inline (`"<table> +1 ~2 -0"`), for the
-    /// audit entry. Empty when the body writes no inline row.
+    /// The child tables of the inline rows the body writes, for the log entry. Empty
+    /// when the body writes no inline row.
     pub(super) inline_changes: Vec<String>,
+    /// The `noedit` columns an UPDATE body names, to be compared with the stored record.
+    noedit: Vec<String>,
     /// Everything wrong with the body so far, by field.
     pub(super) errors: BTreeMap<String, Vec<String>>,
+    /// The password the body sets, checked and not yet hashed. Never logged and
+    /// never in the audit entry: this type has no `Debug` on purpose.
+    pub(super) password: Option<String>,
+    /// The file fields this write uploaded a file to, for the audit entry.
+    uploaded: Vec<String>,
+    /// The links this body gives to file fields, by field. Written like an upload is:
+    /// after the form check, which has no input for a file column.
+    pub(super) links: HashMap<String, String>,
 }
 
 impl WritePlan {
+    /// Point each file field the body gave a link to at that link.
+    fn attach_links(&mut self) {
+        for (field, link) in &self.links {
+            self.form.insert(field.clone(), link.clone());
+        }
+    }
+
+    /// Point each uploaded file's column at the key it was stored under.
+    fn attach_files(&mut self, stored: &[uploads::Stored]) {
+        for file in stored {
+            self.form.insert(file.field.clone(), file.key.clone());
+            self.uploaded.push(file.field.clone());
+        }
+    }
+
     pub(super) fn reject(&mut self, field: &str, message: &str) {
         self.errors
             .entry(field.to_string())
             .or_default()
             .push(message.to_string());
     }
-
-    /// The audit entry's note about inline rows, or nothing.
-    fn audit_detail(&self) -> String {
-        if self.inline_changes.is_empty() {
-            return String::new();
-        }
-        format!("; inlines {}", self.inline_changes.join(", "))
-    }
 }
 
 /// Translate `body` for `meta`, deciding per key whether it is written,
-/// silently skipped (a client echoing a record back) or refused.
-fn plan(meta: &ModelMeta, cfg: Option<&AdminConfig>, body: &Map<String, Value>) -> WritePlan {
-    let readonly = readonly_set(meta, cfg);
+/// silently skipped (a client echoing a record back) or refused. `mode` is
+/// whether the body creates a record or changes one: a `noedit` column is
+/// written by the first and, in the second, set aside in `plan.noedit` until
+/// the stored value can be read ([`refuse_changed_noedit`]).
+fn plan(
+    meta: &ModelMeta,
+    cfg: Option<&AdminConfig>,
+    body: &Map<String, Value>,
+    mode: WriteMode,
+) -> WritePlan {
+    let readonly = readonly_set(meta, cfg, mode);
     let password_field = cfg.and_then(|c| c.password_field.as_deref());
     let mut plan = WritePlan::default();
     for (name, value) in body {
@@ -461,7 +649,51 @@ fn plan(meta: &ModelMeta, cfg: Option<&AdminConfig>, body: &Map<String, Value>) 
             plan.reject(name, "This field cannot be written through this endpoint.");
             continue;
         }
-        if server_managed(col) || readonly.contains(name) {
+        if server_managed(col) {
+            continue;
+        }
+        // gaps8 #104: supplied once, read-only afterwards. Whether this is a change is
+        // decided against the stored record, which `plan` does not have.
+        if matches!(mode, WriteMode::Update) && col.refuses_update() {
+            // A file column keeps its own contract (below): the descriptor a read returned is
+            // not a value to write, it means "unchanged" and the write path ignores it, so
+            // there is nothing to judge, and comparing that object with the stored key would
+            // call every echoed record a change. `null` (removes the file) and a bare key
+            // are values, so they are judged against the stored record like any other column;
+            // so is a link, by the text it stands for ([`uploads::stands_for`]).
+            let echoed_descriptor =
+                uploads::is_file_column(col) && uploads::is_echoed_descriptor(value);
+            if !echoed_descriptor {
+                plan.noedit.push(name.clone());
+            }
+            continue;
+        }
+        if readonly.contains(name) {
+            continue;
+        }
+        // A file reaches a column by being uploaded in this request, or as an
+        // `https://` link (a bare string, or `{ "url": ... }`, which is also the
+        // shape a stored link is read as). Never by naming a key: a client must
+        // not point a record at somebody else's file. `null` removes the file; the
+        // descriptor of a stored file a read returned, sent back with the rest of
+        // the record, means "unchanged". So does the descriptor of a stored value that
+        // is neither a key nor a link (`kind: "invalid"`, a row written before the
+        // column was a file field): saving the rest of such a record must not fail on a
+        // value the person did not touch. Writing a new one is refused like any other.
+        if uploads::is_file_column(col) {
+            match value {
+                Value::Null if col.nullable => {
+                    plan.form.insert(name.clone(), String::new());
+                }
+                Value::Null => plan.reject(name, "This file is required, so it cannot be removed."),
+                echoed if uploads::is_echoed_descriptor(echoed) => {}
+                Value::Object(link) if link.get("url").is_some_and(Value::is_string) => {
+                    let text = link.get("url").and_then(Value::as_str).unwrap_or_default();
+                    take_link(&mut plan, col, text);
+                }
+                Value::String(text) => take_link(&mut plan, col, text),
+                _ => plan.reject(name, refused_file_message(col)),
+            }
             continue;
         }
         match form_string(col, value) {
@@ -474,15 +706,196 @@ fn plan(meta: &ModelMeta, cfg: Option<&AdminConfig>, body: &Map<String, Value>) 
     plan
 }
 
+/// What a refused value for a file field says: what the field does take. A client
+/// cannot name a stored key, and a field that turned links off does not offer one.
+fn refused_file_message(col: &Column) -> &'static str {
+    if col.nolink {
+        "Upload a file, or send null to remove it."
+    } else {
+        "Upload a file, send an https link, or send null to remove it."
+    }
+}
+
+/// A string given to a file field: a link someone typed, or a key someone named (which
+/// is refused). A bad link is refused in the sentence the admin's form shows.
+fn take_link(plan: &mut WritePlan, col: &Column, text: &str) {
+    if !umbral::orm::FileField::looks_like_link(text) {
+        plan.reject(&col.name, refused_file_message(col));
+        return;
+    }
+    if let Some(problem) = umbral::orm::FileField::link_problem(text) {
+        plan.reject(&col.name, problem);
+        return;
+    }
+    plan.links.insert(col.name.clone(), text.to_string());
+}
+
+/// What a body gives a file column of an INLINE row, as the text to write: `Some(text)`
+/// to write (a link, or the empty string that clears the column), `None` for "unchanged"
+/// (the descriptor a read returned), `Err` with the sentence to show when it is refused.
+///
+/// The same rules as a file column on the record itself ([`plan`]): a client may send a
+/// link or `null`, never name a key, and a value that is neither is refused. (The form
+/// path the row is written through already refuses a malformed key and a bad link, but
+/// it takes any well-formed key, so a row could be pointed at somebody else's file.)
+/// An inline row has no stored value to compare at this point, so whether a link may go
+/// into a column that turned links off is left to the write itself: the form write
+/// (`check_form_write`) refuses it with "This field does not take a link." unless the row
+/// already holds exactly that link, which is what lets a client echo a stored link back
+/// as text. The link object a read returned (`kind: "link"`) means "unchanged" on such a
+/// column: it writes nothing, so it cannot give the column a value.
+///
+/// `null` on a column that is not nullable has two meanings. On a row that already exists it
+/// is an attempt to remove the file it holds, which is refused: "This file is required, so it
+/// cannot be removed." On a NEW row there is nothing to remove, so it is the same as leaving
+/// the column out (`Some("")`), which the row's own required-file check then refuses with
+/// "This file is required." (one sentence, said once).
+pub(super) fn file_text(
+    col: &Column,
+    value: &Value,
+    is_new_row: bool,
+) -> Result<Option<String>, String> {
+    let text = match value {
+        Value::Null if col.nullable || is_new_row => return Ok(Some(String::new())),
+        Value::Null => return Err("This file is required, so it cannot be removed.".to_string()),
+        echoed if uploads::is_echoed_descriptor(echoed) => return Ok(None),
+        Value::Object(link)
+            if col.nolink && link.get("kind").and_then(Value::as_str) == Some("link") =>
+        {
+            return Ok(None);
+        }
+        Value::Object(link) if link.get("url").is_some_and(Value::is_string) => {
+            link.get("url").and_then(Value::as_str).unwrap_or_default()
+        }
+        // The form's blank file input: nothing given, which the row's own checks then
+        // judge (a required file is still required).
+        Value::String(text) if text.is_empty() => return Ok(Some(String::new())),
+        Value::String(text) => text.as_str(),
+        _ => return Err(refused_file_message(col).to_string()),
+    };
+    if !umbral::orm::FileField::looks_like_link(text) {
+        return Err(refused_file_message(col).to_string());
+    }
+    if let Some(problem) = umbral::orm::FileField::link_problem(text) {
+        return Err(problem.to_string());
+    }
+    Ok(Some(text.to_string()))
+}
+
+/// A link written to a column marked `#[umbral(nolink)]` is refused, unless it is the
+/// link the record already holds (a client echoing the record back). Decided here, before
+/// anything is written, so the refusal names the field in the admin's own sentence; the
+/// form write then judges the same value again (`check_form_write` runs
+/// `validate_file_values` with the stored rows, as `update_json` does), so a caller that
+/// does not come through here is held to the same rule.
+async fn refuse_links_where_not_taken(
+    meta: &ModelMeta,
+    plan: &mut WritePlan,
+    existing: Option<&str>,
+) -> Result<(), ApiError> {
+    let opted_out: Vec<String> = meta
+        .fields
+        .iter()
+        .filter(|c| c.nolink && plan.links.contains_key(&c.name))
+        .map(|c| c.name.clone())
+        .collect();
+    if opted_out.is_empty() {
+        return Ok(());
+    }
+    let held = match existing {
+        Some(id) => uploads::current_keys(meta, primary_key(meta)?, id, &opted_out).await,
+        None => Vec::new(),
+    };
+    for field in opted_out {
+        let unchanged = held
+            .iter()
+            .any(|(name, value)| name == &field && plan.links.get(&field) == Some(value));
+        if !unchanged {
+            plan.links.remove(&field);
+            plan.reject(&field, NO_LINK_TAKEN);
+        }
+    }
+    Ok(())
+}
+
 /// Columns the server owns: a client echoing a record back may send them, and
 /// they are skipped rather than written.
 pub(super) fn server_managed(col: &Column) -> bool {
-    col.primary_key
-        || col.auto_now
-        || col.auto_now_add
-        || col.auto_user
-        || col.auto_user_add
-        || col.auto_uuid
+    col.is_server_managed()
+}
+
+/// What a `noedit` column that an update tries to change is told (gaps8 #104).
+pub(super) const NOEDIT_CHANGED: &str = "This field cannot be changed after it is created.";
+
+/// What a link for a column marked `#[umbral(nolink)]` is told, in the words the ORM uses
+/// when it refuses the same value.
+pub(super) const NO_LINK_TAKEN: &str = "This field does not take a link.";
+
+/// The names of the columns in `named` whose supplied value differs from what record `id` of
+/// `meta` stores: the `noedit` columns of an update (gaps8 #104), and the links an inline row
+/// gives a column that turned links off. One keyed read, for those columns only. A record that is
+/// not there has nothing to protect; the caller's own existence check answers for it.
+pub(super) async fn changed_noedit(
+    meta: &ModelMeta,
+    pk: &Column,
+    id: &str,
+    named: &[(&Column, &Value)],
+) -> Result<Vec<String>, ApiError> {
+    if named.is_empty() {
+        return Ok(Vec::new());
+    }
+    let cols: Vec<String> = named.iter().map(|(c, _)| c.name.clone()).collect();
+    let stored = DynQuerySet::for_meta(meta)
+        .select_cols(&cols)
+        .filter_eq_string(&pk.name, id)
+        .limit(1)
+        .fetch_as_json()
+        .await
+        .map_err(|e| internal("noedit check", &meta.table, e))?
+        .pop();
+    let Some(stored) = stored else {
+        return Ok(Vec::new());
+    };
+    Ok(named
+        .iter()
+        .filter(|(col, supplied)| {
+            let held = stored.get(&col.name).unwrap_or(&Value::Null);
+            !umbral::orm::stored_value_unchanged(col, supplied, held)
+        })
+        .map(|(col, _)| col.name.clone())
+        .collect())
+}
+
+/// Refuse, by name, each `noedit` column of an update that really changes the record
+/// (gaps8 #104). An echo of the stored value is accepted and written nowhere.
+async fn refuse_changed_noedit(
+    meta: &ModelMeta,
+    pk: &Column,
+    id: &str,
+    body: &Map<String, Value>,
+    plan: &mut WritePlan,
+) -> Result<(), ApiError> {
+    let named: Vec<(&Column, &Value)> = plan
+        .noedit
+        .iter()
+        .filter_map(|name| {
+            let col = meta.fields.iter().find(|c| &c.name == name)?;
+            let supplied = body.get(name)?;
+            // A link a read returned is an object; the stored column holds its text.
+            Some((
+                col,
+                if uploads::is_file_column(col) {
+                    uploads::stands_for(supplied)
+                } else {
+                    supplied
+                },
+            ))
+        })
+        .collect();
+    for name in changed_noedit(meta, pk, id, &named).await? {
+        plan.reject(&name, NOEDIT_CHANGED);
+    }
+    Ok(())
 }
 
 /// One JSON value as the string the form pipeline parses for `col`.
@@ -546,10 +959,21 @@ async fn prepare(
     cfg: Option<&AdminConfig>,
     body: &Map<String, Value>,
     partial: bool,
+    said: Option<&password::Said>,
+    existing: Option<&str>,
 ) -> Result<WritePlan, ApiError> {
-    let mut plan = plan(meta, cfg, body);
+    let mode = if partial {
+        WriteMode::Update
+    } else {
+        WriteMode::Create
+    };
+    let mut plan = plan(meta, cfg, body, mode);
+    refuse_links_where_not_taken(meta, &mut plan, existing).await?;
+    if let Some(said) = said {
+        password::apply(&mut plan, meta, cfg, said, partial, existing).await;
+    }
 
-    let mut problems = validate_form(meta, &plan.form, cfg);
+    let mut problems = validate_form_in(meta, &plan.form, cfg, mode);
     // A JSON client sends an instant as RFC 3339 (`…Z`, `…+03:00`), which the
     // write path parses correctly; the form check only knows the
     // `datetime-local` shape a browser input emits.
@@ -679,7 +1103,7 @@ async fn missing_ids(target: &str, ids: &[String]) -> Result<Vec<String>, ApiErr
 // Small helpers
 // ---------------------------------------------------------------------------
 
-fn json_object(body: &Bytes) -> Result<Map<String, Value>, ApiError> {
+pub(super) fn json_object(body: &Bytes) -> Result<Map<String, Value>, ApiError> {
     match serde_json::from_slice::<Value>(body) {
         Ok(Value::Object(map)) => Ok(map),
         Ok(_) => Err(ApiError::BadRequest(
@@ -716,17 +1140,64 @@ async fn exists(meta: &ModelMeta, pk: &Column, id: &str) -> Result<bool, ApiErro
     Ok(n > 0)
 }
 
-/// Write the audit entry for a mutation. Unlike the template admin's create
-/// (which has no id to name), the entry always carries the record's id.
-async fn audit(cx: &ModelCx, verb: &str, id: &str, detail: &str) {
+/// Write the log entry for a mutation. Unlike the template admin's create (which has no id to
+/// name), the entry always carries the record's id. What it says about the change is
+/// [`Change`]; the sentence is composed when History is read.
+async fn audit(cx: &ModelCx, verb: &str, id: &str, change: &Change) {
     crate::models::log(
         cx.user.id,
         verb,
         &cx.meta.table,
         Some(id.to_string()),
-        &format!("{verb}d {} #{id} (via api{detail})", cx.meta.name),
+        &change.to_text(),
     )
     .await;
+}
+
+/// What an update changes, for its log entry: the columns the body names whose value differs
+/// from the stored record (one keyed read, the same comparison a `noedit` column gets), the file
+/// columns it acts on, the relations it names, the inline tables it saves, and whether it sets a
+/// password. Columns come in the model's order, then relations by name.
+async fn update_change(
+    cx: &ModelCx,
+    pk: &Column,
+    id: &str,
+    body: &Map<String, Value>,
+    plan: &WritePlan,
+    files: &[String],
+) -> Result<Change, ApiError> {
+    let named: Vec<(&Column, &Value)> = cx
+        .meta
+        .fields
+        .iter()
+        .filter(|c| plan.form.contains_key(&c.name) && !uploads::is_file_column(c))
+        .filter_map(|c| Some((c, body.get(&c.name)?)))
+        .collect();
+    let mut changed: HashSet<String> = changed_noedit(&cx.meta, pk, id, &named)
+        .await?
+        .into_iter()
+        .collect();
+    changed.extend(files.iter().cloned());
+    changed.extend(plan.named_m2m.iter().cloned());
+    let mut fields: Vec<String> = cx
+        .meta
+        .fields
+        .iter()
+        .filter(|c| changed.contains(&c.name))
+        .map(|c| c.name.clone())
+        .collect();
+    let mut relations: Vec<String> = changed
+        .into_iter()
+        .filter(|name| !fields.contains(name))
+        .collect();
+    relations.sort();
+    fields.extend(relations);
+    Ok(Change {
+        fields,
+        inlines: plan.inline_changes.clone(),
+        password: plan.password.is_some(),
+        failed: false,
+    })
 }
 
 /// A failed create or update, as the client should see it: constraint
@@ -746,10 +1217,7 @@ fn write_failure(e: AdminError) -> ApiError {
             let message = err.to_string();
             if let Some(column) = parse_unique_violation_column(&message) {
                 let mut fields = BTreeMap::new();
-                fields.insert(
-                    column.clone(),
-                    vec![format!("A record with this `{column}` already exists.")],
-                );
+                fields.insert(column, vec![crate::util::UNIQUE_VALUE.to_string()]);
                 return ApiError::Validation {
                     fields,
                     non_field: Vec::new(),
@@ -758,9 +1226,7 @@ fn write_failure(e: AdminError) -> ApiError {
             if is_unique_violation(&message) {
                 return ApiError::Validation {
                     fields: BTreeMap::new(),
-                    non_field: vec![
-                        "A record with one of these values already exists.".to_string(),
-                    ],
+                    non_field: vec![crate::util::UNIQUE_ONE_OF.to_string()],
                 };
             }
             tracing::error!(error = %err, "umbral-admin: api record: database error on write");
@@ -771,15 +1237,10 @@ fn write_failure(e: AdminError) -> ApiError {
             fields: BTreeMap::new(),
             non_field: vec![message],
         },
-        AdminError::NotFound(message) => ApiError::NotFound(message),
         // The shared save path's own refusal (a child-model permission, or an
         // inline that cannot delete): the API's pre-checks answer first, this
         // is the backstop.
         AdminError::Forbidden(message) => ApiError::Forbidden(message),
-        AdminError::Render(message) => {
-            tracing::error!(error = %message, "umbral-admin: api record: unexpected render error");
-            ApiError::Internal
-        }
     }
 }
 

@@ -7,10 +7,13 @@ import {
   json,
   mockApi,
   navPayload,
+  postServer,
   renderApp,
   signedInServer,
+  superuserBootstrap,
   unauthenticated,
 } from "@/__tests__/harness";
+import { SHELL_HEADER_HEIGHT } from "@/app/shell-metrics";
 import type { NavPayload } from "@/lib/api-types";
 
 afterEach(() => {
@@ -47,7 +50,7 @@ describe("the sidebar", () => {
       "href",
       "/staff/app/views/reports/sales",
     );
-    expect(within(await findSidebar()).getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+    expect(within(await findSidebar()).getByRole("link", { name: "Dashboard" })).toHaveAttribute("aria-current", "page");
     expect(posts).not.toHaveAttribute("aria-current");
   });
 
@@ -69,9 +72,9 @@ describe("the sidebar", () => {
     expect(await within(sidebar).findByRole("link", { name: "Accounts" })).toBeInTheDocument();
     expect(within(sidebar).queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
 
-    await userEvent.click(within(sidebar).getByRole("button", { name: "Auth" }));
+    await userEvent.click(within(sidebar).getByRole("button", { name: /^Auth/ }));
     expect(within(sidebar).getByRole("link", { name: "Users" })).toHaveAttribute("href", "/staff/app/models/user");
-    await userEvent.click(within(sidebar).getByRole("button", { name: "Auth" }));
+    await userEvent.click(within(sidebar).getByRole("button", { name: /^Auth/ }));
     expect(within(sidebar).queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
   });
 
@@ -89,7 +92,7 @@ describe("the sidebar", () => {
     await userEvent.type(within(sidebar).getByRole("textbox", { name: "Filter models" }), "task");
     expect(within(sidebar).getByRole("link", { name: "Tasks" })).toBeInTheDocument();
     expect(within(sidebar).queryByRole("link", { name: "Accounts" })).not.toBeInTheDocument();
-    expect(within(sidebar).queryByRole("button", { name: "Club" })).not.toBeInTheDocument();
+    expect(within(sidebar).queryByRole("button", { name: /^Club/ })).not.toBeInTheDocument();
 
     await userEvent.clear(within(sidebar).getByRole("textbox", { name: "Filter models" }));
     await userEvent.type(within(sidebar).getByRole("textbox", { name: "Filter models" }), "zzz");
@@ -118,7 +121,7 @@ describe("the sidebar", () => {
     renderApp({ api });
 
     expect(await within(await findSidebar()).findByText("The server returned an error.")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
 
     await userEvent.click(within(await findSidebar()).getByRole("button", { name: /try again/i }));
     expect(await within(await findSidebar()).findByRole("link", { name: "Posts" })).toBeInTheDocument();
@@ -136,7 +139,7 @@ describe("the ⌘K palette", () => {
     await within(await findSidebar()).findByRole("link", { name: "Posts" });
 
     const dialog = await openPalette();
-    await userEvent.type(within(dialog).getByPlaceholderText(/jump to a model or view/i), "sales");
+    await userEvent.type(within(dialog).getByPlaceholderText(/search records, models and pages/i), "sales");
     await userEvent.click(await within(dialog).findByRole("option", { name: /sales report/i }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app/views/reports/sales"));
@@ -157,7 +160,7 @@ describe("the ⌘K palette", () => {
     expect(within(await findSidebar()).queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
 
     const dialog = await openPalette();
-    await userEvent.type(within(dialog).getByPlaceholderText(/jump to/i), "Users");
+    await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "Users");
     await userEvent.click(await within(dialog).findByRole("option", { name: /users/i }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app/models/user"));
   });
@@ -166,8 +169,9 @@ describe("the ⌘K palette", () => {
     renderApp({ api: signedInServer() });
     await within(await findSidebar()).findByRole("link", { name: "Posts" });
     const dialog = await openPalette();
-    await userEvent.type(within(dialog).getByPlaceholderText(/jump to/i), "zzzz");
-    expect(await within(dialog).findByText("No models or views match.")).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "zzzz");
+    const said = await within(dialog).findByText(/No model, page or record matches/);
+    expect(within(said).getByText("“zzzz”")).toBeInTheDocument();
   });
 
   it("the top bar's Search button opens it too", async () => {
@@ -177,23 +181,96 @@ describe("the ⌘K palette", () => {
   });
 });
 
+describe("the shell's two headers", () => {
+  it("the sidebar's header and the top bar are one height, from one definition, with nothing in the sidebar's adding to it", async () => {
+    renderApp({ api: signedInServer(), entries: ["/staff/app/"] });
+    const sidebar = await findSidebar();
+    const sidebarHeader = sidebar.querySelector<HTMLElement>('[data-slot="sidebar-header"]')!;
+    const topBar = screen.getByRole("banner");
+    // jsdom has no layout, so this pins the definition both share (`h-14`, border included) rather than pixels; the design
+    // draws them as one band. Padding on the sidebar's header would add to its height, so it carries none vertically.
+    expect(sidebarHeader).toHaveClass(SHELL_HEADER_HEIGHT);
+    expect(topBar).toHaveClass(SHELL_HEADER_HEIGHT);
+    expect(sidebarHeader.className).not.toMatch(/(^|\s)(p|py|pt|pb)-(?!0(\s|$))\d/);
+  });
+});
+
 describe("the top bar", () => {
   it("breadcrumbs are links at every level but the current page", async () => {
     renderApp({ api: signedInServer(), entries: ["/staff/app/nothing/here"] });
     const current = await screen.findByText("Not found", { selector: '[aria-current="page"]' });
     expect(current).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "breadcrumb" });
-    expect(within(nav).getByRole("link", { name: "Overview" })).toHaveAttribute("href", "/staff/app");
+    expect(within(nav).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/staff/app");
+  });
+
+  it("on the Dashboard the trail is the word alone: no icon and separator that name the same place twice", async () => {
+    renderApp({ api: signedInServer(), entries: ["/staff/app/"] });
+    const current = await screen.findByText("Dashboard", { selector: '[aria-current="page"]' });
+    const nav = screen.getByRole("navigation", { name: "breadcrumb" });
+    // (The current page is a `role=link` span marked aria-disabled, so it is anchors and the icon that must be absent.)
+    expect(nav.querySelector("a")).toBeNull();
+    expect(within(nav).queryAllByRole("listitem").map((item) => item.textContent)).toEqual(["Dashboard"]);
+    expect(nav.querySelector("svg")).toBeNull();
+    expect(current).toBeInTheDocument();
+  });
+
+  describe("the trail on a model's screens", () => {
+    const plain = () => postServer();
+    const asSuperuser = () => {
+      const api = postServer();
+      api.handlers["GET /staff/api/bootstrap"] = () => json(200, superuserBootstrap());
+      return api;
+    };
+    const trail = () => screen.getByRole("navigation", { name: "breadcrumb" });
+    // The icon-only back button under `sm` is a list item too: it has no name.
+    const names = () => within(trail()).queryAllByRole("listitem").map((item) => item.textContent ?? "").filter((text) => text !== "");
+
+    it("starts with the plugin, not the Dashboard, and the plugin names its page for someone who may open it", async () => {
+      renderApp({ api: asSuperuser(), entries: ["/staff/app/models/post"] });
+      await screen.findByRole("heading", { name: /Posts/ });
+      expect(names()).toEqual(["Blog", "Posts"]);
+      expect(within(trail()).queryByRole("link", { name: "Dashboard" })).not.toBeInTheDocument();
+      expect(within(trail()).getByRole("link", { name: "Blog" })).toHaveAttribute("href", "/staff/app/system/plugins?plugin=blog");
+      expect(within(trail()).getByText("Posts")).toHaveAttribute("aria-current", "page");
+    });
+
+    it("is not a link to a page that someone without System access would be refused: it is the plugin's name, plain", async () => {
+      renderApp({ api: plain(), entries: ["/staff/app/models/post"] });
+      await screen.findByRole("heading", { name: /Posts/ });
+      expect(names()).toEqual(["Blog", "Posts"]);
+      expect(within(trail()).queryByRole("link", { name: "Blog" })).not.toBeInTheDocument();
+    });
+
+    it("carries on to the record: plugin, model (a link back to its list), then the record", async () => {
+      renderApp({ api: asSuperuser(), entries: ["/staff/app/models/post/1"] });
+      await screen.findByRole("heading", { level: 1 });
+      expect(names()).toEqual(["Blog", "Posts", "#1"]);
+      expect(within(trail()).getByRole("link", { name: "Posts" })).toHaveAttribute("href", "/staff/app/models/post");
+    });
+
+    it("names the plugin in the page's subtitle as the same link, and plain for someone who may not open it", async () => {
+      const first = renderApp({ api: asSuperuser(), entries: ["/staff/app/models/post"] });
+      const subtitle = await screen.findByText(/in the/, { selector: "p" });
+      expect(within(subtitle).getByRole("link", { name: "Blog" })).toHaveAttribute("href", "/staff/app/system/plugins?plugin=blog");
+      first.unmount();
+
+      renderApp({ api: plain(), entries: ["/staff/app/models/post"] });
+      const quiet = await screen.findByText(/in the/, { selector: "p" });
+      expect(within(quiet).queryByRole("link")).not.toBeInTheDocument();
+      expect(quiet).toHaveTextContent("Model post in the Blog plugin");
+    });
   });
 
   it("switches theme and remembers it", async () => {
     renderApp({ api: signedInServer() });
-    await screen.findByRole("heading", { name: "Overview" });
+    await screen.findByRole("heading", { name: "Dashboard" });
 
     await userEvent.click(screen.getByRole("button", { name: "Change theme" }));
     await userEvent.click(await screen.findByRole("menuitemradio", { name: "Dark" }));
 
-    expect(document.documentElement).toHaveClass("dark");
+    // Signed in, the account says what the theme is (the session's copy is updated at once), so it shows a tick later, and this browser's copy follows.
+    await waitFor(() => expect(document.documentElement).toHaveClass("dark"));
     expect(document.documentElement).toHaveAttribute("data-theme", "dark");
     expect(JSON.parse(window.localStorage.getItem("umbral-admin-theme")!)).toEqual({ theme: "dark" });
   });
@@ -205,7 +282,7 @@ describe("the account menu", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Account menu for alice" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Appearance" }));
     await userEvent.click(await screen.findByRole("menuitemradio", { name: "Dark" }));
-    expect(document.documentElement).toHaveClass("dark");
+    await waitFor(() => expect(document.documentElement).toHaveClass("dark"));
   });
 });
 
@@ -246,6 +323,20 @@ describe("leaving", () => {
     expect(within(ask).getByText(/the form you were editing keeps its values/)).toBeInTheDocument();
     // Not sent to the sign-in page: the screen is still there, behind the dialog.
     expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Overview", hidden: true })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Dashboard", hidden: true })).toBeInTheDocument();
+  });
+});
+
+describe("the page's landmarks", () => {
+  it("has one main region around the page, with the top bar as the page's banner outside it", async () => {
+    renderApp({ api: signedInServer() });
+    await screen.findByRole("heading", { name: "Dashboard" });
+    // Two nested <main>s (the sidebar's inset and the page's own) was one too many, and put the top bar inside the main.
+    const mains = screen.getAllByRole("main");
+    expect(mains).toHaveLength(1);
+    const banner = screen.getByRole("banner");
+    expect(mains[0]).not.toContainElement(banner);
+    expect(within(banner).getByRole("button", { name: "Search" })).toBeInTheDocument();
+    expect(within(mains[0]!).getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
   });
 });

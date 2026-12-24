@@ -125,6 +125,25 @@ The `UMBRAL_` prefix marks the env var as framework-owned. Anything else in your
 When `UMBRAL_ENVIRONMENT` is **unset**, the default depends on the build profile: a **debug** build (`cargo run`, `cargo test`) is `Dev`, and a **release** build (`cargo build --release`) is `Prod`. So a production binary that forgets the env var still boots locked down — Host validation on, the insecure dev `secret_key` rejected at boot, prod error pages — rather than silently serving with dev protections off. Setting `UMBRAL_ENVIRONMENT` explicitly always wins, so you can still run a release binary as `Dev` (or a debug build as `Prod`) when you mean to.
 </Callout>
 
+### Environment-only knobs
+
+A few switches are read straight from the environment and are not `Settings` fields, so they never appear in `umbral.toml`:
+
+| Variable | Values | What it does |
+|---|---|---|
+| `UMBRAL_DB_LOG_STATEMENTS` | `off` (default), `error`, `warn`, `info`, `debug`, `trace` | Logs every SQL statement the pool runs, on both SQLite and Postgres, as `tracing` events under the `sqlx::query` target. Off by default because logging each statement costs a measurable amount per query under load. Postgres used to log statements at sqlx's default level; set `debug` to get that back. An unknown value prints a warning and falls back to `off`. The 1-second "slow statement" warning is separate and always on. See [connection pooling](/docs/v0.0.1/orm/connection-pooling). |
+| `UMBRAL_ALLOW_DESTRUCTIVE_MIGRATIONS` | comma-separated `<plugin>/<migration id>`, bare migration ids, or `*` | Pre-approves pending migrations that drop tables or columns, for deploys that run `migrate` on boot. See [Destructive operations](/docs/v0.0.1/migrations/destructive-operations). |
+
+Runtime secrets from a vault do not have to go through the environment at all: `Settings::from_env_with_secrets(pairs)` loads settings the usual way and then merges the `(key, value)` pairs you give it on top, so a value fetched from AWS Secrets Manager, GCP Secret Manager, Vault or a KMS never touches disk or `std::env::set_var`. A key can be an env-style name (`"UMBRAL_DATABASE_URL"`) or a dotted settings key (`"database_url"`, `"external.api_key"`); malformed or empty keys are skipped with a warning that never logs the value.
+
+```rust
+let secrets = fetch_secrets_from_vault().await?; // Vec<(String, String)>
+let settings = umbral::Settings::from_env_with_secrets(secrets)?;
+let app = App::builder().settings(settings).build()?;
+```
+
+To name a connection URL in a log line or an error without leaking its password, run it through `umbral::settings::redact_url_userinfo`: `redact_url_userinfo("postgres://alice:hunter2@db.host/app")` returns `postgres://***@db.host/app`, and a URL with no user information (`sqlite::memory:`) comes back unchanged. The Redis stores use it for their "unreachable" errors.
+
 ## Reading settings from anywhere
 
 ```rust

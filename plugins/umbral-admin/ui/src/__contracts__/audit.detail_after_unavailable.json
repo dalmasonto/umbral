@@ -6,22 +6,28 @@
     "at": "<timestamp>",
     "changes": [
       {
-        "field": "code",
-        "redacted": true
+        "before": "Old",
+        "field": "label",
+        "label": "Label"
       },
       {
-        "before": "Old",
-        "field": "label"
+        "field": "code",
+        "label": "Code",
+        "redacted": true
       }
     ],
     "erased": false,
+    "field_labels": [
+      "Label",
+      "Code"
+    ],
     "fields": [
-      "code",
-      "label"
+      "label",
+      "code"
     ],
     "id": 4,
     "model": {
-      "label": "CtShelf",
+      "label": "Ct shelves",
       "table": "ctshelf",
       "target": "model"
     },
@@ -33,7 +39,8 @@
       "target": "model"
     },
     "scope": null,
-    "source": null
+    "source": null,
+    "source_label": null
   },
   "request": "GET /admin/api/audit/4",
   "status": 200

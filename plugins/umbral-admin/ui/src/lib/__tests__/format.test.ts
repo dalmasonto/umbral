@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatDate, formatNumber, formatRelative, parseTemporal } from "../format";
+import { formatBytes, formatDate, formatExact, formatNumber, formatRelative, parseTemporal } from "../format";
 
 const en = { locale: "en-US", timeZone: "UTC" } as const;
 
@@ -94,5 +94,20 @@ describe("formatRelative", () => {
   it("and in the future", () => {
     expect(formatRelative(new Date(now.getTime() + 3 * DAY), now, "en-US")).toBe("in 3 days");
     expect(formatRelative(new Date(now.getTime() + 2 * HOUR), now, "en-US")).toBe("in 2 hours");
+  });
+});
+
+describe("formatExact", () => {
+  const moment = new Date("2026-12-24T03:32:14Z");
+
+  it("names the second and the zone, in the zone it is asked for", () => {
+    expect(formatExact(moment, { locale: "en-US", timeZone: "Africa/Nairobi" })).toBe("Dec 24, 2026, 6:32:14 AM GMT+3");
+    expect(formatExact(moment, { locale: "en-US", timeZone: "UTC" })).toBe("Dec 24, 2026, 3:32:14 AM UTC");
+    expect(formatExact(moment, { locale: "en-US", timeZone: "America/Los_Angeles" })).toBe("Dec 23, 2026, 7:32:14 PM PST");
+  });
+
+  it("is the same moment as the list's, only more exact", () => {
+    // The list keeps minutes and no zone (`formatDate`): the two agree on the day and the minute.
+    expect(formatDate(moment, "datetime", { locale: "en-US", timeZone: "Africa/Nairobi" })).toBe("Dec 24, 2026, 6:32 AM");
   });
 });

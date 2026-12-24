@@ -2151,6 +2151,7 @@ pub fn render_initial_migration(schema: &IntrospectedSchema) -> MigrationFile {
             soft_delete: false,
             audited: false,
             internal: false,
+            admin_create: true,
             // inspectdb introspects TABLES; a view it finds becomes a plain model
             // with `view: None`, i.e. the framework will not try to manage it.
             view: None,
@@ -2301,6 +2302,7 @@ impl From<&IntrospectedColumn> for Column {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             is_string_repr: false,
             max_length: 0,
             // Recovered native-enum labels: the closed set drives the migration's

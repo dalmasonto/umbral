@@ -486,9 +486,10 @@ async fn the_detail_shows_before_and_after_for_an_ordinary_field() {
     // Only the field that changed is recorded, with what it was and what it became.
     assert_eq!(
         r.body["changes"],
-        json!([{ "field": "title", "before": "First", "after": "Renamed" }]),
+        json!([{ "field": "title", "label": "Title", "before": "First", "after": "Renamed" }]),
     );
     assert_eq!(r.body["fields"], json!(["title"]));
+    assert_eq!(r.body["field_labels"], json!(["Title"]));
     assert_eq!(r.body["action"], "update");
     assert_eq!(r.body["erased"], false);
     assert_eq!(r.body["id"], rename_id);
@@ -524,14 +525,17 @@ async fn a_secret_is_reported_as_changed_and_never_shown() {
         .iter()
         .find(|c| c["field"] == "api_key")
         .expect("the create event records the api_key column");
-    assert_eq!(key, &json!({ "field": "api_key", "redacted": true }));
+    assert_eq!(
+        key,
+        &json!({ "field": "api_key", "label": "API key", "redacted": true })
+    );
     let title = changes
         .iter()
         .find(|c| c["field"] == "title")
         .expect("title");
     assert_eq!(
         title,
-        &json!({ "field": "title", "before": null, "after": "First" })
+        &json!({ "field": "title", "label": "Title", "before": null, "after": "First" })
     );
 }
 
@@ -556,8 +560,8 @@ async fn history_written_before_secrets_were_redacted_is_still_withheld() {
     assert_eq!(
         changes,
         vec![
-            json!({ "field": "api_key", "redacted": true }),
-            json!({ "field": "title", "before": "Old", "after": "New" }),
+            json!({ "field": "api_key", "label": "API key", "redacted": true }),
+            json!({ "field": "title", "label": "Title", "before": "Old", "after": "New" }),
         ],
     );
 }
@@ -790,11 +794,12 @@ async fn permission_is_decided_before_the_window_is_validated() {
 
 /// What a link to `table` must open, written out literally here rather than
 /// derived from the code under test: the core audit table opens the audit log,
-/// the admin's own trail is listed but has no screen, everything else is a model.
+/// the admin's own trail and its own preferences are listed but have no screen,
+/// everything else is a model.
 fn expected_target(table: &str) -> &'static str {
     match table {
         "umbral_audit" => "audit",
-        "admin_audit_log" => "none",
+        "admin_audit_log" | "admin_user_pref" => "none",
         _ => "model",
     }
 }
@@ -851,6 +856,12 @@ async fn the_graph_sends_each_audit_trail_where_it_can_be_read() {
     for node in nodes {
         let table = node["table"].as_str().expect("table");
         assert_eq!(node["target"], expected_target(table), "{node}");
+        // A note exactly when there is no screen: a target with no explanation is a puzzle.
+        assert_eq!(
+            node.get("target_note").is_some(),
+            node["target"] == "none",
+            "{node}"
+        );
     }
     for trail in ["umbral_audit", "admin_audit_log"] {
         assert!(
@@ -865,6 +876,11 @@ async fn the_graph_sends_each_audit_trail_where_it_can_be_read() {
         for (end, target) in [("from", "from_target"), ("to", "to_target")] {
             let table = edge[end].as_str().expect("table");
             assert_eq!(edge[target], expected_target(table), "{edge}");
+            assert_eq!(
+                edge.get(format!("{target}_note")).is_some(),
+                edge[target] == "none",
+                "{edge}"
+            );
         }
     }
 }
@@ -1094,6 +1110,21 @@ async fn no_actor_is_decided_after_permission() {
 // cannot reach a response by ANY path.
 // ---------------------------------------------------------------------------
 
+/// The schema says whether a model is audited, so a client offers "Open in audit log" only
+/// for a model whose entries the audit log holds. `auditnote` is `#[umbral(audited)]`.
+#[tokio::test]
+async fn the_schema_says_whether_the_model_is_audited() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/models/auditnote/schema",
+        Some(&f.superuser),
+    )
+    .await;
+    assert_eq!(r.status.as_u16(), 200, "body: {}", r.raw);
+    assert_eq!(r.body["audited"], true, "{}", r.raw);
+}
+
 #[tokio::test]
 async fn the_audit_endpoint_serves_the_table_the_generic_routes_refuse() {
     let f = boot().await;
@@ -1136,7 +1167,7 @@ async fn the_pre_fix_plaintext_reaches_no_response_by_any_path() {
     let legacy = event_id(f, &format!("actor={}", f.superuser_id)).await;
 
     // Every read the admin offers that could plausibly touch the audit data:
-    // the JSON API (generic, schema, system and audit), and the template admin.
+    // the JSON API (generic, schema, system and audit), and the shell page.
     let mut urls: Vec<String> = [
         "/admin/api/bootstrap",
         "/admin/api/nav",
@@ -1151,9 +1182,6 @@ async fn the_pre_fix_plaintext_reaches_no_response_by_any_path() {
         "/admin/api/models/umbral_audit/typescript",
         "/admin/api/models/admin_audit_log",
         "/admin/",
-        "/admin/umbral_audit/",
-        "/admin/umbral_audit/rows",
-        "/admin/admin_audit_log/",
     ]
     .into_iter()
     .map(str::to_string)
@@ -1161,13 +1189,9 @@ async fn the_pre_fix_plaintext_reaches_no_response_by_any_path() {
     for table in ["umbral_audit", "admin_audit_log"] {
         urls.push(format!("/admin/api/models/{table}/{legacy}"));
         urls.push(format!("/admin/api/models/{table}/{legacy}/history"));
-        urls.push(format!("/admin/{table}/{legacy}"));
-        urls.push(format!("/admin/{table}/{legacy}/sheet"));
-        urls.push(format!("/admin/{table}/{legacy}/history"));
     }
     urls.push(format!("/admin/api/models/auditnote/{}", f.note));
     urls.push(format!("/admin/api/models/auditnote/{}/history", f.note));
-    urls.push(format!("/admin/auditnote/{}/history", f.note));
     // The detail of EVERY audit event, not just the legacy one.
     let all = get(
         &f.router,
@@ -1238,6 +1262,35 @@ fn change_of<'a>(detail: &'a Value, field: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no change for `{field}` in {detail}"))
 }
 
+/// An event nobody tagged with a source has none to put in words: `source_label`
+/// is `null` beside a `null` source, never an empty string or a guess.
+#[tokio::test]
+async fn an_event_with_no_source_has_no_source_label_either() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/audit?model=auditshelf&row=1",
+        Some(&f.superuser),
+    )
+    .await;
+    let events = rows(&r);
+    assert!(!events.is_empty(), "{}", r.raw);
+    for event in events {
+        assert!(event["source"].is_null(), "{event}");
+        assert!(event["source_label"].is_null(), "{event}");
+        assert!(
+            event
+                .as_object()
+                .expect("object")
+                .contains_key("source_label"),
+            "the key is always there: {event}"
+        );
+    }
+    let one = detail(f, events[0]["id"].as_i64().expect("id"), &f.superuser).await;
+    assert!(one.body["source"].is_null(), "{}", one.raw);
+    assert!(one.body["source_label"].is_null(), "{}", one.raw);
+}
+
 #[tokio::test]
 async fn an_event_with_no_after_image_says_so_and_never_claims_a_new_value() {
     let f = boot().await;
@@ -1271,13 +1324,13 @@ async fn an_event_with_no_after_image_says_so_and_never_claims_a_new_value() {
     let label = change_of(&detail, "label");
     assert_eq!(
         label,
-        &json!({ "field": "label", "before": "Old" }),
+        &json!({ "field": "label", "label": "Label", "before": "Old" }),
         "{detail}"
     );
     assert!(label.get("after").is_none(), "{label}");
     assert_eq!(
         change_of(&detail, "code"),
-        &json!({ "field": "code", "redacted": true })
+        &json!({ "field": "code", "label": "Code", "redacted": true })
     );
     assert!(
         !detail["changes"].to_string().contains("unavailable"),
@@ -1290,7 +1343,7 @@ async fn an_event_with_no_after_image_says_so_and_never_claims_a_new_value() {
     assert_eq!(detail["after_unavailable"], false);
     assert_eq!(
         change_of(&detail, "label"),
-        &json!({ "field": "label", "before": "Old", "after": "New" })
+        &json!({ "field": "label", "label": "Label", "before": "Old", "after": "New" })
     );
 }
 
@@ -1313,4 +1366,105 @@ async fn detail_of(f: &Fixture, event: &Value) -> Value {
     let r = detail(f, event["id"].as_i64().expect("id"), &f.superuser).await;
     assert_eq!(r.status.as_u16(), 200, "{}", r.raw);
     r.body
+}
+
+// ---- The search box (`q`): one term over models, actors and records. ----
+
+async fn searched(f: &Fixture, q: &str, cookie: &str) -> Reply {
+    let q = q.replace(' ', "%20");
+    get(&f.router, &format!("/admin/api/audit?q={q}"), Some(cookie)).await
+}
+
+#[tokio::test]
+async fn the_search_finds_a_model_by_its_name() {
+    let f = boot().await;
+    let r = searched(f, "box", &f.superuser).await;
+    let models: Vec<&str> = rows(&r)
+        .iter()
+        .map(|e| e["model"]["table"].as_str().expect("table"))
+        .collect();
+    assert_eq!(models, ["auditbox"], "{}", r.raw);
+}
+
+#[tokio::test]
+async fn the_search_finds_a_record_by_what_its_own_list_searches() {
+    let f = boot().await;
+    // The first note is titled "Renamed" now: every event about it, and only those.
+    let r = searched(f, "renamed", &f.superuser).await;
+    let found = rows(&r);
+    assert_eq!(found.len(), 4, "{}", r.raw);
+    assert!(
+        found.iter().all(|e| e["model"]["table"] == "auditnote"
+            && e["record"]["id"] == json!(f.note.to_string())),
+        "{}",
+        r.raw
+    );
+}
+
+#[tokio::test]
+async fn the_search_finds_an_actor_by_username() {
+    let f = boot().await;
+    let r = searched(f, "audit_super", &f.superuser).await;
+    let found = rows(&r);
+    assert_eq!(found.len(), 1, "{}", r.raw);
+    assert_eq!(
+        found[0]["actor"]["id"],
+        json!(f.superuser_id.to_string()),
+        "{}",
+        r.raw
+    );
+}
+
+#[tokio::test]
+async fn a_search_that_matches_nothing_shows_nothing() {
+    let f = boot().await;
+    let r = searched(f, "zzz-nothing-has-this", &f.superuser).await;
+    assert!(rows(&r).is_empty(), "{}", r.raw);
+    assert_eq!(r.body["page"]["total"], 0);
+}
+
+#[tokio::test]
+async fn a_secret_value_is_never_searchable() {
+    let f = boot().await;
+    // `api_key` holds "sk-live-AAA": a match would tell the viewer what the secret is.
+    let r = searched(f, "sk-live", &f.superuser).await;
+    assert!(
+        rows(&r).is_empty(),
+        "a secret column must not answer a search: {}",
+        r.raw
+    );
+}
+
+#[tokio::test]
+async fn the_search_stays_inside_what_the_viewer_may_see() {
+    let f = boot().await;
+    // The auditor may not view `auditbox`, so its name finds nothing for them,
+    let r = searched(f, "box", &f.auditor).await;
+    assert!(rows(&r).is_empty(), "{}", r.raw);
+    // and may not view users, so a username is not a way to learn who changed what.
+    let r = searched(f, "audit_super", &f.auditor).await;
+    assert!(rows(&r).is_empty(), "{}", r.raw);
+    // What they may see still answers.
+    let r = searched(f, "renamed", &f.auditor).await;
+    assert_eq!(rows(&r).len(), 4, "{}", r.raw);
+}
+
+#[tokio::test]
+async fn a_search_combines_with_the_filters() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/audit?q=renamed&action=create",
+        Some(&f.superuser),
+    )
+    .await;
+    assert_eq!(actions(&r), ["create"], "{}", r.raw);
+}
+
+#[tokio::test]
+async fn an_overlong_search_is_refused_by_name() {
+    let f = boot().await;
+    let r = searched(f, &"x".repeat(201), &f.superuser).await;
+    assert_eq!(r.status.as_u16(), 422, "{}", r.raw);
+    assert!(r.body["error"]["fields"]["q"].is_array(), "{}", r.raw);
 }

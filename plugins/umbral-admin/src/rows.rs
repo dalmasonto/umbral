@@ -104,26 +104,6 @@ pub(crate) fn unfilterable(model: &ModelMeta, filters: &[ColumnFilter]) -> Vec<S
         .collect()
 }
 
-/// The template admin's filters: each one a comma-joined string, as its URLs
-/// carry them.
-///
-/// Unlike the JSON API's, a filter on a field that cannot be filtered on is left
-/// out here, not refused: the template list only ever acts on rows the user has
-/// explicitly ticked, never on "everything the filters match", so an ignored
-/// filter cannot widen a destructive selection.
-fn apply_active_filters<'a>(
-    qs: DynQuerySet<'a>,
-    model: &ModelMeta,
-    active_filters: &[(String, String)],
-) -> DynQuerySet<'a> {
-    let filters: Vec<ColumnFilter> = active_filters
-        .iter()
-        .map(|(field, raw)| ColumnFilter::from_comma_list(field.clone(), raw))
-        .filter(|f| filterable(model, &f.field))
-        .collect();
-    apply_valid_filters(qs, model, &filters)
-}
-
 /// Apply filters that are ALL [`filterable`] (the caller checked; a filter on
 /// anything else would fail in SQL, never be skipped): a column equals one
 /// value, or is IN several, or (a many-to-many field) is related to any of them.
@@ -189,37 +169,6 @@ pub(crate) fn effective_search_fields_owned(
     candidates
 }
 
-/// COUNT(*) for one filtered changelist query. Returns the total so
-/// the Pagination footer can compute total_pages.
-///
-/// Backed by [`DynQuerySet`] — the search / filter clause comes from
-/// the same builder the row fetch uses, so the count and the page
-/// agree on what "filtered" means.
-pub(crate) async fn count_rows_filtered(
-    model: &ModelMeta,
-    search_term: Option<&str>,
-    cfg: Option<&AdminConfig>,
-    active_filters: &[(String, String)],
-    trash: bool,
-) -> Result<usize, AdminError> {
-    let mut qs = DynQuerySet::for_meta(model);
-    // gaps2 #35: in the trash view, count only soft-deleted rows.
-    // `only_deleted()` is a no-op on a non-soft-delete model.
-    if trash {
-        qs = qs.only_deleted();
-    }
-    if let Some(term) = search_term {
-        let restrict = effective_search_fields_owned(cfg, model);
-        if restrict.is_empty() {
-            return Ok(0);
-        }
-        qs = qs.search(&restrict, term);
-    }
-    qs = apply_active_filters(qs, model, active_filters);
-    let count = qs.count().await?;
-    Ok(count as usize)
-}
-
 /// What the JSON API's list query refused to honour.
 ///
 /// A part of a query the admin cannot honour is REFUSED, never dropped: a
@@ -275,119 +224,6 @@ pub(crate) fn list_queryset<'a>(
     Ok(apply_valid_filters(qs, model, filters))
 }
 
-/// Fetch one page of rows for the changelist. Phase 2's paginated
-/// counterpart to `fetch_rows_filtered`.
-///
-/// Backed by [`DynQuerySet`]. `order_clause` carries the same
-/// pre-built ORDER BY string the legacy path used (single
-/// `"col" ASC|DESC` or comma-joined multi-column); we parse it back
-/// out into `(col, descending)` pairs and feed each to
-/// `order_by_col` so the ORM owns the rendering.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn fetch_rows_paged(
-    model: &ModelMeta,
-    display_cols: &[String],
-    order_clause: &str,
-    search_term: Option<&str>,
-    cfg: Option<&AdminConfig>,
-    active_filters: &[(String, String)],
-    limit: usize,
-    offset: usize,
-    trash: bool,
-) -> Result<Vec<HashMap<String, String>>, AdminError> {
-    let mut qs = DynQuerySet::for_meta(model).select_cols(display_cols);
-    // gaps2 #35: trash view shows only soft-deleted rows.
-    if trash {
-        qs = qs.only_deleted();
-    }
-    if let Some(term) = search_term {
-        let restrict = effective_search_fields_owned(cfg, model);
-        if restrict.is_empty() {
-            return Ok(Vec::new());
-        }
-        qs = qs.search(&restrict, term);
-    }
-    qs = apply_active_filters(qs, model, active_filters);
-    for (col, desc) in parse_order_clause(order_clause) {
-        if model
-            .fields
-            .iter()
-            .find(|c| c.name == col)
-            .is_some_and(is_queryable_col)
-        {
-            qs = qs.order_by_col(&col, desc);
-        }
-    }
-    qs = qs.limit(limit as u64).offset(offset as u64);
-    let mut rows = qs.fetch_as_strings().await?;
-    apply_max_length_truncation(model, &mut rows);
-    Ok(rows)
-}
-
-/// Walk every row and truncate cells whose column has a
-/// `max_length > 0` hint. Appends an ellipsis (`…`) when truncation
-/// happens so the user can see something was cut. UTF-8 safe: we step
-/// by char count, not byte count.
-fn apply_max_length_truncation(model: &ModelMeta, rows: &mut [HashMap<String, String>]) {
-    for row in rows.iter_mut() {
-        for col in &model.fields {
-            if col.max_length == 0 {
-                continue;
-            }
-            let limit = col.max_length as usize;
-            if let Some(val) = row.get_mut(&col.name) {
-                if val.chars().count() > limit {
-                    let truncated: String = val.chars().take(limit).collect();
-                    *val = format!("{truncated}…");
-                }
-            }
-        }
-    }
-}
-
-/// Parse the legacy `"col" ASC, "col2" DESC` ORDER BY string back into
-/// `(column_name, descending)` pairs. Whitespace tolerant; segments
-/// that don't parse are silently dropped.
-fn parse_order_clause(clause: &str) -> Vec<(String, bool)> {
-    if clause.trim().is_empty() {
-        return Vec::new();
-    }
-    clause
-        .split(',')
-        .filter_map(|part| {
-            let trimmed = part.trim();
-            if trimmed.is_empty() {
-                return None;
-            }
-            // Format: `"col" ASC` or `"col" DESC`.
-            let (col_part, dir_part) = trimmed.rsplit_once(' ')?;
-            let col = col_part.trim().trim_matches('"');
-            if col.is_empty() {
-                return None;
-            }
-            let descending = dir_part.trim().eq_ignore_ascii_case("DESC");
-            Some((col.to_string(), descending))
-        })
-        .collect()
-}
-
-/// Fetch a single row by primary key, projected over `display_cols`.
-///
-/// Used by the detail / edit / sheet handlers — "one row, every column
-/// the caller asks for." Goes through [`DynQuerySet`].
-pub(crate) async fn fetch_rows_filtered(
-    model: &ModelMeta,
-    where_pk: (&str, &str),
-    display_cols: &[String],
-) -> Result<Vec<HashMap<String, String>>, AdminError> {
-    let (col, val) = where_pk;
-    let qs = DynQuerySet::for_meta(model)
-        .select_cols(display_cols)
-        .filter_eq_string(col, val)
-        .limit(1);
-    Ok(qs.fetch_as_strings().await?)
-}
-
 /// Transaction-aware INSERT of one form submission. Same password-hashing +
 /// readonly enforcement, but runs the INSERT on the caller's open `tx`
 /// so the parent write and its inline children commit (or roll back) as
@@ -399,6 +235,12 @@ pub(crate) async fn insert_row_in_tx(
     cfg: Option<&AdminConfig>,
     authorize_privileged: bool,
 ) -> Result<String, AdminError> {
+    // gaps8 #91: the write core every admin create passes through, so a model that
+    // opted out of creation (`#[umbral(admin_create = false)]`) is refused here
+    // whatever route, permission or superuser flag got the request this far.
+    if !model.admin_create {
+        return Err(AdminError::Forbidden(NOT_CREATABLE));
+    }
     let form_owned: HashMap<String, String>;
     let form = if let Some(pw_col) = cfg.and_then(|c| c.password_field.as_deref()) {
         if let Some(plaintext) = form.get(pw_col).filter(|v| !v.is_empty()) {
@@ -421,7 +263,7 @@ pub(crate) async fn insert_row_in_tx(
         form
     };
 
-    let mut skip = readonly_set(model, cfg);
+    let mut skip = readonly_set(model, cfg, WriteMode::Create);
     // gaps7 #11 / ADMIN-4: the password hash above is server-produced from the
     // validated plaintext, so retain `pw_col` even though it is marked `noform`.
     if let Some(pw_col) = cfg.and_then(|c| c.password_field.as_deref()) {
@@ -447,7 +289,7 @@ pub(crate) async fn update_row_in_tx(
     cfg: Option<&AdminConfig>,
     authorize_privileged: bool,
 ) -> Result<(), AdminError> {
-    let skip = readonly_set(model, cfg);
+    let skip = readonly_set(model, cfg, WriteMode::Update);
     allow_privileged_if(DynQuerySet::for_meta(model), model, authorize_privileged)
         .filter_eq_string(&pk.name, pk_value)
         .update_form_in_tx(tx, form, &skip)
@@ -482,10 +324,38 @@ fn allow_privileged_if<'a>(
     }
 }
 
+/// The refusal for a create of a model that opted out of creation through the admin
+/// (`#[umbral(admin_create = false)]`, gaps8 #91). One sentence, said by every place
+/// that refuses, so the API, the inline rows and the write core agree.
+pub(crate) const NOT_CREATABLE: &str =
+    "Records of this model are created by the framework, not through the admin.";
+
+/// The refusal for a change or a delete of a read-only table
+/// ([`crate::discovery::READ_ONLY_TABLES`]). One sentence, said by the places that refuse.
+pub(crate) const READ_ONLY_TABLE: &str =
+    "This is the framework's own record of what it stores. It can be read here, not changed.";
+
+/// Whether an admin write CREATES a record or CHANGES an existing one.
+///
+/// `#[umbral(noedit)]` is a value supplied once and not changed afterwards (an
+/// account's `email` or `username`), so the same column is writable on a create and
+/// read-only on an update. Every other read-only rule (`noform`, a configured
+/// `readonly_fields`, the model's own `readonly`) holds in both modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WriteMode {
+    Create,
+    Update,
+}
+
 /// Compute the readonly set (config-supplied + sensitive-column
 /// defaults) for write paths so insert / update reject the same
-/// columns the form-building layer hid.
-pub(crate) fn readonly_set(model: &ModelMeta, cfg: Option<&AdminConfig>) -> Vec<String> {
+/// columns the form-building layer hid. `mode` decides whether `noedit` columns
+/// are in it (see [`WriteMode`]).
+pub(crate) fn readonly_set(
+    model: &ModelMeta,
+    cfg: Option<&AdminConfig>,
+    mode: WriteMode,
+) -> Vec<String> {
     let all_col_names: Vec<&str> = model.fields.iter().map(|c| c.name.as_str()).collect();
     let mut set: Vec<String> = if let Some(c) = cfg {
         c.effective_readonly_fields(&all_col_names)
@@ -515,10 +385,13 @@ pub(crate) fn readonly_set(model: &ModelMeta, cfg: Option<&AdminConfig>) -> Vec<
     // classic mass assignment (gaps: WEB-2). `noform` blocks writes
     // entirely (documented); `noedit` renders disabled in the admin with
     // the promise it "can't change through the admin", so the admin must
-    // enforce that too. REST keeps its own per-field rules (noedit is a
-    // UX hint there by design; noform is stripped in insert/update_json).
+    // enforce that on an UPDATE. On a create it is the value the record is born
+    // with (gaps8 #87: an account's NOT NULL `email` could never be set).
+    // REST keeps its own per-field rules (noedit is a UX hint there by design;
+    // noform is stripped in insert/update_json).
     for col in &model.fields {
-        if (col.noform || col.noedit) && !set.iter().any(|s| s == &col.name) {
+        let blocked = col.noform || (col.noedit && mode == WriteMode::Update);
+        if blocked && !set.iter().any(|s| s == &col.name) {
             set.push(col.name.clone());
         }
     }
@@ -546,6 +419,7 @@ mod readonly_set_tests {
             secret: false,
             db_constraint: true,
             noedit,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,
@@ -598,29 +472,45 @@ mod readonly_set_tests {
         }
     }
 
-    /// WEB-2 regression: a `noform` or `noedit` column must land in the
-    /// admin write skip-set even with no `AdminConfig`, so a crafted POST
-    /// can't mass-assign a field the form layer only *hid*. A plain
-    /// editable column must NOT be in the set.
+    /// WEB-2 regression: a `noform` column must land in the admin write skip-set
+    /// in BOTH modes even with no `AdminConfig`, so a crafted POST can't
+    /// mass-assign a field the form layer only *hid*. `noedit` is skipped on an
+    /// UPDATE (it can't change through the admin) but written on a CREATE (it is
+    /// the value the record is born with, gaps8 #87). A plain editable column is
+    /// never in the set.
     #[test]
-    fn noform_and_noedit_columns_are_always_readonly() {
+    fn noform_is_always_readonly_and_noedit_only_after_create() {
         let m = meta(vec![
             col("title", false, false),   // editable
             col("locked", true, false),   // noform → hard write block
-            col("username", false, true), // noedit → admin can't change
+            col("username", false, true), // noedit → write once
         ]);
-        let skip = readonly_set(&m, None);
+        let on_update = readonly_set(&m, None, WriteMode::Update);
         assert!(
-            skip.contains(&"locked".to_string()),
-            "noform must be skipped: {skip:?}"
+            on_update.contains(&"locked".to_string()),
+            "noform must be skipped on update: {on_update:?}"
         );
         assert!(
-            skip.contains(&"username".to_string()),
-            "noedit must be skipped: {skip:?}"
+            on_update.contains(&"username".to_string()),
+            "noedit must be skipped on update: {on_update:?}"
         );
         assert!(
-            !skip.contains(&"title".to_string()),
-            "editable col must be writable: {skip:?}"
+            !on_update.contains(&"title".to_string()),
+            "editable col must be writable: {on_update:?}"
+        );
+
+        let on_create = readonly_set(&m, None, WriteMode::Create);
+        assert!(
+            on_create.contains(&"locked".to_string()),
+            "noform must be skipped on create: {on_create:?}"
+        );
+        assert!(
+            !on_create.contains(&"username".to_string()),
+            "noedit must be writable on create: {on_create:?}"
+        );
+        assert!(
+            !on_create.contains(&"title".to_string()),
+            "editable col must be writable: {on_create:?}"
         );
     }
 }

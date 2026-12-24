@@ -38,23 +38,24 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
-use umbral::migrate::ModelMeta;
+use umbral::migrate::{Column, ModelMeta};
 use umbral::orm::{DynQuerySet, SqlType};
 
 use super::error::ApiError;
 use super::list::link_foreign_keys;
 use super::model::ModelCx;
 use super::records::{
-    WritePlan, dangling_foreign_keys, form_string, is_rfc3339_instant, scalar_id, server_managed,
+    NO_LINK_TAKEN, NOEDIT_CHANGED, WritePlan, changed_noedit, dangling_foreign_keys, file_text,
+    form_string, is_rfc3339_instant, scalar_id, server_managed,
 };
-use super::{labels, schema};
+use super::{labels, schema, uploads};
 use crate::AdminState;
 use crate::config::{AdminConfig, InlineModel};
 use crate::discovery::{find_model, pk_column};
 use crate::inlines::{child_form_fields, validate_inline};
 use crate::permcheck::AdminPerms;
-use crate::rows::readonly_set;
-use crate::view::validate_form;
+use crate::rows::{WriteMode, readonly_set};
+use crate::view::validate_form_in;
 
 /// The most rows one inline accepts, or returns, in a single request.
 pub(super) const ROW_CAP: usize = 500;
@@ -73,9 +74,10 @@ struct Resolved<'a> {
 
 impl Resolved<'_> {
     /// Columns a row may not write: the child's own read-only set plus the
-    /// inline's `readonly_fields`. The same set the save path skips.
-    fn readonly(&self) -> Vec<String> {
-        let mut skip = readonly_set(&self.child, None);
+    /// inline's `readonly_fields`. The same set the save path skips. A NEW row is a
+    /// create, so a `noedit` column is writable on it; an existing row is not.
+    fn readonly(&self, mode: WriteMode) -> Vec<String> {
+        let mut skip = readonly_set(&self.child, None, mode);
         for field in &self.inline.readonly_fields {
             if !skip.contains(field) {
                 skip.push(field.clone());
@@ -97,7 +99,7 @@ fn resolve<'a>(cx: &ModelCx, cfg: Option<&'a AdminConfig>) -> Vec<Resolved<'a>> 
         if validate_inline(&cx.meta, &child, inline).is_none() {
             continue;
         }
-        let perms = AdminPerms::for_viewer(cx.codenames.as_ref(), &owner, &child.table);
+        let perms = AdminPerms::for_model(cx.codenames.as_ref(), &owner, &child);
         let columns = child_form_fields(&child, inline, None)
             .into_iter()
             .map(|field| field.name)
@@ -126,24 +128,22 @@ fn resolve<'a>(cx: &ModelCx, cfg: Option<&'a AdminConfig>) -> Vec<Resolved<'a>> 
 /// the child model is not told the inline exists.
 fn descriptor(state: &AdminState, r: &Resolved<'_>) -> Value {
     let child = &r.child;
-    let readonly = r.readonly();
+    let readonly = r.readonly(WriteMode::Update);
+    let readonly_on_create = r.readonly(WriteMode::Create);
     let fields: Vec<Value> = r
         .columns
         .iter()
         .filter_map(|name| child.fields.iter().find(|c| &c.name == name))
-        .map(|col| schema::field_json(col, &readonly, &[], &[], None))
+        .map(|col| schema::field_json(col, &readonly, &readonly_on_create, &[], &[], None))
         .collect();
-    let singular = labels::display_words(&child.display);
-    let label = state
-        .registry
-        .get(&child.table)
-        .map(|reg| reg.label.clone())
-        .unwrap_or_else(|| singular.clone());
+    // `label_for` is the one function every other surface names a model with
+    // (sidebar, reverse relations, search), so an inline heading reads the same
+    // plural ("Comments") whether or not the child carries its own registration.
     json!({
         "model": child.table,
         "fk_field": r.inline.fk_field,
-        "label": label,
-        "label_singular": singular,
+        "label": state.registry.label_for(child),
+        "label_singular": state.registry.label_singular_for(child),
         "kind": r.inline.kind.as_str(),
         "extra": r.inline.extra,
         "can_delete": r.inline.can_delete,
@@ -211,6 +211,10 @@ async fn rows(
         })?;
     let truncated = rows.len() > ROW_CAP;
     rows.truncate(ROW_CAP);
+    // A file column is described the way it is on the record itself (a descriptor, a
+    // link, or an invalid value as stored), so the value a client sends back is the same
+    // shape it read and the write can tell it from a new one.
+    uploads::describe_in_place(&r.child, &mut rows, cx.user.id).await;
     // A foreign key inside a row is a link target, exactly as on the parent.
     for col in r
         .child
@@ -244,6 +248,12 @@ struct Row {
     id: Option<String>,
     intent: Intent,
     values: HashMap<String, String>,
+    /// The `noedit` columns an EXISTING row names, with what it says they are, to be compared
+    /// with the stored row (gaps8 #104).
+    noedit: Vec<(String, Value)>,
+    /// The links an EXISTING row gives a column that turned links off, to be compared with
+    /// the stored row: the link it already holds, sent back as text, is not a new link.
+    nolink: Vec<(String, Value)>,
 }
 
 struct Work<'r, 'c> {
@@ -317,7 +327,13 @@ pub(super) async fn prepare(
             let (allowed, refusal) = match row.intent {
                 Intent::Insert => (
                     w.r.perms.can_add,
-                    "You do not have permission to add rows to this inline.",
+                    // gaps8 #91: when the child MODEL refuses a create, say so; a
+                    // superuser holds every permission, so "no permission" would be untrue.
+                    if w.r.child.admin_create {
+                        "You do not have permission to add rows to this inline."
+                    } else {
+                        crate::rows::NOT_CREATABLE
+                    },
                 ),
                 Intent::Update => (
                     w.r.perms.can_change,
@@ -386,11 +402,19 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
             id,
             intent: Intent::Delete,
             values: HashMap::new(),
+            noedit: Vec::new(),
+            nolink: Vec::new(),
         });
     }
 
-    let readonly = r.readonly();
+    let readonly = r.readonly(if id.is_none() {
+        WriteMode::Create
+    } else {
+        WriteMode::Update
+    });
     let mut values = HashMap::new();
+    let mut noedit: Vec<(String, Value)> = Vec::new();
+    let mut nolink: Vec<(String, Value)> = Vec::new();
     for (name, value) in map {
         if name == "id" || name == "_delete" {
             continue;
@@ -406,6 +430,21 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
             plan.reject(&field_key, "Unknown field.");
             continue;
         }
+        // gaps8 #104: a `noedit` column is read-only once the row exists. Whether an existing
+        // row's value is a CHANGE is decided against the stored row (`validate_rows`). (A new
+        // row is a create, where it is writable.)
+        if id.is_some() && col.refuses_update() && name != &r.inline.fk_field {
+            // A file column's echoed descriptor is not a value to judge, and a link a read
+            // returned is compared by its text, as it is on the record itself.
+            if uploads::is_file_column(col) {
+                if !uploads::is_echoed_descriptor(value) {
+                    noedit.push((name.clone(), uploads::stands_for(value).clone()));
+                }
+            } else {
+                noedit.push((name.clone(), value.clone()));
+            }
+            continue;
+        }
         // Echoed back by a client, never written: the key, the link back to
         // the parent (the server sets it), and anything read-only.
         if col.primary_key
@@ -417,6 +456,30 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
         }
         if !r.columns.contains(name) {
             plan.reject(&field_key, "Unknown field.");
+            continue;
+        }
+        // A file column takes the same values here as on the record itself: a link,
+        // `null`, or the descriptor a read returned (unchanged). Never a bare key: the
+        // form path below refuses a malformed key and a bad link, but it takes any
+        // well-formed key, which would point this row at somebody else's stored file.
+        if uploads::is_file_column(col) {
+            match file_text(col, value, id.is_none()) {
+                Ok(Some(text)) => {
+                    // A link for a column that turned links off: a new row takes none, and
+                    // an existing row takes only the link it already holds, which
+                    // `validate_rows` finds out from the stored row.
+                    if col.nolink && umbral::orm::FileField::looks_like_link(&text) {
+                        if id.is_none() {
+                            plan.reject(&field_key, NO_LINK_TAKEN);
+                            continue;
+                        }
+                        nolink.push((name.clone(), Value::String(text.clone())));
+                    }
+                    values.insert(name.clone(), text);
+                }
+                Ok(None) => {}
+                Err(message) => plan.reject(&field_key, &message),
+            }
             continue;
         }
         match form_string(col, value) {
@@ -435,12 +498,16 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
             id: None,
             intent: Intent::Insert,
             values,
+            noedit: Vec::new(),
+            nolink: Vec::new(),
         }),
         Some(_) => Some(Row {
             index,
             id,
             intent: Intent::Update,
             values,
+            noedit,
+            nolink,
         }),
     }
 }
@@ -449,7 +516,12 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
 async fn validate_rows(w: &Work<'_, '_>, plan: &mut WritePlan) -> Result<(), ApiError> {
     let child = &w.r.child;
     for row in w.rows.iter().filter(|row| row.intent != Intent::Delete) {
-        let mut problems = validate_form(child, &row.values, None);
+        let mode = if row.intent == Intent::Insert {
+            WriteMode::Create
+        } else {
+            WriteMode::Update
+        };
+        let mut problems = validate_form_in(child, &row.values, None, mode);
         // The link back to the parent is set by the server, not sent.
         problems.remove(&w.r.inline.fk_field);
         problems.retain(|name, _| !is_rfc3339_instant(child, name, &row.values));
@@ -463,6 +535,28 @@ async fn validate_rows(w: &Work<'_, '_>, plan: &mut WritePlan) -> Result<(), Api
                 &message,
             );
         }
+        // `validate_form_in` leaves file and image columns alone (a record's own edit may keep
+        // the file it has by omitting the column), but a NEW row has no file to keep: one that
+        // leaves a required file column empty is refused on that column, by name, here, rather
+        // than failing in the write as one anonymous "validation error".
+        if row.intent == Intent::Insert {
+            let readonly = w.r.readonly(WriteMode::Create);
+            for col in &child.fields {
+                if required_file(col)
+                    && col.name != w.r.inline.fk_field
+                    && !readonly.contains(&col.name)
+                    && row
+                        .values
+                        .get(&col.name)
+                        .is_none_or(|v| v.trim().is_empty())
+                {
+                    plan.reject(
+                        &key(&child.table, row.index, Some(col.name.as_str())),
+                        "This file is required.",
+                    );
+                }
+            }
+        }
         for (field, message) in
             dangling_foreign_keys(child, &row.values, Some(w.r.inline.fk_field.as_str())).await?
         {
@@ -471,8 +565,49 @@ async fn validate_rows(w: &Work<'_, '_>, plan: &mut WritePlan) -> Result<(), Api
                 &message,
             );
         }
+        // gaps8 #104: an existing row that CHANGES a `noedit` column is refused by name.
+        if let (Some(id), Some(child_pk)) = (row.id.as_deref(), pk_column(child)) {
+            let named: Vec<(&Column, &Value)> = row
+                .noedit
+                .iter()
+                .filter_map(|(name, value)| {
+                    Some((child.fields.iter().find(|c| &c.name == name)?, value))
+                })
+                .collect();
+            for name in changed_noedit(child, child_pk, id, &named).await? {
+                plan.reject(
+                    &key(&child.table, row.index, Some(name.as_str())),
+                    NOEDIT_CHANGED,
+                );
+            }
+            // A link a column that turned links off already holds, sent back as text, is not
+            // a new link; any other link is.
+            let links: Vec<(&Column, &Value)> = row
+                .nolink
+                .iter()
+                .filter_map(|(name, value)| {
+                    Some((child.fields.iter().find(|c| &c.name == name)?, value))
+                })
+                .collect();
+            for name in changed_noedit(child, child_pk, id, &links).await? {
+                plan.reject(
+                    &key(&child.table, row.index, Some(name.as_str())),
+                    NO_LINK_TAKEN,
+                );
+            }
+        }
     }
     Ok(())
+}
+
+/// A file or image column a row cannot be saved without: not nullable, no default, and not
+/// one the server fills in.
+fn required_file(col: &Column) -> bool {
+    uploads::is_file_column(col)
+        && !col.nullable
+        && col.default.is_empty()
+        && !col.primary_key
+        && !server_managed(col)
 }
 
 /// A row id the client names must be a row of THIS record, once.
@@ -560,7 +695,6 @@ fn emit(w: &Work<'_, '_>, plan: &mut WritePlan) {
         }
     }
     if inserts + updates + deletes > 0 {
-        plan.inline_changes
-            .push(format!("{table} +{inserts} ~{updates} -{deletes}"));
+        plan.inline_changes.push(table.to_string());
     }
 }

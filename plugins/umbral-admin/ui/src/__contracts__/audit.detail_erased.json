@@ -6,6 +6,7 @@
     "at": "<timestamp>",
     "changes": [],
     "erased": true,
+    "field_labels": [],
     "fields": [],
     "id": 6,
     "model": {
@@ -21,7 +22,8 @@
       "target": "model"
     },
     "scope": null,
-    "source": null
+    "source": null,
+    "source_label": null
   },
   "request": "GET /admin/api/audit/6",
   "status": 200

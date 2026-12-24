@@ -151,12 +151,12 @@ If `SecurityPlugin` is mounted (it enforces CSRF on every `POST`) and you omit `
 There are exactly two ways to run social login, and picking the wrong path is the biggest source of confusion. Decide up front which one you're building:
 
 <Tabs>
-<Tab title="Fullstack (same origin)">
+<Tab label="Fullstack (same origin)">
 umbral serves both the app **and** the API on one origin. This is the happy path: the callback's `login_user_id(...)` sets the session cookie on that same origin, so there's **no `?next`, no fragment token, no BFF handoff**.
 
 Set `oauth_redirect_base`, the client id/secret, **and a mask keyring**, and choose your post-login destination with the `.login_redirect("/dashboard")` builder (it defaults to `/`) — then just link to `/oauth/{provider}/login` and land there.
 </Tab>
-<Tab title="API + separate-origin SPA">
+<Tab label="API + separate-origin SPA">
 umbral is the API; a Next/Vite SPA on a **different origin** owns the UI. Here you use **token mode**: allowlist the SPA origin, the SPA starts login with `?next=<spa-callback>`, the callback appends `#token=<bearer>` to that URL, and the SPA exchanges it for its own session. This is the flow documented below — every step matters, and skipping one fails silently.
 </Tab>
 </Tabs>
@@ -252,10 +252,10 @@ If you also run **umbral-rest**, these same `login` / `connect` endpoints show u
 On the callback, the resolved identity is matched in order:
 
 <Steps>
-<Step title="Already linked">If a `SocialAccount` exists for `(provider, provider_uid)`, refresh its tokens and log in as its user. (In connect mode, this is refused if the identity belongs to a *different* user.)</Step>
+<Step title="Already linked">If a `SocialAccount` exists for `(provider, provider_uid)`, refresh its tokens and log in as its user. (In connect mode, this is refused if the identity belongs to a *different* user. An inactive user is refused with "this account is inactive".)</Step>
 <Step title="Connect mode">If a logged-in user started a connect flow, attach the identity to them.</Step>
-<Step title="Verified-email link">If a **trusted** provider asserts a **verified** email matching an existing user, link to that user. Two gates: the email must be verified *and* the provider must be trusted to assert verification. An unverified address — or a verified one from an untrusted provider — can't capture an account.</Step>
-<Step title="Auto-create">Otherwise mint a new `AuthUser` (unique username; the password is unusable until they set one).</Step>
+<Step title="Verified-email link">If a **trusted** provider asserts a **verified** email matching an existing user, link to that user. Three gates: the email must be verified, the provider must be trusted to assert verification, **and the existing account's own email must already be verified** (`email_verified_at` is set). An unverified address, a verified one from an untrusted provider, or a local account that never confirmed its email can't be captured: matching falls through to the next step. An inactive user is refused with "this account is inactive".</Step>
+<Step title="Auto-create">Otherwise mint a new `AuthUser` (unique username; the password is unusable until they set one). Closed or invite-only apps turn this step off with `OAuthPlugin::allow_auto_create(false)` (default `true`); an identity that matches no account then fails with "no account found for this social identity", while linking existing accounts still works.</Step>
 </Steps>
 
 <Callout type="warning">

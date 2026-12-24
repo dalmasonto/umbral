@@ -10,7 +10,7 @@ tags: [web, security, dos, body-limit, timeout]
 Every umbral app ships two request-hardening layers by default, so a bare app is protected against the two classic resource-exhaustion vectors without any configuration:
 
 - **A request body-size cap** — a `tower-http` `RequestBodyLimitLayer` rejects any request whose body exceeds the cap with **413 Payload Too Large**, before a handler (or the multipart parser) buffers it in memory. Default **32 MiB**.
-- **A per-request timeout** — a `tower-http` `TimeoutLayer` aborts a request that runs longer than the limit with **408 Request Timeout**, freeing the task/connection instead of letting a hung handler or a slowloris client pin it. Default **30 seconds**.
+- **A per-request timeout** — a timeout layer aborts a request that runs longer than the limit with **408 Request Timeout**, freeing the task/connection instead of letting a hung handler or a slowloris client pin it. Default **30 seconds**.
 
 Both are installed in `App::build()`; you don't wire anything to get them.
 
@@ -45,8 +45,29 @@ App::builder()
 ```
 
 <Callout type="warning">
-Disabling the timeout globally affects every route. If only a few routes are long-lived (SSE, large downloads), prefer keeping the global timeout and handling those routes with streaming responses rather than turning the timeout off app-wide.
+Disabling the timeout globally affects every route. If only a few routes are long-lived (SSE, large downloads), keep the global timeout and override it on those routes, as below, rather than turning the timeout off app-wide.
 </Callout>
+
+## Per-route timeouts
+
+Override the timeout where one route needs a different limit. `with_timeout(Some(d))` sets a longer or shorter limit for that route and `with_timeout(None)` removes the limit for it; every other route keeps the global timeout. It works on a single method router and on a whole sub-router:
+
+```rust
+use std::time::Duration;
+use umbral::web::{MethodRouterTimeoutExt, Router, RouterTimeoutExt, get};
+
+// One route:
+let routes = Router::new()
+    .route("/render", get(slow_render).with_timeout(Some(Duration::from_secs(150))))
+    .route("/stream", get(sse_handler).with_timeout(None));
+
+// Or a whole sub-router:
+let slow_group = Router::new()
+    .route("/export", get(export))
+    .with_timeout(Some(Duration::from_secs(120)));
+```
+
+A route without an override still times out at the global limit with a `408`.
 
 ## Multipart uploads
 

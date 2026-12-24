@@ -110,6 +110,27 @@ pub fn is_cap_exceeded(e: &std::io::Error) -> bool {
     e.kind() == CAP_EXCEEDED_KIND && e.to_string().contains(CAP_EXCEEDED_MARKER)
 }
 
+/// The key rule every backend applies before a key becomes a path, an object
+/// name or a URL: a non-empty relative key with no `..` segment, no leading
+/// `/`, no backslash and no control character. It is the same rule a
+/// `FileField` value meets on the way in, so a key the ORM accepted always
+/// passes here.
+///
+/// A backend calls it on every operation, reads included, because a key can
+/// arrive from a row written before the rules, from raw SQL, or from a caller
+/// that never went through the ORM. On a filesystem `..` leaves the media
+/// root; on S3 the request URL is normalised, so `../x` leaves the configured
+/// prefix (and, with path-style addressing, the bucket). A refusal on a read
+/// is best reported as [`StorageError::NotFound`]; on a write it is the error
+/// this function returns.
+pub fn check_key(key: &str) -> Result<(), StorageError> {
+    if key.is_empty() {
+        return Err(StorageError::Backend("storage key is empty".to_string()));
+    }
+    crate::orm::file_field::validate_storage_key(key)
+        .map_err(|why| StorageError::Backend(format!("{why}: {key:?}")))
+}
+
 /// A storage backend for file bytes.
 ///
 /// Implementors persist opaque byte blobs under a generated *key* and
@@ -520,6 +541,32 @@ mod tests {
     use super::*;
     use std::collections::HashMap as Map;
     use std::sync::Mutex as StdMutex;
+
+    #[test]
+    fn check_key_takes_a_plain_relative_key_and_nothing_else() {
+        for ok in [
+            "photo.jpg",
+            "posts/ab12-photo.jpg",
+            "photo..jpg",
+            ".well-known/x",
+        ] {
+            assert!(check_key(ok).is_ok(), "{ok:?}");
+        }
+        for bad in [
+            "",
+            "..",
+            "../x",
+            "a/../b",
+            "a/..",
+            "/etc/passwd",
+            "a\\b",
+            "a\u{0}b",
+            " javascript:alert(1)",
+            "a.png ",
+        ] {
+            assert!(check_key(bad).is_err(), "{bad:?}");
+        }
+    }
 
     /// A minimal in-memory backend. `store` generates a key; `put` is left
     /// at the trait default (returns `Unsupported`) so we can assert the

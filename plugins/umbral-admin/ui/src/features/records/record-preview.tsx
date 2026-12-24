@@ -6,6 +6,8 @@ import { InlinePreview } from "@/features/records/inlines/inline-preview";
 import type { ModelSchema, RecordDoc, SchemaField } from "@/lib/api-types";
 import { paths } from "@/lib/links";
 import { cn } from "@/lib/utils";
+import { inProse } from "@/lib/text";
+import { columnOverride } from "@/features/models/column-overrides";
 
 /** Everything on a record the viewer can see, in declared order: the key is the record's name, not a field. */
 export function previewFields(schema: ModelSchema, doc: RecordDoc): SchemaField[] {
@@ -33,7 +35,9 @@ export function RecordPreview({ schema, doc, onViewHistory }: { schema: ModelSch
             <div key={field.name} className={cn("min-w-0", wide && "sm:col-span-2")}>
               <dt className="text-muted-foreground">{field.label}</dt>
               <dd className="mt-0.5 min-w-0 text-foreground">
-                <Display field={field} value={field.kind === "m2m" ? doc.m2m[field.name] : doc.record[field.name]} badges={schema.badges[field.name]} />
+                {columnOverride(schema.table, field.name, doc.record[field.name]) ?? (
+                  <Display field={field} value={field.kind === "m2m" ? doc.m2m[field.name] : doc.record[field.name]} badges={schema.badges[field.name]} />
+                )}
               </dd>
             </div>
           );
@@ -60,7 +64,7 @@ export function RecordPreview({ schema, doc, onViewHistory }: { schema: ModelSch
                     {relation.count !== null && <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">{relation.count}</span>}
                   </span>
                   <span className="flex items-center gap-1 text-muted-foreground">
-                    View {relation.label.toLowerCase()} for this {(schema.label_singular ?? "record").toLowerCase()}
+                    View {inProse(relation.label)} for this {inProse(schema.label_singular ?? "record")}
                     <Icon name="chevron-right" className="size-3.5" />
                   </span>
                 </Link>
@@ -71,7 +75,7 @@ export function RecordPreview({ schema, doc, onViewHistory }: { schema: ModelSch
       )}
 
       {/* What was done to this record, newest first: read through the record's own History, which needs only `view`. */}
-      {doc.perms.view && <HistoryBlock table={schema.table} id={String(doc.record[doc.pk])} onViewAll={onViewHistory} />}
+      {doc.perms.view && <HistoryBlock table={schema.table} id={String(doc.record[doc.pk])} audited={schema.audited} onViewAll={onViewHistory} />}
     </div>
   );
 }

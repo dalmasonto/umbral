@@ -8,19 +8,27 @@
       {
         "after": 2,
         "before": null,
-        "field": "id"
+        "field": "id",
+        "label": "ID"
       },
       {
         "after": "Background",
         "before": null,
-        "field": "title"
+        "field": "title",
+        "label": "Title"
       },
       {
         "field": "token",
+        "label": "Token",
         "redacted": true
       }
     ],
     "erased": false,
+    "field_labels": [
+      "ID",
+      "Title",
+      "Token"
+    ],
     "fields": [
       "id",
       "title",
@@ -40,7 +48,8 @@
       "target": "model"
     },
     "scope": null,
-    "source": null
+    "source": null,
+    "source_label": null
   },
   "request": "GET /admin/api/audit/3",
   "status": 200

@@ -37,10 +37,14 @@ export const paths = {
   audit: "/system/audit",
   /** The plugins this app loads and what each adds. */
   plugins: "/system/plugins",
+  /** The Plugins screen with one plugin selected. */
+  plugin: (name: string) => `/system/plugins?plugin=${encodeURIComponent(name)}`,
   /** The databases the app uses, their pools, extensions and migration status. */
   databases: "/system/databases",
   /** How the registered models link to each other. */
   schema: "/system/schema",
+  /** The Schema screen with one model in focus. */
+  schemaOf: (table: string) => `/system/schema?model=${encodeURIComponent(table)}`,
   /** The models backed by a SQL view. */
   databaseViews: "/system/views",
   view: (path: string) => `/views/${path.split("/").map(enc).join("/")}`,
@@ -68,9 +72,10 @@ export function parseSheetState(search: URLSearchParams): SheetState | null {
 export type EntityRef =
   /**
    * `target` comes from the server: `"audit"` leads to the audit log, since that table is not a generic model. `"none"`
-   * has nowhere to lead: `EntityLink` draws its name as plain text, and `entityPath` is never asked for it.
+   * has nowhere to lead: `EntityLink` draws its name as plain text, and `entityPath` is never asked for it. `note` is the server's sentence saying
+   * where such a table's content lives (`target_note`); `EntityLink` draws it as given and never writes one itself.
    */
-  | { kind: "model"; table: string; target?: ModelTarget | undefined }
+  | { kind: "model"; table: string; target?: ModelTarget | undefined; note?: string | undefined }
   | { kind: "record"; table: string; id: string | number; mode?: "preview" | "edit"; target?: ModelTarget | undefined }
   | { kind: "view"; path: string };
 

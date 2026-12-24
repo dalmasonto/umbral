@@ -38,7 +38,7 @@ pub(crate) async fn payload(
     let brand = crate::branding::current();
 
     let user_id = user.id.to_string();
-    let avatar_url = crate::branding::resolve_user_avatars(std::slice::from_ref(&user_id))
+    let avatar_url = crate::branding::resolve_user_avatars(std::slice::from_ref(&user_id), user.id)
         .await
         .remove(&user_id);
 
@@ -90,6 +90,7 @@ pub(crate) async fn payload(
             "theme": prefs.theme,
             "density": prefs.density,
             "sidebar_collapsed": prefs.sidebar_collapsed,
+            "hidden_columns": crate::models::hidden_columns_of(&prefs),
         },
         "branding": {
             "site_title": brand.site_title,

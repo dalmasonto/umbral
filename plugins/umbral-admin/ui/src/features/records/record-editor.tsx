@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/ui/button";
@@ -6,7 +6,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useSaveRecord } from "@/features/records/api";
 import { DiscardDialog } from "@/features/records/discard-dialog";
 import { toApiValue, type FormValue } from "@/features/records/field-codecs";
-import { buildPayload, changedFields, editableFields, initialValues, sortServerErrors, type FormValues, type ServerErrors } from "@/features/records/form-state";
+import { buildPayload, changedFields, editableFields, hasRefusedFile, initialValues, sortServerErrors, type FormValues, type ServerErrors } from "@/features/records/form-state";
+import { firstNeedingAttention } from "@/features/records/focus-attention";
 import { passwordNotice } from "@/features/records/password-notice";
 import type { RecordNav } from "@/features/records/record-nav";
 import { InlineEditor } from "@/features/records/inlines/inline-editor";
@@ -16,6 +17,7 @@ import { useLeaveGuard } from "@/features/records/use-leave-guard";
 import { useRecordActions } from "@/features/records/use-record-actions";
 import { isApiError } from "@/lib/api";
 import { isFullRecord, type ModelSchema, type RecordDoc, type RecordWriteAnswer } from "@/lib/api-types";
+import { inProse } from "@/lib/text";
 
 const NO_ERRORS: ServerErrors = { byField: {}, general: [] };
 
@@ -26,15 +28,17 @@ interface Props {
   /** The saved record, or `null` to create a new one. */
   doc: RecordDoc | null;
   nav: RecordNav;
+  /** For a new record: the columns it starts filled in (a list filtered by one value of a link column). */
+  prefill?: FormValues;
 }
 
 /** "3 fields", "1 field and its child rows", "its child rows": what an edit touched, for the question about throwing it away. */
 const describeChanges = (fields: number, childRows: boolean) =>
   [fields > 0 && `${fields} ${fields === 1 ? "field" : "fields"}`, childRows && "its child rows"].filter(Boolean).join(" and ");
 
-function baselineFor(schema: ModelSchema, doc: RecordDoc | null) {
+function baselineFor(schema: ModelSchema, doc: RecordDoc | null, prefill?: FormValues) {
   const specs = (doc ? (doc.inlines ?? []) : (schema.inlines ?? [])).filter((spec) => spec.perms.add || spec.perms.change || spec.perms.delete || (spec.rows?.length ?? 0) > 0);
-  return { values: initialValues(schema, doc), specs, inline: initialInlines(specs) };
+  return { values: initialValues(schema, doc, prefill), specs, inline: initialInlines(specs) };
 }
 
 const idOf = (answer: RecordWriteAnswer) => String(isFullRecord(answer) ? answer.record[answer.pk] : answer.id);
@@ -44,19 +48,27 @@ const idOf = (answer: RecordWriteAnswer) => String(isFullRecord(answer) ? answer
  * (which arms the leave guard, the "Unsaved changes" mark and Save), sends only what changed, and puts the server's
  * validation errors under the fields they belong to. Rendered as a scrolling body and a sticky footer.
  */
-export function RecordEditor({ schema, doc, nav }: Props) {
+export function RecordEditor({ schema, doc, nav, prefill }: Props) {
   const creating = doc === null;
   const formId = useId();
-  const fields = useMemo(() => editableFields(schema), [schema]);
+  const fields = useMemo(() => editableFields(schema, creating ? "create" : "edit"), [schema, creating]);
   const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
   const save = useSaveRecord(schema.table);
+  // After a save is refused, focus goes to the first field that needs attention: the person pressed Create or Save, and the summary is
+  // announced, but nobody should have to tab back up the whole form to find what it was about. The count is the signal (it changes on every
+  // refusal, so a second one in a row fires again), and the effect runs after the errors are drawn, when the fields are marked.
+  const body = useRef<HTMLDivElement>(null);
+  const [refusals, setRefusals] = useState(0);
+  useEffect(() => {
+    if (refusals > 0 && body.current) firstNeedingAttention(body.current)?.focus();
+  }, [refusals]);
 
   // The form's baseline: what it opened with, then what its own last save answered. It does NOT follow the record
   // being read again (the window regaining focus, a reconnect): that must never throw away what is being typed, and
   // what is sent is only the fields that differ from this baseline, so a change someone else made in the meantime is
   // never written back as a stale copy. Child rows are edited with the record; a new record's descriptors come with
   // the schema, without rows.
-  const [baseline, setBaseline] = useState(() => baselineFor(schema, doc));
+  const [baseline, setBaseline] = useState(() => baselineFor(schema, doc, prefill));
   const { values: initial, specs, inline: initialInline } = baseline;
   const [values, setValues] = useState<FormValues>(initial);
   const [inlines, setInlines] = useState<InlineValues>(initialInline);
@@ -75,21 +87,23 @@ export function RecordEditor({ schema, doc, nav }: Props) {
 
   const dirty = changedFields(fields, initial, values).length > 0 || inlinesChanged(specs, initialInline, inlines);
   // JSON that does not parse cannot be saved: the field says where it stops (its own live line), and Save waits.
-  const unparsable = fields.some((field) => field.kind === "json" && !toApiValue(field, values[field.name]).ok);
+  // A chosen file that is too large or of a type the field does not accept cannot be saved either, until it is replaced or removed.
+  const unparsable = fields.some((field) => field.kind === "json" && !toApiValue(field, values[field.name]).ok) || hasRefusedFile(fields, values);
   const guard = useLeaveGuard(dirty);
   // Deleting from the form leaves it: let that navigation through without the "discard changes" question.
+  const recordId = doc ? String(doc.record[doc.pk]) : "";
   const actions = useRecordActions({
     schema,
-    id: doc ? String(doc.record[doc.pk]) : "",
+    id: recordId,
     subject: doc?.label,
     onDeleted: () => {
       guard.allow();
-      nav.close();
+      nav.deleted(recordId);
     },
   });
   const deleteAction = schema.actions.find((action) => action.key === "delete");
   const canDelete = !creating && !!deleteAction && doc.row_actions.includes("delete");
-  const label = (schema.label_singular ?? "record").toLowerCase();
+  const label = inProse(schema.label_singular ?? "record");
 
   const change = (name: string, value: FormValue) => {
     setValues((current) => ({ ...current, [name]: value }));
@@ -99,23 +113,24 @@ export function RecordEditor({ schema, doc, nav }: Props) {
 
   const submit = (after: After) => {
     if (unparsable) return;
-    const { body, errors: clientErrors } = buildPayload(schema, initial, values, creating);
+    const { body, files, errors: clientErrors } = buildPayload(schema, initial, values, creating);
     const inline = buildInlinePayload(specs, initialInline, inlines);
     if (Object.keys(clientErrors).length > 0 || Object.keys(inline.errors).length > 0) {
       setErrors({ byField: clientErrors, general: [] });
       setInlineErrors(Object.fromEntries(Object.entries(inline.errors).map(([key, byField]) => [key, { byField, row: [] }])));
+      setRefusals((count) => count + 1);
       return;
     }
     if (Object.keys(inline.body).length > 0) body["inlines"] = inline.body;
     const passwordNames = new Set(fields.filter((field) => field.kind === "password").map((field) => field.name));
     const sentPassword = Object.keys(body).some((key) => passwordNames.has(key));
     const sentOther = Object.keys(body).some((key) => !passwordNames.has(key));
-    if (!creating && Object.keys(body).length === 0) {
+    if (!creating && Object.keys(body).length === 0 && Object.keys(files).length === 0) {
       toast.info("Nothing to save: no field was changed.");
       return;
     }
     save.mutate(
-      { id: creating ? null : String(doc.record[doc.pk]), body },
+      { id: creating ? null : String(doc.record[doc.pk]), body, files },
       {
         onSuccess: (answer) => {
           setErrors(NO_ERRORS);
@@ -157,6 +172,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
             const placed = sortInlineErrors(error, inline.sent);
             setErrors({ byField: sorted.byField, general: [...sorted.general, ...placed.unplaced] });
             setInlineErrors(placed.errors.byRow);
+            setRefusals((count) => count + 1);
           }
           else toast.error(`Could not save: ${error instanceof Error ? error.message : String(error)}`);
         },
@@ -169,7 +185,8 @@ export function RecordEditor({ schema, doc, nav }: Props) {
   return (
     <>
       <div
-        className="min-h-0 flex-1 overflow-y-auto px-6 py-5"
+        ref={body}
+        className="scrollbar-themed min-h-0 flex-1 overflow-y-auto px-6 py-5"
         onKeyDown={(event) => {
           if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
             event.preventDefault();
@@ -189,6 +206,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
                   errors={inlineErrors}
                   disabled={save.isPending}
                   parentId={doc ? String(doc.record[doc.pk]) : null}
+                  parentLabel={label}
                 />
               ))}
             </div>

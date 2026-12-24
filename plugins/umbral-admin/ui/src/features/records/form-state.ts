@@ -1,6 +1,6 @@
 import { ApiError } from "@/lib/api";
 import type { ModelSchema, RecordDoc, SchemaField } from "@/lib/api-types";
-import { emptyFormValue, sameFormValue, toApiValue, toFormValue, type FormValue } from "@/features/records/field-codecs";
+import { emptyFormValue, isPickedFile, sameFormValue, toApiValue, toFormValue, type FormValue } from "@/features/records/field-codecs";
 
 export type FormValues = Record<string, FormValue>;
 
@@ -11,9 +11,15 @@ export type FormValues = Record<string, FormValue>;
  */
 const isHashColumn = (schema: ModelSchema, field: SchemaField) => field.name === schema.password_field && !field.write_only;
 
-/** The fields a person fills in: in the form, not read-only, not the primary key, and not the stored password hash. */
-export function editableFields(schema: ModelSchema): SchemaField[] {
-  return schema.fields.filter((field) => field.in_form && !field.readonly && !field.primary_key && !isHashColumn(schema, field));
+/** Whether the form is making a record or changing one that exists: a `noedit` column is an input in the first and read-only in the second. */
+export type FormMode = "create" | "edit";
+
+/** Whether a field is read-only in this mode. A server that does not say (`readonly_on_create` absent) means the same as `readonly`. */
+export const isReadonlyIn = (field: SchemaField, mode: FormMode): boolean => (mode === "create" ? (field.readonly_on_create ?? field.readonly) : field.readonly);
+
+/** The fields a person fills in: in the form, not read-only in this mode, not the primary key, and not the stored password hash. */
+export function editableFields(schema: ModelSchema, mode: FormMode = "edit"): SchemaField[] {
+  return schema.fields.filter((field) => field.in_form && !isReadonlyIn(field, mode) && !field.primary_key && !isHashColumn(schema, field));
 }
 
 /**
@@ -31,11 +37,14 @@ export function readOnlyFields(schema: ModelSchema, doc: RecordDoc): SchemaField
   );
 }
 
-/** What each editable field holds when the form opens: the saved record's values, or the schema's defaults for a new one. */
-export function initialValues(schema: ModelSchema, doc: RecordDoc | null): FormValues {
+/**
+ * What each editable field holds when the form opens: the saved record's values, or the schema's defaults for a new one, with the columns a list
+ * filtered by one value started filled in (`prefill`, for a new record only).
+ */
+export function initialValues(schema: ModelSchema, doc: RecordDoc | null, prefill: FormValues = {}): FormValues {
   const values: FormValues = {};
-  for (const field of editableFields(schema)) {
-    values[field.name] = doc ? toFormValue(field, doc.record[field.name], doc.m2m[field.name]) : emptyFormValue(field);
+  for (const field of editableFields(schema, doc ? "edit" : "create")) {
+    values[field.name] = doc ? toFormValue(field, doc.record[field.name], doc.m2m[field.name]) : (prefill[field.name] ?? emptyFormValue(field));
   }
   return values;
 }
@@ -46,6 +55,8 @@ export function changedFields(fields: SchemaField[], initial: FormValues, values
 
 export interface Payload {
   body: Record<string, unknown>;
+  /** Files chosen in the form, by the field they belong to. They are sent as parts of the request, not in `body`. */
+  files: Record<string, File>;
   /** Fields whose text could not be turned into a value (invalid JSON, a date that is not one): nothing is sent. */
   errors: Record<string, string[]>;
 }
@@ -56,15 +67,25 @@ export interface Payload {
  * default (empty, required, no value to send) is left out rather than sent as a made-up empty.
  */
 export function buildPayload(schema: ModelSchema, initial: FormValues, values: FormValues, creating: boolean): Payload {
-  const fields = creating ? editableFields(schema) : changedFields(editableFields(schema), initial, values);
+  const fields = creating ? editableFields(schema, "create") : changedFields(editableFields(schema, "edit"), initial, values);
   const body: Record<string, unknown> = {};
+  const files: Record<string, File> = {};
   const errors: Record<string, string[]> = {};
   for (const field of fields) {
     const converted = toApiValue(field, values[field.name]);
     if (!converted.ok) errors[field.name] = [converted.message];
+    else if (converted.file) files[field.name] = converted.file;
     else if (converted.value !== undefined) body[field.name] = converted.value;
   }
-  return { body, errors };
+  return { body, files, errors };
+}
+
+/** Whether a chosen file was refused the moment it was chosen (too large, the wrong type): Save waits until it is replaced or removed. */
+export function hasRefusedFile(fields: SchemaField[], values: FormValues): boolean {
+  return fields.some((field) => {
+    const value = values[field.name];
+    return (field.kind === "file" || field.kind === "image") && isPickedFile(value) && value.problem !== null;
+  });
 }
 
 export interface ServerErrors {

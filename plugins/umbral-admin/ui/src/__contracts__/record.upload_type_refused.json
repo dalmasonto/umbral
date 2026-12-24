@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "validation_failed",
+      "fields": {
+        "avatar": [
+          "This file type is not allowed. Accepted: PNG."
+        ]
+      },
+      "message": "Some fields need attention.",
+      "non_field": []
+    }
+  },
+  "request": "PATCH /admin/api/models/cprofile/1 (multipart: an avatar of a type the field does not accept)",
+  "status": 422
+}

@@ -64,7 +64,10 @@ pub(crate) async fn nav(
                 .get(table)
                 .map(|(plugin, _)| *plugin)
                 .unwrap_or(reg.plugin.as_str());
-            let perms = AdminPerms::for_viewer(codenames.as_ref(), owner, table);
+            let perms = match metas.get(table) {
+                Some((_, meta)) => AdminPerms::for_model(codenames.as_ref(), owner, meta),
+                None => AdminPerms::for_viewer(codenames.as_ref(), owner, table),
+            };
             if !perms.can_view {
                 continue;
             }
@@ -109,7 +112,7 @@ pub(crate) async fn nav(
                     let mut model = json!({
                         "table": reg.model.table,
                         "label": reg.label,
-                        "icon": reg.icon.clone().unwrap_or_else(|| "database".to_string()),
+                        "icon": reg.icon.clone().unwrap_or_else(|| "table".to_string()),
                         "perms": {
                             "view": perms.can_view,
                             "add": perms.can_add,
@@ -126,15 +129,14 @@ pub(crate) async fn nav(
                     model
                 })
                 .collect();
-            json!({ "plugin": owner, "label": owner, "models": models })
+            json!({ "plugin": owner, "label": umbral::migrate::plugin_title(owner), "models": models })
         })
         .collect();
 
-    // The template sidebar already decides which custom views a viewer sees
-    // (hidden ones never, permission-gated ones only with the codename) and
-    // how they group. Reuse that so the two surfaces cannot disagree; only the
-    // shape changes: a view's identity is its `path` (the legacy `href` is a
-    // template-admin URL and is dropped).
+    // `view_groups` decides which custom views a viewer sees (hidden ones never,
+    // permission-gated ones only with the codename) and how they group. Reuse it
+    // so the nav and the system screen cannot disagree; a view's identity is its
+    // `path`.
     let views: Vec<Value> = crate::view::view_groups(&state, &user)
         .await
         .into_iter()

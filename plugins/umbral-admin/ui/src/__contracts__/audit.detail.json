@@ -13,10 +13,14 @@
       {
         "after": "Launch day",
         "before": "Launch",
-        "field": "title"
+        "field": "title",
+        "label": "Title"
       }
     ],
     "erased": false,
+    "field_labels": [
+      "Title"
+    ],
     "fields": [
       "title"
     ],
@@ -34,7 +38,8 @@
       "target": "model"
     },
     "scope": null,
-    "source": "admin"
+    "source": "admin",
+    "source_label": "Admin"
   },
   "request": "GET /admin/api/audit/2",
   "status": 200

@@ -352,7 +352,9 @@ pub trait UserModel: Model + Send + Sync + 'static {
 // gaps8 #31: user rows (emails, staff flags, last-login times) are framework
 // state, closed to REST by default. `RestPlugin::expose(["auth_user"])` is the
 // explicit opt-in, and `password_hash` is stripped even then.
-#[umbral(internal)]
+// The display name is what a person calls ONE user: the admin's sidebar says "Users", its
+// button "New user", from this one word (the table is `auth_user`, never a label).
+#[umbral(internal, display = "User")]
 pub struct AuthUser {
     pub id: i64,
     /// `trim` + `lowercase` (gaps3 #34) canonicalize the username on the
@@ -367,8 +369,9 @@ pub struct AuthUser {
         help = "Unique login name; stored trimmed and lowercased."
     )]
     pub username: String,
-    /// Shown read-only on edit forms; never on create forms (use the
-    /// admin's password field mechanism for changes). `trim` + `lowercase`
+    /// Supplied when the account is created, then shown read-only on edit
+    /// forms (`noedit`: a login identifier is not changed through the admin).
+    /// `trim` + `lowercase`
     /// canonicalize on the dynamic write path — see `username`.
     /// `email` marks the column with the `email` text format, so every
     /// dynamic write path (admin forms, REST resources) rejects a
@@ -412,12 +415,12 @@ pub struct AuthUser {
     pub is_superuser: bool,
     #[umbral(help = "Set when the account is created.")]
     pub date_joined: DateTime<Utc>,
-    #[umbral(help = "Stamped on every successful login; NULL until the first one.")]
+    #[umbral(help = "Empty until the first login.")]
     pub last_login: Option<DateTime<Utc>>,
     /// When this user's email was verified, NULL until they complete the
     /// verification flow. Tracked always; only enforced when the plugin is
     /// built with `require_verified_email()`.
-    #[umbral(help = "When the email was verified; NULL until the verification flow completes.")]
+    #[umbral(help = "Empty until the email is verified.")]
     pub email_verified_at: Option<DateTime<Utc>>,
 }
 

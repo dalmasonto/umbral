@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
+import type { ModelAction } from "@/lib/api-types";
 import { bootstrapPayload, envelope, json, listPayload, listRequests, modelSchema, postServer, renderApp } from "@/__tests__/harness";
 
 afterEach(() => window.localStorage.clear());
@@ -14,7 +15,8 @@ describe("the list", () => {
 
     const heading = await screen.findByRole("heading", { name: /Posts/ });
     await waitFor(() => expect(heading).toHaveTextContent("2")); // the count arrives with the rows
-    expect(screen.getByText("Blog", { selector: "span" })).toBeInTheDocument(); // the plugin, by the nav's label
+    // The plugin, by the nav's label: in the sidebar's tree, in the trail above the page and in the page's own subtitle.
+    expect(screen.getByText(/in the/, { selector: "p" })).toHaveTextContent("Model post in the Blog plugin");
     const table = await findTable();
 
     const first = within(table).getByRole("row", { name: "Hello world" });
@@ -30,6 +32,20 @@ describe("the list", () => {
     expect(within(second).getByLabelText("No value")).toBeInTheDocument(); // an unpublished date: null, not empty
   });
 
+  it("weighs the page by role: a 20px title, a quiet 14px count, and column headings that recede behind the rows", async () => {
+    renderApp({ api: postServer(), entries: [open()] });
+
+    const heading = await screen.findByRole("heading", { name: /Posts/ });
+    expect(heading).toHaveClass("text-xl", "font-semibold");
+    await waitFor(() => expect(heading).toHaveTextContent("2"));
+    expect(within(heading).getByText("2")).toHaveClass("text-sm", "text-muted-foreground");
+    // The rows are what the page is for, so the headings are small and muted; the rows keep the ink.
+    const table = await findTable();
+    const column = within(table).getByRole("columnheader", { name: /Views/ });
+    expect(column).toHaveClass("text-xs", "font-medium", "text-muted-foreground");
+    expect(column.className).not.toContain("text-foreground");
+  });
+
   it("the breadcrumb names the model, from the nav", async () => {
     renderApp({ api: postServer(), entries: [open()] });
     await findTable();
@@ -42,6 +58,31 @@ describe("the list", () => {
     renderApp({ api, entries: [open()] });
     await findTable();
     expect(Object.fromEntries(listRequests(api)[0]!)).toEqual({ page: "1", page_size: "50" });
+  });
+});
+
+describe("the header's buttons", () => {
+  const as = (capabilities: { audit_log: boolean; system: boolean }) => {
+    const api = postServer();
+    api.handlers["GET /staff/api/bootstrap"] = () => json(200, bootstrapPayload({ capabilities }));
+    return api;
+  };
+  // The header's last child holds its actions (the first holds the title and its subtitle, which names the plugin).
+  const labels = () => [...screen.getByRole("heading", { name: /Posts/ }).closest("header")!.lastElementChild!.querySelectorAll("a, button")].map((control) => control.textContent);
+
+  it("are Schema, History and New, in that order, for someone who may use all three", async () => {
+    renderApp({ api: as({ audit_log: true, system: true }), entries: [open()] });
+    await findTable();
+    expect(labels()).toEqual(["Schema", "History", "New record"]);
+    // (The sidebar's System group has a Schema link of its own: this is the one in the page's header.)
+    const actions = screen.getByRole("heading", { name: /Posts/ }).closest("header")!.lastElementChild as HTMLElement;
+    expect(within(actions).getByRole("link", { name: "Schema" })).toHaveAttribute("href", "/staff/app/system/schema?model=post");
+  });
+
+  it("leave out Schema for someone who may not open the System screens, and keep the rest", async () => {
+    renderApp({ api: as({ audit_log: true, system: false }), entries: [open()] });
+    await findTable();
+    expect(labels()).toEqual(["History", "New record"]);
   });
 });
 
@@ -100,9 +141,25 @@ describe("states", () => {
     expect(await screen.findByText("No posts match these filters")).toBeInTheDocument();
     expect(screen.getByText("Remove a filter or change the search to see more.")).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    // It names what it clears: here only a search is on.
+    // (The search box has its own × with the same name: this is the one with words in it, under the message.)
+    await userEvent.click(screen.getAllByRole("button", { name: "Clear search" }).find((button) => button.textContent === "Clear search")!);
     expect(await findTable()).toBeInTheDocument();
     expect(listRequests(api).at(-1)!.has("search")).toBe(false);
+  });
+
+  it("the empty state's button names what it clears: the filters, the search, or both", async () => {
+    const nothing = () => json(200, listPayload({ rows: [], page: { page: 1, page_size: 25, total: 0, total_pages: 0 } }));
+    const filters = renderApp({ api: postServer(nothing), entries: [open("/staff/app/models/post?filter_status%5B%5D=draft")] });
+    await screen.findByText("No posts match these filters");
+    expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
+    filters.unmount();
+
+    const both = renderApp({ api: postServer(nothing), entries: [open("/staff/app/models/post?filter_status%5B%5D=draft&search=zzz")] });
+    await screen.findByText("No posts match these filters");
+    const clear = screen.getByRole("button", { name: "Clear search and filters" });
+    await userEvent.click(clear);
+    await waitFor(() => expect(both.router.state.location.search).toBe(""));
   });
 
   it("a failing list is an error with a retry, and the toolbar stays usable", async () => {
@@ -138,7 +195,10 @@ describe("states", () => {
     const api = postServer();
     api.handlers["GET /staff/api/models/post/schema"] = () => envelope(404, "not_found", "No such model.");
     renderApp({ api, entries: [open()] });
-    expect(await screen.findByText("Not found")).toBeInTheDocument();
+    // The one Not found screen (an h1, and the breadcrumb says so too), in the admin's own words and not the server's.
+    expect(await screen.findByRole("heading", { level: 1, name: "Not found" })).toBeInTheDocument();
+    expect(screen.getByText("There is nothing at this address.")).toBeInTheDocument();
+    expect(screen.queryByText("No such model.")).not.toBeInTheDocument();
   });
 
   it("the trash tab is only there for a soft-delete model, and asks for the trash", async () => {
@@ -169,7 +229,7 @@ describe("searching, filtering, sorting and paging all go through the URL", () =
     expect(router.state.location.search).toContain("search=ada");
   });
 
-  it("a filter ticked in the Filter menu becomes a chip, and Clear removes it", async () => {
+  it("a filter ticked in the Filter menu becomes a chip, and its × removes it", async () => {
     const api = postServer();
     const { router } = renderApp({ api, entries: [open()] });
     await findTable();
@@ -184,7 +244,9 @@ describe("searching, filtering, sorting and paging all go through the URL", () =
     expect(new URLSearchParams(router.state.location.search).getAll("filter_status[]")).toEqual(["draft"]);
 
     await userEvent.keyboard("{Escape}");
-    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+    // One chip: its × is the way to remove it, and there is no "Clear filters" beside a single one.
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+    await userEvent.click(chip);
     // The unfiltered list is still cached, so going back to it asks the server nothing: check what the user sees.
     await waitFor(() => expect(router.state.location.search).not.toContain("filter_status"));
     expect(screen.queryByRole("button", { name: "Remove the Status filter" })).not.toBeInTheDocument();
@@ -262,9 +324,12 @@ describe("searching, filtering, sorting and paging all go through the URL", () =
 describe("selecting", () => {
   const manyRows = () =>
     json(200, listPayload({ page: { page: 1, page_size: 25, total: 2814, total_pages: 113 } }));
+  // Tick boxes are drawn only when some action applies to several rows (MF4): the server always sends the built-in Delete for a model that can be edited.
+  const bulkDelete: ModelAction = { key: "delete", label: "Delete", icon: null, variant: "danger", scope: "both", confirm: null, requires_confirm: false, permission: null, builtin: true };
+  const deletable = () => modelSchema({ actions: [bulkDelete] });
 
   it("ticking the page offers to select every match, and clearing it goes back to the page", async () => {
-    renderApp({ api: postServer(manyRows), entries: [open()] });
+    renderApp({ api: postServer(manyRows, deletable()), entries: [open()] });
     await findTable();
 
     await userEvent.click(screen.getByRole("checkbox", { name: "Select all rows on this page" }));
@@ -279,7 +344,7 @@ describe("selecting", () => {
   });
 
   it("a new search starts a new selection", async () => {
-    renderApp({ api: postServer(), entries: [open()] });
+    renderApp({ api: postServer(undefined, deletable()), entries: [open()] });
     await findTable();
     await userEvent.click(screen.getByRole("checkbox", { name: "Select Hello world" }));
     expect(screen.getByRole("checkbox", { name: "Select Hello world" })).toBeChecked();
@@ -289,7 +354,7 @@ describe("selecting", () => {
   });
 
   it("no banner when the whole result already fits on the page", async () => {
-    renderApp({ api: postServer(), entries: [open()] });
+    renderApp({ api: postServer(undefined, deletable()), entries: [open()] });
     await findTable();
     await userEvent.click(screen.getByRole("checkbox", { name: "Select all rows on this page" }));
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
@@ -297,32 +362,100 @@ describe("selecting", () => {
 });
 
 describe("display preferences", () => {
-  it("hiding a column removes it, and the choice is remembered per table", async () => {
-    renderApp({ api: postServer(), entries: [open()] });
+  /** Row density and the columns shown live in one View menu; this opens it. */
+  const openView = async () => {
+    await userEvent.click(screen.getByRole("button", { name: "View options" }));
+    return screen.findByRole("menu");
+  };
+
+  it("hiding a column removes it and saves it to the account: a fresh load, from anywhere, starts with it hidden", async () => {
+    const api = postServer();
+    const first = renderApp({ api, entries: [open()] });
     const table = await findTable();
     expect(within(table).getByRole("columnheader", { name: /Views/ })).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Columns" }));
+    await openView();
     await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Views" }));
 
     expect(within(table).queryByRole("columnheader", { name: /Views/ })).not.toBeInTheDocument();
-    expect(JSON.parse(window.localStorage.getItem("umbral-admin:table:post")!).hidden).toEqual(["views"]);
+    await waitFor(() => expect(api.account.patches).toEqual([{ hidden_columns: { post: ["views"] } }]));
+    expect(window.localStorage.getItem("umbral-admin:table:post")).toBeNull();
+    first.unmount();
+
+    // Another browser, no memory of this one: the account is what remembers.
+    window.localStorage.clear();
+    renderApp({ api, entries: [open()] });
+    expect(within(await findTable()).queryByRole("columnheader", { name: /Views/ })).not.toBeInTheDocument();
   });
 
-  it("starts with what was chosen last time", async () => {
-    window.localStorage.setItem("umbral-admin:table:post", JSON.stringify({ hidden: ["views"], density: "compact" }));
-    renderApp({ api: postServer(), entries: [open()] });
+  it("each list has its own hidden columns", async () => {
+    const api = postServer();
+    api.account.prefs = { ...api.account.prefs, hidden_columns: { comment: ["views"] } };
+    renderApp({ api, entries: [open()] });
+    expect(within(await findTable()).getByRole("columnheader", { name: /Views/ })).toBeInTheDocument();
+  });
+
+  it("starts with the columns and the density the account holds", async () => {
+    const api = postServer();
+    api.account.prefs = { ...api.account.prefs, hidden_columns: { post: ["views"] }, density: "comfortable" };
+    renderApp({ api, entries: [open()] });
     const table = await findTable();
     expect(within(table).queryByRole("columnheader", { name: /Views/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Compact" })).toBeChecked();
+    await openView();
+    expect(screen.getByRole("menuitemradio", { name: "Comfortable" })).toBeChecked();
+  });
+
+  it("opens compact until someone picks otherwise, and then the account keeps their choice", async () => {
+    const api = postServer();
+    const first = renderApp({ api, entries: [open()] });
+    const table = await findTable();
+    await openView();
+    expect(screen.getByRole("menuitemradio", { name: "Compact" })).toBeChecked();
+    // Compact rows are the tighter padding on the cells themselves. (An open menu hides the page behind it from the tree.)
+    const cell = () => within(within(table).getByRole("row", { name: "Hello world", hidden: true })).getAllByRole("cell", { hidden: true })[1]!;
+    expect(cell()).toHaveClass("py-1.5");
+
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Comfortable" }));
+    expect(cell()).toHaveClass("py-3");
+    // Choosing keeps the menu open, so a column can be ticked in the same visit.
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    await waitFor(() => expect(api.account.patches).toEqual([{ density: "comfortable" }]));
+    first.unmount();
+
+    renderApp({ api, entries: [open()] });
+    await findTable();
+    await openView();
+    expect(screen.getByRole("menuitemradio", { name: "Comfortable" })).toBeChecked();
+  });
+
+  it("a column the list no longer has is not sent back: the server would refuse it, and the whole change with it", async () => {
+    const api = postServer();
+    api.account.prefs = { ...api.account.prefs, hidden_columns: { post: ["views", "renamed_long_ago"] } };
+    renderApp({ api, entries: [open()] });
+    await findTable();
+    await openView();
+    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Status" }));
+    await waitFor(() => expect(api.account.patches).toEqual([{ hidden_columns: { post: ["views", "status"] } }]));
   });
 
   it("never lets the last column be hidden", async () => {
-    window.localStorage.setItem("umbral-admin:table:post", JSON.stringify({ hidden: ["status", "views", "author", "published_at"], density: "comfortable" }));
-    renderApp({ api: postServer(), entries: [open()] });
+    const api = postServer();
+    api.account.prefs = { ...api.account.prefs, hidden_columns: { post: ["status", "views", "author", "published_at"] } };
+    renderApp({ api, entries: [open()] });
     await findTable();
-    await userEvent.click(screen.getByRole("button", { name: "Columns" }));
+    await openView();
     expect(await screen.findByRole("menuitemcheckbox", { name: "Title" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("a refused save puts the list back as it was, and says why", async () => {
+    const api = postServer();
+    api.account.refuseWith(() => envelope(422, "validation_failed", "Some fields need attention.", { fields: { "hidden_columns.post": ["Unknown column `views`."] } }));
+    renderApp({ api, entries: [open()] });
+    const table = await findTable();
+    await openView();
+    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Views" }));
+    expect(await screen.findByText("Could not save that setting: Unknown column `views`.")).toBeInTheDocument();
+    await waitFor(() => expect(within(table).getByRole("columnheader", { name: /Views/, hidden: true })).toBeInTheDocument());
   });
 });
 
@@ -338,5 +471,111 @@ describe("opening a record", () => {
     expect(router.state.location.search).toContain("search=hello");
     // The Sheet is modal, so the list behind it is hidden from assistive tech while it is open: query it as hidden.
     expect(within(table).getByRole("row", { name: "Second post", hidden: true })).toHaveAttribute("aria-current", "true");
+  });
+});
+
+describe("the toolbar's two lines", () => {
+  const FILTERED = "/staff/app/models/post?filter_status%5B%5D=draft&filter_author%5B%5D=7&search=hello";
+  const chipsLine = () => screen.getByRole("button", { name: "Remove the Status filter" }).closest("div")!;
+
+  it("with nothing applied it is one line: search, Filter and View, and no second line", async () => {
+    renderApp({ api: postServer(), entries: [open()] });
+    await findTable();
+    expect(screen.getByRole("button", { name: "View options" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+    expect(document.querySelector('[class*="px-3"][class*="pb-3"][class*="flex-wrap"]')).toBeNull();
+  });
+
+  it("puts the applied filters on a line of their own, so the controls never wrap and the chips wrap from the left", async () => {
+    renderApp({ api: postServer(), entries: [open(FILTERED)] });
+    await findTable();
+    const line = chipsLine();
+    expect(line).toHaveClass("flex-wrap");
+    expect(line.className).not.toMatch(/ml-auto|justify-between/);
+    // The controls line holds search, Filter and View and does not wrap.
+    const first = screen.getByRole("searchbox", { name: "Search this list" }).closest("div[class*='gap-2']")!;
+    expect(first.className).not.toContain("flex-wrap");
+    expect(first).toContainElement(screen.getByRole("button", { name: "View options" }));
+    expect(first).not.toContainElement(screen.getByRole("button", { name: "Remove the Status filter" }));
+  });
+
+  it("counts filtered fields on the Filter button, which is how many chips there are", async () => {
+    renderApp({ api: postServer(), entries: [open("/staff/app/models/post?filter_status%5B%5D=draft&filter_status%5B%5D=published&filter_author%5B%5D=7")] });
+    await findTable();
+    // Two values in one field are one filter; with the author that is two chips.
+    expect(screen.getByRole("button", { name: /^Filter/ })).toHaveTextContent("2");
+    expect(screen.getAllByRole("button", { name: /^Remove the .* filter$/ })).toHaveLength(2);
+  });
+
+  it("offers 'Clear filters' from two chips, which clears the filters and leaves the search alone", async () => {
+    const { router } = renderApp({ api: postServer(), entries: [open(FILTERED)] });
+    await findTable();
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(router.state.location.search).not.toContain("filter_"));
+    expect(new URLSearchParams(router.state.location.search).get("search")).toBe("hello");
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+  });
+
+  it("the search box clears itself with its own ×, now, and keeps focus", async () => {
+    const api = postServer();
+    const { router } = renderApp({ api, entries: [open("/staff/app/models/post?search=hello")] });
+    await findTable();
+    const box = screen.getByRole("searchbox", { name: "Search this list" });
+    expect(box).toHaveValue("hello");
+    await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(box).toHaveValue("");
+    expect(box).toHaveFocus();
+    await waitFor(() => expect(new URLSearchParams(router.state.location.search).has("search")).toBe(false));
+    // With nothing typed there is nothing to clear.
+    expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
+  });
+});
+
+describe("a filter chip", () => {
+  const DRAFT = "/staff/app/models/post?filter_status%5B%5D=draft";
+
+  it("opens its field's choices where it sits, the same ones Filter shows, and a change reaches the list", async () => {
+    const api = postServer();
+    const { router } = renderApp({ api, entries: [open(DRAFT)] });
+    await findTable();
+
+    // The name is the button; the × beside it is the other.
+    const name = screen.getAllByRole("button").find((button) => button.textContent === "StatusDraft")!;
+    expect(name).toHaveAttribute("aria-haspopup", "dialog");
+    await userEvent.click(name);
+    const published = await screen.findByRole("checkbox", { name: /Published/ });
+    expect(screen.getByRole("checkbox", { name: /Draft/ })).toBeChecked();
+    expect(published).not.toBeChecked();
+
+    await userEvent.click(published);
+    await waitFor(() => expect(listRequests(api).at(-1)!.getAll("filter_status[]").sort()).toEqual(["draft", "published"]));
+    expect(new URLSearchParams(router.state.location.search).getAll("filter_status[]").sort()).toEqual(["draft", "published"]);
+    // Two values in one field are still one chip, and the Filter badge still says one.
+    expect(screen.getAllByRole("button", { name: /^Remove the .* filter$/ })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /^Filter/ })).toHaveTextContent("1");
+  });
+
+  it("is only a button once there are choices to open: before the list answers its name is plain text, never a button that does nothing", async () => {
+    let answer!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => (answer = resolve));
+    const api = postServer(() => pending as unknown as Response);
+    renderApp({ api, entries: [open(DRAFT)] });
+
+    // The chip is drawn from the address, so it is there at once, with the schema's name for the field.
+    const remove = await screen.findByRole("button", { name: "Remove the Status filter" });
+    expect(remove.parentElement).toHaveTextContent("Status");
+    expect(screen.queryByRole("button", { name: /^StatusDraft/ })).not.toBeInTheDocument();
+    answer(json(200, listPayload()));
+    await findTable();
+    expect(screen.getAllByRole("button").some((button) => button.textContent === "StatusDraft")).toBe(true);
+  });
+
+  it("keeps a long list of values to one line, with every value in its tooltip", async () => {
+    renderApp({ api: postServer(), entries: [open("/staff/app/models/post?filter_status%5B%5D=draft&filter_status%5B%5D=published&filter_status%5B%5D=archived")] });
+    await findTable();
+    const name = screen.getAllByRole("button").find((button) => button.textContent?.startsWith("Status"))!;
+    expect(name.querySelector(".truncate")).toHaveClass("max-w-56", "font-medium");
+    // As the chip reads each value: the model's own label where it has one ("archived" has none in this schema).
+    expect(name).toHaveAttribute("title", "Draft, Published, archived");
   });
 });

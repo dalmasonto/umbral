@@ -8,11 +8,10 @@
 //!   time, so the two can never disagree.
 //! - **Not mounted:** nothing else protects the request, so the API checks the
 //!   `X-CSRF-Token` header against the `umbral_csrf_token` cookie itself, in
-//!   constant time. This is the same self-protecting posture the classic login
-//!   form has.
+//!   constant time. The admin stays self-protecting without `SecurityPlugin`.
 //!
 //! The token a client is told to send comes from the same single source
-//! (`auth::ensure_csrf_token`): the middleware's ambient token when there is
+//! ([`ensure_csrf_token`]): the middleware's ambient token when there is
 //! one, else the cookie the browser already holds, else a freshly minted one
 //! whose cookie the response must set.
 
@@ -64,10 +63,43 @@ impl Grant {
     }
 }
 
+/// Resolve the CSRF token the single-page admin sends back on its writes.
+///
+/// 1. Ambient (`umbral::templates::current_csrf()`): `SecurityPlugin`
+///    is mounted — its middleware already minted (and, on first visit,
+///    set) the token before this handler ran. The middleware owns the
+///    cookie; the admin sets nothing.
+/// 2. Cookie fallback, then self-mint: no `SecurityPlugin`. The admin
+///    stays self-protecting — [`verify`]'s own comparison is the
+///    only validator in this mode, so the mint here is what makes the
+///    login and every write work at all.
+pub(crate) fn ensure_csrf_token(headers: &HeaderMap) -> (String, Option<String>) {
+    if let Some(tok) = umbral::templates::current_csrf() {
+        return (tok, None);
+    }
+    if let Some(tok) = umbral_security::current_csrf_token(headers) {
+        return (tok, None);
+    }
+    let tok = umbral_security::generate_token();
+    // AUTH-5: when the admin mints its own CSRF cookie (no SecurityPlugin
+    // mounted), still set `Secure` in prod so it isn't sent over plain
+    // HTTP — mirroring SecurityPlugin's `csrf_cookie_secure || is_prod`.
+    // Dev stays non-Secure so the cookie works over HTTP localhost.
+    let is_prod = matches!(
+        umbral::settings::get_opt().map(|s| &s.environment),
+        Some(umbral::Environment::Prod)
+    );
+    let mut cookie = format!("umbral_csrf_token={tok}; Path=/; SameSite=Lax");
+    if is_prod {
+        cookie.push_str("; Secure");
+    }
+    (tok, Some(cookie))
+}
+
 /// The grant for this request (see the module docs for where the token comes
 /// from).
 pub(crate) fn grant(headers: &HeaderMap) -> Grant {
-    let (token, set_cookie) = crate::auth::ensure_csrf_token(headers);
+    let (token, set_cookie) = ensure_csrf_token(headers);
     Grant { token, set_cookie }
 }
 
@@ -89,5 +121,36 @@ pub(crate) fn verify(headers: &HeaderMap) -> Result<(), ApiError> {
         Ok(())
     } else {
         Err(ApiError::CsrfFailed)
+    }
+}
+
+#[cfg(test)]
+mod csrf_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ensure_csrf_token_prefers_the_ambient_token() {
+        let headers = HeaderMap::new();
+        let (tok, cookie) =
+            umbral::templates::with_current_csrf(Some("ambient-token".to_string()), async {
+                ensure_csrf_token(&headers)
+            })
+            .await;
+        assert_eq!(tok, "ambient-token");
+        assert!(
+            cookie.is_none(),
+            "middleware owns the cookie; admin must not set one"
+        );
+    }
+
+    #[tokio::test]
+    async fn ensure_csrf_token_self_mints_without_middleware() {
+        let headers = HeaderMap::new();
+        let (tok, cookie) = ensure_csrf_token(&headers);
+        assert!(!tok.is_empty());
+        assert!(
+            cookie.is_some(),
+            "no middleware, no cookie: admin must self-mint"
+        );
     }
 }

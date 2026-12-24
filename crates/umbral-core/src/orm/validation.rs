@@ -38,6 +38,74 @@ use crate::migrate::{Column, ModelMeta};
 use crate::orm::model::SqlType;
 use crate::orm::write::WriteError;
 
+/// What a write puts in a file or image column that is wrong: a value that breaks the
+/// key rules (an absolute path, `..`, a backslash, a control character), a value shaped
+/// like a URL that is not a valid `https://` link, and any link at all in a column marked
+/// `#[umbral(nolink)]` ("This field does not take a link.").
+///
+/// This is where those rules run (gaps8 #116). `FileField`'s `Deserialize` reads any
+/// stored string, so a row written before the rules can be rebuilt from its own JSON; a
+/// value that is being WRITTEN meets [`FileField::value_problem`] here, on every create
+/// and update that validates (the typed `create`, `save` and `bulk_create`, and the JSON
+/// writes REST, GraphQL and the admin use).
+///
+/// `stored` is `None` on a create. On an update it is the rows the write would change:
+/// a column that already holds exactly the value sent is not being given a new one, so a
+/// client that reads a record holding a value written before the rules and sends it back
+/// with the rest still saves. When several rows would change, every one must hold it. A
+/// different value is judged in full, so a legacy value never makes a new one acceptable.
+pub fn validate_file_values(
+    meta: &ModelMeta,
+    body: &Map<String, Value>,
+    stored: Option<&[Map<String, Value>]>,
+) -> Vec<WriteError> {
+    let mut errors = Vec::new();
+    for col in meta
+        .fields
+        .iter()
+        .filter(|c| crate::orm::write::is_file_col(c))
+    {
+        let Some(Value::String(value)) = body.get(&col.name) else {
+            continue;
+        };
+        let Some(message) = file_value_problem(col, value) else {
+            continue;
+        };
+        let unchanged = stored.is_some_and(|rows| {
+            !rows.is_empty()
+                && rows
+                    .iter()
+                    .all(|row| row.get(&col.name).and_then(Value::as_str) == Some(value))
+        });
+        if unchanged {
+            continue;
+        }
+        errors.push(WriteError::Validator {
+            field: col.name.clone(),
+            message: message.to_string(),
+        });
+    }
+    errors
+}
+
+/// Why `value` cannot be written to the file column `col`, if it cannot.
+fn file_value_problem(col: &Column, value: &str) -> Option<&'static str> {
+    if col.nolink && crate::orm::file_field::is_link_shaped(value) {
+        return Some("This field does not take a link.");
+    }
+    crate::orm::file_field::validate_file_value(value).err()
+}
+
+/// Whether an update's body gives a file column a value that [`validate_file_values`]
+/// would refuse, which is the one case that needs the rows it would change to be read
+/// before the write is judged (the value may be the one they already hold).
+pub fn file_values_need_stored_rows(meta: &ModelMeta, body: &Map<String, Value>) -> bool {
+    meta.fields.iter().any(|col| {
+        crate::orm::write::is_file_col(col)
+            && matches!(body.get(&col.name), Some(Value::String(v)) if file_value_problem(col, v).is_some())
+    })
+}
+
 /// Run every pre-DB check the ORM owns for a create-shaped body.
 /// Returns the merged list of errors so the caller's response can
 /// surface required + FK problems in the same round-trip.
@@ -49,6 +117,7 @@ pub async fn validate_on_create(meta: &ModelMeta, body: &Map<String, Value>) -> 
     let mut errors = validate_required_create(meta, body);
     errors.extend(validate_choices(meta, body));
     errors.extend(validate_text_lengths(meta, body));
+    errors.extend(validate_file_values(meta, body, None));
     errors.extend(validate_m2m_relations(meta, body).await);
     let mut fk_errors = validate_fk_references(meta, body).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
@@ -85,6 +154,7 @@ pub async fn validate_on_create_in_tx(
     let mut errors = validate_required_create(meta, body);
     errors.extend(validate_choices(meta, body));
     errors.extend(validate_text_lengths(meta, body));
+    errors.extend(validate_file_values(meta, body, None));
     errors.extend(validate_m2m_relations_in_tx(meta, body, tx).await);
     let mut fk_errors = validate_fk_references_in_tx(meta, body, tx).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
@@ -118,6 +188,7 @@ pub async fn validate_on_typed_create(
     let mut errors = Vec::new();
     errors.extend(validate_choices(meta, body));
     errors.extend(validate_text_lengths(meta, body));
+    errors.extend(validate_file_values(meta, body, None));
     errors.extend(validate_m2m_relations(meta, body).await);
     let mut fk_errors = validate_fk_references(meta, body).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
@@ -146,6 +217,7 @@ pub async fn validate_on_typed_create_in_tx(
     let mut errors = Vec::new();
     errors.extend(validate_choices(meta, body));
     errors.extend(validate_text_lengths(meta, body));
+    errors.extend(validate_file_values(meta, body, None));
     errors.extend(validate_m2m_relations_in_tx(meta, body, tx).await);
     let mut fk_errors = validate_fk_references_in_tx(meta, body, tx).await;
     let fk_fields: std::collections::HashSet<String> = fk_errors
@@ -427,10 +499,10 @@ fn validate_choices(meta: &ModelMeta, body: &Map<String, Value>) -> Vec<WriteErr
 /// several out-of-bounds numbers surfaces all of them in one response
 /// (TaskFlow #436) instead of stopping at the first.
 ///
-/// Only JSON numbers are checked (`value.as_f64()`); strings, nulls,
-/// and absent keys are skipped — a string that should be numeric is
-/// the coercion step's problem, and null / absent is the
-/// required-field check's. A single value can't be both below `min`
+/// JSON numbers are checked, and on a numeric column a string that
+/// parses as a number too (gaps8 #122: the write parses it, so `"11"`
+/// is 11). Any other string is the coercion step's problem, and null /
+/// absent is the required-field check's. A single value can't be both below `min`
 /// and above `max`, so at most one bound error per field is produced;
 /// the guarantee that matters is that EVERY out-of-range field
 /// surfaces, not that both bounds fire for one field.
@@ -443,7 +515,25 @@ pub fn validate_numeric_bounds(meta: &ModelMeta, body: &Map<String, Value>) -> V
         let Some(value) = body.get(&col.name) else {
             continue;
         };
-        let Some(n) = value.as_f64() else {
+        // gaps8 #122: a numeric column's write parses a numeric string, so a
+        // number sent as text (`"11"`) is the same number here; any other
+        // string is the coercion step's to refuse.
+        let parsed = match value {
+            Value::String(s)
+                if matches!(
+                    col.ty,
+                    SqlType::SmallInt
+                        | SqlType::Integer
+                        | SqlType::BigInt
+                        | SqlType::Real
+                        | SqlType::Double
+                ) =>
+            {
+                s.trim().parse::<f64>().ok().filter(|n| n.is_finite())
+            }
+            _ => value.as_f64(),
+        };
+        let Some(n) = parsed else {
             continue;
         };
         if let Some(min) = col.min {
@@ -977,6 +1067,7 @@ mod tests {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,

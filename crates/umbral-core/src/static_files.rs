@@ -131,21 +131,25 @@ impl LocalStorage {
         Self { root: root.into() }
     }
 
-    /// Resolve a logical `rel_path` onto its on-disk path under `root`.
-    fn full_path(&self, rel_path: &str) -> PathBuf {
+    /// Resolve a logical `rel_path` onto its on-disk path under `root`, or
+    /// refuse it when it breaks the shared key rule
+    /// ([`crate::storage::check_key`]): a `..` segment would leave `root`.
+    fn full_path(&self, rel_path: &str) -> Result<PathBuf, StaticError> {
+        crate::storage::check_key(rel_path)
+            .map_err(|e| StaticError::Backend(format!("refused static path: {e}")))?;
         let mut p = self.root.clone();
         for seg in rel_path.split('/') {
             if !seg.is_empty() {
                 p.push(seg);
             }
         }
-        p
+        Ok(p)
     }
 }
 
 impl StaticStorage for LocalStorage {
     fn put(&self, rel_path: &str, bytes: &[u8]) -> Result<(), StaticError> {
-        let dest = self.full_path(rel_path);
+        let dest = self.full_path(rel_path)?;
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).map_err(|source| StaticError::Io {
                 path: rel_path.to_string(),
@@ -159,7 +163,7 @@ impl StaticStorage for LocalStorage {
     }
 
     fn exists(&self, rel_path: &str) -> Result<bool, StaticError> {
-        Ok(self.full_path(rel_path).exists())
+        Ok(self.full_path(rel_path)?.exists())
     }
 }
 
@@ -1026,6 +1030,25 @@ fn copy_tree(
 mod tests {
     use super::*;
     use axum::http::Request;
+
+    #[test]
+    fn local_storage_writes_nothing_outside_its_root() {
+        let sandbox = tempfile::tempdir().expect("tempdir");
+        let root = sandbox.path().join("static");
+        std::fs::create_dir_all(&root).unwrap();
+        let victim = sandbox.path().join("victim.txt");
+        std::fs::write(&victim, b"keep").unwrap();
+        let storage = LocalStorage::new(&root);
+
+        for key in ["../victim.txt", "css/../../victim.txt", "/victim.txt", ""] {
+            assert!(storage.put(key, b"overwritten").is_err(), "put {key:?}");
+            assert!(storage.exists(key).is_err(), "exists {key:?}");
+        }
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+
+        storage.put("css/app.css", b"BODY").unwrap();
+        assert_eq!(std::fs::read(root.join("css/app.css")).unwrap(), b"BODY");
+    }
 
     /// Build a `Request` whose path is `path` (already base-stripped),
     /// matching what `nest_service` hands the handler.

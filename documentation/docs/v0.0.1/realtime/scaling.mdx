@@ -38,7 +38,7 @@ Every instance runs one background pump on a shared Redis channel (`umbral:realt
 1. **Publish.** When your code calls `.send(...)`, the envelope is `PUBLISH`ed to Redis instead of dispatched locally.
 2. **Subscribe.** Every instance (including the one that published) `SUBSCRIBE`s and dispatches each received envelope to its own connection registry.
 
-So a send on instance B reaches user 42 on instance A: B publishes, Redis fans out, A's pump delivers to the local socket. A connection is served exactly once (by the instance that holds it, via its subscription), never doubled. The pump reconnects with a fixed backoff if Redis drops.
+So a send on instance B reaches user 42 on instance A: B publishes, Redis fans out, A's pump delivers to the local socket. A connection is served exactly once (by the instance that holds it, via its subscription), never doubled. The pump reconnects with a fixed backoff if Redis drops. The first connection is bounded (two retries and 5 second connection and response timeouts), so an unreachable Redis fails the boot within a few seconds with an error that names the server, password masked, instead of hanging.
 
 ## Enabling it
 

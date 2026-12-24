@@ -39,19 +39,10 @@ pub fn shop_daily_sales_chart() -> Widget {
                 .map(|(i, y)| {
                     let back = (days - 1 - i as i64).max(0);
                     let day = now - chrono::Duration::days(back);
-                    ChartPoint {
-                        x: day.format("%b %-d").to_string(),
-                        y,
-                    }
+                    ChartPoint::new(day.format("%b %-d").to_string(), y)
                 })
                 .collect();
-            WidgetPayload::Line(LinePayload {
-                series: vec![Series {
-                    name: "USD".to_string(),
-                    points,
-                }],
-                x_type: "date".to_string(),
-            })
+            WidgetPayload::Line(LinePayload::new(vec![Series::new("USD", points)]).x_type("date"))
         }),
     }
 }
@@ -99,22 +90,24 @@ pub fn shop_activity_chart() -> Widget {
                     day.format("%b %-d").to_string()
                 })
                 .collect();
-            let mk_series = |name: &str, values: Vec<f64>| Series {
-                name: name.to_string(),
-                points: labels
-                    .iter()
-                    .zip(values.into_iter())
-                    .map(|(x, y)| ChartPoint { x: x.clone(), y })
-                    .collect(),
+            let mk_series = |name: &str, values: Vec<f64>| {
+                Series::new(
+                    name.to_string(),
+                    labels
+                        .iter()
+                        .zip(values.into_iter())
+                        .map(|(x, y)| ChartPoint::new(x.clone(), y))
+                        .collect(),
+                )
             };
-            WidgetPayload::Line(LinePayload {
-                series: vec![
+            WidgetPayload::Line(
+                LinePayload::new(vec![
                     mk_series("Orders", orders),
                     mk_series("Items sold", items),
                     mk_series("New customers", customers),
-                ],
-                x_type: "date".to_string(),
-            })
+                ])
+                .x_type("date"),
+            )
         }),
     }
 }

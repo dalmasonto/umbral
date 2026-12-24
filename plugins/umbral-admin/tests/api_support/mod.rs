@@ -118,6 +118,105 @@ pub async fn call(
     }
 }
 
+/// One part of a `multipart/form-data` request: a text part when `filename` is
+/// `None`, a file part otherwise.
+pub struct Part<'a> {
+    pub name: &'a str,
+    pub filename: Option<&'a str>,
+    pub content_type: Option<&'a str>,
+    pub bytes: &'a [u8],
+}
+
+impl<'a> Part<'a> {
+    /// The `body` part of a record write: the JSON object a plain request sends.
+    pub fn json(body: &'a str) -> Self {
+        Part {
+            name: "body",
+            filename: None,
+            content_type: None,
+            bytes: body.as_bytes(),
+        }
+    }
+
+    /// A file part named after its field.
+    pub fn file(name: &'a str, filename: &'a str, content_type: &'a str, bytes: &'a [u8]) -> Self {
+        Part {
+            name,
+            filename: Some(filename),
+            content_type: Some(content_type),
+            bytes,
+        }
+    }
+}
+
+const BOUNDARY: &str = "----umbral-admin-test-boundary";
+
+/// Issue one `multipart/form-data` request against the router.
+pub async fn call_multipart(
+    router: &axum::Router,
+    method: Method,
+    uri: &str,
+    cookie: Option<&str>,
+    headers: &[(&str, &str)],
+    parts: &[Part<'_>],
+) -> Reply {
+    let mut body: Vec<u8> = Vec::new();
+    for part in parts {
+        body.extend_from_slice(format!("--{BOUNDARY}\r\n").as_bytes());
+        match part.filename {
+            Some(filename) => body.extend_from_slice(
+                format!(
+                    "Content-Disposition: form-data; name=\"{}\"; filename=\"{filename}\"\r\n",
+                    part.name
+                )
+                .as_bytes(),
+            ),
+            None => body.extend_from_slice(
+                format!("Content-Disposition: form-data; name=\"{}\"\r\n", part.name).as_bytes(),
+            ),
+        }
+        if let Some(content_type) = part.content_type {
+            body.extend_from_slice(format!("Content-Type: {content_type}\r\n").as_bytes());
+        }
+        body.extend_from_slice(b"\r\n");
+        body.extend_from_slice(part.bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+
+    let mut builder = Request::builder().method(method).uri(uri).header(
+        header::CONTENT_TYPE,
+        format!("multipart/form-data; boundary={BOUNDARY}"),
+    );
+    if let Some(c) = cookie {
+        builder = builder.header(header::COOKIE, c);
+    }
+    for (k, v) in headers {
+        builder = builder.header(*k, *v);
+    }
+    let resp = router
+        .clone()
+        .oneshot(builder.body(Body::from(body)).expect("request"))
+        .await
+        .expect("oneshot");
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = resp
+        .into_body()
+        .collect()
+        .await
+        .expect("collect body")
+        .to_bytes();
+    let raw = String::from_utf8_lossy(&bytes).into_owned();
+    let body = serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
+    Reply {
+        status,
+        headers,
+        raw,
+        body,
+    }
+}
+
 /// `GET uri`, optionally with a `Cookie` header.
 pub async fn get(router: &axum::Router, uri: &str, cookie: Option<&str>) -> Reply {
     call(router, Method::GET, uri, cookie, &[], None).await
@@ -224,6 +323,36 @@ impl Browser {
         .await
     }
 
+    /// A multipart mutation, with the CSRF header the SPA sends.
+    pub async fn send_multipart(
+        &self,
+        router: &axum::Router,
+        method: Method,
+        uri: &str,
+        parts: &[Part<'_>],
+    ) -> Reply {
+        call_multipart(
+            router,
+            method,
+            uri,
+            Some(&self.cookie),
+            &[("X-CSRF-Token", self.token.as_str())],
+            parts,
+        )
+        .await
+    }
+
+    /// A multipart mutation that carries the cookie but NOT the CSRF header.
+    pub async fn send_multipart_without_csrf(
+        &self,
+        router: &axum::Router,
+        method: Method,
+        uri: &str,
+        parts: &[Part<'_>],
+    ) -> Reply {
+        call_multipart(router, method, uri, Some(&self.cookie), &[], parts).await
+    }
+
     /// A mutation that carries the cookie but NOT the CSRF header.
     pub async fn send_without_csrf(
         &self,
@@ -298,8 +427,9 @@ pub async fn grant_perm(
 /// By default a fixture that differs from, or is missing next to, the real
 /// answer FAILS the test. `UPDATE_CONTRACTS=1` rewrites them instead, so a
 /// deliberate change to the wire shows up as a reviewable diff of the fixture.
-/// Only what is volatile is normalised: a timestamp becomes `"<timestamp>"` and
-/// a CSRF token `"<token>"`; keys are sorted so the files do not depend on how
+/// Only what is volatile is normalised: a timestamp becomes `"<timestamp>"`, a
+/// CSRF token `"<token>"` and the `exp` and `sig` of a signed file URL
+/// `<exp>` and `<sig>`; keys are sorted so the files do not depend on how
 /// `serde_json` was built. A resolved filter's `active_start` / `active_end`, a
 /// request's own `start` / `end` and every id are kept: they are the contract.
 pub struct Contracts {
@@ -415,6 +545,14 @@ fn scrub(value: &mut serde_json::Value, key: Option<&str>) {
         serde_json::Value::String(s) => {
             if key == Some("token") {
                 *s = "<token>".to_string();
+            } else if key == Some("url")
+                && let Some(i) = s.find("?exp=")
+                && s[..i].contains("/api/files/")
+            {
+                // A signed file URL (gaps8 #112): the path is the contract; the
+                // expiry and the signature change with the clock.
+                s.truncate(i);
+                s.push_str("?exp=<exp>&sig=<sig>");
             } else if !matches!(key, Some("active_start" | "active_end" | "start" | "end"))
                 && looks_like_a_timestamp(s)
             {

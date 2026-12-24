@@ -13,7 +13,7 @@
 
 mod api_support;
 
-use api_support::{Browser, Reply, call, session_cookie, signed_in, sqlite_pool};
+use api_support::{Browser, Reply, signed_in, sqlite_pool};
 use axum::http::Method;
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
@@ -42,16 +42,13 @@ fn echo_widget() -> Widget {
                 .date_range()
                 .map(|(s, e)| format!("{s}..{e}"))
                 .unwrap_or_else(|| "none".into());
-            WidgetPayload::Bar(BarPayload {
-                series: vec![Series {
-                    name: format!("status={status};period={period};range={range}"),
-                    points: vec![ChartPoint {
-                        x: "x".to_string(),
-                        y: 1.0,
-                    }],
-                }],
-                x_type: "t".to_string(),
-            })
+            WidgetPayload::Bar(
+                BarPayload::new(vec![Series::new(
+                    format!("status={status};period={period};range={range}"),
+                    vec![ChartPoint::new("x", 1.0)],
+                )])
+                .x_type("t"),
+            )
         }),
     )
     .filter(WidgetFilter::period_default())
@@ -72,14 +69,7 @@ fn plain_kpi() -> Widget {
         permission: None,
         default_period: None,
         filters: Vec::new(),
-        data: WidgetDataFn::new(|_user| async move {
-            WidgetPayload::Kpi(KpiPayload {
-                value: "7".to_string(),
-                unit: None,
-                delta: None,
-                sparkline: None,
-            })
-        }),
+        data: WidgetDataFn::new(|_user| async move { WidgetPayload::Kpi(KpiPayload::new("7")) }),
     }
 }
 
@@ -91,10 +81,7 @@ fn plain_line() -> Widget {
         "Plain line",
         WidgetKind::Line,
         WidgetDataFn::new(|_user| async move {
-            WidgetPayload::Bar(BarPayload {
-                series: Vec::new(),
-                x_type: "t".to_string(),
-            })
+            WidgetPayload::Bar(BarPayload::new(Vec::new()).x_type("t"))
         }),
     )
 }
@@ -110,6 +97,9 @@ async fn boot() -> &'static axum::Router {
             .plugin(SessionsPlugin::default().without_auto_layer())
             .plugin(
                 AdminPlugin::default()
+                    // These tests pin the exact widgets they register, so the default "At a glance"
+                    // section stays out of them (it has its own tests in `default_widgets*.rs`).
+                    .no_default_widgets()
                     .register_widget(echo_widget())
                     .register_widget(plain_kpi())
                     .register_widget(plain_line()),
@@ -307,32 +297,6 @@ async fn a_chosen_filter_is_remembered_for_the_user() {
         echoed(&again).starts_with("status=open;"),
         "the pick is sticky: {}",
         again.raw
-    );
-}
-
-#[tokio::test]
-async fn an_htmx_request_still_gets_its_html_fragment() {
-    boot().await;
-    let cookie = session_cookie("dash_htmx", true, false).await;
-
-    let r = call(
-        boot().await,
-        Method::GET,
-        "/admin/api/dashboard/widgets/echo/data",
-        Some(&cookie),
-        &[("HX-Request", "true")],
-        None,
-    )
-    .await;
-
-    assert_eq!(r.status.as_u16(), 200, "body: {}", r.raw);
-    assert!(
-        r.headers
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|ct| ct.starts_with("text/html")),
-        "the template dashboard swaps HTML: {:?}",
-        r.headers.get("content-type")
     );
 }
 

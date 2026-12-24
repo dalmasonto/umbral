@@ -7,8 +7,11 @@
 import type { ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { RecordLink } from "@/components/entity-link";
+import { StoredPicture } from "@/components/stored-picture";
+import { Truncated } from "@/components/truncated";
 import { Badge } from "@/components/ui/badge";
 import type { BadgeSpec, FileDescriptor, ListColumn, SchemaField } from "@/lib/api-types";
+import { isFileLink, isInvalidFile } from "@/lib/file-value";
 import { isRecordRef } from "@/lib/record-ref";
 import { formatBytes, formatDate, formatNumber, formatRelative, parseTemporal, type FormatOptions } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -42,14 +45,6 @@ function Toned({ spec, fallback }: { spec: BadgeSpec | undefined; fallback: stri
       {spec?.icon && <Icon name={spec.icon} className="size-3" />}
       {spec?.label ?? fallback}
     </Badge>
-  );
-}
-
-function Truncated({ text, className, title }: { text: string; className?: string; title?: string }) {
-  return (
-    <span className={cn("block max-w-[32ch] truncate", className)} title={title ?? text}>
-      {text}
-    </span>
   );
 }
 
@@ -94,23 +89,48 @@ function Chips({ items, render }: { items: unknown[]; render: (item: unknown) =>
 }
 
 function File({ value }: { value: unknown }) {
+  // A link is the site's name (`host`, as the server read it) with the outside mark, with the whole link in its title: no room in a cell for the rest,
+  // and in an image column too, because the admin loads nothing from other sites, so a link is never a thumbnail. It opens in a new tab and the other
+  // site is not told which page the click came from.
+  if (isFileLink(value)) {
+    return (
+      <a href={value.url} target="_blank" rel="noopener noreferrer" title={value.url} className="inline-flex items-center gap-1 text-foreground underline-offset-4 hover:underline">
+        {value.host}
+        <Icon name="external-link" className="size-3 shrink-0 text-muted-foreground" />
+      </a>
+    );
+  }
+  // Neither a file nor a link (a value written while the column was plain text): its own text, muted and cut, never a link, whatever it looks like.
+  if (isInvalidFile(value)) {
+    return (
+      <span className="block max-w-[28ch] truncate text-muted-foreground" title={`${value.value}. Not a valid file or link.`}>
+        {value.value}
+      </span>
+    );
+  }
   if (!isFileDescriptor(value)) return <Truncated text={String(value)} />;
-  const isImage = value.preview_kind === "image";
+  const title = value.size === null ? value.filename : `${value.filename} (${formatBytes(value.size)})`;
+  // An image is its thumbnail, 24px; any other file is its name as a link. Both open the file in a new tab.
+  if (value.preview_kind === "image") {
+    return (
+      <a href={value.url} target="_blank" rel="noreferrer" title={title} className="inline-grid size-6 place-items-center overflow-hidden rounded border border-border bg-muted align-middle">
+        <StoredPicture
+          src={value.thumbnail_url ?? value.url}
+          alt={value.filename}
+          className="size-full object-cover"
+          fallback={
+            <>
+              <Icon name="image" className="size-3.5 text-muted-foreground" />
+              <span className="sr-only">{value.filename}</span>
+            </>
+          }
+        />
+      </a>
+    );
+  }
   return (
-    <a
-      href={value.url}
-      target="_blank"
-      rel="noreferrer"
-      className="inline-flex max-w-[28ch] items-center gap-2 rounded-md border border-border bg-muted/50 px-1.5 py-1 text-xs hover:bg-accent"
-      title={`${value.filename} (${formatBytes(value.size)})`}
-    >
-      {isImage ? (
-        <img src={value.thumbnail_url ?? value.url} alt={value.filename} className="size-6 rounded object-cover" />
-      ) : (
-        <Icon name="file-text" className="size-3.5 shrink-0 text-muted-foreground" />
-      )}
-      <span className="truncate">{value.filename}</span>
-      <span className="shrink-0 text-muted-foreground">{formatBytes(value.size)}</span>
+    <a href={value.url} target="_blank" rel="noreferrer" title={title} className="inline-block max-w-[28ch] truncate align-middle text-foreground underline-offset-4 hover:underline">
+      {value.filename}
     </a>
   );
 }
@@ -147,10 +167,12 @@ export function Cell({ value, column, field, badges, format }: CellProps): React
       if (typeof value !== "boolean") break;
       const spec = badges?.[String(value)];
       if (spec) return <Toned spec={spec} fallback={value ? "Yes" : "No"} />;
+      // A check in the text colour, and a muted dash for false: only the "yes" gets the eye, and a column of booleans reads
+      // as a column of checks. The colour is not the signal (a check is the same check in any theme).
       return value ? (
-        <Icon name="check" className="size-4 text-success" aria-label="Yes" role="img" />
+        <Icon name="check" className="size-4 text-foreground" aria-label="Yes" role="img" />
       ) : (
-        <Icon name="x" className="size-4 text-muted-foreground" aria-label="No" role="img" />
+        <Icon name="minus" className="size-4 text-muted-foreground" aria-label="No" role="img" />
       );
     }
     case "number": {

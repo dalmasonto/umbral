@@ -819,7 +819,76 @@ impl<'a> DynQuerySet<'a> {
         if term.is_empty() {
             return self;
         }
+        let (cond, added) = self.search_condition(fields, term);
+        if added > 0 {
+            self.where_clauses.push(cond);
+        }
+        self
+    }
 
+    /// One search box over several kinds of match: the [`search`](Self::search)
+    /// predicates on `fields`, OR any of `matches`. For a search whose term
+    /// names things in OTHER tables (an actor's name resolved to user ids, a
+    /// model's label resolved to table names, a record's label resolved to
+    /// primary keys of its own table), the caller resolves those first and
+    /// passes the keys here, so the whole box is one `OR` group inside the
+    /// query's `AND`s.
+    ///
+    /// Unlike `search`, a term that can match nothing (no predicate from
+    /// `fields`, every match empty or naming an unknown column) makes the
+    /// queryset match NOTHING: a search box that found nothing must show no
+    /// rows, never every row. An empty `term` is still a no-op.
+    pub fn search_or_in(
+        mut self,
+        fields: &[String],
+        term: &str,
+        matches: &[SearchMatch<'_>],
+    ) -> Self {
+        let term = term.trim();
+        if term.is_empty() {
+            return self;
+        }
+        let (mut cond, mut added) = if fields.is_empty() {
+            (Condition::any(), 0)
+        } else {
+            self.search_condition(fields, term)
+        };
+        let known = |col: &str| self.meta.fields.iter().any(|c| c.name == col);
+        for m in matches {
+            match *m {
+                SearchMatch::In { column, values } => {
+                    if values.is_empty() || !known(column) {
+                        continue;
+                    }
+                    cond = cond.add(Expr::col(Alias::new(column)).is_in(values.iter().cloned()));
+                }
+                SearchMatch::InWhere {
+                    column,
+                    values,
+                    scope_column,
+                    scope_value,
+                } => {
+                    if values.is_empty() || !known(column) || !known(scope_column) {
+                        continue;
+                    }
+                    cond = cond.add(
+                        Condition::all()
+                            .add(Expr::col(Alias::new(scope_column)).eq(scope_value))
+                            .add(Expr::col(Alias::new(column)).is_in(values.iter().cloned())),
+                    );
+                }
+            }
+            added += 1;
+        }
+        if added == 0 {
+            cond = never_matches();
+        }
+        self.where_clauses.push(cond);
+        self
+    }
+
+    /// The `OR` group [`search`](Self::search) appends, and how many predicates it holds.
+    fn search_condition(&self, fields: &[String], term: &str) -> (Condition, usize) {
         let restricted = !fields.is_empty();
         let as_int = term.parse::<i64>().ok();
         let as_float = term.parse::<f64>().ok();
@@ -857,10 +926,7 @@ impl<'a> DynQuerySet<'a> {
                 added += 1;
             }
         }
-        if added > 0 {
-            self.where_clauses.push(cond);
-        }
-        self
+        (cond, added)
     }
 
     /// Splice an externally-built `sea_query::Condition` into the
@@ -1739,7 +1805,10 @@ impl<'a> DynQuerySet<'a> {
         skip: &[String],
     ) -> Result<u64, DynError> {
         self.ensure_writable()?;
-        let Some((q, written)) = self.build_update_form_query(form, skip)? else {
+        let plan = self.build_update_form_query(form, skip)?;
+        self.check_form_write(&plan.checked, FormWrite::Update, None, plan.coercion)
+            .await?;
+        let (Some(q), written) = (plan.stmt, plan.written) else {
             return Ok(0);
         };
         // gaps8 #73 / #80: the admin's edit forms write through here, and an audited model
@@ -1783,8 +1852,11 @@ impl<'a> DynQuerySet<'a> {
         &self,
         form: &HashMap<String, String>,
         skip: &[String],
-    ) -> Result<Option<(sea_query::UpdateStatement, Vec<String>)>, DynError> {
+    ) -> Result<FormPlan<sea_query::UpdateStatement>, DynError> {
         let mut q = Query::update();
+        // gaps8 #115: what the client supplied, for the shared pre-write checks.
+        let mut checked = serde_json::Map::new();
+        let mut coercion: Vec<WriteError> = Vec::new();
         // The columns this statement SETS, for the audit trail's secret-column markers.
         let mut written: Vec<String> = Vec::new();
         q.table(crate::db::router::schema_qualified_table(&self.meta.table));
@@ -1843,18 +1915,19 @@ impl<'a> DynQuerySet<'a> {
             {
                 continue;
             }
+            checked.insert(col.name.clone(), form_value_for_checks(col, raw));
             let sea_value = match form_str_to_sea_value(col, raw) {
                 Ok(v) => v,
-                // gaps2 #12: emit a structured per-field validator
-                // failure so the admin / Form<T> consumer can render
-                // it under the offending input. The pre-fix path
-                // flattened to `sqlx::Error::Protocol(...)` and the
-                // per-field hint was lost.
+                // gaps2 #12: a structured per-field validator failure, so the
+                // admin / Form<T> consumer can render it under the offending
+                // input. gaps8 #115: collected, not returned, so the shared
+                // checks still run and their more specific message wins.
                 Err(e) => {
-                    return Err(DynError::Write(WriteError::Validator {
+                    coercion.push(WriteError::Validator {
                         field: col.name.clone(),
                         message: e.to_string(),
-                    }));
+                    });
+                    continue;
                 }
             };
             q.value(
@@ -1864,14 +1937,16 @@ impl<'a> DynQuerySet<'a> {
             written.push(col.name.clone());
             any = true;
         }
-        if !any {
-            return Ok(None);
-        }
         let where_clauses = self.effective_where_clauses();
         for cond in &where_clauses {
             q.cond_where(cond.clone());
         }
-        Ok(Some((q, written)))
+        Ok(FormPlan {
+            stmt: any.then_some(q),
+            written,
+            checked,
+            coercion,
+        })
     }
 
     /// Transaction-aware sibling of [`Self::update_form`]. Builds and
@@ -1888,7 +1963,15 @@ impl<'a> DynQuerySet<'a> {
         skip: &[String],
     ) -> Result<u64, DynError> {
         self.ensure_writable()?;
-        let Some((q, written)) = self.build_update_form_query(form, skip)? else {
+        let plan = self.build_update_form_query(form, skip)?;
+        self.check_form_write(
+            &plan.checked,
+            FormWrite::Update,
+            Some(&mut *tx),
+            plan.coercion,
+        )
+        .await?;
+        let (Some(q), written) = (plan.stmt, plan.written) else {
             return Ok(0);
         };
         // gaps8 #73 / #80: read through the open `tx`, record through it too, so the audit
@@ -1937,7 +2020,10 @@ impl<'a> DynQuerySet<'a> {
         skip: &[String],
     ) -> Result<InsertedPk, DynError> {
         self.ensure_writable()?;
-        let Some((mut q, written)) = self.build_insert_form_query(form, skip)? else {
+        let plan = self.build_insert_form_query(form, skip)?;
+        self.check_form_write(&plan.checked, FormWrite::Create, None, plan.coercion)
+            .await?;
+        let (Some(mut q), written) = (plan.stmt, plan.written) else {
             return Ok(InsertedPk::None);
         };
         let pk_col = self.meta.fields.iter().find(|c| c.primary_key);
@@ -1997,6 +2083,79 @@ impl<'a> DynQuerySet<'a> {
         Ok(inserted)
     }
 
+    /// gaps8 #115: run the pre-write checks the JSON path runs (required and
+    /// blank, choices, text length, FK and M2M existence, numeric bounds, text
+    /// format) on the values a form write takes from the client, so the admin
+    /// and any other form caller meet the same rules as REST and GraphQL.
+    /// Columns the server fills or the caller skipped are not in `checked`; on
+    /// a create they are not reported as missing either. `.trusted()` skips the
+    /// structural half, as it does on `insert_json`.
+    async fn check_form_write(
+        &self,
+        checked: &serde_json::Map<String, serde_json::Value>,
+        write: FormWrite,
+        mut tx: Option<&mut crate::db::Transaction>,
+        coercion: Vec<WriteError>,
+    ) -> Result<(), DynError> {
+        use crate::orm::validation as v;
+        let mut structural = if self.trusted {
+            Vec::new()
+        } else {
+            match (write, tx.as_deref_mut()) {
+                (FormWrite::Create, Some(tx)) => {
+                    v::validate_on_create_in_tx(self.meta, checked, tx).await
+                }
+                (FormWrite::Create, None) => v::validate_on_create(self.meta, checked).await,
+                (FormWrite::Update, Some(tx)) => {
+                    v::validate_on_update_in_tx(self.meta, checked, tx).await
+                }
+                (FormWrite::Update, None) => v::validate_on_update(self.meta, checked).await,
+            }
+        };
+        structural.retain(|e| match e {
+            WriteError::RequiredFieldMissing { field } | WriteError::BlankNotAllowed { field } => {
+                checked.contains_key(field)
+            }
+            _ => true,
+        });
+        let mut value_errors = v::validate_numeric_bounds(self.meta, checked);
+        value_errors.extend(v::validate_text_format(self.meta, checked));
+        // The file-value rules, as `update_json` runs them: a create gets them from
+        // `validate_on_create`, but `validate_on_update` has no rows to compare with, so
+        // an update judges a value for a file column against what the rows hold now (a
+        // value a client sends back unchanged is not a new one), reading them only when
+        // the form carries a value those rules would refuse.
+        if matches!(write, FormWrite::Update) {
+            let stored = if v::file_values_need_stored_rows(self.meta, checked) {
+                Some(match tx {
+                    Some(tx) => {
+                        audit_snapshot_in_tx(self.meta, &self.live_where_clauses(), tx).await?
+                    }
+                    None => audit_snapshot(self.meta, &self.live_where_clauses()).await?,
+                })
+            } else {
+                None
+            };
+            value_errors.extend(v::validate_file_values(
+                self.meta,
+                checked,
+                stored.as_deref(),
+            ));
+        }
+        // As on the JSON path: a field the checks above already named keeps
+        // their message; a value that only fails to parse reports that.
+        let named = errored_field_names(&structural, &value_errors);
+        value_errors.extend(
+            coercion
+                .into_iter()
+                .filter(|e| e.field_errors().keys().all(|field| !named.contains(field))),
+        );
+        match merge_write_errors(structural, value_errors) {
+            Some(e) => Err(DynError::Write(e)),
+            None => Ok(()),
+        }
+    }
+
     /// Build the `INSERT` statement for [`Self::insert_form`] /
     /// [`Self::insert_form_in_tx`]. Returns `None` when no column
     /// survives the `skip` / auto-increment-PK filtering (the callers
@@ -2009,9 +2168,12 @@ impl<'a> DynQuerySet<'a> {
         &self,
         form: &HashMap<String, String>,
         skip: &[String],
-    ) -> Result<Option<(sea_query::InsertStatement, Vec<String>)>, DynError> {
+    ) -> Result<FormPlan<sea_query::InsertStatement>, DynError> {
         let mut cols: Vec<&str> = Vec::new();
         let mut values: Vec<sea_query::SimpleExpr> = Vec::new();
+        // gaps8 #115: what the client supplied, for the shared pre-write checks.
+        let mut checked = serde_json::Map::new();
+        let mut coercion: Vec<WriteError> = Vec::new();
         for col in &self.meta.fields {
             if skip.iter().any(|s| s == &col.name) {
                 continue;
@@ -2056,30 +2218,35 @@ impl<'a> DynQuerySet<'a> {
                 continue;
             }
             let raw = form.get(&col.name).map(|s| s.as_str()).unwrap_or("");
+            checked.insert(col.name.clone(), form_value_for_checks(col, raw));
             let sea_value = match form_str_to_sea_value(col, raw) {
                 Ok(v) => v,
-                // gaps2 #12: structured per-field validator failure
-                // (see the matching site in `update_form`).
+                // gaps2 #12 / gaps8 #115: collected, as in `update_form`.
                 Err(e) => {
-                    return Err(DynError::Write(WriteError::Validator {
+                    coercion.push(WriteError::Validator {
                         field: col.name.clone(),
                         message: e.to_string(),
-                    }));
+                    });
+                    continue;
                 }
             };
             cols.push(&col.name);
             values.push(crate::orm::write::bound_value_expr(col.ty, sea_value));
         }
-        if cols.is_empty() {
-            return Ok(None);
-        }
-
-        let mut q = Query::insert();
-        q.into_table(crate::db::router::schema_qualified_table(&self.meta.table));
-        q.columns(cols.iter().map(|c| Alias::new(*c)).collect::<Vec<_>>());
-        q.values_panic(values);
         let written: Vec<String> = cols.iter().map(|c| c.to_string()).collect();
-        Ok(Some((q, written)))
+        let stmt = (!cols.is_empty()).then(|| {
+            let mut q = Query::insert();
+            q.into_table(crate::db::router::schema_qualified_table(&self.meta.table));
+            q.columns(cols.iter().map(|c| Alias::new(*c)).collect::<Vec<_>>());
+            q.values_panic(values);
+            q
+        });
+        Ok(FormPlan {
+            stmt,
+            written,
+            checked,
+            coercion,
+        })
     }
 
     /// Transaction-aware sibling of [`Self::insert_form`]. Builds and
@@ -2097,7 +2264,15 @@ impl<'a> DynQuerySet<'a> {
         skip: &[String],
     ) -> Result<InsertedPk, DynError> {
         self.ensure_writable()?;
-        let Some((mut q, written)) = self.build_insert_form_query(form, skip)? else {
+        let plan = self.build_insert_form_query(form, skip)?;
+        self.check_form_write(
+            &plan.checked,
+            FormWrite::Create,
+            Some(&mut *tx),
+            plan.coercion,
+        )
+        .await?;
+        let (Some(mut q), written) = (plan.stmt, plan.written) else {
             return Ok(InsertedPk::None);
         };
         let pk_col = self.meta.fields.iter().find(|c| c.primary_key);
@@ -3465,6 +3640,21 @@ impl<'a> DynQuerySet<'a> {
                 None => body,
             };
 
+        // Phase -0.5 (gaps8 #104) — a `noedit` column is read-only once the row exists; the same
+        // keyed read as the pool path, through the open tx.
+        let body_settled: serde_json::Map<String, serde_json::Value>;
+        let body: &serde_json::Map<String, serde_json::Value> = {
+            let named = noedit_named(self.meta, body);
+            if named.is_empty() {
+                body
+            } else {
+                let before =
+                    audit_snapshot_in_tx(self.meta, &self.live_where_clauses(), tx).await?;
+                body_settled = settle_noedit(&named, body, &before)?;
+                &body_settled
+            }
+        };
+
         // gaps8 #73: an audited update reads the rows it is about to change, through the
         // open tx (the same pre-image `update_json` reads on the pool).
         let audit_before = if self.meta.audited {
@@ -3482,6 +3672,20 @@ impl<'a> DynQuerySet<'a> {
         let mut value_errors = crate::orm::validation::validate_numeric_bounds(self.meta, body);
         value_errors.extend(crate::orm::validation::validate_text_format(
             self.meta, body,
+        ));
+        // A file value the write rules refuse is judged against what the rows hold now:
+        // sending the stored value back unchanged is not a new value. The rows are read
+        // (through the tx) only when the body carries such a value.
+        let stored_links = if crate::orm::validation::file_values_need_stored_rows(self.meta, body)
+        {
+            Some(audit_snapshot_in_tx(self.meta, &self.live_where_clauses(), tx).await?)
+        } else {
+            None
+        };
+        value_errors.extend(crate::orm::validation::validate_file_values(
+            self.meta,
+            body,
+            stored_links.as_deref(),
         ));
         let skip = errored_field_names(&structural, &value_errors);
 
@@ -3755,6 +3959,20 @@ impl<'a> DynQuerySet<'a> {
                 None => body,
             };
 
+        // Phase -0.5 (gaps8 #104) — a `noedit` column is read-only once the row exists. One keyed
+        // read of the rows this update will change, and only when the body names such a column.
+        let body_settled: serde_json::Map<String, serde_json::Value>;
+        let body: &serde_json::Map<String, serde_json::Value> = {
+            let named = noedit_named(self.meta, body);
+            if named.is_empty() {
+                body
+            } else {
+                let before = audit_snapshot(self.meta, &self.live_where_clauses()).await?;
+                body_settled = settle_noedit(&named, body, &before)?;
+                &body_settled
+            }
+        };
+
         // Phase 0 — pre-DB validation. Update-shape: required-
         // field check only complains about EXPLICIT blanks
         // (preserving the partial-update contract); FK existence
@@ -3774,6 +3992,20 @@ impl<'a> DynQuerySet<'a> {
         let mut value_errors = crate::orm::validation::validate_numeric_bounds(self.meta, body);
         value_errors.extend(crate::orm::validation::validate_text_format(
             self.meta, body,
+        ));
+        // A file value the write rules refuse is judged against what the rows hold now:
+        // sending the stored value back unchanged is not a new value. The rows are read
+        // only when the body carries such a value.
+        let stored_links = if crate::orm::validation::file_values_need_stored_rows(self.meta, body)
+        {
+            Some(audit_snapshot(self.meta, &self.live_where_clauses()).await?)
+        } else {
+            None
+        };
+        value_errors.extend(crate::orm::validation::validate_file_values(
+            self.meta,
+            body,
+            stored_links.as_deref(),
         ));
         let skip = errored_field_names(&structural, &value_errors);
 
@@ -5896,6 +6128,90 @@ fn normalise_insert_body(
     Some(owned)
 }
 
+/// What an update that CHANGES a `noedit` column is told (gaps8 #104). The admin API words its
+/// own refusal the same way, so a client sees one sentence on every surface.
+const NOEDIT_UPDATE_REFUSED: &str = "This field cannot be changed after it is created.";
+
+/// The value a write of `json` to `col` would store, in a form two of them can be compared in:
+/// trimmed / lowercased as the column declares, then coerced to the column's type. `None` when it
+/// cannot be coerced (the write path reports that error itself).
+fn comparable_value(col: &Column, json: &serde_json::Value) -> Option<SeaValue> {
+    let normalized = normalize_json_for_col(col, json);
+    let json = normalized.as_ref().unwrap_or(json);
+    crate::orm::write::json_to_sea_value(
+        col.ty,
+        json,
+        col.nullable,
+        &col.name,
+        fk_target_pk_sql_type(col),
+    )
+    .ok()
+}
+
+/// True when writing `supplied` to `col` would leave it holding what `stored` already is, judged
+/// after the same normalisation the write applies (`trim`, `lowercase`) and the same coercion to
+/// the column's type, so `"  ADA "` is the stored `"ada"` and `5` is the stored `"5"`. This is
+/// how an update tells "echoing the record back" from "changing a `noedit` column" (gaps8 #104).
+/// A value that cannot be coerced is never "unchanged".
+pub fn stored_value_unchanged(
+    col: &Column,
+    supplied: &serde_json::Value,
+    stored: &serde_json::Value,
+) -> bool {
+    match (
+        comparable_value(col, supplied),
+        comparable_value(col, stored),
+    ) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// The `noedit` columns `body` names: the ones an update may only leave as they are.
+fn noedit_named<'m>(
+    meta: &'m crate::migrate::ModelMeta,
+    body: &serde_json::Map<String, serde_json::Value>,
+) -> Vec<&'m Column> {
+    meta.fields
+        .iter()
+        .filter(|c| c.refuses_update() && body.contains_key(&c.name))
+        .collect()
+}
+
+/// Settle the `noedit` columns of an update (gaps8 #104). `before` is the rows the update will
+/// change. A named column whose value equals the stored one in every row is an echo and is
+/// dropped from the body (a no-op); one that differs in any row is a refusal, by name, and the
+/// whole write is refused with it. No rows to compare means nothing to protect: the update
+/// changes nothing either, so the echoes are simply dropped.
+fn settle_noedit(
+    named: &[&Column],
+    body: &serde_json::Map<String, serde_json::Value>,
+    before: &[serde_json::Map<String, serde_json::Value>],
+) -> Result<serde_json::Map<String, serde_json::Value>, crate::orm::write::WriteError> {
+    let mut settled = body.clone();
+    let mut refused: Vec<crate::orm::write::WriteError> = Vec::new();
+    for col in named {
+        let supplied = &body[&col.name];
+        let changed = before.iter().any(|row| {
+            let stored = row.get(&col.name).unwrap_or(&serde_json::Value::Null);
+            !stored_value_unchanged(col, supplied, stored)
+        });
+        if changed {
+            refused.push(crate::orm::write::WriteError::Validator {
+                field: col.name.clone(),
+                message: NOEDIT_UPDATE_REFUSED.to_string(),
+            });
+        } else {
+            settled.remove(&col.name);
+        }
+    }
+    match refused.len() {
+        0 => Ok(settled),
+        1 => Err(refused.remove(0)),
+        _ => Err(crate::orm::write::WriteError::Multiple { errors: refused }),
+    }
+}
+
 /// Update-path twin of [`normalise_insert_body`]: strip `noform` and
 /// unauthorized-`privileged` columns, then derive `slug_from` with the update
 /// guard. Shared by `update_json` and `update_json_in_tx` so both honour the
@@ -6316,6 +6632,7 @@ mod tests {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,
@@ -6428,4 +6745,78 @@ mod tests {
             Some(SeaValue::String(Some("7".to_string())))
         );
     }
+}
+
+/// One alternative in [`DynQuerySet::search_or_in`]'s `OR` group.
+#[derive(Debug, Clone, Copy)]
+pub enum SearchMatch<'a> {
+    /// `column IN (values)`.
+    In {
+        /// The column on this queryset's model.
+        column: &'a str,
+        /// The keys the term resolved to.
+        values: &'a [String],
+    },
+    /// `scope_column = scope_value AND column IN (values)`: keys that only mean
+    /// something together with another column (a record's primary keys, which
+    /// are only unique within their own table).
+    InWhere {
+        /// The column the keys are matched in.
+        column: &'a str,
+        /// The keys the term resolved to.
+        values: &'a [String],
+        /// The column that scopes them.
+        scope_column: &'a str,
+        /// Its value.
+        scope_value: &'a str,
+    },
+}
+
+/// A form write, built but not run (gaps8 #115): the statement (`None` when
+/// no column is written), the columns it writes, the client-supplied values
+/// as JSON for the shared pre-write checks, and the values that did not parse.
+struct FormPlan<Q> {
+    stmt: Option<Q>,
+    written: Vec<String>,
+    checked: serde_json::Map<String, serde_json::Value>,
+    coercion: Vec<WriteError>,
+}
+
+/// Which shape of pre-write check a form write gets.
+#[derive(Clone, Copy)]
+enum FormWrite {
+    Create,
+    Update,
+}
+
+/// A form field's text as the JSON value the shared validators read (gaps8
+/// #115): blank on a nullable column is null, a number on a numeric column is
+/// a number (so bounds apply), anything else stays the text the client sent;
+/// a value that does not parse is the coercion step's to refuse.
+fn form_value_for_checks(col: &crate::migrate::Column, raw: &str) -> serde_json::Value {
+    use serde_json::Value;
+    if raw.is_empty() && col.nullable {
+        return Value::Null;
+    }
+    let trimmed = raw.trim();
+    match col.ty {
+        // A foreign key's id is a number when it reads as one, as a JSON client
+        // sends it; the existence check looks it up the same either way.
+        SqlType::SmallInt | SqlType::Integer | SqlType::BigInt | SqlType::ForeignKey => {
+            if let Ok(n) = trimmed.parse::<i64>() {
+                return Value::from(n);
+            }
+        }
+        SqlType::Real | SqlType::Double => {
+            if let Some(n) = trimmed
+                .parse::<f64>()
+                .ok()
+                .and_then(serde_json::Number::from_f64)
+            {
+                return Value::Number(n);
+            }
+        }
+        _ => {}
+    }
+    Value::String(raw.to_string())
 }

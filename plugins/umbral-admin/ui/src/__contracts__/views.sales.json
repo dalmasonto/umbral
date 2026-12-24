@@ -17,6 +17,7 @@
             "filters": [],
             "key": "ct_revenue",
             "kind": "card",
+            "section": null,
             "span": {
               "cols": 3,
               "rows": 1
@@ -31,6 +32,7 @@
             "filters": [],
             "key": "ct_orders",
             "kind": "card",
+            "section": null,
             "span": {
               "cols": 3,
               "rows": 1
@@ -52,6 +54,7 @@
             "filters": [],
             "key": "ct_refunds",
             "kind": "card",
+            "section": null,
             "span": {
               "cols": 3,
               "rows": 1

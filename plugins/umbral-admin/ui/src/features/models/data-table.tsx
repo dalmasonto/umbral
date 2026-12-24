@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Icon } from "@/components/icon";
 import { TEXT_LINK } from "@/components/entity-link";
@@ -8,7 +8,8 @@ import type { ListColumn } from "@/lib/api-types";
 import { MD_UP, useMediaQuery } from "@/lib/use-media-query";
 import { cn } from "@/lib/utils";
 import { isSelected, type Selection } from "@/features/models/selection";
-import type { Density } from "@/features/models/table-prefs";
+import { useScrollEdges } from "@/features/models/use-scroll-edges";
+import type { Density } from "@/lib/api-types";
 
 export type SortState = { key: string | null; order: "asc" | "desc" };
 export type Row = Record<string, unknown>;
@@ -19,6 +20,11 @@ export interface DataTableProps {
   rows: Row[];
   pk: string;
   selection: Selection;
+  /**
+   * Whether rows can be ticked. A list offers it only when there is something to do to several rows at once (`bulkActionsFor`): a read-only
+   * model, or a person who may only view, would get tick boxes that lead to a bar offering "Clear". Defaults to true.
+   */
+  selectable?: boolean;
   sort: SortState;
   /** Asked for the next sort of a column; the table does not sort, the server does. */
   onSort: (key: string) => void;
@@ -57,19 +63,22 @@ function SortIcon({ active, order }: { active: boolean; order: "asc" | "desc" })
 /** Below `md` a row is a card: the same checkbox and actions menu, the first column as its title, one choice as a badge, then a few details. */
 function CardList(props: DataTableProps & { pageSelected: boolean; someSelected: boolean; onOpenRow: (row: Row) => (event: MouseEvent) => void; onKeyRow: (row: Row) => (event: KeyboardEvent) => void }) {
   const { columns, rows, pk, selection, stale, activeId, caption } = props;
+  const selectable = props.selectable ?? true;
   const [first, ...others] = columns;
   const badge = others.find((column) => column.kind === "select");
   const details = others.filter((column) => column !== badge && column.kind !== "json").slice(0, 4);
   return (
     <div className={cn("transition-opacity", stale && "opacity-60")} aria-busy={stale || undefined}>
-      <label className="flex items-center gap-2.5 bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground">
-        <Checkbox
-          aria-label="Select all rows on this page"
-          checked={props.pageSelected ? true : props.someSelected ? "indeterminate" : false}
-          onCheckedChange={() => props.onTogglePage()}
-        />
-        {caption}
-      </label>
+      {selectable && (
+        <label className="flex items-center gap-2.5 bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground">
+          <Checkbox
+            aria-label="Select all rows on this page"
+            checked={props.pageSelected ? true : props.someSelected ? "indeterminate" : false}
+            onCheckedChange={() => props.onTogglePage()}
+          />
+          {caption}
+        </label>
+      )}
       <ul aria-label={caption}>
         {rows.map((row) => {
           const id = String(row[pk]);
@@ -80,6 +89,8 @@ function CardList(props: DataTableProps & { pageSelected: boolean; someSelected:
           return (
             <li
               key={id}
+              data-row
+              data-row-id={id}
               tabIndex={0}
               data-state={selected ? "selected" : undefined}
               aria-current={activeId === id ? "true" : undefined}
@@ -92,10 +103,10 @@ function CardList(props: DataTableProps & { pageSelected: boolean; someSelected:
               )}
             >
               <div className="flex items-center gap-2.5">
-                <Checkbox aria-label={`Select ${props.rowLabel(row)}`} checked={selected} onCheckedChange={() => props.onToggleRow(id)} />
+                {selectable && <Checkbox aria-label={`Select ${props.rowLabel(row)}`} checked={selected} onCheckedChange={() => props.onToggleRow(id)} />}
                 <div className="min-w-0 flex-1 text-sm font-medium">
                   {link ? (
-                    <Link to={href} className={TEXT_LINK}>
+                    <Link to={href} data-row-name className={TEXT_LINK}>
                       {title}
                     </Link>
                   ) : (
@@ -106,7 +117,7 @@ function CardList(props: DataTableProps & { pageSelected: boolean; someSelected:
                 {props.renderRowActions?.(row)}
               </div>
               {details.length > 0 && (
-                <dl className="grid grid-cols-2 gap-x-3 gap-y-1 pl-6 text-xs">
+                <dl className={cn("grid grid-cols-2 gap-x-3 gap-y-1 text-xs", selectable && "pl-6")}>
                   {details.map((column) => (
                     <div key={column.key} className="min-w-0">
                       <dt className="text-muted-foreground">{column.label}</dt>
@@ -123,12 +134,32 @@ function CardList(props: DataTableProps & { pageSelected: boolean; someSelected:
   );
 }
 
+/**
+ * What a pinned cell wears. It is opaque (the card colour) so the columns that scroll under it do not show through, and it
+ * takes on its row's tint (hover, selected, open) by mixing that tint into the card colour, since the row's own tint is
+ * translucent and a cell's background would otherwise hide it.
+ */
+const PINNED =
+  "sticky z-10 bg-card group-hover/row:bg-[color-mix(in_oklab,var(--card),var(--muted)_50%)] group-data-[state=selected]/row:bg-muted group-aria-[current=true]/row:bg-[color-mix(in_oklab,var(--card),var(--accent)_60%)]";
+/** The checkbox column is this wide, and the first column is pinned right after it. */
+const CHECKBOX_WIDTH = "w-10 min-w-10 max-w-10";
+/**
+ * The actions column holds two 28px buttons (the pencil and the "⋯", `ROW_ACTION_BUTTON`) between two 8px paddings: 72px, in 80.
+ * Any narrower and the last button hangs out of the pinned cell, past the table's edge, where a click lands on the page behind.
+ */
+export const ACTIONS_WIDTH = "w-20 min-w-20 max-w-20";
+
 export function DataTable(props: DataTableProps) {
   const { columns, rows, pk, selection, sort, density, stale, activeId, caption } = props;
+  const selectable = props.selectable ?? true;
+  // The first column is pinned after the checkbox column (40px), or at the edge when there is none.
+  const firstLeft = selectable ? "left-10" : "left-0";
   const wide = useMediaQuery(MD_UP);
   const pageSelected = props.pageIds.length > 0 && props.pageIds.every((id) => isSelected(selection, id));
   const someSelected = !pageSelected && props.pageIds.some((id) => isSelected(selection, id));
   const cellPad = density === "compact" ? "py-1.5" : "py-3";
+  const tableRef = useRef<HTMLTableElement>(null);
+  const edges = useScrollEdges(tableRef, '[data-slot="table-container"]');
 
   const openFromClick = (row: Row) => (event: MouseEvent) => {
     if ((event.target as HTMLElement).closest(INTERACTIVE)) return;
@@ -152,23 +183,25 @@ export function DataTable(props: DataTableProps) {
 
   return (
     <div className={cn("overflow-x-auto transition-opacity", stale && "opacity-60")} aria-busy={stale || undefined}>
-      <Table>
+      <Table ref={tableRef}>
         <caption className="sr-only">{caption}</caption>
         <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            <TableHead className="w-10">
-              <Checkbox
-                aria-label="Select all rows on this page"
-                checked={pageSelected ? true : someSelected ? "indeterminate" : false}
-                onCheckedChange={() => props.onTogglePage()}
-              />
-            </TableHead>
-            {columns.map((column) => {
+          <TableRow className="group/row hover:bg-transparent">
+            {selectable && (
+              <TableHead className={cn(CHECKBOX_WIDTH, "sticky left-0 z-10 bg-card")}>
+                <Checkbox
+                  aria-label="Select all rows on this page"
+                  checked={pageSelected ? true : someSelected ? "indeterminate" : false}
+                  onCheckedChange={() => props.onTogglePage()}
+                />
+              </TableHead>
+            )}
+            {columns.map((column, index) => {
               const active = sort.key === column.key;
               return (
                 <TableHead
                   key={column.key}
-                  className={cn("whitespace-nowrap", ALIGN[column.align])}
+                  className={cn("whitespace-nowrap", ALIGN[column.align], index === 0 && cn("sticky z-10 bg-card", firstLeft, edges.start && "border-r border-border"))}
                   aria-sort={active ? (sort.order === "asc" ? "ascending" : "descending") : column.sortable ? "none" : undefined}
                 >
                   {column.sortable ? (
@@ -190,7 +223,7 @@ export function DataTable(props: DataTableProps) {
               );
             })}
             {props.renderRowActions && (
-              <TableHead className="w-10">
+              <TableHead className={cn(ACTIONS_WIDTH, "sticky right-0 z-10 bg-card", edges.end && "border-l border-border")}>
                 <span className="sr-only">Actions</span>
               </TableHead>
             )}
@@ -203,29 +236,33 @@ export function DataTable(props: DataTableProps) {
             return (
               <TableRow
                 key={id}
+                data-row
+                data-row-id={id}
                 tabIndex={0}
                 data-state={selected ? "selected" : undefined}
                 aria-current={activeId === id ? "true" : undefined}
                 aria-label={props.rowLabel(row)}
-                className={cn("cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", activeId === id && "bg-accent/60")}
+                className={cn("group/row cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", activeId === id && "bg-accent/60")}
                 onClick={openFromClick(row)}
                 onKeyDown={openFromKey(row)}
               >
-                <TableCell className={cellPad}>
-                  <Checkbox
-                    aria-label={`Select ${props.rowLabel(row)}`}
-                    checked={selected}
-                    onCheckedChange={() => props.onToggleRow(id)}
-                  />
-                </TableCell>
+                {selectable && (
+                  <TableCell className={cn(cellPad, CHECKBOX_WIDTH, PINNED, "left-0")}>
+                    <Checkbox
+                      aria-label={`Select ${props.rowLabel(row)}`}
+                      checked={selected}
+                      onCheckedChange={() => props.onToggleRow(id)}
+                    />
+                  </TableCell>
+                )}
                 {columns.map((column, index) => {
                   const content = props.renderCell(row, column);
                   const href = props.rowHref?.(row);
                   const wrap = index === 0 && href !== undefined && LINKABLE_KINDS.has(column.kind) && row[column.key] != null;
                   return (
-                    <TableCell key={column.key} className={cn(cellPad, ALIGN[column.align])}>
+                    <TableCell key={column.key} className={cn(cellPad, ALIGN[column.align], index === 0 && cn(PINNED, firstLeft, edges.start && "border-r border-border"))}>
                       {wrap ? (
-                        <Link to={href} className={cn(TEXT_LINK, "font-medium")}>
+                        <Link to={href} data-row-name className={cn(TEXT_LINK, "font-medium")}>
                           {content}
                         </Link>
                       ) : (
@@ -234,7 +271,9 @@ export function DataTable(props: DataTableProps) {
                     </TableCell>
                   );
                 })}
-                {props.renderRowActions && <TableCell className={cn(cellPad, "text-right")}>{props.renderRowActions(row)}</TableCell>}
+                {props.renderRowActions && (
+                  <TableCell className={cn(cellPad, "text-right", ACTIONS_WIDTH, PINNED, "right-0", edges.end && "border-l border-border")}>{props.renderRowActions(row)}</TableCell>
+                )}
               </TableRow>
             );
           })}

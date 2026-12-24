@@ -15,19 +15,14 @@
 //!     default_span: Span { cols: 3, rows: 1 },
 //!     permission:   None,
 //!     data:         WidgetDataFn::new(|_user| async move {
-//!         WidgetPayload::Kpi(KpiPayload {
-//!             value:     "42".to_string(),
-//!             unit:      None,
-//!             delta:     None,
-//!             sparkline: None,
-//!         })
+//!         WidgetPayload::Kpi(KpiPayload::new("42"))
 //!     }),
 //! });
 //! ```
 //!
 //! ## Endpoint contract
 //!
-//! - `GET /admin/api/dashboard/catalog` — `[{key, title, kind, default_span, filters}]`
+//! - `GET /admin/api/dashboard/catalog` — `[{key, title, kind, default_span, span, section, filters}]`
 //! - `GET /admin/api/dashboard/layout`  — user's saved layout or default
 //! - `PUT /admin/api/dashboard/layout`  — save user's layout
 //! - `GET /admin/api/dashboard/widgets/{key}/data` — typed payload JSON
@@ -135,7 +130,21 @@ impl WidgetKind {
 // =========================================================================
 
 /// KPI card payload.
+///
+/// `#[non_exhaustive]`: build it with [`KpiPayload::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = KpiPayload::new("42").unit("rows").delta(5.0).sparkline([1.0, 2.0, 3.0]);
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = KpiPayload { value: String::new(), unit: None, delta: None, sparkline: None };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct KpiPayload {
     /// The primary metric value (displayed large).
     pub value: String,
@@ -145,6 +154,37 @@ pub struct KpiPayload {
     pub delta: Option<f64>,
     /// Optional sparkline data points (values only; x is implicit index).
     pub sparkline: Option<Vec<f64>>,
+}
+
+impl KpiPayload {
+    /// A KPI with just its primary value. The value is shown as it is given: format it first
+    /// ([`humanize_number`] / [`format_thousands`]).
+    pub fn new(value: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            unit: None,
+            delta: None,
+            sparkline: None,
+        }
+    }
+
+    /// The unit label shown beside the value, e.g. `"rows"` or `"MB"`.
+    pub fn unit(mut self, unit: impl Into<String>) -> Self {
+        self.unit = Some(unit.into());
+        self
+    }
+
+    /// The change since the last period as a signed percentage; positive is up.
+    pub fn delta(mut self, percent: f64) -> Self {
+        self.delta = Some(percent);
+        self
+    }
+
+    /// A trend trail drawn under the value: the values only, `x` is the index.
+    pub fn sparkline(mut self, points: impl IntoIterator<Item = f64>) -> Self {
+        self.sparkline = Some(points.into_iter().collect());
+        self
+    }
 }
 
 // =========================================================================
@@ -192,6 +232,28 @@ pub struct CardPayload {
     /// trail visually. Keep the series small (7–30 points) —
     /// anything denser turns into noise at sparkline scale.
     pub sparkline: Option<Vec<f64>>,
+    /// The screen this card opens: a local path, from [`crate::admin_model_url`] or
+    /// [`crate::admin_system_url`]. A client draws the card's title as the link. Left
+    /// out of the JSON when unset, so an ordinary card's wire shape is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
+    /// When the card has no number to show: [`CardState::Unreadable`] (its source could not
+    /// be read) or [`CardState::Uncountable`] (its source cannot say). The client draws a
+    /// muted dash and its own sentence for the state, and `value` is ignored. Left out of the
+    /// JSON when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<CardState>,
+}
+
+/// Why a [`CardPayload`] has no number. The wording is the client's, so a sentence lives in
+/// one place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CardState {
+    /// The source failed when it was read (the cause is in the server log).
+    Unreadable,
+    /// The source works but cannot count (a session store that keeps no record).
+    Uncountable,
 }
 
 impl CardPayload {
@@ -207,7 +269,21 @@ impl CardPayload {
             delta_percent: None,
             delta_label: None,
             sparkline: None,
+            href: None,
+            state: None,
         }
+    }
+
+    /// Make the card's title a link to a local path.
+    pub fn href(mut self, url: impl Into<String>) -> Self {
+        self.href = Some(url.into());
+        self
+    }
+
+    /// Say why the card has no number. See [`CardPayload::state`].
+    pub fn state(mut self, state: CardState) -> Self {
+        self.state = Some(state);
+        self
     }
 
     pub fn unit(mut self, unit: impl Into<String>) -> Self {
@@ -336,36 +412,202 @@ pub fn format_thousands(n: f64) -> String {
 }
 
 /// One data series for Line or Bar charts.
+///
+/// `#[non_exhaustive]`: build it with [`Series::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = Series::new("Orders", vec![ChartPoint::new("Mon", 3.0)]);
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = Series { name: String::new(), points: Vec::new() };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Series {
     pub name: String,
     pub points: Vec<ChartPoint>,
 }
 
+impl Series {
+    /// A named series of points.
+    pub fn new(name: impl Into<String>, points: Vec<ChartPoint>) -> Self {
+        Self {
+            name: name.into(),
+            points,
+        }
+    }
+}
+
 /// X/Y data point. X is a string for flexible labeling.
+///
+/// `#[non_exhaustive]`: build it with [`ChartPoint::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = ChartPoint::new("Mon", 3.0);
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = ChartPoint { x: String::new(), y: 0.0 };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ChartPoint {
     pub x: String,
     pub y: f64,
 }
 
+impl ChartPoint {
+    /// One point: `x` is its label (a date, a category), `y` its value.
+    pub fn new(x: impl Into<String>, y: f64) -> Self {
+        Self { x: x.into(), y }
+    }
+}
+
+/// `skip_serializing_if` for a flag that is only on the wire when it is on.
+fn is_false(flag: &bool) -> bool {
+    !*flag
+}
+
 /// Line chart payload.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Build it with [`LinePayload::new`] and the chained setters. It is `#[non_exhaustive]`, so
+/// the next optional field costs your widget nothing.
+///
+/// `#[non_exhaustive]`: build it with [`LinePayload::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = LinePayload::new(vec![]).x_type("date").area();
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = LinePayload { ..Default::default() };
+/// ```
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LinePayload {
     pub series: Vec<Series>,
     /// Describes what `x` represents; e.g. "date", "category".
     pub x_type: String,
+    /// Fill under the line, drawn as an area chart. Left out of the JSON when `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub area: bool,
+}
+
+impl LinePayload {
+    /// A line chart of `series`. Say what `x` is with [`Self::x_type`].
+    pub fn new(series: Vec<Series>) -> Self {
+        Self {
+            series,
+            ..Self::default()
+        }
+    }
+
+    /// What `x` represents: `"date"`, `"category"`.
+    pub fn x_type(mut self, x_type: impl Into<String>) -> Self {
+        self.x_type = x_type.into();
+        self
+    }
+
+    /// Draw the line as an area chart.
+    pub fn area(mut self) -> Self {
+        self.area = true;
+        self
+    }
 }
 
 /// Bar chart payload (same shape as Line).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Build it with [`BarPayload::new`] and the chained setters. It is `#[non_exhaustive]`.
+///
+/// `#[non_exhaustive]`: build it with [`BarPayload::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = BarPayload::new(vec![]).x_type("category").horizontal();
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = BarPayload { ..Default::default() };
+/// ```
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct BarPayload {
     pub series: Vec<Series>,
     pub x_type: String,
+    /// Draw the bars sideways, one per row: the shape for a list of categories with long
+    /// labels. Left out of the JSON when `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub horizontal: bool,
+    /// Optional footer link target: a local path, as on [`TablePayload::view_all_url`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_all_url: Option<String>,
+    /// What the footer link says. Left out when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_all_label: Option<String>,
+}
+
+impl BarPayload {
+    /// A bar chart of `series`. Say what `x` is with [`Self::x_type`].
+    pub fn new(series: Vec<Series>) -> Self {
+        Self {
+            series,
+            ..Self::default()
+        }
+    }
+
+    /// What `x` represents: `"date"`, `"category"`.
+    pub fn x_type(mut self, x_type: impl Into<String>) -> Self {
+        self.x_type = x_type.into();
+        self
+    }
+
+    /// Draw the bars sideways.
+    pub fn horizontal(mut self) -> Self {
+        self.horizontal = true;
+        self
+    }
+
+    /// Footer link target: a local path.
+    pub fn view_all_url(mut self, url: impl Into<String>) -> Self {
+        self.view_all_url = Some(url.into());
+        self
+    }
+
+    /// What the footer link says.
+    pub fn view_all_label(mut self, label: impl Into<String>) -> Self {
+        self.view_all_label = Some(label.into());
+        self
+    }
 }
 
 /// One slice of a donut chart.
+///
+/// `#[non_exhaustive]`: build it with [`DonutSlice::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = DonutSlice::new("Paid", 12.0).color("#16a34a");
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = DonutSlice { label: String::new(), value: 0.0, color: None };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DonutSlice {
     pub label: String,
     pub value: f64,
@@ -373,6 +615,23 @@ pub struct DonutSlice {
     /// `None` falls back to the chart's default palette.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+}
+
+impl DonutSlice {
+    /// One slice: its label and its value. The chart works out each slice's share.
+    pub fn new(label: impl Into<String>, value: f64) -> Self {
+        Self {
+            label: label.into(),
+            value,
+            color: None,
+        }
+    }
+
+    /// An explicit color (CSS hex / rgb / token name) instead of the chart's palette.
+    pub fn color(mut self, color: impl Into<String>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
 }
 
 /// Donut chart payload — categorical breakdown summing to 100%.
@@ -403,7 +662,21 @@ impl DonutPayload {
 }
 
 /// One arc of a [`RadialPayload`] gauge — a labeled 0–100% value.
+///
+/// `#[non_exhaustive]`: build it with [`RadialTrack::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = RadialTrack::new("Quota", 73.0).color("#2563eb");
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = RadialTrack { label: String::new(), value: 0.0, color: None };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RadialTrack {
     pub label: String,
     /// Percent in `[0, 100]`. The `RadialPayload` constructors clamp
@@ -413,6 +686,24 @@ pub struct RadialTrack {
     /// `None` falls back to the chart's default palette.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+}
+
+impl RadialTrack {
+    /// One arc: its label and its percent. The value is kept as given; the
+    /// [`RadialPayload`] constructors are what clamp it into `[0, 100]`.
+    pub fn new(label: impl Into<String>, value: f64) -> Self {
+        Self {
+            label: label.into(),
+            value,
+            color: None,
+        }
+    }
+
+    /// An explicit arc color (CSS hex / rgb / token name) instead of the chart's palette.
+    pub fn color(mut self, color: impl Into<String>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
 }
 
 /// Radial gauge payload — one or more 0–100% tracks rendered as
@@ -428,6 +719,33 @@ pub struct RadialTrack {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RadialPayload {
     pub tracks: Vec<RadialTrack>,
+    /// A line under the gauge that says what the number means ("All caught up",
+    /// "2 waiting"), with the tone that picks its icon. Left out of the JSON when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<WidgetStatus>,
+    /// Optional footer link, as on [`TablePayload::view_all_url`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_all_url: Option<String>,
+    /// What the footer link says ("Open databases"). Left out when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_all_label: Option<String>,
+}
+
+/// How a status line reads: a check (`Ok`), a warning icon (`Warning`) or an alert icon
+/// (`Error`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StatusTone {
+    Ok,
+    Warning,
+    Error,
+}
+
+/// A short line of text with the tone that picks its icon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WidgetStatus {
+    pub tone: StatusTone,
+    pub text: String,
 }
 
 impl RadialPayload {
@@ -442,7 +760,31 @@ impl RadialPayload {
                     ..t
                 })
                 .collect(),
+            status: None,
+            view_all_url: None,
+            view_all_label: None,
         }
+    }
+
+    /// Add the line under the gauge, with the tone that picks its icon.
+    pub fn status(mut self, tone: StatusTone, text: impl Into<String>) -> Self {
+        self.status = Some(WidgetStatus {
+            tone,
+            text: text.into(),
+        });
+        self
+    }
+
+    /// Footer link target: a local path.
+    pub fn view_all_url(mut self, url: impl Into<String>) -> Self {
+        self.view_all_url = Some(url.into());
+        self
+    }
+
+    /// What the footer link says.
+    pub fn view_all_label(mut self, label: impl Into<String>) -> Self {
+        self.view_all_label = Some(label.into());
+        self
     }
 
     /// A single-track gauge — the common case (one big ring with the
@@ -493,7 +835,21 @@ fn clamp_percent(v: f64) -> f64 {
 }
 
 /// One cell in a [`HeatmapRow`] — an x-axis bucket and its magnitude.
+///
+/// `#[non_exhaustive]`: build it with [`HeatmapCell::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = HeatmapCell::new("09", 4.0);
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = HeatmapCell { x: String::new(), y: 0.0 };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct HeatmapCell {
     /// X-axis label for this cell (e.g. an hour `"09"`, a month `"Mar"`).
     pub x: String,
@@ -501,12 +857,43 @@ pub struct HeatmapCell {
     pub y: f64,
 }
 
+impl HeatmapCell {
+    /// One cell: its x-axis label and the value that colors it.
+    pub fn new(x: impl Into<String>, y: f64) -> Self {
+        Self { x: x.into(), y }
+    }
+}
+
 /// One row (series) of a [`HeatmapPayload`] — a label plus its cells
 /// across the shared x-axis.
+///
+/// `#[non_exhaustive]`: build it with [`HeatmapRow::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = HeatmapRow::new("Mon", vec![HeatmapCell::new("09", 4.0)]);
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = HeatmapRow { name: String::new(), cells: Vec::new() };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct HeatmapRow {
     pub name: String,
     pub cells: Vec<HeatmapCell>,
+}
+
+impl HeatmapRow {
+    /// One row: its label and its cells across the shared x-axis.
+    pub fn new(name: impl Into<String>, cells: Vec<HeatmapCell>) -> Self {
+        Self {
+            name: name.into(),
+            cells,
+        }
+    }
 }
 
 /// Heatmap payload — a 2-D grid of cells colored by magnitude
@@ -574,7 +961,21 @@ impl HeatmapPayload {
 }
 
 /// One row of a [`ProgressPayload`] — a labeled horizontal bar.
+///
+/// `#[non_exhaustive]`: build it with [`ProgressItem::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = ProgressItem::new("Pro", "48,200", 100.0).color("#2563eb");
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = ProgressItem { label: String::new(), display: String::new(), percent: 0.0, color: None };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ProgressItem {
     pub label: String,
     /// Pre-formatted value shown at the right of the row (the
@@ -587,6 +988,25 @@ pub struct ProgressItem {
     /// Optional explicit bar color (CSS hex / rgb / token name).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+}
+
+impl ProgressItem {
+    /// One bar: its label, the text shown at its right (taken verbatim), and how full it is,
+    /// `0` to `100`.
+    pub fn new(label: impl Into<String>, display: impl Into<String>, percent: f64) -> Self {
+        Self {
+            label: label.into(),
+            display: display.into(),
+            percent,
+            color: None,
+        }
+    }
+
+    /// An explicit bar color (CSS hex / rgb / token name).
+    pub fn color(mut self, color: impl Into<String>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
 }
 
 /// Progress-bar list payload — a ranked set of labeled horizontal bars,
@@ -668,11 +1088,75 @@ impl ProgressPayload {
     }
 }
 
+/// What a table column holds, so a client can lay it out without guessing from the
+/// values: a text column takes the room that is left over and is cut with an ellipsis,
+/// a number is aligned to the right, a status or a date keeps its whole width, and a
+/// money amount is aligned like a number. The default is [`ColumnKind::Text`], which is
+/// what every column was before a column could say.
+///
+/// Sent as `"text" | "number" | "status" | "date" | "money"`. More kinds may follow,
+/// so match on it with a wildcard arm.
+///
+/// The kind says what a string cannot: a status, a date, an amount. It does not turn a
+/// number into text. **A cell whose JSON value is a number is drawn as a number (right
+/// aligned, tabular, never cut) whatever its column's kind**, so a widget that never
+/// sets kinds still gets its numbers right; only the strings it sends stay `Text`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum ColumnKind {
+    /// Prose or a name: shares the leftover width and is cut.
+    #[default]
+    Text,
+    /// A count or a measure: aligned to the right.
+    Number,
+    /// A short state ("paid", "draft"): never wraps, never cut.
+    Status,
+    /// A date or a time: never wraps, never cut. Send a moment as an RFC 3339 instant
+    /// (`2026-12-23T13:16:01Z`), not as text already formatted: the admin writes it in the
+    /// viewer's own time zone, which only the browser knows.
+    Date,
+    /// An amount of money: aligned to the right like a number.
+    Money,
+}
+
 /// Table widget column descriptor.
+///
+/// Build it with [`TableColumn::new`] and the chainable setters. The struct is
+/// `#[non_exhaustive]`, so a field added later does not break a widget written today.
+///
+/// ```
+/// use umbral_admin::{ColumnKind, TableColumn};
+///
+/// let total = TableColumn::new("grand_total", "Total").kind(ColumnKind::Money);
+/// assert_eq!(total.kind, ColumnKind::Money);
+/// assert_eq!(TableColumn::new("name", "Name").kind, ColumnKind::Text);
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TableColumn {
     pub key: String,
     pub label: String,
+    /// What the column holds; see [`ColumnKind`]. A payload that omits it reads as text.
+    #[serde(default)]
+    pub kind: ColumnKind,
+}
+
+impl TableColumn {
+    /// A text column reading `key` from each row, headed `label`.
+    pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            kind: ColumnKind::Text,
+        }
+    }
+
+    /// Say what the column holds ([`ColumnKind`]).
+    pub fn kind(mut self, kind: ColumnKind) -> Self {
+        self.kind = kind;
+        self
+    }
 }
 
 /// Table widget payload.
@@ -686,6 +1170,10 @@ pub struct TablePayload {
     /// isn't a managed admin model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view_all_url: Option<String>,
+    /// What the footer link says ("View all users"); a client falls back to "View all"
+    /// when it is unset. Left out of the JSON when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_all_label: Option<String>,
 }
 
 impl TablePayload {
@@ -695,12 +1183,19 @@ impl TablePayload {
             columns,
             rows,
             view_all_url: None,
+            view_all_label: None,
         }
     }
 
+    /// What the footer link says. See [`TablePayload::view_all_label`].
+    pub fn view_all_label(mut self, label: impl Into<String>) -> Self {
+        self.view_all_label = Some(label.into());
+        self
+    }
+
     /// Auto-resolve the "View all" link from a `Model` type — the
-    /// admin's changelist URL for that table. Mirrors the pattern
-    /// used by `models![T, U, V]`: rename the struct's
+    /// admin's list URL for that table ([`crate::admin_model_url`]). Mirrors the
+    /// pattern used by `models![T, U, V]`: rename the struct's
     /// `#[umbral(table = "...")]` and the link follows automatically.
     ///
     /// ```rust,ignore
@@ -708,14 +1203,10 @@ impl TablePayload {
     ///     TablePayload::new(columns, rows)
     ///         .view_all_for::<Order>()
     /// )
-    /// // → "View all →" links to {admin_base}/order/
+    /// // → "View all →" links to the Order list in the admin
     /// ```
     pub fn view_all_for<T: umbral::orm::Model>(mut self) -> Self {
-        self.view_all_url = Some(format!(
-            "{}/{}/",
-            crate::branding::current().base_path,
-            T::TABLE,
-        ));
+        self.view_all_url = Some(crate::urls::admin_model_url(T::TABLE, None));
         self
     }
 
@@ -728,13 +1219,55 @@ impl TablePayload {
 }
 
 /// One item in an activity feed.
+///
+/// `#[non_exhaustive]`: build it with [`FeedItem::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = FeedItem::new("ada", "created", "note #2", "2026-12-23T10:00:00Z").object_link("/admin/notes/2");
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = FeedItem { actor: String::new(), verb: String::new(), object: String::new(), object_link: None, at: String::new() };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FeedItem {
+    /// Who did it. An empty string means nobody did: a background job, the CLI, a
+    /// migration. The client draws its own "No user" for it, so the wording is in one
+    /// place.
     pub actor: String,
     pub verb: String,
     pub object: String,
     pub object_link: Option<String>,
     pub at: String,
+}
+
+impl FeedItem {
+    /// One entry: who did it (empty for nobody: a job, the CLI), what they did, to what, and
+    /// when (the string is shown as given).
+    pub fn new(
+        actor: impl Into<String>,
+        verb: impl Into<String>,
+        object: impl Into<String>,
+        at: impl Into<String>,
+    ) -> Self {
+        Self {
+            actor: actor.into(),
+            verb: verb.into(),
+            object: object.into(),
+            object_link: None,
+            at: at.into(),
+        }
+    }
+
+    /// Make the object a link to a local path.
+    pub fn object_link(mut self, link: impl Into<String>) -> Self {
+        self.object_link = Some(link.into());
+        self
+    }
 }
 
 /// Activity feed payload.
@@ -746,6 +1279,10 @@ pub struct FeedPayload {
     /// from a `Model` via [`Self::view_all_for`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view_all_url: Option<String>,
+    /// What the footer link says ("Open audit log"); a client falls back to "View all"
+    /// when it is unset. Left out of the JSON when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_all_label: Option<String>,
 }
 
 impl FeedPayload {
@@ -754,7 +1291,14 @@ impl FeedPayload {
         Self {
             items,
             view_all_url: None,
+            view_all_label: None,
         }
+    }
+
+    /// What the footer link says. See [`FeedPayload::view_all_label`].
+    pub fn view_all_label(mut self, label: impl Into<String>) -> Self {
+        self.view_all_label = Some(label.into());
+        self
     }
 
     /// Auto-resolve the "View all" link from a `Model` type. The
@@ -764,14 +1308,10 @@ impl FeedPayload {
     /// WidgetPayload::Feed(
     ///     FeedPayload::new(items).view_all_for::<AuthUser>()
     /// )
-    /// // → "View all →" links to {admin_base}/auth_user/
+    /// // → "View all →" links to the AuthUser list in the admin
     /// ```
     pub fn view_all_for<T: umbral::orm::Model>(mut self) -> Self {
-        self.view_all_url = Some(format!(
-            "{}/{}/",
-            crate::branding::current().base_path,
-            T::TABLE,
-        ));
+        self.view_all_url = Some(crate::urls::admin_model_url(T::TABLE, None));
         self
     }
 
@@ -1175,7 +1715,7 @@ pub struct WidgetFilter {
     pub carry: String,
     /// The same fragment without the leading `&`, for a control that starts the
     /// query string rather than appending to one (a `<select>` whose own value
-    /// htmx appends via `hx-include`).
+    /// the client puts first).
     #[serde(default)]
     pub carry_lead: String,
 }
@@ -1460,8 +2000,8 @@ impl Widget {
     /// without having to re-construct the whole struct literal:
     ///
     /// ```rust,ignore
-    /// .register_widget(builtin_total_models_widget().with_span(6, 2))
-    /// .register_widget(builtin_recent_users_widget().with_span(6, 2))
+    /// .register_widget(shop_total_sales_widget().with_span(6, 2))
+    /// .register_widget(shop_new_customers_widget().with_span(6, 2))
     /// ```
     ///
     /// `cols` is clamped at the 12-col grid; `rows` is whatever
@@ -1517,9 +2057,52 @@ pub struct CatalogEntry {
     /// The size in force for this viewer: the span they saved for the widget,
     /// otherwise `default_span`. A client draws the tile from this one.
     pub span: Span,
+    /// The dashboard section the widget is declared in. A client draws one
+    /// heading per `section.index`. `None` where the entry is already listed
+    /// inside its section (a custom view's own widget list), so the entry need
+    /// not say which section it is in.
+    pub section: Option<CatalogSection>,
     /// The controls the widget declares, so a client can draw them before it
     /// has fetched a payload.
     pub filters: Vec<FilterSpec>,
+}
+
+impl CatalogEntry {
+    /// The catalog entry for `widget`, drawn at `span`, in `section` (`None` for a
+    /// widget that belongs to no dashboard section).
+    ///
+    /// This is the ONE place an entry is built, so the dashboard's catalog and a
+    /// custom view's widget list cannot describe the same widget differently.
+    /// `default_span` is always the size the widget was registered with; `span`
+    /// is the size to draw it at (the same, until a saved layout resizes it).
+    pub fn for_widget(widget: &Widget, section: Option<CatalogSection>, span: Span) -> Self {
+        Self {
+            key: widget.key,
+            title: widget.title.clone(),
+            kind: widget.kind.as_str().to_string(),
+            default_span: widget.default_span.clone(),
+            span,
+            section,
+            filters: widget
+                .effective_filters()
+                .iter()
+                .map(FilterSpec::from)
+                .collect(),
+        }
+    }
+}
+
+/// The section a [`CatalogEntry`] sits in, as the developer declared it.
+///
+/// `index` is the section's position in the order the developer declared them
+/// (the implicit "Widgets" section for `register_widget` comes last), so two
+/// sections that happen to share a title are still two groups. It is the same
+/// number for every viewer: a viewer who may not see a section sees a gap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CatalogSection {
+    pub index: usize,
+    pub title: String,
+    pub subtitle: Option<String>,
 }
 
 /// A widget filter as the catalog declares it: what the control IS, never what
@@ -1761,6 +2344,178 @@ mod tests {
         // No explicit color -> the field is skipped entirely.
         assert!(json["items"][0].get("color").is_none());
     }
+
+    #[test]
+    fn a_table_column_says_what_it_holds_and_defaults_to_text() {
+        let plain = serde_json::to_value(TableColumn::new("name", "Name")).unwrap();
+        assert_eq!(
+            plain,
+            serde_json::json!({ "key": "name", "label": "Name", "kind": "text" }),
+            "the kind is always on the wire, so a client never guesses"
+        );
+        for (kind, wire) in [
+            (ColumnKind::Text, "text"),
+            (ColumnKind::Number, "number"),
+            (ColumnKind::Status, "status"),
+            (ColumnKind::Date, "date"),
+            (ColumnKind::Money, "money"),
+        ] {
+            let column = serde_json::to_value(TableColumn::new("c", "C").kind(kind)).unwrap();
+            assert_eq!(column["kind"], wire);
+        }
+    }
+
+    #[test]
+    fn a_column_without_a_kind_reads_as_text() {
+        // A payload written before a column could say what it holds.
+        let column: TableColumn =
+            serde_json::from_value(serde_json::json!({ "key": "id", "label": "Id" })).unwrap();
+        assert_eq!(column.kind, ColumnKind::Text);
+        let unknown = serde_json::from_value::<TableColumn>(
+            serde_json::json!({ "key": "id", "label": "Id", "kind": "emoji" }),
+        );
+        assert!(
+            unknown.is_err(),
+            "a kind this build does not know is refused, not guessed"
+        );
+    }
+
+    #[test]
+    fn a_table_payload_carries_each_columns_kind() {
+        let payload = TablePayload::new(
+            vec![
+                TableColumn::new("number", "Order"),
+                TableColumn::new("status", "Status").kind(ColumnKind::Status),
+                TableColumn::new("grand_total", "Total").kind(ColumnKind::Money),
+            ],
+            Vec::new(),
+        );
+        let json = serde_json::to_value(&payload).unwrap();
+        let kinds: Vec<&str> = json["columns"]
+            .as_array()
+            .expect("columns")
+            .iter()
+            .map(|c| c["kind"].as_str().expect("kind"))
+            .collect();
+        assert_eq!(kinds, ["text", "status", "money"]);
+    }
+}
+
+#[cfg(test)]
+mod payload_constructor_tests {
+    //! The payload types a widget's data is built from are `#[non_exhaustive]` and built with
+    //! `new` + setters. What goes on the wire is what the struct literal used to put there, so
+    //! nothing the client reads changed: these pin each type's JSON, with and without its
+    //! optional parts.
+    use super::*;
+    use serde_json::json;
+
+    fn wire<T: Serialize>(value: &T) -> serde_json::Value {
+        serde_json::to_value(value).expect("serialize")
+    }
+
+    #[test]
+    fn line_and_bar_charts_read_on_the_wire_as_their_literals_did() {
+        let series = || vec![Series::new("Orders", vec![ChartPoint::new("Mon", 3.0)])];
+        let points = json!([{ "name": "Orders", "points": [{ "x": "Mon", "y": 3.0 }] }]);
+
+        assert_eq!(
+            wire(&LinePayload::new(series()).x_type("date")),
+            json!({ "series": points, "x_type": "date" }),
+            "`area` is left out when it is off"
+        );
+        assert_eq!(
+            wire(&LinePayload::new(series()).x_type("date").area()),
+            json!({ "series": points, "x_type": "date", "area": true })
+        );
+        assert_eq!(
+            wire(&BarPayload::new(series())),
+            json!({ "series": points, "x_type": "" }),
+            "an unset x_type is the empty string, as `..Default::default()` left it"
+        );
+        assert_eq!(
+            wire(
+                &BarPayload::new(series())
+                    .x_type("category")
+                    .horizontal()
+                    .view_all_url("/admin/orders")
+                    .view_all_label("All orders")
+            ),
+            json!({
+                "series": points,
+                "x_type": "category",
+                "horizontal": true,
+                "view_all_url": "/admin/orders",
+                "view_all_label": "All orders",
+            })
+        );
+    }
+
+    #[test]
+    fn a_kpi_reads_on_the_wire_as_its_literal_did() {
+        assert_eq!(
+            wire(&KpiPayload::new("9")),
+            json!({ "value": "9", "unit": null, "delta": null, "sparkline": null })
+        );
+        assert_eq!(
+            wire(
+                &KpiPayload::new("42")
+                    .unit("rows")
+                    .delta(-5.5)
+                    .sparkline([1.0, 2.0])
+            ),
+            json!({ "value": "42", "unit": "rows", "delta": -5.5, "sparkline": [1.0, 2.0] })
+        );
+    }
+
+    #[test]
+    fn a_feed_item_reads_on_the_wire_as_its_literal_did() {
+        let item = FeedItem::new("ada", "created", "note #2", "2026-12-23T10:00:00Z");
+        assert_eq!(
+            wire(&item),
+            json!({
+                "actor": "ada", "verb": "created", "object": "note #2",
+                "object_link": null, "at": "2026-12-23T10:00:00Z",
+            })
+        );
+        assert_eq!(
+            wire(&item.object_link("/admin/notes/2"))["object_link"],
+            json!("/admin/notes/2")
+        );
+    }
+
+    #[test]
+    fn the_parts_of_a_donut_radial_heatmap_and_progress_read_on_the_wire_as_their_literals_did() {
+        // An unset color is left out, not `null`.
+        assert_eq!(
+            wire(&DonutSlice::new("Paid", 12.0)),
+            json!({ "label": "Paid", "value": 12.0 })
+        );
+        assert_eq!(
+            wire(&DonutSlice::new("Paid", 12.0).color("#16a34a")),
+            json!({ "label": "Paid", "value": 12.0, "color": "#16a34a" })
+        );
+        assert_eq!(
+            wire(&RadialTrack::new("Quota", 73.0)),
+            json!({ "label": "Quota", "value": 73.0 })
+        );
+        assert_eq!(
+            wire(&RadialTrack::new("Quota", 73.0).color("#2563eb")),
+            json!({ "label": "Quota", "value": 73.0, "color": "#2563eb" })
+        );
+        assert_eq!(
+            wire(&HeatmapRow::new("Mon", vec![HeatmapCell::new("09", 4.0)])),
+            json!({ "name": "Mon", "cells": [{ "x": "09", "y": 4.0 }] })
+        );
+        assert_eq!(
+            wire(&ProgressItem::new("Pro", "48,200", 100.0)),
+            json!({ "label": "Pro", "display": "48,200", "percent": 100.0 })
+        );
+        assert_eq!(
+            wire(&ProgressItem::new("Pro", "48,200", 100.0).color("#2563eb")),
+            json!({ "label": "Pro", "display": "48,200", "percent": 100.0, "color": "#2563eb" })
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1817,6 +2572,7 @@ mod csv_tests {
                 ],
             }],
             x_type: "day".into(),
+            ..Default::default()
         });
         let csv = payload.to_csv().expect("a bar chart has rows");
         assert_eq!(csv, "series,x,y\nsales,Mon,3\nsales,Tue,4.5\n");

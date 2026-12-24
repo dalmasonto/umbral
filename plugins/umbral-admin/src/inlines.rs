@@ -36,48 +36,16 @@
 
 use std::collections::HashMap;
 
-use serde::Serialize;
 use umbral::migrate::{Column, ModelMeta};
 use umbral::orm::{DynQuerySet, SqlType};
 
 use crate::config::{AdminConfig, InlineModel};
 use crate::error::AdminError;
-use crate::view::{FormField, form_fields_for};
-
-/// One inline section ready for the template: its child table name, the
-/// layout kind, the editable field descriptors, and the per-row values.
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct InlineView {
-    /// Child table name — the `<name>` in the formset naming scheme.
-    pub name: String,
-    /// Human label (the child model's display name).
-    pub label: String,
-    /// `"tabular"` or `"stacked"`.
-    pub kind: &'static str,
-    /// Whether each row carries a DELETE checkbox.
-    pub can_delete: bool,
-    /// The editable child columns (FK + PK excluded). Used as the
-    /// table header in tabular mode and the field list per row.
-    pub fields: Vec<FormField>,
-    /// Existing + blank rows, in render order.
-    pub rows: Vec<InlineRow>,
-    /// Management count = `rows.len()` (the `-TOTAL` hidden input).
-    pub total: usize,
-}
-
-/// One child row on an inline: its PK (empty for a new/blank row) and a
-/// per-field copy of the editable fields carrying this row's values.
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct InlineRow {
-    /// Child PK as a string. Empty = a new (blank or to-be-added) row.
-    pub id: String,
-    /// The editable fields, prefilled with this row's values. Mirrors
-    /// `InlineView.fields` in shape so the template can render either.
-    pub fields: Vec<FormField>,
-}
+use crate::rows::WriteMode;
+use crate::view::{FormField, form_fields_in};
 
 /// Build the editable child fields for an inline: the same
-/// [`form_fields_for`] list the standalone child form would render,
+/// [`form_fields_in`] list the standalone child form would render,
 /// minus the FK column (set to the parent automatically) and any field
 /// not on the inline's `list_display` (when one is configured).
 pub(crate) fn child_form_fields(
@@ -85,10 +53,10 @@ pub(crate) fn child_form_fields(
     inline: &InlineModel,
     prefill: Option<&HashMap<String, String>>,
 ) -> Vec<FormField> {
-    // form_fields_for already drops the PK, noform, auto_now/_add, and
+    // form_fields_in already drops the PK, noform, auto_now/_add, and
     // the password field. We additionally drop the FK column and honour
     // the inline's readonly_fields + list_display whitelist.
-    let mut fields = form_fields_for(child, prefill, None);
+    let mut fields = form_fields_in(child, prefill, None, WriteMode::Update);
     fields.retain(|f| f.name != inline.fk_field);
     if !inline.list_display.is_empty() {
         fields.retain(|f| inline.list_display.iter().any(|d| d == &f.name));
@@ -144,134 +112,6 @@ pub(crate) fn validate_inline<'c>(
         }
     }
     Some(fk)
-}
-
-/// Build every inline section for a parent change form.
-///
-/// `parent_pk` is `Some(pk)` on the edit form (existing children get
-/// fetched and prefilled) and `None` on the create form (only the blank
-/// `extra` rows render — there's no parent id yet).
-pub(crate) async fn build_inline_views(
-    parent: &ModelMeta,
-    parent_pk: Option<&str>,
-    cfg: Option<&AdminConfig>,
-) -> Result<Vec<InlineView>, AdminError> {
-    let Some(cfg) = cfg else {
-        return Ok(Vec::new());
-    };
-    if cfg.inlines.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut out = Vec::new();
-    for inline in &cfg.inlines {
-        let Some((_, child)) = crate::discovery::find_model(&inline.model) else {
-            tracing::warn!(
-                parent = %parent.table,
-                child = %inline.model,
-                "admin inline: child table is not a registered model; skipping inline"
-            );
-            continue;
-        };
-        if validate_inline(parent, &child, inline).is_none() {
-            continue;
-        }
-
-        // Column descriptors (shape only — no values) for the header /
-        // blank-row template.
-        let header_fields = child_form_fields(&child, inline, None);
-
-        let mut rows: Vec<InlineRow> = Vec::new();
-
-        // Existing children, one prefilled row each (edit form only).
-        if let Some(pk) = parent_pk {
-            let child_pk_col = child.fields.iter().find(|c| c.primary_key);
-            let existing = DynQuerySet::for_meta(&child)
-                .filter_eq_string(&inline.fk_field, pk)
-                .fetch_as_strings()
-                .await?;
-            for row in existing {
-                let id = child_pk_col
-                    .and_then(|c| row.get(&c.name))
-                    .cloned()
-                    .unwrap_or_default();
-                rows.push(InlineRow {
-                    id,
-                    fields: child_form_fields(&child, inline, Some(&row)),
-                });
-            }
-        }
-
-        // Blank "add another" rows.
-        for _ in 0..inline.extra {
-            rows.push(InlineRow {
-                id: String::new(),
-                fields: header_fields.clone(),
-            });
-        }
-
-        let total = rows.len();
-        out.push(InlineView {
-            name: child.table.clone(),
-            label: child.display.clone(),
-            kind: inline.kind.as_str(),
-            can_delete: inline.can_delete,
-            fields: header_fields,
-            rows,
-            total,
-        });
-    }
-    Ok(out)
-}
-
-/// Rebuild the inline render views from a *submitted* body (the
-/// repopulate-on-error path) instead of from the DB. Keeps the user's
-/// in-flight inline edits when the parent save fails and the form
-/// re-renders.
-pub(crate) fn build_inline_views_from_submitted(
-    parent: &ModelMeta,
-    cfg: Option<&AdminConfig>,
-    pairs: &[(String, String)],
-) -> Vec<InlineView> {
-    let Some(cfg) = cfg else { return Vec::new() };
-    let mut out = Vec::new();
-    for inline in &cfg.inlines {
-        let Some((_, child)) = crate::discovery::find_model(&inline.model) else {
-            continue;
-        };
-        if validate_inline(parent, &child, inline).is_none() {
-            continue;
-        }
-        let header_fields = child_form_fields(&child, inline, None);
-        let parsed = parse_inline_rows(&child.table, pairs);
-        let mut rows: Vec<InlineRow> = Vec::with_capacity(parsed.len());
-        for p in &parsed {
-            rows.push(InlineRow {
-                id: p.id.clone(),
-                fields: child_form_fields(&child, inline, Some(&p.values)),
-            });
-        }
-        // Guarantee at least one blank row to add against, mirroring the
-        // fresh-render `extra` padding.
-        if rows.is_empty() {
-            for _ in 0..inline.extra.max(1) {
-                rows.push(InlineRow {
-                    id: String::new(),
-                    fields: header_fields.clone(),
-                });
-            }
-        }
-        let total = rows.len();
-        out.push(InlineView {
-            name: child.table.clone(),
-            label: child.display.clone(),
-            kind: inline.kind.as_str(),
-            can_delete: inline.can_delete,
-            fields: header_fields,
-            rows,
-            total,
-        });
-    }
-    out
 }
 
 /// A single parsed child row from the submitted body.
@@ -373,12 +213,19 @@ pub(crate) async fn save_inlines_in_tx(
         // skip-set (`noform`, `sensitive`, `model-readonly`, `auto_now*`, etc.)
         // with `inline.readonly_fields` so crafted inline POSTs cannot write
         // protected child columns.
-        let mut skip: Vec<String> = crate::rows::readonly_set(&child, None);
-        for field in &inline.readonly_fields {
-            if !skip.contains(field) {
-                skip.push(field.clone());
+        // A NEW row is a create, so a `noedit` column is writable on it; an
+        // existing row is not (gaps8 #87), hence one skip-set per intent.
+        let skip_for = |mode: crate::rows::WriteMode| -> Vec<String> {
+            let mut skip: Vec<String> = crate::rows::readonly_set(&child, None, mode);
+            for field in &inline.readonly_fields {
+                if !skip.contains(field) {
+                    skip.push(field.clone());
+                }
             }
-        }
+            skip
+        };
+        let skip_create = skip_for(crate::rows::WriteMode::Create);
+        let skip_update = skip_for(crate::rows::WriteMode::Update);
 
         let parsed = parse_inline_rows(&child.table, pairs);
         for (idx, row) in parsed.iter().enumerate() {
@@ -404,9 +251,14 @@ pub(crate) async fn save_inlines_in_tx(
             form.insert(inline.fk_field.clone(), parent_pk.to_string());
 
             if row.id.is_empty() {
+                // gaps8 #91: a child model that opted out of creation is not
+                // created through its parent either.
+                if !child.admin_create {
+                    return Err(AdminError::Forbidden(crate::rows::NOT_CREATABLE));
+                }
                 // Insert a new child.
                 DynQuerySet::for_meta(&child)
-                    .insert_form_in_tx(tx, &form, &skip)
+                    .insert_form_in_tx(tx, &form, &skip_create)
                     .await
                     .map_err(|e| inline_err(&child.table, idx, e))?;
             } else {
@@ -415,7 +267,7 @@ pub(crate) async fn save_inlines_in_tx(
                 DynQuerySet::for_meta(&child)
                     .filter_eq_string(&child_pk_col.name, &row.id)
                     .filter_eq_string(&inline.fk_field, parent_pk)
-                    .update_form_in_tx(tx, &form, &skip)
+                    .update_form_in_tx(tx, &form, &skip_update)
                     .await
                     .map_err(|e| inline_err(&child.table, idx, e))?;
             }
@@ -460,8 +312,7 @@ pub(crate) async fn authorize_rows(
         if validate_inline(parent, &child, inline).is_none() {
             continue;
         }
-        let perms =
-            crate::permcheck::AdminPerms::for_viewer(codenames.as_ref(), &owner, &child.table);
+        let perms = crate::permcheck::AdminPerms::for_model(codenames.as_ref(), &owner, &child);
         for row in parse_inline_rows(&child.table, pairs) {
             if row.delete && !row.id.is_empty() {
                 if !inline.can_delete {
@@ -492,11 +343,58 @@ pub(crate) async fn authorize_rows(
     Ok(())
 }
 
-/// Wrap a child write error with the inline name + row index so the
-/// re-rendered parent form can name the offending row.
+/// A child write that failed, as the error the API reports for that row: every problem
+/// keyed `inlines.<child table>.<row>.<field>`, in a sentence a person can read, so the
+/// editor draws it on the row and the field it belongs to.
+///
+/// The ORM's own text (`umbral::orm::write: 1 validation error(s)`, the driver's
+/// `UNIQUE constraint failed: ...`) is never put in a response: a problem that belongs to a
+/// field is keyed on it, one that belongs to the row is named by the row, and anything that
+/// is our fault (a database error nobody expected) stays an `AdminError::Sqlx`, which the
+/// API answers as a logged 500 with no detail.
 fn inline_err(child_table: &str, row_idx: usize, e: umbral::orm::DynError) -> AdminError {
-    AdminError::BadInput(format!(
-        "Inline `{child_table}` row {} could not be saved: {e}",
+    use umbral::orm::{DynError, WriteError};
+    let path = format!("inlines.{child_table}.{row_idx}");
+    let row = format!(
+        "{} row {}",
+        crate::api::labels::sentence_case(child_table),
         row_idx + 1
-    ))
+    );
+    match e {
+        DynError::Write(w) if w.is_validation() => {
+            let mut errors: Vec<WriteError> = Vec::new();
+            for (field, messages) in w.field_errors_prefixed(&path) {
+                for message in messages {
+                    errors.push(WriteError::Validator {
+                        field: field.clone(),
+                        message,
+                    });
+                }
+            }
+            for message in w.non_field_errors() {
+                errors.push(WriteError::Validator {
+                    field: String::new(),
+                    message: format!("{row}: {message}"),
+                });
+            }
+            AdminError::Write(WriteError::Multiple { errors })
+        }
+        DynError::Write(other) => AdminError::Write(other),
+        DynError::Sqlx(err) => {
+            let message = err.to_string();
+            if let Some(column) = crate::util::parse_unique_violation_column(&message) {
+                return AdminError::Write(WriteError::Validator {
+                    field: format!("{path}.{column}"),
+                    message: crate::util::UNIQUE_VALUE.to_string(),
+                });
+            }
+            if crate::util::is_unique_violation(&message) {
+                return AdminError::Write(WriteError::Validator {
+                    field: String::new(),
+                    message: format!("{row}: {}", crate::util::UNIQUE_ONE_OF),
+                });
+            }
+            AdminError::Sqlx(err)
+        }
+    }
 }

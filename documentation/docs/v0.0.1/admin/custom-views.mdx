@@ -4,14 +4,14 @@ description: Register widget pages under the admin at any path - KPIs, charts, a
 sidebar_position: 10
 ---
 
-Custom views let you mount an arbitrary page inside the admin chrome - not tied to any model - under the admin's dedicated `custom-views/` namespace (e.g. a view whose path is `reports/sales` is served at `/admin/custom-views/reports/sales/`). Each view renders the same widget kinds the dashboard uses (KPI cards, charts, tables, feed), grouped into named sections, inside the full admin layout with the sidebar and breadcrumbs. The `custom-views/` prefix is hyphenated - it can never be a model table name - so a view can't collide with a changelist or a built-in admin route.
+Custom views let you mount an arbitrary page inside the admin chrome - not tied to any model. A view whose path is `reports/sales` is a screen of the single-page admin at `/admin/views/reports/sales`, and its sections come from `GET /admin/api/views/reports/sales`. Each view renders the same widget kinds the dashboard uses (KPI cards, charts, tables, feed), grouped into named sections, inside the full admin layout with the sidebar and breadcrumbs. The old address, `/admin/custom-views/reports/sales/`, redirects permanently to the new one. A view lives under `views/` and a model's screens under `models/`, so a view can't collide with a model.
 
 ## Register a custom view
 
 ```rust
 use umbral::prelude::*;
 use umbral_admin::{
-    AdminPlugin, AdminView, KpiPayload, Widget,
+    AdminPlugin, AdminView, CardPayload, Widget,
     WidgetDataFn, WidgetKind, WidgetPayload, WidgetSection,
 };
 
@@ -20,7 +20,7 @@ fn revenue_widget() -> Widget {
     Widget::new(
         "reports_revenue",
         "Total revenue",
-        WidgetKind::Kpi,
+        WidgetKind::Card,
         WidgetDataFn::new(|_user| async move {
             // `aggregate` returns a JSON object keyed by the aliases you ask for.
             let row = Order::objects()
@@ -28,15 +28,14 @@ fn revenue_widget() -> Widget {
                 .await
                 .unwrap_or_default();
             let total = row.get("total").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            WidgetPayload::Kpi(KpiPayload {
-                value: format!("${:.0}", total),
-                unit: None,
-                delta: None,
-                sparkline: None,
-            })
+            WidgetPayload::Card(
+                CardPayload::new(format!("${:.0}", total))
+                    .icon("dollar-sign")
+                    .subtitle("This month"),
+            )
         }),
     )
-    .with_span(3, 1)
+    .with_span(3, 2)
 }
 
 AdminPlugin::default()
@@ -51,7 +50,7 @@ AdminPlugin::default()
     )
 ```
 
-This mounts `GET /admin/custom-views/reports/sales/`, renders the admin chrome around the widget grid, and makes the widget's data endpoint reachable at `/admin/api/dashboard/widgets/reports_revenue/data`.
+This adds the screen `/admin/views/reports/sales` (its sections come from `GET /admin/api/views/reports/sales`), draws the admin chrome around the widget grid, and makes the widget's data endpoint reachable at `/admin/api/dashboard/widgets/reports_revenue/data`.
 
 ## Sidebar appearance
 
@@ -78,14 +77,14 @@ The single-page admin draws a view from `GET /admin/api/views/{path}`, with the 
   "icon": "bar-chart", "group": "Reports",
   "sections": [
     { "index": 0, "title": "This month", "subtitle": "Revenue",
-      "widgets": [ { "key": "reports_revenue", "title": "Revenue", "kind": "card",
+      "widgets": [ { "key": "reports_revenue", "title": "Total revenue", "kind": "card",
                      "default_span": { "cols": 3, "rows": 2 }, "span": { "cols": 3, "rows": 2 },
                      "filters": [] } ] }
   ]
 }
 ```
 
-Each widget is the entry the [dashboard catalog](/docs/v0.0.1/admin/widgets) gives the same widget, so one component draws both, and its data and CSV export are the dashboard's own `…/dashboard/widgets/{key}/data` and `…/export.csv` routes. `index` is the section's position as you declared it: two sections with the same title stay two, and it does not shift when an earlier section is left out for a viewer.
+Each widget has the fields of an entry in the [dashboard catalog](/docs/v0.0.1/admin/widgets), so one component draws both (`section` is `null` here: the view's own sections list it, and the dashboard does not), and its data and CSV export are the dashboard's own `…/dashboard/widgets/{key}/data` and `…/export.csv` routes. `index` is the section's position as you declared it: two sections with the same title stay two, and it does not shift when an earlier section is left out for a viewer.
 
 The same gates apply as to the page. A path no view has is `404`. A view whose permission the viewer lacks (or a `superuser_only` one, for anyone who is not a superuser) is `403` and names nothing of the page. Inside an allowed view, a widget the viewer may not see is **absent**, not an error, and a section left with no widget is absent too. A view hidden with `.hide()` is still served: hiding is about the sidebar, not access.
 

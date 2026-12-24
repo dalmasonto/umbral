@@ -1,13 +1,15 @@
 ---
 title: Admin plugin
-description: Auto-generated CRUD UI for your models, served at /admin/.
+description: A ready-made admin app for your models, served at /admin/ and driven by a JSON API derived from your code.
 sidebar_position: 7
 icon: shield
 ---
 
-`umbral-admin` mounts a ready-made HTML CRUD interface at `/admin/`. Every model
-that any registered plugin contributed to the migration registry gets list, detail,
-create, edit, and delete views - no extra code required.
+`umbral-admin` mounts a single-page admin app at `/admin/`. Every model that any registered plugin contributed to the migration registry gets a list, a record view, create, edit and delete, with no extra code. The app, its JSON API and the pages that document them are separate from this page, which covers installing the plugin and the registration surface you configure from Rust: [The admin app](/docs/v0.0.1/admin/spa) (what the screens do), [the data API](/docs/v0.0.1/admin/data-api), [widgets](/docs/v0.0.1/admin/widgets) and [custom views](/docs/v0.0.1/admin/custom-views).
+
+<Callout type="info" title="The template admin is gone in 0.0.14">
+The server-rendered admin of earlier releases (HTMX pages, the `/admin/<table>/` form routes, the dashboard model cards) was replaced by the single-page app. The old URLs answer with a permanent redirect to the same screen in the new app. [What was removed](#what-was-removed), at the end of this page, lists the builder methods that no longer do anything.
+</Callout>
 
 ## Install
 
@@ -17,122 +19,80 @@ cargo add umbral-admin
 
 ## What you get from `AdminPlugin::default()`
 
-| Route | What it does |
+Everything follows the admin's base path (`/admin` unless you change it). The app is one page; the data comes from the JSON API under `<base>/api/`.
+
+| Where | What it is |
 |---|---|
-| `GET /admin/login` | Login form |
-| `POST /admin/login` | Authenticate, create session, redirect |
-| `GET /admin/logout` | Destroy session, redirect to login |
-| `GET /admin/` | Dashboard - a widget grid (may redirect to the last-visited changelist) |
-| `GET /admin/<table>/` | Row list (paginated, default 25 rows/page, ordered by PK) |
-| `GET /admin/<table>/<id>` | Detail view for one row |
-| `GET /admin/<table>/new` | Create form |
-| `POST /admin/<table>/new` | Insert row |
-| `GET /admin/<table>/<id>/edit` | Edit form |
-| `POST /admin/<table>/<id>/edit` | Update row |
-| `POST /admin/<table>/<id>/delete` | Delete row |
+| `<base>/` | The admin app: the dashboard, every model, your views and the System screens. |
+| `<base>/login` | The app's own sign-in screen. |
+| `<base>/api/…` | The JSON API every screen reads: [data API](/docs/v0.0.1/admin/data-api), [schema](/docs/v0.0.1/admin/schema-api), [system](/docs/v0.0.1/admin/system-api), [audit](/docs/v0.0.1/admin/audit-api) and [search](/docs/v0.0.1/admin/search-api). |
 
 ```rust
 App::builder()
-    .plugin(AuthPlugin::default())     // required: login verifies against auth_user
-    .plugin(SessionsPlugin::default()) // required: login creates a session
+    .plugin(AuthPlugin::<AuthUser>::default()) // required: sign-in verifies against auth_user
+    .plugin(SessionsPlugin::default())         // required: sign-in creates a session
     .plugin(AdminPlugin::default())
     .build()?;
 ```
 
 ### Mounting under a different base path
 
-The default base is `/admin`. Override it with `.at(...)` - every route, redirect, and template link follows the new base. `"/backoffice"`, `"backoffice"`, and `"/backoffice/"` all normalise to `/backoffice`:
+The default base is `/admin`. Override it with `.at(...)`: every route, redirect and link in the app follows the new base. `"/backoffice"`, `"backoffice"` and `"/backoffice/"` all normalise to `/backoffice`:
 
 ```rust
 AdminPlugin::default().at("/backoffice")
-// → routes mount at /backoffice/login, /backoffice/{table}/, ...
+// the app is at /backoffice/, its API at /backoffice/api/
 ```
 
 `AdminPlugin::base_path()` returns the normalised value, so other plugins can reference it.
 
 ### Opt-in features (and what makes them visible)
 
-Several admin features ship with full backend wiring but only appear in the UI when you opt in by configuring the model. If you don't see them, it's because the registration is missing - not because the feature isn't there.
+Some features appear only when you configure the model. If you don't see one, the registration is missing.
 
 | Feature | Visible when … |
 |---|---|
-| Inline cell edit (double-click) | `AdminModel::new("post").inline_edit_fields(&["title", "status"])` lists the columns. |
-| "Change password" button on the edit sheet | `AdminModel::new("auth_user").password_field("password_hash")` names the hash column. The route + audit-log handler are always wired; this flag is what makes the footer button render. |
-| Bulk actions (toolbar appears when ≥1 row is selected) | Default delete-selected ships; custom ones via `.actions(vec![Action::new("publish", handler)])`. |
-| Async FK combobox | Automatic for every `ForeignKey<T>` field - no opt-in. |
-| `<select>` for closed-set enums | Automatic for every `#[umbral(choices)]` / `MultiChoice<E>` field - no opt-in. |
-| Search box on list view | `AdminModel::new("post").search_fields(&["title", "body"])`. Without this, the search box is hidden. |
-| Filter sidebar | `.list_filter(&["status", "published_at"])`. Each column gets its own facet. |
-| Customisable column set on the list view | `.list_display(&["title", "status", "published_at"])`. Without this, every column shows. |
+| Search box in a list | `AdminModel::new("post").search_fields(&["title", "body"])`. Without it the box is hidden. |
+| Filters in a list | `.list_filter(&["status", "published_at"])`. |
+| A chosen set of columns in a list | `.list_display(&["title", "status", "published_at"])`. Without it every column shows. |
+| A **Password** field on the form of a model with a password hash | `AdminModel::new("auth_user").password_field("password_hash")` names the hash column. See [Setting a password](/docs/v0.0.1/admin/data-api#setting-a-password). |
+| Custom row and bulk actions | `.actions(vec![Action::new("publish", "Publish", "send", handler)])`. The built-in delete is always there. |
+| A link to a related model's list, and the foreign-key picker | Automatic for every `ForeignKey<T>` field. |
+| A list of choices | Automatic for every `#[umbral(choices)]` and `MultiChoice<E>` field. |
 
-## The admin shell (phase 1)
+## Signing in
 
-The admin ships a dark-mode shell matching a production back-office aesthetic:
+The app signs in through JSON with the framework's ordinary session cookie, and only staff users get in: `POST <base>/api/login` verifies the credentials with `umbral_auth::authenticate` and creates a new session (any anonymous session the request carried is destroyed first). A wrong password, an unknown user and a valid account that is not staff all answer the same `401 invalid_credentials`, and attempts are rate limited (`AuthPlugin::login_throttle(max, window)`). The full flow, with the CSRF token it needs, is in [Signing in](/docs/v0.0.1/admin/data-api#signing-in).
 
-- **Fixed 260px sidebar** with a live model search box and model groups, one per plugin. Active models are highlighted with the primary accent. The sidebar is independently scrollable.
-- **Sticky 56px topbar** with breadcrumbs on the left, a `⌘K` command-palette placeholder in the center, and a theme toggle + user menu on the right.
-- **Light/dark theme** driven by CSS variables. `:root` holds the light palette; `.dark` overrides with dark values. Every Tailwind utility maps to a `var(--token)` reference, so toggling `html.dark` actually flips every color in place - no `dark:` prefix sprinkled through every template. The toggle persists in `localStorage`. Default is dark. Phase 4 will move this to per-user server-side prefs.
-- **HTMX loaded** via CDN so later phases can target and swap fragments without restructuring the shell.
+## Model discovery: nothing to register
 
-<Callout type="warning" title="Tailwind CDN is dev-only">
-The shell loads Tailwind from `cdn.tailwindcss.com` in development so the framework works zero-config out of the box. In production (`settings.environment == "prod"`), the wrapper template instead loads the pre-compiled `admin.css` shipped (embedded) with the admin plugin off the unified static pipeline at `/static/admin/admin.css`. The CSS and JS are embedded in the binary via `Plugin::static_files()`, so this works with zero extra config; `Plugin::static_dirs()` additionally exposes the on-disk source so `collect_static` can gather them for CDN/disk serving. The CDN script also emits a "do not use in production" warning to the browser console - that's by design.
-</Callout>
-- **Lucide icons** throughout (MIT, consistent 24px grid, matches the design PRD §2).
+The admin walks `umbral::migrate::registered_plugins()` at request time and discovers every model every plugin declared through `Plugin::models()`. You do not register models with the admin. Add a plugin and its models appear. `AdminModel` (below) only configures how a model is shown.
 
-The shell is implemented in `templates/base.html` and all existing admin templates extend it.
+The two audit trails are the exception. Core's `umbral_audit` and the admin's own `admin_audit_log` are tables the framework records into, so the admin never lists or serves them as models (every `/api/models/…` endpoint answers 404 for them, for a superuser too), and registering one explicitly is ignored with a warning. They are read through a record's History and the [audit log](/docs/v0.0.1/admin/audit-api).
 
-## Login flow (HTML form, not Basic Auth)
+## Who may do what
 
-Phase 1 replaces the old HTTP Basic Auth challenge with a proper HTML form flow:
+Every API endpoint requires a valid session cookie carrying an `is_staff = true` user. Without a session the answer is `401 unauthenticated`; a signed-in user who is not staff gets `403 forbidden`.
 
-1. Unauthenticated requests to any admin route redirect to `GET /admin/login?next=<path>`.
-2. `GET /admin/login` renders a login form. If no session cookie is present, a fresh anonymous session is created so the CSRF token has somewhere to live.
-3. The form submits `username`, `password`, `csrf_token`, and `next` to `POST /admin/login`.
-4. The handler verifies the CSRF token against the session, then calls `umbral_auth::authenticate`. On success it calls `umbral_auth::login_with_request` (which also handles session-fixation defense) and redirects to `next`.
-5. On failure, the form re-renders with a generic error message - the wording never reveals whether the username or the password was wrong.
-6. `GET /admin/logout` destroys the session and redirects to `/admin/login`.
-
-The `next` parameter is validated server-side: only paths starting with `/admin` are accepted; `//evil.com/` and absolute URLs are silently replaced with `/admin/`.
-
-## Model discovery - nothing to register
-
-The admin walks `umbral::migrate::registered_plugins()` at request time and
-discovers every model every plugin declared via `Plugin::models()`. You do not
-register models explicitly with the admin. Add a plugin, its models appear in the
-admin automatically.
-
-The two audit trails are the exception: core's `umbral_audit` and the admin's own
-`admin_audit_log` are tables the framework records into, so the admin never lists or
-serves them as models (every `/admin/{table}/…` route and every `/admin/api/models/…`
-endpoint answers 404 for them, for a superuser too), and registering one explicitly
-is ignored with a warning. They are read through a record's History and the audit log.
-
-## Auth gating
-
-Every admin route requires a valid session cookie carrying an `is_staff = true` user. Missing or expired sessions redirect to `/admin/login?next=<path>`. Non-staff authenticated sessions receive `403 Forbidden`.
+On top of that, **per-model permissions** apply when `PermissionsPlugin` is installed. The admin checks `<plugin>.view_<table>`, `<plugin>.add_<table>`, `<plugin>.change_<table>` and `<plugin>.delete_<table>` (for example `blog.change_post`) on every request, and answers are filtered before they are sent, so a user only learns about models and actions they may use. A superuser holds everything. Without `PermissionsPlugin` every staff user may do everything. A model marked `#[umbral(admin_create = false)]` refuses creation for everyone.
 
 ```rust
-// Create a staff user (e.g. in a management command or seed script).
+// Create a staff user (a management command or a seed script).
 // create_superuser sets is_staff = is_superuser = true; create_user_with_flags
 // lets you pick a staff-but-not-superuser shape. Both go through the ORM.
 let admin = umbral_auth::create_superuser("admin", "admin@example.com", "secret").await?;
 
-// Staff-only (no superuser) editor account:
+// A staff-only editor account:
 let editor = umbral_auth::create_user_with_flags(
     "editor", "editor@example.com", "secret", /* is_staff */ true, /* is_superuser */ false,
 ).await?;
 ```
 
-The simplest path is the [`createsuperuser`](/docs/v0.0.1/plugins/auth#the-createsuperuser-management-command) CLI command, which calls `create_superuser` for you.
-
-## Form widgets
-
-The admin dispatches HTML input types by `SqlType`. Nullable fields omit the
-`required` attribute; the PK column is hidden from create/edit forms.
+The simplest path is the [`createsuperuser`](/docs/v0.0.1/plugins/auth#the-createsuperuser-management-command) command, which calls `create_superuser` for you.
 
 ## Model display name and sidebar icon
 
-Two attributes on the model struct control how it appears in the admin sidebar - no separate registration required.
+Two attributes on the model struct control how it appears in the sidebar, with no separate registration.
 
 ```rust
 #[derive(Debug, sqlx::FromRow, Serialize, Deserialize, Model)]
@@ -146,16 +106,14 @@ pub struct AuthUser {
 
 | Attribute | Default | Effect |
 |---|---|---|
-| `display = "Users"` | Struct name (`"AuthUser"`) | Sidebar label for this model |
-| `icon = "users"` | `"database"` | Lucide icon slug shown beside the label |
+| `display = "User"` | The struct name (`"AuthUser"`) | The model's name in the singular. The sidebar lists it as a plural in sentence case (`"AuthUser"` is "Auth users", `"CouponCategory"` is "Coupon categories"); the plural is a small table of irregular words plus the usual suffix rules, so a word it gets wrong is named with `AdminModel::label(...)` |
+| `icon = "users"` | `"table"` | A Lucide icon slug shown beside the label |
 
-The values flow through `Model::DISPLAY` and `Model::ICON` into `ModelMeta` and from there into the auto-discovery path of `AdminRegistry::apps()`. An explicit `AdminModel::label(...)` or `AdminModel::icon(...)` call on a registered `AdminModel` overrides the struct-level defaults.
-
-Any valid [Lucide icon name](https://lucide.dev/icons/) works. Unknown names are silently ignored by Lucide's runtime.
+An explicit `AdminModel::label(...)` or `AdminModel::icon(...)` on a registered model overrides these, and registering a model without a `label(...)` does not rename it: it is listed under the same default name as a model you never registered. Each plugin's group in the sidebar is titled by the plugin itself (`ecommerce` is "Ecommerce", `oauth` is "OAuth", `rest` is "REST"). Any valid [Lucide icon name](https://lucide.dev/icons/) works; an unknown name falls back to the default icon.
 
 ## The `AdminModel` registration shape
 
-`AdminModel` (renamed from `AdminConfig` in phase 1 - the old name is kept as a type alias) is the admin equivalent of REST's `ResourceConfig` - one config per model, registered on the plugin before it is passed to `App::builder()`.
+`AdminModel` is the admin equivalent of REST's `ResourceConfig`: one config per model, registered on the plugin before it is passed to `App::builder()`.
 
 ```rust
 use umbral_admin::{Action, ActionInvocation, ActionResult, AdminModel, AdminPlugin, ToastLevel};
@@ -180,17 +138,17 @@ let admin = AdminPlugin::default()
     );
 
 App::builder()
-    .plugin(AuthPlugin::default())
+    .plugin(AuthPlugin::<AuthUser>::default())
     .plugin(admin)
     .build()?;
 ```
 
 ### Registering many models at once
 
-As with REST's [`.resources(...)`](/docs/v0.0.1/rest/exposure#registering-many-resources-at-once), keep each app's admin configs next to its models and register them in one call. `.register_many(iter)` is the batch form of `.register(...)`; `.register_for_many(plugin_name, iter)` is the batch form of `.register_for(...)` (groups the models under that plugin's sidebar section).
+As with REST's [`.resources(...)`](/docs/v0.0.1/rest/exposure#registering-many-resources-at-once), keep each app's admin configs next to its models and register them in one call. `.register_many(iter)` is the batch form of `.register(...)`; `.register_for_many(plugin_name, iter)` is the batch form of `.register_for(...)`, which groups the models under that plugin's sidebar section.
 
 ```rust
-// plugins/blog/src/lib.rs - the blog app's admin surface
+// plugins/blog/src/lib.rs: the blog app's admin surface
 pub fn admin_models() -> Vec<umbral_admin::AdminModel> {
     vec![post_admin(), comment_admin(), tag_admin()]
 }
@@ -209,7 +167,7 @@ Each accepts any `IntoIterator<Item = AdminModel>` and is equivalent to calling 
 .list_display(&["title", "author", "published_at"])
 ```
 
-Picks which columns appear on the list view, in this exact order. Default (no call): all columns in declaration order.
+Picks which columns appear in the list, in this exact order. Default (no call): all columns in declaration order. A user can still hide or show columns for themselves from the list's **View** menu; their choice is saved per table.
 
 ### `list_filter`
 
@@ -217,7 +175,7 @@ Picks which columns appear on the list view, in this exact order. Default (no ca
 .list_filter(&["published", "author"])
 ```
 
-Each named field becomes a filter facet in the right sidebar. Clicking a value adds `?filter_<field>=<value>` to the URL and narrows the list. Values are the distinct non-null values currently in that column (booleans show `0`/`1` from SQLite storage; text columns show their distinct strings).
+Each named field becomes a filter in the list's toolbar: ticked values for a choice or yes/no field, and a searched picker of related records for a foreign key. See [Working with records](/docs/v0.0.1/admin/spa#working-with-records).
 
 ### `search_fields`
 
@@ -225,7 +183,7 @@ Each named field becomes a filter facet in the right sidebar. Clicking a value a
 .search_fields(&["title", "body"])
 ```
 
-Enables a search box at the top of the list view. The `?q=` query parameter is matched via `LIKE %term%` across all listed columns, OR-ed together and AND-ed with any active filter.
+Enables the list's search box, matched against these columns. Without this call the search box is hidden.
 
 ### `ordering`
 
@@ -233,7 +191,11 @@ Enables a search box at the top of the list view. The `?q=` query parameter is m
 .ordering(&["-published_at", "title"])
 ```
 
-Default sort order for the list view. Each entry is a column name optionally prefixed with `-` for descending. Without this call the list orders by primary key ascending.
+The default sort order of the list. Each entry is a column name, optionally prefixed with `-` for descending. Without this call the list orders by primary key ascending. A user's own sort (clicking a column header) overrides it for that view.
+
+### `list_per_page`, `column_widths`
+
+`.list_per_page(n)` sets the default page size of the list (25 when omitted), and `.column_widths(&[("title", "40%"), ("author", "120px")])` sets a width per column. Both are read from the model's [schema](/docs/v0.0.1/admin/schema-api).
 
 ### `actions`
 
@@ -241,8 +203,8 @@ Default sort order for the list view. Each entry is a column name optionally pre
 .actions(vec![
     Action::delete_selected(),
     Action::new("publish", "Publish", "send", |inv: ActionInvocation| async move {
-        // inv.ids: Vec<i64> - the selected primary keys
-        // inv.username, inv.table, inv.pool - context
+        // inv.ids: Vec<String>, the selected primary keys as strings, whatever the key type
+        // inv.username, inv.table, inv.pool: context
         Ok(ActionResult::Toast {
             message: format!("Published {} post(s).", inv.ids.len()),
             level: ToastLevel::Success,
@@ -251,33 +213,18 @@ Default sort order for the list view. Each entry is a column name optionally pre
 ])
 ```
 
-Registers bulk actions. `Action::new(key, label, icon, handler)` takes a Lucide icon name and an async handler receiving an `ActionInvocation` (selected `ids`, plus `username` / `table` / `pool` context) and returning a `Result<ActionResult, String>`. `Action::delete_selected()` is the built-in bulk-delete action registered by default. The full descriptor surface (`.scope(...)`, `.danger()`, `.confirm(...)`, and the `ActionResult` variants) is documented under [Phase 3](#phase-3-actions-async-fk-pickers-sheet-stacking-inline-cell-edit) below.
+Registers bulk and row actions. `Action::new(key, label, icon, handler)` takes a key of ASCII lowercase letters, digits, `_` and `-`, a label, a Lucide icon name and an async handler that receives an `ActionInvocation` (the selected `ids` as strings, so an integer, `String` or `Uuid` key all work, plus `username`, `table` and `pool`) and returns `Result<ActionResult, String>`. `Action::delete_selected()` is the built-in delete.
 
-### Trash UI for soft-delete models
+Builder methods on an action: `.danger()` (red, and the app asks first), `.confirm("message")` (always ask), `.scope(ActionScope::Row | Bulk | Both)`, and `.permission("blog.publish_post")` (the user must hold that codename; superusers always do). An action's handler returns one of: `ActionResult::Toast { message, level }`, `RefreshTable`, `OpenRecord { table, id }`, `Redirect { url }` (a same-origin path only) or `Download { filename, content_type, bytes }`. `OpenSheet` still works but is deprecated, because an `i64` cannot name a record with a `String` or `Uuid` key; use `OpenRecord`. How a client runs an action, and what each result looks like on the wire, is in [Actions](/docs/v0.0.1/admin/data-api#actions).
 
-Register a model tagged [`#[umbral(soft_delete)]`](/docs/v0.0.1/orm/soft-delete) and the admin grows a full trash workflow automatically - no extra config on `AdminModel`:
+### Trash for soft-delete models
 
-- The changelist header gains a **Trash / Active toggle** (with a trashed-row count badge). `?trash=1` lists only soft-deleted rows; the default view shows the live set, which already excludes trashed rows.
-- The default `Action::delete_selected()` **soft-deletes** on a soft-delete model - it moves rows to the trash (sets `deleted_at`) rather than purging them, because it routes through `DynQuerySet::delete()`.
-- In the trash view, the row and bulk affordances become **Restore selected** (clears `deleted_at` via `DynQuerySet::restore()`) and **Delete permanently** (a real `hard_delete()` behind a confirm dialog - the row leaves the table entirely and cannot be restored).
+Register a model tagged [`#[umbral(soft_delete)]`](/docs/v0.0.1/orm/soft-delete) and the trash workflow comes with it, with no extra config on `AdminModel`:
 
-Restore is gated by the `change_<model>` permission; Delete-permanently by the stronger `delete_<model>`. A model **without** `#[umbral(soft_delete)]` is unchanged: no toggle, no restore, and `delete_selected` hard-deletes as before.
+- The default `Action::delete_selected()` **soft-deletes**: it moves rows to the trash (sets `deleted_at`) instead of purging them.
+- The model's list can show the trash, where the actions become **Restore** (clears `deleted_at`) and **Delete permanently** (a real hard delete behind a confirmation).
 
-```rust
-#[derive(umbral::orm::Model)]
-#[umbral(soft_delete)]
-struct Note {
-    id: i64,
-    #[umbral(string)]
-    title: String,
-    deleted_at: Option<chrono::DateTime<chrono::Utc>>,
-}
-
-// Registration needs nothing special - the trash UI is automatic.
-AdminModel::new("note")
-    .list_display(&["title"])
-    .actions(vec![Action::delete_selected()]) // soft-deletes for this model
-```
+Restore needs the `change_<model>` permission and Delete permanently the stronger `delete_<model>`. A model without `#[umbral(soft_delete)]` is unchanged: no trash, and delete removes the row.
 
 ### `readonly_fields`
 
@@ -285,283 +232,78 @@ AdminModel::new("note")
 .readonly_fields(&["created_at", "id"])
 ```
 
-Fields that appear on the create and edit form but render as `<input readonly>` so they cannot be changed. The field is visible to the operator but excluded from the INSERT and UPDATE SQL.
+Fields that appear in the record but cannot be changed. The admin never writes them: a write that echoes a read-only field back is accepted and the field is skipped, and the columns the framework hides (secrets, hashes) stay out of the form and the API altogether. A model can also mark columns itself with `#[umbral(readonly)]`, which the admin enforces without any per-model config.
 
-### Not yet implemented
+### `noedit`: set once
 
-Inline related-model editors and paginated list views **have shipped** - see [Inlines](/docs/v0.0.1/admin/inlines) and the paginated row list above.
+A column marked `#[umbral(noedit)]` is supplied when the record is created and cannot be changed afterwards. The New form takes a value for it; an existing record shows it read-only. An update that tries to change it is refused with the field error "This field cannot be changed after it is created." (`422` from the admin API, `400` over REST); naming the value it already holds is accepted and writes nothing. See [`noedit`](/docs/v0.0.1/orm/column-types) for the attribute itself.
+
+### `file_field`, `field_badge`
+
+`.file_field("avatar", FileOptions::new().max_size(2 * 1024 * 1024).accept(&["image/png", "image/jpeg"]))` sets the size and type limits an upload to that field is held to, and `.field_badge("status", BadgeMap::new()...)` colours a column's values as badges in the list. See [Files](/docs/v0.0.1/admin/data-api#files) for how a file column is read and written.
+
+### `inlines`
+
+`.inlines(vec![InlineModel::new(...)])` edits child rows inside the parent's record. See [Inlines](/docs/v0.0.1/admin/inlines).
+
+### `inline_edit_fields`
+
+`.inline_edit_fields(&["title", "status"])` names the columns that may be edited in place in the list. The app carries the names in the model's schema (`list.inline_edit`), but it does not edit cells in place in 0.0.14: edit a record from its panel.
+
+### Not part of the admin config
 
 <Callout type="info">
-The Django-style form-layout conveniences are **not** part of the admin config yet - they are not stored on `AdminModel`:
+The Django-style form-layout conveniences are not stored on `AdminModel`:
 
-- **`fieldsets`** - grouping fields into named sections on the edit form.
-- **`prepopulated_fields`** - slug autofill from another field.
-- **`raw_id_fields`** - FK rendered as a raw id input instead of a picker.
+- **`fieldsets`**: grouping fields into named sections on the edit form.
+- **`prepopulated_fields`**: slug autofill from another field.
+- **`raw_id_fields`**: a foreign key as a raw id input instead of a picker.
 
-When you need that level of layout control today, model the page with a [custom view](/docs/v0.0.1/admin/custom-views).
+When you need that level of layout control, model the page with a [custom view](/docs/v0.0.1/admin/custom-views).
 </Callout>
 
-## Phase 2: changelist + sheet
-
-Phase 2 ships the three reusable primitives that drive every model list view: the DataTable, the right-side Sheet, and the field-editor catalog.
-
-### DataTable
-
-The `data_table` macro (`templates/_macros/data_table.html`) drives every model changelist. What it does:
-
-- **Header bar.** Model name, live record count, and an "Add `<Model>`" button that opens the create sheet.
-- **Toolbar.** Search input (HTMX-debounced, 300ms), filter panel toggle, column-visibility menu, density toggle (comfortable/compact).
-- **Sortable columns.** Clicking any header sends a new `?sort=col&order=asc/desc` request that HTMX-swaps only the `<tbody id="table-body">`. Active sort shows a chevron; neutral shows a dimmed double-chevron.
-- **Filter chips.** One chip per active filter, each with an `×` to clear. Active filters are encoded as `?filter=field=value`.
-- **Row actions.** Three Lucide icons on each row (sticky right column): `eye` opens the preview sheet, `pencil` opens the edit sheet, `trash-2` opens the delete confirm dialog. The whole row is clickable (outside buttons/checkboxes) and also opens the preview sheet.
-- **States.** Empty (no rows yet - shows a "Create the first one" button), no-results (filters/search returned nothing - shows a "Clear filters" link), and pagination-aware.
-- **Full pagination.** Range text ("1-25 of 1,204"), page-size select (10/25/50/100, default from `list_per_page`), prev/next, first/last, windowed page number list.
-- **Selection.** Header checkbox selects all on page; per-row checkboxes. Selection state is preserved via `hx-preserve` on a hidden `#bulk-action-form`. The floating bulk-action toolbar appears when any rows are selected (phase 3 adds action descriptors to it).
-- **Responsive.** ≥1024px: full table. 768-1023px: low-priority columns hidden via `hidden lg:table-cell`. < 768px: stacked card behavior (low-priority columns hidden; action column visible).
-
-`AdminModel` fields that drive it:
-
-| Field | Effect |
-|---|---|
-| `list_display` | Which columns appear and in what order |
-| `list_filter` | Columns that get filter facets |
-| `search_fields` | Columns the search box matches against |
-| `ordering` | Initial sort order |
-| `list_per_page` | Default page size |
-
-### HTMX endpoints added in phase 2
-
-| Route | Returns |
-|---|---|
-| `GET /admin/<table>/` | Full changelist page (extends `base.html`) |
-| `GET /admin/<table>/rows?search=&filter=&sort=&order=&page=&page_size=` | Fragment: `<tbody>` rows + pagination footer row. HX-request → fragment; direct → also fragment |
-| `GET /admin/<table>/<id>/sheet` | Fragment: preview sheet. HX-request → fragment; direct → redirect to changelist with `?row=<id>` |
-| `GET /admin/<table>/<id>/edit-sheet` | Fragment: edit sheet |
-| `GET /admin/<table>/new-sheet` | Fragment: create sheet |
-| `GET /admin/<table>/<id>/_confirm-delete` | Fragment: delete confirm dialog |
-| `POST /admin/<table>/create` | On success: `HX-Redirect` to refresh changelist. On failure: create sheet with errors |
-| `DELETE /admin/<table>/<id>` | `HX-Redirect` to refresh changelist after delete |
-
-All previous phase-1 routes (`/new`, `/<id>/edit`, `/<id>/delete`, `/action`) remain working for backward compatibility and full-page fallback.
-
-### The Sheet
-
-The `sheet` macro (`templates/_macros/sheet.html`) is a floating right-side panel, anchored at `top-4 right-4 bottom-4`, 640px wide by default.
-
-- **Header.** Title + record identity + Preview/Edit segmented toggle + close ✕.
-- **Preview mode.** Fields as labelled values. Booleans render as Yes/No pills. Empty values show "-". Numbers use tabular numerals.
-- **Edit mode.** Full form with per-type field editors.
-- **Footer.** In preview: "Edit" button. In edit: Cancel / Save & continue / Save. In edit (non-create): Delete button that opens the confirm dialog.
-- **Drag-resize.** A left-edge drag handle lets users resize the sheet. Width is persisted in `localStorage` under `umbral-admin-sheet-width`.
-- **Esc to close.** Vanilla JS listener inside the rendered fragment.
-
-<Callout type="info" title="Sheet stacking is phase 3">
-Opening a related record (e.g. clicking an FK value) stacking a second sheet offset left with a back affordance requires a small JS state machine. Phase 2 shows one sheet at a time only.
-</Callout>
-
-### Field editor catalog
-
-The `field_editor` macro (`templates/_macros/field_editor.html`) dispatches per `SqlType`:
-
-| `kind` | Renders |
-|---|---|
-| `text`, `uuid`, network types | `<input type="text">` |
-| `number` (SmallInt, Integer, BigInt, Real, Double, ForeignKey) | `<input type="number" step="any">` |
-| `bool` | Styled toggle switch (Tailwind utility-built, no checkbox) |
-| `date` | `<input type="date">` |
-| `time` | `<input type="time">` |
-| `datetime-local` | `<input type="datetime-local">` (value pre-coerced via `format_for_input`) |
-| `textarea` (Json, FullText, Array) | `<textarea>` + Format JSON button |
-
-Each editor: label row (with `*` for required, "(nullable)", "(read-only)" badge), the input, inline validation error area.
-
-<Callout type="info" title="FK async picker is phase 3">
-ForeignKey fields currently render a plain `<input type="number">` showing the FK id. The async searchable combobox that never preloads the full table lands in phase 3. Phase 2 documents this cut inline in the template.
-</Callout>
-
-### Markdown image upload
-
-A field rendered with the `markdown` widget mounts an [EasyMDE](https://github.com/Ionaru/easy-markdown-editor) editor. When a **storage backend** is mounted (the [`StoragePlugin`](/docs/v0.0.1/plugins/storage) media side, or any `umbral::storage::set_storage(...)` backend), the editor's toolbar gains an image button and you can **paste, drop, or pick an image**: it uploads to `POST {base}/upload-image` and the returned URL is inserted into the markdown as `![](...)`.
-
-The endpoint is **staff-gated** exactly like every other admin route (unauthenticated → login redirect, logged-in-non-staff → 403), validates the part is an image (`png`, `jpeg`, `gif`, `webp`, `svg`) under a 10 MiB cap, and stores the bytes through the ambient storage seam - the admin never names a media crate directly. The fetch carries the shared CSRF token from the `umbral_csrf_token` cookie.
-
-<Callout type="info" title="Degrades gracefully">
-With no storage backend installed the route returns a `409` with a clear JSON error (`"image upload requires a storage backend - add StoragePlugin"`), which EasyMDE surfaces inline. The editor itself still works - only the image-upload affordance needs a backend. See [`arch.md`](https://github.com/) and `gaps2 #36`.
-</Callout>
-
-### Confirm dialog
-
-The `confirm_dialog` macro (`templates/_macros/confirm_dialog.html`) is a centered alert dialog (14px radius, danger styling). Used by trash-2 in the DataTable and the Delete button in the Sheet. Injected into `<div id="umbral-dialog-slot">`. Escape key and scrim click cancel. Cancel is the default-focused button (danger action is never auto-focused).
-
-### Extending the DataTable
-
-To add a custom column type, add an `{% elif col.name == "..." %}` clause inside the cell-rendering block in `rows_fragment.html` and `data_table.html`. To add a custom row action, add it to the `AdminModel::actions` list and to the action column in the macros (phase 3 makes this declarative).
-
-## Phase 3: actions, async FK pickers, sheet stacking, inline cell edit
-
-### Action descriptor system
-
-Phase 3 replaces the simple bulk-action shim with a typed `Action` descriptor. Every action now carries an icon (Lucide), variant, scope, optional confirm message, and returns a structured `ActionResult`:
+## Branding
 
 ```rust
-use umbral_admin::{Action, ActionInvocation, ActionResult, ActionScope, ToastLevel};
-
-let publish = Action::new(
-    "publish",      // URL-safe key
-    "Publish",      // Label shown in tooltips / overflow menus
-    "send",         // Lucide icon name
-    |inv: ActionInvocation| async move {
-        // inv.ids      - selected primary keys
-        // inv.pool     - backend-aware `DbPool` (match `Sqlite` / `Postgres`
-        //                for escape-hatch raw SQL; prefer the ORM)
-        // inv.username, inv.table - context
-        Ok(ActionResult::Toast {
-            message: format!("Published {} post(s).", inv.ids.len()),
-            level: ToastLevel::Success,
-        })
-    },
-)
-.scope(ActionScope::Both)            // Row | Bulk | Both
-.danger()                             // red styling
-.confirm("Publish selected posts?")  // confirm dialog before firing
-.permission("blog.publish_post");    // requires this codename to run
-
-AdminModel::new("post")
-    .actions(vec![Action::delete_selected(), publish])
+AdminPlugin::default()
+    .site_title("Acme Backoffice")
+    .site_description("Orders, stock and support")
+    .brand_color("#5b5bd6")
+    .version(concat!("Acme v", env!("CARGO_PKG_VERSION")))
+    .user_avatar_field("accounts", "avatar_url")
 ```
 
-**`.permission(codename)`** restricts the action to users who hold the named codename (or are superusers). The check runs after the model-level `change_<model>` gate and before the handler. When `umbral-permissions` is not installed the check is a no-op and any staff user can run the action. Use the same composite `"<plugin>.<verb>_<model>"` format that `PermissionsPlugin` auto-creates, or any custom codename you seed.
-
-`ActionResult` variants and their HTMX encoding:
-
-| Variant | Effect |
+| Method | Effect |
 |---|---|
-| `Toast { message, level }` | `HX-Trigger: {"showToast": {...}}` header |
-| `RefreshTable` | `HX-Trigger: {"refreshTable": {}}` - JS refreshes `#table-body` |
-| `OpenRecord { table, id }` | `HX-Trigger: {"openSheet": {...}}` header. `id` is a string, so integer, `String` and `Uuid` primary keys all work. |
-| `OpenSheet { table, id }` | Same trigger, with an integer `id`. **Deprecated:** an `i64` cannot name a record of a `String`/`Uuid`-keyed model. Use `OpenRecord`; this variant keeps working. |
-| `Download { filename, content_type, bytes }` | `Content-Disposition: attachment` response |
-| `Redirect { url }` | `HX-Redirect` header |
+| `site_title(..)`, `site_description(..)` | The title in the browser tab, the sidebar header and the sign-in screen, and the line under it. |
+| `brand_color(..)` | The primary colour: any CSS colour (`#5b5bd6`, `rgb(91 91 214)`, `hsl(240 60% 60%)`). |
+| `show_version(false)` | Hides the version label. It is on by default and shows umbral's own version, which an admin on a private surface may not want to advertise. |
+| `version(..)` | Shows your version instead of umbral's, and implies `show_version(true)`. Prefer `env!("CARGO_PKG_VERSION")` over a literal. |
+| `user_avatar_field(table, column)` | Draws a user's picture from that column of that table, and falls back to a monogram. |
+| `branding(AdminBranding::new("Acme")…)` | The same settings as one value. |
 
-### Row action column
+The app reads them from [`GET /api/bootstrap`](/docs/v0.0.1/admin/data-api#get-apibootstrap).
 
-The DataTable renders the built-in eye/pencil/trash-2 buttons, then up to 2 custom row-scope actions as inline icon buttons. If more than 2 custom actions have `scope = Row | Both`, a `more-horizontal` overflow menu lists the rest. Danger-variant actions render in `text-error`.
+## The dashboard and widgets
 
-### Floating bulk-action toolbar
+The dashboard is built from widgets, not from model cards. Register your own with `.register_widget(..)` and group them into titled sections with `.dashboard_section(..)` and `.dashboard_section_at(index, ..)`. Everything about them (the widget kinds, sections, permissions, the data endpoints) is on [Dashboard widgets](/docs/v0.0.1/admin/widgets). Whole pages of your own are [custom views](/docs/v0.0.1/admin/custom-views), registered with `.view(..)` and `.views(..)`.
 
-When rows are selected, a pill-shaped toolbar rises from the bottom-center. It shows the selection count, a "Clear" link, and up to 4 bulk-scope actions. Additional bulk actions appear in an overflow menu. Clicking a button fires `POST /admin/{table}/actions/{key}` with `{"ids": [...]}` via `fetch()`.
+## Preferences
 
-### Phase 3 action endpoints
+Each user's theme, density, hidden columns and dashboard layout are saved on the server in `admin_user_pref` and follow the account across browsers, through [`PATCH /api/prefs`](/docs/v0.0.1/admin/data-api#patch-apiprefs). A new user starts with the theme following their device (`system`) and compact rows; they change both from the app. There is nothing to configure. The table is the admin's own storage, not a model you manage: it is not in the sidebar, the search or the Schema model picker, `models/admin_user_pref` is a `404` like a table that does not exist, and the audit trails are treated the same way.
 
-| Route | Purpose |
-|---|---|
-| `POST /admin/{table}/actions/{key}` | Run an action over `{ "ids": [...] }` (JSON body) |
+## Audit log recording
 
-### Async FK picker
+The admin plugin contributes two models through `Plugin::models()`, so their tables come from the migration engine like any other plugin's (run `makemigrations` and `migrate`):
 
-ForeignKey fields in create/edit sheets now use a searchable combobox instead of a plain number input. The combobox calls:
+- `admin_user_pref`: one row per admin user, holding their preferences.
+- `admin_audit_log`: one row per write the admin itself drives.
 
-```
-GET /admin/api/{table}/{field}/options?search=&page=&page_size=20
-→ { "items": [{ "value": 1, "label": "My Post" }], "page": 1, "has_more": false }
+`admin_audit_log` records the actor, the action (`create`, `update`, `delete` or `action:<key>`), the model, the object's key and a short summary. Every successful write through the admin writes one row (a create, an update, a password change, a delete, and each action run, including the bulk delete). The write is best effort: a failure to insert the row is logged at error level and does not fail the request. A record's **History** in the app and the [audit log](/docs/v0.0.1/admin/audit-api) read it, together with the field-level history of models marked `#[umbral(audited)]`.
 
-GET /admin/api/{table}/{field}/options/resolve?ids=1,2
-→ { "items": [{ "value": 1, "label": "My Post" }, ...] }
-```
+What it does not record: sign-ins and sign-outs (they live in `umbral-sessions`; forward `umbral_sessions::login_succeeded` through a [signal handler](/docs/v0.0.1/plugins/signals) if you want them here), and direct ORM writes from your own code, which bypass the admin (mark the model `#[umbral(audited)]`, or call `umbral_admin::models::log(...)` yourself).
 
-Both endpoints require `is_staff`. The `label` comes from the related model's first text column. `search` matches against the related `AdminModel`'s `search_fields` (or the first text column as fallback). The resolve endpoint loads pre-selected labels on edit-form open without a round-trip.
-
-### M2M chip picker
-
-The `field_editor` macro also renders a chip multi-select for `m2m` kind fields. No model uses this yet - the ORM's M2M support is deferred to a later milestone. The UI is wired and ready.
-
-### Sheet stacking
-
-Opening "+ Add new" inside an FK picker pushes the current sheet onto a JS stack and loads the create sheet for the related model, offset 40px to the left. The stacked sheet header shows a back chevron to pop. `Esc` closes the top sheet only. The stack state machine (~80 LOC vanilla JS) lives in `wrapper.html`.
-
-### Inline cell edit
-
-Opt specific columns into double-click inline editing:
-
-```rust
-AdminModel::new("post")
-    .inline_edit_fields(&["title", "slug"])
-```
-
-Double-clicking an enabled cell HTMX-swaps the cell content with a compact inline editor. Saving on blur or Enter POSTs the new value; the cell reverts to read-only on success. Validation errors appear inline as `text-error` spans.
-
-| Route | Purpose |
-|---|---|
-| `GET /admin/{table}/{id}/cell/{field}/edit` | Returns the editor fragment for one cell |
-| `POST /admin/{table}/{id}/cell/{field}` | Saves new value, returns read-only cell span |
-
-### Toast notifications
-
-All action results that produce a `Toast` trigger a bottom-right notification via the `showToast` HTMX event. Levels: `info` / `success` / `warning` / `error`. Auto-dismisses after 4 seconds. The renderer (~50 LOC vanilla JS) lives in `wrapper.html`.
-
----
-
-## Phase 4: dashboard widgets, audit log, user prefs, file previews, command palette
-
-### Admin-owned tables
-
-The admin plugin contributes two models via `Plugin::models()`, so their tables are produced by the migration engine like any other plugin's models (no bootstrap DDL):
-
-- `admin_user_pref` - one row per admin user. Stores theme (`light`/`dark`/`system`), density (`comfortable`/`compact`), sidebar-collapsed state, and the serialized dashboard layout (JSON).
-- `admin_audit_log` - one row per write operation. Records actor, action (`create`/`update`/`delete`/`action:<key>`), model table, object PK, and a short human diff summary.
-
-Run `makemigrations` then `migrate` to create them, the same as for your own models.
-
-### Server-side user preferences
-
-```
-GET /admin/api/prefs  → { theme, density, sidebar_collapsed, dashboard_layout, updated_at }
-PUT /admin/api/prefs  ← { theme?, density?, sidebar_collapsed? }
-```
-
-The `GET` endpoint creates the row with defaults on first hit (theme=dark, density=comfortable, sidebar\_collapsed=false). The `PUT` endpoint accepts a partial JSON object and updates only the fields supplied. Invalid values for `theme` or `density` are silently ignored.
-
-The theme toggle in the topbar still writes `localStorage` as the fast path (no flash on page load), and additionally `PUT`s to `/admin/api/prefs` so the preference survives across browsers and sessions.
-
-### Audit log recording
-
-`admin_audit_log` captures **mutations the admin itself drives**. Every successful admin write writes one row:
-
-| Operation                                                       | `action`             | Triggered by                                          |
-|------------------------------------------------------------------|----------------------|-------------------------------------------------------|
-| Full-page form create                                            | `create`             | `POST /admin/{table}/new`                             |
-| Sheet create                                                     | `create`             | `POST /admin/{table}/create`                          |
-| Full-page form update                                            | `update`             | `POST /admin/{table}/{id}/edit`                       |
-| Inline cell edit                                                 | `update`             | `POST /admin/{table}/{id}/cell/{field}`               |
-| Password change                                                  | `update`             | `POST /admin/{table}/{id}/change-password`            |
-| Delete (form)                                                    | `delete`             | `POST /admin/{table}/{id}/delete`                     |
-| Delete (HTMX)                                                    | `delete`             | `DELETE /admin/{table}/{id}`                          |
-| Per-key action dispatch (incl. bulk delete, custom actions)      | `action:<key>`       | `POST /admin/{table}/actions/{key}`                   |
-| Legacy form action                                               | `action:<key>`       | `POST /admin/{table}/action`                          |
-
-The write is fire-and-forget - a failure to insert the row is logged at `tracing::error` level but does not bubble up to the originating request.
-
-#### What is NOT in `admin_audit_log`
-
-The table is intentionally scoped to the admin's CRUD surface. These events are not recorded:
-
-- **Logins, logouts, session creation.** The 11K rows in `session` come from `umbral-sessions` doing its job; that's its own data store. If you want admin-side login auditing, write a [signal handler](/docs/v0.0.1/plugins/signals) on `umbral_sessions::login_succeeded` and forward into `admin_audit_log` from there.
-- **Direct ORM writes from your own code.** Calling `Article::objects().save(...)` from a non-admin handler bypasses the admin entirely. If you want those writes audited, hook a `post_save` signal or write to the table directly via `umbral_admin::models::log(...)`.
-- **API endpoints the admin exposes for itself.** The palette search, FK picker, and dashboard widget data endpoints are reads; they don't mutate user models and don't log.
-
-For "everything that happens" auditing, build a separate event log fed by signal handlers across `umbral-sessions`, `umbral-auth`, and per-model post-save hooks. The admin's audit log is the right datum for "who deleted that row from the admin?" - not for general security telemetry.
-
-Per-object history is available at:
-
-```
-GET /admin/{table}/{id}/history
-```
-
-This renders an audit timeline as a stacked sheet fragment (HTMX) or a standalone page (direct). Each entry shows actor, action, diff summary, and timestamp. A "History" link in the sheet preview header opens this.
-
-#### Writing your own audit entries
-
-`umbral_admin::models::log(actor_id, action, table, object_id, summary)` is `pub` so handlers outside the admin can append to the same timeline. Useful when an external job mutates a model and you want the change visible to admin users:
+`umbral_admin::models::log(actor_user_id, action, model, object_id, summary)` is `pub`, so a handler or job outside the admin can append to the same timeline:
 
 ```rust
 use umbral_admin::models;
@@ -570,155 +312,14 @@ models::log(
     current_user.id,
     "import",
     "article",
-    Some(article.id),
+    Some(article.id.to_string()),
     &format!("imported {} from CSV row {}", article.title, row_num),
 )
 .await;
 ```
 
-`action` is a free-form string; the admin renders it verbatim in the timeline. Use the `create` / `update` / `delete` shapes when the operation is one of those; use a custom verb (`"import"`, `"approve"`, `"merge"`) for anything else.
+`action` is a free-form string, shown as written. Use the `create`, `update` and `delete` shapes when the operation is one of those, and a custom verb (`"import"`, `"approve"`, `"merge"`) for anything else.
 
-### Dashboard widget system
+## What was removed
 
-`GET /admin/` now renders a 12-column widget grid instead of the static model index. Each widget is an HTMX-hydrating placeholder that fetches its data on load.
-
-**Registering a widget:**
-
-```rust
-use umbral_admin::{AdminPlugin, Widget, WidgetKind, WidgetDataFn, WidgetPayload, KpiPayload, Span};
-
-AdminPlugin::default()
-    .register_widget(
-        Widget::new(
-            "total_posts",
-            "Total Posts",
-            WidgetKind::Kpi,
-            WidgetDataFn::new(|_user| async move {
-                WidgetPayload::Kpi(KpiPayload {
-                    value:     "42".to_string(),
-                    unit:      Some("posts".to_string()),
-                    delta:     Some(12.5),
-                    sparkline: None,
-                })
-            }),
-        )
-        .with_span(3, 1),
-    )
-```
-
-**Widget kinds and their payload shapes:**
-
-| Kind | Payload |
-|---|---|
-| `Kpi` | `{ value, unit?, delta?, sparkline?: [f64] }` |
-| `Line` | `{ series: [{ name, points: [{x, y}] }], x_type }` |
-| `Bar` | same shape as Line |
-| `Table` | `{ columns: [{key, label}], rows: [{}] }` |
-| `Feed` | `{ items: [{ actor, verb, object, object_link?, at }] }` |
-
-**Dashboard API endpoints:**
-
-| Endpoint | Purpose |
-|---|---|
-| `GET /admin/api/dashboard/catalog` | Widgets the user may add (key, title, kind, default_span) |
-| `GET /admin/api/dashboard/layout` | User's saved layout JSON (or default) |
-| `PUT /admin/api/dashboard/layout` | Save user's layout |
-| `GET /admin/api/dashboard/widgets/{key}/data` | Compute and return one widget's payload |
-
-The data endpoint returns JSON for API consumers and an HTML fragment for HTMX requests (swap target is the widget's container div).
-
-**Two built-in widgets** ship as public functions you register where you want them (they used to be auto-prepended; now you place and size them yourself):
-
-- `builtin_total_models_widget()` → key `umbral_total_models` (Bar) - row counts across all registered models.
-- `builtin_recent_users_widget()` → key `umbral_recent_users` (Feed) - last 5 `auth_user` signups.
-
-```rust
-use umbral_admin::{AdminPlugin, builtin_total_models_widget, builtin_recent_users_widget};
-
-AdminPlugin::default()
-    .register_widget(builtin_total_models_widget())
-    .register_widget(builtin_recent_users_widget());
-```
-
-### File preview infrastructure
-
-A `preview_kind` is resolved server-side from the MIME type and file extension so the front-end never has to sniff bytes:
-
-```rust
-use umbral_admin::{file_descriptor, resolve_preview_kind};
-
-// Build a file descriptor JSON value for a given file.
-let desc = file_descriptor(
-    "report.pdf",
-    184320,
-    "application/pdf",
-    "/admin/api/files/tok123",
-    None, // thumbnail_url
-);
-// desc["preview_kind"] == "pdf"
-```
-
-| `preview_kind` | Resolved by |
-|---|---|
-| `image` | `image/*` MIME |
-| `pdf` | `application/pdf` MIME |
-| `video` | `video/*` MIME |
-| `audio` | `audio/*` MIME |
-| `code` | File extension: `.rs`, `.py`, `.js`, `.ts`, `.json`, `.toml`, `.yaml`, `.html`, `.css`, `.sql`, `.sh`, `.md`, `.mdx`, and more |
-| `text` | Extension `.txt`, `.log` or `text/plain` MIME |
-| `download` | Everything else (zip, tar, binaries, unknown) |
-
-Preview macros live in `templates/_macros/previews/`: `image.html` (thumbnail + lightbox), `pdf.html` (`<embed>`), `video_audio.html` (HTML5 players), `code_text.html` (syntax highlighted `<pre>`), `download.html` (download card with type glyph).
-
-<Callout type="info" title="ORM File field type is deferred">
-A first-class `File` / `Image` field type in the umbral ORM is scheduled for a future milestone. For now, store file paths in `Text` columns and supply a custom preview override per model if needed. The preview infrastructure (descriptor format, MIME resolution, preview macros) is fully wired.
-</Callout>
-
-### Command palette (`⌘K`)
-
-Pressing `⌘K` (macOS) or `Ctrl-K` (all platforms) opens a centered modal palette. The palette is also triggered by clicking the search bar in the topbar.
-
-Features:
-- Jump targets: every registered model in the sidebar (with its Lucide icon).
-- Fixed commands: Toggle theme, Logout.
-- Client-side search filtering (no server round-trip per keystroke).
-- Keyboard navigation: arrow keys move between items; Enter activates; Escape closes.
-
-The palette fragment is HTMX-loaded from:
-
-```
-GET /admin/api/palette
-→ HTML fragment injected into #umbral-palette-slot
-```
-
-The palette slot (`<div id="umbral-palette-slot">`) lives in `wrapper.html` so it is available on every authenticated admin page.
-
----
-
-## Deferred admin features
-
-| Feature | Status |
-|---|---|
-| Per-user drag-resize dashboard layout editor | Deferred - data layer + endpoints are wired; a future JS drag-drop UI just calls `PUT /admin/api/dashboard/layout` |
-| Actual file serving (`GET /admin/api/files/{token}`) | Deferred - HMAC-signed token + streaming + range headers land when the ORM `File` field type lands |
-| Thumbnail generation | Deferred (same milestone as file serving) |
-| Rich form widgets for Postgres-only fields | Basic - the types store/query fine on Postgres; the admin renders a text input (dedicated widgets deferred) |
-| Per-row permissions | Binary is-staff gating only |
-
-For the design spec see `docs/admin-backend/backend-prd.md` and `docs/admin-backend/design-prd.md`.
-
-## What is NOT in v1
-
-- **Postgres-only field types in a _SQLite-backed_ admin.** The ORM ships these
-  Postgres-only column types - `Array`, `Inet`, `MacAddr`, `FullText` (tsvector),
-  and `Decimal` - and they store and query in a Postgres-backed admin. What's
-  deferred: they fail the boot-time
-  [system check](../orm/column-types#postgres-only-types) on a **SQLite** backend
-  (so a SQLite admin can't include them), and the admin renders them with a basic
-  text input pending dedicated widgets. (`Cidr` exists as a column type but isn't
-  reachable from `#[derive(Model)]` yet, and PostGIS isn't implemented - see
-  gaps2 #70.)
-- **Per-row permissions.** Auth gating is binary: staff or not. Row-level
-  restrictions and per-model action gating are deferred.
-
-The spec lives in `docs/specs/02-plugin-contract.md`. Source: `plugins/umbral-admin/src/lib.rs` and `plugins/umbral-admin/src/config.rs`.
+The template admin's builder methods no longer do anything, and each is marked `#[deprecated]` with a note: `dashboard_models_hidden()`, `dashboard_models_only(..)`, `dashboard_models_all()`, `dashboard_models_title(..)`, `dashboard_models_subtitle(..)` (they shaped the model cards on the old dashboard; the app's sidebar lists every model the user may view, and the dashboard is made of widgets, so feature a model with `dashboard_section` and `register_widget`, and hide one with permissions) and `restore_last_path(..)` (the old redirect to the last visited list). `DashboardModelsConfig` is deprecated with them. Remove the calls; nothing replaces them.

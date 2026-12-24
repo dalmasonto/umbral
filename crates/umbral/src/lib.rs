@@ -109,8 +109,8 @@ pub use umbral_macros::model;
 /// use umbral::prelude::*;
 /// use ecommerce::models::{Product, Order, Customer};
 ///
-/// AdminPlugin::default()
-///     .dashboard_models_only(&models![Product, Order, Customer])
+/// let tables: [&str; 3] = models![Product, Order, Customer];
+/// // pass `&tables` to any `&[&str]`-accepting API
 /// ```
 ///
 /// Each type must implement `umbral::orm::Model` (every
@@ -326,8 +326,9 @@ pub mod timezone {
 /// reads the live registry; [`typescript_for`] is the pure function behind it.
 pub mod typegen {
     pub use umbral_core::typegen::{
-        DtoField, DtoMeta, registered_dtos, ts_base_type, typescript, typescript_for,
-        typescript_for_dtos, typescript_for_with_optional, typescript_resolving,
+        DtoField, DtoMeta, registered_dtos, ts_base_type, ts_field_type, ts_field_type_inline,
+        ts_interface_open, ts_m2m_type, typescript, typescript_for, typescript_for_dtos,
+        typescript_for_with_optional, typescript_resolving,
     };
 
     /// The `#[derive(Dto)]` proc macro — put a hand-shaped response struct into the
@@ -486,19 +487,22 @@ pub mod migrate {
     //! ambient pool inside one transaction per file.
 
     pub use umbral_core::migrate::{
-        ALLOW_DESTRUCTIVE_ENV, APP_PLUGIN_NAME, ClassifiedOp, Column, DriftReport, M2MRelation,
-        MIGRATIONS_DIR, MigrateError, MigrationEntry, MigrationFile, MigrationRef, MigrationStatus,
-        ModelMeta, ModelRegistration, OpSafety, Operation, Snapshot, SquashOutcome,
-        check_pending_safety, check_pending_safety_in, classify_file_safety, classify_operation,
-        create_tables_for_tests, create_tables_for_tests_on, detect_all_drift, detect_drift, diff,
-        drift_report, drift_report_in, fake_apply, fake_apply_in, fake_initial, fake_initial_in,
+        ALLOW_DESTRUCTIVE_ENV, APP_PLUGIN_NAME, ClassifiedOp, Column, CreateTableParts,
+        DriftReport, M2MRelation, MIGRATIONS_DIR, MigrateError, MigrationEntry, MigrationFile,
+        MigrationRef, MigrationStatus, ModelMeta, ModelRegistration, OpSafety, Operation, Snapshot,
+        SquashOutcome, check_pending_safety, check_pending_safety_in, classify_file_safety,
+        classify_operation, column_supported_on, create_tables_for_tests,
+        create_tables_for_tests_on, detect_all_drift, detect_drift, diff, drift_report,
+        drift_report_in, fake_apply, fake_apply_in, fake_initial, fake_initial_in,
         fk_effective_type, is_initialised, link_registered_models, make, make_empty, make_empty_in,
         make_in, migrate_apps_into_pool, migrate_apps_into_pool_in, model_alias,
         model_meta_for_table, models_for_plugin, models_registered_in, pk_meta_for_table,
-        plugin_info, plugin_order, plugin_order_opt, record_applied, registered_api_endpoints,
-        registered_models, registered_models_opt, registered_plugins, render_operation_for, run,
-        run_checked, run_checked_in, run_for_schema, run_for_schema_in, run_in, run_shared,
-        run_shared_in, show, show_in, squash_in, table_alias, table_is_internal,
+        plugin_info, plugin_order, plugin_order_opt, plugin_title, record_applied,
+        registered_api_endpoints, registered_models, registered_models_opt, registered_plugins,
+        render_column_sql, render_column_type_sql, render_create_table_parts_for,
+        render_operation_for, run, run_checked, run_checked_in, run_for_schema, run_for_schema_in,
+        run_in, run_shared, run_shared_in, show, show_in, squash_in, table_alias,
+        table_is_internal,
     };
 }
 
@@ -528,7 +532,7 @@ pub mod plugin {
 
     pub use umbral_core::plugin::{
         ApiEndpoint, AppContext, BlockOnReadyError, Plugin, PluginCommandInfo, PluginError,
-        PluginInfo, StaticDir, StaticFile, block_on_ready, block_on_ready_checked,
+        PluginInfo, StaticDir, StaticFile, block_on_ready, block_on_ready_checked, default_title,
     };
 }
 
@@ -599,7 +603,7 @@ pub mod storage {
     //! don't pollute the prelude with bare names.
 
     pub use umbral_core::storage::{
-        ByteStream, DEFAULT, STATICFILES, Storage, StorageError, StoredFile, cap_stream,
+        ByteStream, DEFAULT, STATICFILES, Storage, StorageError, StoredFile, cap_stream, check_key,
         is_cap_exceeded, set_storage, set_storage_named, storage, storage_named, storage_opt,
         storage_opt_named, try_storage, try_storage_named,
     };
@@ -901,11 +905,12 @@ pub mod orm {
         Materialized, MaterializedSpec, Model, ModelBase, MultiChoice, OneToOne,
         OneToOneRelationSpec, Post, Predicate, PrefetchMapQuery, Prefetched, PrimaryKey, Q,
         QuerySet, QuerySetTx, Relation, ReverseError, ReverseFkRelationSpec, ReverseRelations,
-        ReverseSet, Search, SearchHit, Searchable, Slug, SqlType, TryForEachError, TsVector, Url,
-        ValidatorError, build_dynamic_relation, column, concat_field_specs, decode_to_string,
-        escape_like_literal, import_table_rows, load_junction_selection, mask_keyring_configured,
-        never_matches, pk_key, set_junction_dynamic, set_junction_dynamic_in_tx, set_mask_keyring,
-        set_unbounded_fetch_warn_threshold, typed_cmp_condition, typed_eq_condition, typed_eq_expr,
+        ReverseSet, Search, SearchHit, SearchMatch, Searchable, Slug, SqlType, TryForEachError,
+        TsVector, Url, ValidatorError, build_dynamic_relation, column, concat_field_specs,
+        decode_to_string, escape_like_literal, import_table_rows, load_junction_selection,
+        mask_keyring_configured, never_matches, pk_key, set_junction_dynamic,
+        set_junction_dynamic_in_tx, set_mask_keyring, set_unbounded_fetch_warn_threshold,
+        stored_value_unchanged, typed_cmp_condition, typed_eq_condition, typed_eq_expr,
         typed_json_value, typed_timestamp_window, unbounded_fetch_warn_threshold,
         validate_text_format, write,
     };

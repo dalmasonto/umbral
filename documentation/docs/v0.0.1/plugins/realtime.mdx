@@ -55,7 +55,7 @@ cargo add umbral-realtime
 
 Browsers cannot attach an `Authorization: Bearer ...` header to `new EventSource(...)` or `new WebSocket(...)`. Alongside the cookie-session default, `umbral-realtime` ships two first-class bearer-token flows:
 
-1. **Single-use handshake tickets (works for both SSE and WebSocket):** enable `.tickets()` (default 60 s TTL, or `.tickets_with_ttl(Duration)`) on `RealtimePlugin` to mount `POST /realtime/ticket`. The client exchanges its bearer token for a single-use ticket and connects with `?ticket=<token>` (atomically consumed; expired or replayed tickets return `401`):
+1. **Single-use handshake tickets (works for both SSE and WebSocket):** enable `.tickets()` (default 60 s TTL, or `.tickets_with_ttl(Duration)`) on `RealtimePlugin` to mount `POST /realtime/ticket`. The client exchanges its bearer token for a single-use ticket and connects with `?ticket=<token>` (atomically consumed; expired or replayed tickets return `401`). Tickets live in memory in the process that minted them, so with several app instances behind a load balancer the connection has to reach the instance that issued the ticket (sticky routing), even if you use the Redis backplane for delivery:
 
 ```rust
 RealtimePlugin::new()

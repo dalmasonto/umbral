@@ -10,7 +10,7 @@
 
 mod api_support;
 
-use api_support::{Reply, call, get, session_cookie, sqlite_pool};
+use api_support::{Reply, get, session_cookie, signed_in, sqlite_pool};
 use axum::http::Method;
 use tokio::sync::OnceCell;
 
@@ -125,8 +125,8 @@ async fn bootstrap_describes_the_signed_in_staff_user_and_the_admin() {
     assert_eq!(b["perms"]["codenames"], serde_json::json!([]));
 
     // Defaults for a user who has never saved a preference.
-    assert_eq!(b["prefs"]["theme"], "dark");
-    assert_eq!(b["prefs"]["density"], "comfortable");
+    assert_eq!(b["prefs"]["theme"], "system");
+    assert_eq!(b["prefs"]["density"], "compact");
     assert_eq!(b["prefs"]["sidebar_collapsed"], false);
 
     // The developer's branding, as configured on AdminPlugin.
@@ -186,20 +186,25 @@ async fn bootstrap_issues_the_csrf_cookie_when_nothing_else_has() {
 #[tokio::test]
 async fn bootstrap_reflects_preferences_saved_through_the_prefs_endpoint() {
     let router = boot().await;
-    let cookie = session_cookie("bs_prefs_user", true, false).await;
+    // A write needs the CSRF header the SPA sends; `signed_in` hands one back with the session.
+    let who = signed_in(router, "bs_prefs_user", true, false).await;
 
-    let put = call(
-        router,
-        Method::PUT,
-        "/admin/api/prefs",
-        Some(&cookie),
-        &[],
-        Some(serde_json::json!({ "theme": "light", "density": "compact", "sidebar_collapsed": true })),
-    )
-    .await;
-    assert_eq!(put.status.as_u16(), 200, "prefs save; body: {}", put.raw);
+    let saved = who
+        .send(
+            router,
+            Method::PATCH,
+            "/admin/api/prefs",
+            Some(serde_json::json!({ "theme": "light", "density": "compact", "sidebar_collapsed": true })),
+        )
+        .await;
+    assert_eq!(
+        saved.status.as_u16(),
+        200,
+        "prefs save; body: {}",
+        saved.raw
+    );
 
-    let r = get(router, "/admin/api/bootstrap", Some(&cookie)).await;
+    let r = who.get(router, "/admin/api/bootstrap").await;
 
     assert_eq!(r.status.as_u16(), 200, "body: {}", r.raw);
     assert_eq!(r.body["prefs"]["theme"], "light");

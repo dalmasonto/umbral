@@ -170,11 +170,16 @@ async fn schema_identifies_the_model_and_what_the_viewer_may_do() {
     assert_eq!(s["plugin"], "app");
     assert_eq!(s["label"], "Posts", "the registered AdminModel label wins");
     assert_eq!(
-        s["label_singular"], "Schema Posts",
-        "the model's own display name as words, never a singularized plural"
+        s["label_singular"], "Post",
+        "the registration declared the plural \"Posts\", so one record is its singular and the \
+         two cannot disagree (the model's display name, \"Schema posts\", is not consulted)"
     );
     assert_eq!(s["pk"], "id");
     assert_eq!(s["soft_delete"], false);
+    assert_eq!(
+        s["audited"], false,
+        "not `#[umbral(audited)]`, so the audit log holds nothing for it"
+    );
     // No PermissionsPlugin is mounted, so staff may do everything.
     assert_eq!(s["perms"]["view"], true);
     assert_eq!(s["perms"]["add"], true);
@@ -189,6 +194,10 @@ async fn schema_fields_carry_type_editor_kind_widget_and_flags() {
     let id = field(&s, "id");
     assert_eq!(id["type"], "bigint");
     assert_eq!(id["readonly"], true, "the primary key is never editable");
+    assert_eq!(
+        id["readonly_on_create"], true,
+        "the primary key is server-assigned on a create too"
+    );
     assert_eq!(id["in_form"], false, "the primary key is not on the form");
 
     let title = field(&s, "title");
@@ -200,6 +209,10 @@ async fn schema_fields_carry_type_editor_kind_widget_and_flags() {
     );
     assert_eq!(title["nullable"], false);
     assert_eq!(title["required"], true);
+    assert_eq!(
+        title["readonly_on_create"], false,
+        "an ordinary column is writable on a create"
+    );
     assert_eq!(title["max_length"], 120);
     assert_eq!(title["help"], "Shown in lists");
     assert_eq!(title["in_form"], true);
@@ -232,6 +245,10 @@ async fn schema_fields_carry_type_editor_kind_widget_and_flags() {
         "AdminModel::readonly_fields applies"
     );
     assert_eq!(
+        views["readonly_on_create"], true,
+        "a configured readonly field is read-only on a create too"
+    );
+    assert_eq!(
         views["in_form"], true,
         "a readonly field is shown, disabled"
     );
@@ -239,7 +256,15 @@ async fn schema_fields_carry_type_editor_kind_widget_and_flags() {
     let slug = field(&s, "slug");
     assert_eq!(
         slug["readonly"], true,
-        "#[umbral(noedit)] is readonly in the admin"
+        "#[umbral(noedit)] is readonly in the admin once the record exists"
+    );
+    assert_eq!(
+        slug["readonly_on_create"], false,
+        "#[umbral(noedit)] is a value supplied when the record is created (gaps8 #87)"
+    );
+    assert_eq!(
+        slug["required"], true,
+        "a NOT NULL noedit column is required on the create form"
     );
 }
 
@@ -325,7 +350,10 @@ async fn schema_lists_inlines_and_actions() {
     assert_eq!(child_fields[0]["name"], "text");
     assert!(child_fields[0]["kind"].is_string(), "{s}");
     assert_eq!(child_fields[0]["required"], true);
-    assert_eq!(inlines[0]["label_singular"], "Sch Comment");
+    // The heading is the plural the sidebar and the reverse relation use for
+    // this model; the singular rides alongside for "Add another ..." copy.
+    assert_eq!(inlines[0]["label"], "Sch comments", "{s}");
+    assert_eq!(inlines[0]["label_singular"], "Sch comment");
     assert_eq!(
         inlines[0]["perms"],
         serde_json::json!({ "add": true, "change": true, "delete": true })

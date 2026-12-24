@@ -9,6 +9,7 @@ import { formatDate, formatNumber, formatRelative, parseTemporal } from "@/lib/f
 import type {
   BarPayload,
   CardPayload,
+  ColumnKind,
   DonutPayload,
   FeedPayload,
   HeatmapPayload,
@@ -16,6 +17,7 @@ import type {
   LinePayload,
   ProgressPayload,
   RadialPayload,
+  TableColumn,
   TablePayload,
   WidgetPayload,
 } from "@/lib/api-types";
@@ -67,7 +69,7 @@ function Spark({ points }: { points: number[] }) {
   const theme = useChartTheme();
   if (points.length < 2) return null;
   return (
-    <div className="hidden h-8 w-24 shrink-0 @[15rem]:block" aria-hidden="true">
+    <div className="hidden h-8 w-24 shrink-0 @[20rem]:block" aria-hidden="true">
       <Suspense fallback={null}>
         <ApexChart config={sparkline(points, theme)} height={32} />
       </Suspense>
@@ -75,14 +77,37 @@ function Spark({ points }: { points: number[] }) {
   );
 }
 
+/** What a card says in place of its figure when the figure could not be had, in the words the admin owns (the payload only names the state). */
+const CARD_STATES = {
+  unreadable: { icon: "circle-alert", text: "Could not be read" },
+  uncountable: { icon: null, text: "This session store cannot be counted" },
+} as const;
+
 function CardBody({ payload }: { payload: CardPayload | KpiPayload }) {
   const delta = payload.kind === "card" ? payload.delta_percent : payload.delta;
+  const state = payload.kind === "card" && payload.state ? CARD_STATES[payload.state] : null;
+  // The same two lines as a healthy card (figure, caption), so a card that cannot be read is exactly as tall and nothing around it moves.
+  if (state)
+    return (
+      <div className="space-y-2">
+        <div className="flex items-end justify-between gap-3">
+          <span className="whitespace-nowrap text-3xl font-semibold tabular-nums tracking-tight text-muted-foreground" aria-label="No value">
+            —
+          </span>
+        </div>
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground" role={payload.kind === "card" && payload.state === "unreadable" ? "alert" : undefined}>
+          {state.icon && <Icon name={state.icon} className="size-3.5 shrink-0 text-destructive" />}
+          {state.text}
+        </p>
+      </div>
+    );
   return (
     <div className="space-y-2">
       <div className="flex items-end justify-between gap-3">
         <div className="flex shrink-0 items-baseline gap-2 whitespace-nowrap">
-          {payload.unit && <span className="text-sm text-muted-foreground">{payload.unit}</span>}
           <span className="whitespace-nowrap text-3xl font-semibold tabular-nums tracking-tight">{payload.value}</span>
+          {/* The figure first, then what it is a figure of ("811.22 USD", "3.49M KES"): the unit never leads. */}
+          {payload.unit && <span className="text-sm font-medium text-muted-foreground">{payload.unit}</span>}
         </div>
         {payload.sparkline && <Spark points={payload.sparkline} />}
       </div>
@@ -113,13 +138,27 @@ function DonutBody({ payload, title }: { payload: DonutPayload; title: string })
   );
 }
 
+/** What the gauge adds up to, in one line with a mark for how serious it is: a check, a warning, an alert. Never colour alone. */
+const STATUS_MARKS = {
+  ok: { icon: "circle-check", tone: "text-success" },
+  warning: { icon: "triangle-alert", tone: "text-warning" },
+  error: { icon: "circle-alert", tone: "text-destructive" },
+} as const;
+
 function RadialBody({ payload, title }: { payload: RadialPayload; title: string }) {
   const theme = useChartTheme();
   const config = radial(payload, theme);
+  const status = payload.status ? STATUS_MARKS[payload.status.tone] : null;
   return (
     <div>
       <Legend items={config.legend} />
       <Chart config={config} label={`${title}: radial gauge`} />
+      {payload.status && status && (
+        <p className="mt-1 flex items-center justify-center gap-1.5 text-sm" role={payload.status.tone === "ok" ? undefined : "status"}>
+          <Icon name={status.icon} className={cn("size-4 shrink-0", status.tone)} />
+          {payload.status.text}
+        </p>
+      )}
     </div>
   );
 }
@@ -164,33 +203,91 @@ function ProgressBody({ payload }: { payload: ProgressPayload }) {
   );
 }
 
-const isNumeric = (value: unknown) => typeof value === "number";
+const COLUMN_KINDS: readonly string[] = ["text", "number", "status", "date", "money"];
+
+/** A column's kind as the payload says it. One this build does not know is text, as `ColumnKind` promises: more kinds may follow. */
+const declaredKind = (kind: string | undefined): ColumnKind => (kind !== undefined && COLUMN_KINDS.includes(kind) ? (kind as ColumnKind) : "text");
+
+/**
+ * What a column is laid out as: the kind it declares, except that a text column holding nothing but JSON numbers is a number column. The
+ * kind adds what a string cannot say (a status, a date, an amount); it does not turn a number into text, so a widget that never sets kinds
+ * still gets its numbers right-aligned, in tabular figures and never cut. It reads the value's type and does not guess its meaning.
+ */
+function effectiveKind(column: TableColumn, rows: Array<Record<string, unknown>>): ColumnKind {
+  const declared = declaredKind(column.kind);
+  if (declared !== "text") return declared;
+  const values = rows.map((row) => row[column.key]).filter((value) => value !== null && value !== undefined);
+  return values.length > 0 && values.every((value) => typeof value === "number") ? "number" : "text";
+}
+
+const alignsRight = (kind: ColumnKind) => kind === "number" || kind === "money";
+
+/**
+ * A table that fits its tile at any width (D7, D8). Every row is one line, and nothing is measured in script:
+ * - A text column has no width of its own. The block inside its cell is one line that may break anywhere (`line-clamp-1 break-all`) and
+ *   is never under 4rem (`min-w-16`), so the browser's own table layout shrinks the text columns by what each can spare: a short value
+ *   (a username) stays whole and a long one (an email) gets the rest, and what does not fit ends in an ellipsis, the whole value in `title`.
+ *   With one text column it takes all the width the others leave.
+ * - Every other column (number, money, status, date) is as wide as its content (`w-px whitespace-nowrap`): never wrapped, never cut.
+ *   Numbers and amounts are right aligned in tabular figures. A heading is never wrapped either, so no column is narrower than its heading.
+ * - When the floors alone are wider than the tile, the wrapper scrolls sideways inside the tile. The tile never grows.
+ * - Padding is 16px at the table's two edges and 8px between columns, which returns room to a narrow tile.
+ * The rules are the design's `admin-widget` (v9) and `/admin/widgets` "Tables in a tile".
+ */
+/** What the server writes a moment as: RFC 3339 (`2026-12-23T13:03:27Z`). A day on its own, or any other text, is not one. */
+const RFC_3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
 function TableBody({ payload }: { payload: TablePayload }) {
-  const right = new Set(payload.columns.filter((column) => payload.rows.length > 0 && payload.rows.every((row) => row[column.key] == null || isNumeric(row[column.key]))).map((column) => column.key));
-  const cell = (value: unknown) => {
+  const kinds = payload.columns.map((column) => effectiveKind(column, payload.rows));
+  const now = new Date();
+  const padding = (index: number) => (payload.columns.length === 1 ? "px-4" : index === 0 ? "pl-4 pr-2" : index === payload.columns.length - 1 ? "pl-2 pr-4" : "px-2");
+  const cell = (value: unknown, kind: ColumnKind) => {
     if (value === null || value === undefined) return <span className="text-muted-foreground">—</span>;
-    if (typeof value === "number") return formatNumber(value);
-    return typeof value === "object" ? JSON.stringify(value) : String(value);
+    // A number is drawn as a number whatever its column says (a number among strings in a text column included).
+    if (typeof value === "number") return kind === "text" ? <span className="block whitespace-nowrap text-right tabular-nums">{formatNumber(value)}</span> : formatNumber(value);
+    const text = typeof value === "object" ? JSON.stringify(value) : String(value);
+    // A moment reads as every other time in the admin does (the feed above it): relative, with the full date in the viewer's zone for a title.
+    // Text the server did not write as a moment (a day on its own, a ready-made string) is shown as it was sent, never guessed at.
+    if (kind === "date" && RFC_3339.test(text)) {
+      const when = parseTemporal(text, "datetime");
+      if (when) {
+        return (
+          <time dateTime={when.toISOString()} title={formatDate(when, "datetime")}>
+            {formatRelative(when, now)}
+          </time>
+        );
+      }
+    }
+    if (kind !== "text") return text;
+    return (
+      <span className="line-clamp-1 min-w-16 break-all" title={text}>
+        {text}
+      </span>
+    );
   };
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-left text-sm">
         <thead>
           <tr className="border-y border-border bg-muted/40 text-xs text-muted-foreground">
-            {payload.columns.map((column) => (
-              <th key={column.key} scope="col" className={cn("h-9 px-4 font-medium", right.has(column.key) && "text-right")}>
+            {payload.columns.map((column, index) => (
+              <th
+                key={column.key}
+                scope="col"
+                data-kind={kinds[index]}
+                className={cn("h-9 whitespace-nowrap font-medium", padding(index), kinds[index] !== "text" && "w-px", alignsRight(kinds[index]!) && "text-right")}
+              >
                 {column.label}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {payload.rows.map((row, index) => (
-            <tr key={index} className="border-b border-border last:border-0">
-              {payload.columns.map((column) => (
-                <td key={column.key} className={cn("px-4 py-2", right.has(column.key) && "text-right tabular-nums")}>
-                  {cell(row[column.key])}
+          {payload.rows.map((row, rowIndex) => (
+            <tr key={rowIndex} className="border-b border-border last:border-0">
+              {payload.columns.map((column, index) => (
+                <td key={column.key} className={cn("py-2", padding(index), kinds[index] !== "text" && "w-px whitespace-nowrap", alignsRight(kinds[index]!) && "text-right tabular-nums")}>
+                  {cell(row[column.key], kinds[index]!)}
                 </td>
               ))}
             </tr>
@@ -221,10 +318,11 @@ function FeedBody({ payload }: { payload: FeedPayload }) {
         return (
           <li key={index} className="flex items-start gap-3">
             <span className="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-xs font-medium text-foreground" aria-hidden="true">
-              {initials(item.actor)}
+              {item.actor === "" ? <Icon name="user" className="size-3.5 text-muted-foreground" /> : initials(item.actor)}
             </span>
             <p className="min-w-0 flex-1">
-              <span className="font-medium">{item.actor}</span> {item.verb}{" "}
+              {/* Nobody acted (a job, the command line): said plainly, as the audit log says it, never a blank or a guessed "System". */}
+              {item.actor === "" ? <span className="font-medium text-muted-foreground">No user</span> : <span className="font-medium">{item.actor}</span>} {item.verb}{" "}
               {isLocalPath(item.object_link) ? (
                 <a href={item.object_link} className={cn(TEXT_LINK, "font-medium")}>
                   {item.object}
@@ -243,10 +341,14 @@ function FeedBody({ payload }: { payload: FeedPayload }) {
   );
 }
 
-/** The footer link a table or feed offers ("View all"): the server's own URL, followed only when it is a local path. */
-export function footerLink(payload: WidgetPayload): string | null {
-  if ((payload.kind === "table" || payload.kind === "feed") && isLocalPath(payload.view_all_url)) return payload.view_all_url;
-  return null;
+/**
+ * The footer link a table, feed, bar or radial offers: the server's own URL (followed only when it is a local path) with the words it
+ * gave it ("View all users", "Open audit log"), or "View all" when it gave none.
+ */
+export function footerLink(payload: WidgetPayload): { href: string; label: string } | null {
+  if (payload.kind !== "table" && payload.kind !== "feed" && payload.kind !== "bar" && payload.kind !== "radial") return null;
+  if (!isLocalPath(payload.view_all_url)) return null;
+  return { href: payload.view_all_url, label: payload.view_all_label?.trim() || "View all" };
 }
 
 /** The tile body for a payload, by its kind. */

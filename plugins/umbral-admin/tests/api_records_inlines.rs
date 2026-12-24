@@ -253,8 +253,8 @@ async fn the_record_document_lists_each_inline_with_its_rows_and_field_entries()
     assert_eq!(inline["kind"], "tabular");
     assert_eq!(inline["extra"], 1);
     assert_eq!(inline["can_delete"], true);
-    assert_eq!(inline["label_singular"], "Inl Line");
-    assert!(inline["label"].is_string(), "{}", r.raw);
+    assert_eq!(inline["label_singular"], "Inl line");
+    assert_eq!(inline["label"], "Inl lines", "{}", r.raw);
     assert_eq!(
         inline["perms"],
         json!({ "add": true, "change": true, "delete": true })
@@ -457,13 +457,16 @@ async fn a_row_cannot_reparent_itself_or_write_what_it_does_not_list() {
     let other = seed_order("inl-mass-b").await;
     let own = seed_line(mine, "OWN", 1).await;
 
-    // The key, the foreign key back to the parent and a read-only column are
-    // ignored (a client may echo a whole row), never written.
+    // The key and the foreign key back to the parent are ignored (a client may echo a
+    // whole row), never written. `note` is `noedit`: a NEW row is a create, where it is
+    // writable, so a new row naming it (it is not one of this inline's fields) is refused
+    // by name; an EXISTING row that changes it is refused by name too, because a `noedit`
+    // column is read-only once the row exists (gaps8 #87 and #104, `api_write_once.rs`).
     let ok = patch_order(
         mine,
         json!({ "inlines": { "inlline": [
-            { "id": own, "parent": other, "qty": 3, "note": "hacked" },
-            { "sku": "NEW", "qty": 1, "parent": other, "note": "hacked" },
+            { "id": own, "parent": other, "qty": 3 },
+            { "sku": "NEW", "qty": 1, "parent": other },
         ] } }),
     )
     .await;
@@ -481,6 +484,21 @@ async fn a_row_cannot_reparent_itself_or_write_what_it_does_not_list() {
     assert!(
         skus_of(other).await.is_empty(),
         "nothing was filed under another record"
+    );
+
+    // An existing row that CHANGES its `noedit` column (`note` was NULL) is refused, and nothing
+    // it carries lands.
+    let noedit = patch_order(
+        mine,
+        json!({ "inlines": { "inlline": [ { "id": own, "qty": 9, "note": "hacked" } ] } }),
+    )
+    .await;
+    assert_invalid(&noedit);
+    assert_flagged(&noedit, "inlines.inlline.0.note");
+    assert_eq!(
+        line(own).await,
+        Some((mine, "OWN".to_string(), 3, None)),
+        "the refused row is untouched: `qty` did not change"
     );
 
     // A secret column is not one of the inline's fields: refused, by name.

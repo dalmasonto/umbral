@@ -3,6 +3,7 @@ import { AuthBackdrop } from "@/features/login/auth-backdrop";
 import { SignInForm } from "@/features/login/sign-in-form";
 import { Icon } from "@/components/icon";
 import { ThemeMenu } from "@/components/theme-menu";
+import { useTabTitle } from "@/app/document-title";
 import { useLogin, useSession } from "@/app/session";
 import { safeNext } from "@/lib/links";
 
@@ -11,6 +12,9 @@ import { safeNext } from "@/lib/links";
  * failure) are `SignInForm`'s, which the "Your session ended" dialog uses too.
  */
 export function LoginPage() {
+  // TODO(gaps8 #120): the site's title is not known before sign-in (the 401 and the page's bootstrap meta carry only the three paths), so the
+  // tab says only "Sign in" and this screen's brand reads "umbral admin". The proper fix lives in plugins/umbral-admin/src/spa.rs: the injected meta (line 70) gains `siteTitle`.
+  useTabTitle("Sign in");
   const session = useSession();
   const login = useLogin();
   const [params] = useSearchParams();

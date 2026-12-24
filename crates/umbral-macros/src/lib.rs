@@ -109,10 +109,10 @@ use umbral_casing::to_snake_case;
 ///   `ReverseSet<T>`).
 /// - Struct-level `#[umbral(...)]` attributes include `table`, `plugin`,
 ///   `display`, `str`, `icon`, `database`, `singleton`, `soft_delete`,
-///   `audited`, `internal`, `view`, `materialized_view`, `unique_together`,
-///   `indexes`, and `ordering`. Field-level attributes cover `primary_key`, `max_length`,
+///   `audited`, `internal`, `admin_create`, `view`, `materialized_view`,
+///   `unique_together`, `indexes`, and `ordering`. Field-level attributes cover `primary_key`, `max_length`,
 ///   `index`, `unique`, `default`, `choices`, `on_delete`, `on_update`,
-///   `noform`, `noedit`, `privileged`, `private`, `secret`, `signal_skip`,
+///   `noform`, `noedit`, `nolink`, `privileged`, `private`, `secret`, `signal_skip`,
 ///   `auto_now`, `auto_now_add`, `auto_uuid`, `auto_user`, `auto_user_add`,
 ///   and more. Foreign derive attributes (`#[serde(...)]`, `#[sqlx(...)]`, …)
 ///   are ignored.
@@ -582,6 +582,10 @@ struct UmbralStructAttr {
     /// a generic data API (REST) must not serve unless the operator opts in.
     /// Emitted as `Model::INTERNAL = true`.
     internal: bool,
+    /// gaps8 #91 — `#[umbral(admin_create = false)]`. Records of this model are
+    /// created by the framework, so the admin refuses to create them. Defaults to
+    /// `true`. Emitted as `Model::ADMIN_CREATE`.
+    admin_create: bool,
     /// gaps8 #18 — `#[umbral(audited(scope = "club_id"))]`. Optional column
     /// name copied into `umbral_audit.scope` on every audited write.
     audit_scope_field: Option<String>,
@@ -674,8 +678,13 @@ struct UmbralFieldAttr {
     /// `App::build` rejects an un-opted-out cross-DB FK. Defaults to
     /// `true` (emit the constraint). gaps2 #22.
     db_constraint: bool,
-    /// `#[umbral(noedit)]` — show on edit form read-only, never on create.
+    /// `#[umbral(noedit)]` — a value supplied once, when the record is created, and
+    /// shown read-only on the edit form afterwards (an account's `email` or
+    /// `username`). See `Column::noedit`.
     noedit: bool,
+    /// `#[umbral(nolink)]` — a `FileField` / `ImageField` that takes an upload only:
+    /// a link written to it is refused. See `Column::nolink`.
+    nolink: bool,
     /// `#[umbral(primary_key)]` — explicitly nominate this field as the
     /// model's primary key. Used when the PK field isn't named `id`
     /// (the macro's historical convention). Example: a `Permission`
@@ -932,6 +941,7 @@ fn parse_umbral_field_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralFieldA
         secret: false,
         db_constraint: true,
         noedit: false,
+        nolink: false,
         primary_key: false,
         no_reverse: false,
         is_string_repr: false,
@@ -1057,6 +1067,9 @@ fn parse_umbral_field_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralFieldA
                 Ok(())
             } else if meta.path.is_ident("noedit") {
                 parsed.noedit = true;
+                Ok(())
+            } else if meta.path.is_ident("nolink") {
+                parsed.nolink = true;
                 Ok(())
             } else if meta.path.is_ident("primary_key") {
                 parsed.primary_key = true;
@@ -1284,7 +1297,7 @@ fn parse_umbral_field_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralFieldA
                      `geometry = \"...\"`, `geography = \"...\"`, `srid = N`, \
                      `precision = N`, `scale = M`, `flatten`, \
                      `noform`, `signal_skip`, `privileged`, `private`, `secret`, \
-                     `db_constraint = false`, `noedit`, \
+                     `db_constraint = false`, `noedit`, `nolink`, \
                      `primary_key`, `no_reverse`, \
                      `string` (or `string = true`), \
                      `list_display`, `search`, `list_filter`, `inline_edit`, `readonly`, \
@@ -1425,6 +1438,7 @@ fn parse_umbral_struct_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralStruc
         soft_delete: false,
         audited: false,
         internal: false,
+        admin_create: true,
         audit_scope_field: None,
         unique_together: Vec::new(),
         indexes: Vec::new(),
@@ -1517,6 +1531,14 @@ fn parse_umbral_struct_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralStruc
                 // only invite the question "why write it at all".
                 parsed.internal = true;
                 Ok(())
+            } else if meta.path.is_ident("admin_create") {
+                // gaps8 #91 — `admin_create = false` marks a table the framework owns:
+                // the admin may list, edit and delete its rows but never create one.
+                // Unlike `internal` this takes a value, because the default is `true`.
+                let value = meta.value()?;
+                let lit: syn::LitBool = value.parse()?;
+                parsed.admin_create = lit.value;
+                Ok(())
             } else if meta.path.is_ident("materialized_view") {
                 let value = meta.value()?;
                 let lit: syn::LitStr = value.parse()?;
@@ -1572,10 +1594,10 @@ fn parse_umbral_struct_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralStruc
             } else {
                 Err(meta.error(
                     "umbral::Model derive accepts struct-level `table = \"...\"`, `plugin = \"...\"`, \
-                     `display = \"...\"`, `str = \"{field} …\"`, `icon = \"...\"`, `database = \"...\"`, `singleton`, `soft_delete`, `audited`, `internal`, \
+                     `display = \"...\"`, `str = \"{field} …\"`, `icon = \"...\"`, `database = \"...\"`, `singleton`, `soft_delete`, `audited`, `internal`, `admin_create = false`, \
                      `view = \"SELECT ...\"`, `materialized_view = \"SELECT ...\"`, \
                      `unique_together = [[...]]`, `indexes = [[...]]`, `ordering = [\"-col\", \"col\"]` \
-                     (field-level attributes such as `max_length`, `index`, `default`, `choices`, `on_delete`, `noform`, `noedit` belong on individual fields)",
+                     (field-level attributes such as `max_length`, `index`, `default`, `choices`, `on_delete`, `noform`, `noedit`, `nolink` belong on individual fields)",
                 ))
             }
         })?;
@@ -1750,7 +1772,7 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
         bare_name
     };
     // Gap 44: DISPLAY defaults to the struct name; overridden by
-    // `#[umbral(display = "...")]`. ICON defaults to `"database"`;
+    // `#[umbral(display = "...")]`. ICON defaults to `"table"`;
     // overridden by `#[umbral(icon = "...")]`.
     let display_lit = struct_attr
         .display
@@ -1759,13 +1781,14 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
         Some(tmpl) => quote! { ::core::option::Option::Some(#tmpl) },
         None => quote! { ::core::option::Option::None },
     };
-    let icon_lit = struct_attr.icon.unwrap_or_else(|| "database".to_string());
+    let icon_lit = struct_attr.icon.unwrap_or_else(|| "table".to_string());
     let database_tokens = match struct_attr.database {
         Some(alias) => quote! { ::core::option::Option::Some(#alias) },
         None => quote! { ::core::option::Option::None },
     };
     let audited_lit = struct_attr.audited;
     let internal_lit = struct_attr.internal;
+    let admin_create_lit = struct_attr.admin_create;
     let view_tokens = match &struct_attr.view {
         Some(sql) => quote! { ::core::option::Option::Some(#sql) },
         None => quote! { ::core::option::Option::None },
@@ -2243,6 +2266,26 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
         } else {
             quote!(false)
         };
+        if field_attr.nolink
+            && !matches!(
+                kind,
+                FieldKind::FileField
+                    | FieldKind::NullableFileField
+                    | FieldKind::ImageField
+                    | FieldKind::NullableImageField
+            )
+        {
+            return Err(syn::Error::new_spanned(
+                field,
+                "#[umbral(nolink)] is only valid on a `FileField`, `ImageField` or an \
+                 `Option` of one: it refuses a link, and no other column takes one",
+            ));
+        }
+        let nolink_lit = if field_attr.nolink {
+            quote!(true)
+        } else {
+            quote!(false)
+        };
         let is_string_repr_lit = if field_attr.is_string_repr {
             quote!(true)
         } else {
@@ -2523,6 +2566,7 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
                 secret: #secret_lit,
                 db_constraint: #db_constraint_lit,
                 noedit: #noedit_lit,
+                nolink: #nolink_lit,
                 is_string_repr: #is_string_repr_lit,
                 max_length: #max_length_lit,
                 choices: #choices_tokens,
@@ -4008,6 +4052,7 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
             const SOFT_DELETE: bool = #soft_delete_lit;
             const AUDITED: bool = #audited_lit;
             const INTERNAL: bool = #internal_lit;
+            const ADMIN_CREATE: bool = #admin_create_lit;
             const AUDIT_SCOPE_FIELD: ::core::option::Option<&'static str> = #audit_scope_tokens;
             const AUDIT_SKIP_FIELDS: &'static [&'static str] = #audit_skip_tokens;
             const AUDIT_REDACT_FIELDS: &'static [&'static str] = #audit_redact_tokens;

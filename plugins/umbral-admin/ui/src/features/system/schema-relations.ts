@@ -16,7 +16,9 @@ const ON_DELETE: Record<NonNullable<Edge["on_delete"]>, string> = {
   set_null: "The link is cleared",
   no_action: "Nothing is done automatically, and the database may refuse",
 };
-export const onDeleteWords = (edge: Edge): string | null => (edge.on_delete ? ON_DELETE[edge.on_delete] : null);
+/** What deleting the model at the far end does. A many-to-many link lives in its join table, which drops the link. */
+export const onDeleteWords = (edge: Edge): string | null =>
+  edge.kind === "m2m" ? "The link is removed" : edge.on_delete ? ON_DELETE[edge.on_delete] : null;
 
 /**
  * The models you can open a schema view of (all of them, or one plugin's), in the order the server sent them. A model
@@ -32,6 +34,24 @@ export const pluginsOf = (graph: SchemaGraph): string[] => [...new Set(modelsInS
 export function relationsInScope(graph: SchemaGraph, scope: Node[]): Edge[] {
   const tables = new Set(scope.map((node) => node.table));
   return graph.edges.filter((edge) => tables.has(edge.from));
+}
+
+/**
+ * The model with the most relations (what it links to plus what links to it), the first of them in the order given when
+ * they tie. It is where the Schema screen opens when the address names no model: the first model by name may have none
+ * at all, and a screen whose first sentence is "This model has no relations" teaches nothing about the screen.
+ */
+export function mostRelated(graph: SchemaGraph, scope: Node[]): Node | undefined {
+  let best: Node | undefined;
+  let bestCount = -1;
+  for (const node of scope) {
+    const count = outgoingOf(graph, node.table).length + incomingOf(graph, node.table).length;
+    if (count > bestCount) {
+      best = node;
+      bestCount = count;
+    }
+  }
+  return best;
 }
 
 export const outgoingOf = (graph: SchemaGraph, table: string) => graph.edges.filter((edge) => edge.from === table);

@@ -233,6 +233,9 @@ cargo fmt
 cargo clippy --all-targets
 cargo build
 cargo test
+# opt-in features the workspace run never compiles (gaps8 #126):
+cargo clippy -p umbral-storage --all-features --all-targets -- -D warnings
+cargo test -p umbral-storage --all-features
 ```
 
 If any of those fail, fix them or back out the change. Don't commit broken code, and never use `--no-verify` to skip pre-commit hooks. Investigate and fix the underlying issue instead.
@@ -370,7 +373,7 @@ Right after you understand or solve something, while the context is fresh. Don't
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **umbral** (30136 symbols, 62487 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **umbral** (37185 symbols, 79380 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > If any GitNexus tool warns the index is stale, run `npx gitnexus analyze` in terminal first.
 

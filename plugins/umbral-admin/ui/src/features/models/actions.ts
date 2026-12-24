@@ -6,6 +6,9 @@ import type { DownloadedFile, JsonOrFile } from "@/lib/api";
 import type { ModelAction, RunActionResponse } from "@/lib/api-types";
 import { formatNumber } from "@/lib/format";
 
+/** The built-in Delete: the one action that takes its rows out of the list, and so the one whose success moves focus (`use-focus-after-removal.ts`). */
+export const isDelete = (action: ModelAction): boolean => action.key === "delete";
+
 /** `view` and `edit` open the Sheet; they are in the catalog so they can be permission-gated, not run on the server. */
 export const SHEET_ACTIONS = new Set(["view", "edit"]);
 

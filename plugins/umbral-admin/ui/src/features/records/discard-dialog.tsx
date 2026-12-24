@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { buttonVariants } from "@/components/ui/button";
+import { useFocusReturn } from "@/components/use-focus-return";
 
 /**
  * "Discard your changes?", shown while the router is holding a navigation (see `useLeaveGuard`). Keep editing
@@ -20,6 +21,7 @@ import { buttonVariants } from "@/components/ui/button";
 /** `what` says what would be lost, in one sentence that ends with the fact that it is not saved. */
 export function DiscardDialog({ blocker, what }: { blocker: Blocker; what: string }) {
   const discarding = useRef(false);
+  const returnFocus = useFocusReturn();
   return (
     <AlertDialog
       open={blocker.state === "blocked"}
@@ -29,7 +31,7 @@ export function DiscardDialog({ blocker, what }: { blocker: Blocker; what: strin
         else if (blocker.state === "blocked") blocker.reset();
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent {...returnFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>Discard your changes?</AlertDialogTitle>
           <AlertDialogDescription>{what}</AlertDialogDescription>

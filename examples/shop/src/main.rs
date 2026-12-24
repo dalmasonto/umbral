@@ -126,7 +126,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     "ecommerce",
                     AdminModel::new("product")
                         .search_fields(&["name", "sku", "slug"])
-                        .list_filter(&["status", "category", "brand", "is_featured", "currency"]),
+                        .list_filter(&["status", "category", "brand", "is_featured", "currency"])
+                        // A product's pictures, edited on the product itself: the shop's
+                        // example of an inline whose child has a required image column.
+                        .inlines(vec![umbral_admin::InlineModel::new(
+                            "product_image",
+                            "product",
+                            &["image", "alt_text", "position"],
+                        )]),
                 )
                 .register_for(
                     "ecommerce",
@@ -144,19 +151,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         .icon("users")
                         .password_field("password_hash"),
                 )
-                // Dashboard layout — named sections, curated model
-                // grid. Widgets live in `src/widgets/`; see that
-                // module's docstring for which file owns each builder.
-                .dashboard_models_title("Data")
-                .dashboard_models_subtitle("Jump straight to a managed table")
-                .dashboard_models_only(&umbral::models![
-                    ecommerce::models::Product,
-                    ecommerce::models::Order,
-                    ecommerce::models::Customer,
-                    ecommerce::models::Brand,
-                    ecommerce::models::Coupon,
-                    content::models::Post,
-                ])
+                // Dashboard layout — named sections. Widgets live in
+                // `src/widgets/`; see that module's docstring for which
+                // file owns each builder. (The curated model grid that
+                // `dashboard_models_*` configured belonged to the template
+                // dashboard; the sidebar lists every model the viewer may
+                // view.)
+                //
                 // Every KPI card comes first, so the cards share their rows
                 // and a small card is never stretched to the height of a
                 // table beside it. A user can still reorder any tile.
@@ -191,12 +192,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         .subtitle("Editorial activity from the content plugin")
                         .widget(widgets::content_post_status_donut())
                         .widget(widgets::content_recent_posts_table()),
-                )
-                .dashboard_section(
-                    umbral_admin::WidgetSection::new("System")
-                        .subtitle("Framework-wide health + recent activity")
-                        .widget(umbral_admin::builtin_total_models_widget().with_span(8, 2))
-                        .widget(umbral_admin::builtin_recent_users_widget().with_span(4, 2)),
                 ),
         )
         // REST: three resources, three different auth + permission
@@ -254,7 +249,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // static/css/shop.css via build.rs) instead of the CDN. The
         // wrapper.html template references /static/css/shop.css.
         // Self-hosted Inter woff2 files live alongside the CSS.
-        .plugin(StoragePlugin::new().static_files("/static", "./static"))
+        //
+        // The media side is what a file or image field stores into
+        // (`Product.thumbnail`, `Post.attachment`): without it the boot check
+        // refuses any model that declares one. Product pictures and post
+        // downloads are public storefront content, so the mount is public on
+        // purpose (`media_public` records that decision; it changes no serving).
+        .plugin(
+            StoragePlugin::new()
+                .static_files("/static", "./static")
+                .media("/media", "./media")
+                .media_public(),
+        )
         // CSRF + hardening headers across the whole app (gaps4 #41's
         // shorthand). `/api` is exempt because the REST surface
         // authenticates by token (no session cookie, so the double-submit

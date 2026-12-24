@@ -23,6 +23,8 @@ export interface DisplayProps {
   /** The API's value for the field (for a many-to-many field, the record's list of links). */
   value: unknown;
   badges: Record<string, BadgeSpec> | undefined;
+  /** The viewer may not change this value: a display with an action (a file's Download) leaves the action out. */
+  locked?: boolean;
 }
 
 /** How a field is shown read-only (`Display`) and edited (`Edit`). Registered by `kind`, or by a schema `widget` name. */

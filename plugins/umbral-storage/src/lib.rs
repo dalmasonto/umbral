@@ -80,11 +80,13 @@ use umbral::storage::{ByteStream, DEFAULT, STATICFILES};
 mod collect;
 mod media;
 mod media_gate;
+mod prune;
 #[cfg(feature = "s3")]
 mod s3;
 mod static_serve;
 
 pub use media_gate::signed_media_url;
+pub use prune::{PruneReport, prune_media};
 
 /// The 403 a denied media request gets — one shape for the FS guard layer
 /// and the non-FS proxy (gaps4 #58).
@@ -1247,12 +1249,19 @@ impl Plugin for StoragePlugin {
     }
 
     fn commands(&self) -> Vec<Box<dyn umbral::cli::PluginCommand>> {
+        let mut commands: Vec<Box<dyn umbral::cli::PluginCommand>> = Vec::new();
         // `collectstatic` is contributed only when a static side exists.
         if self.static_side.is_some() {
-            vec![Box::new(CollectStaticCommand)]
-        } else {
-            Vec::new()
+            commands.push(Box::new(CollectStaticCommand));
         }
+        // `prune-media` only when a media side does: there is no `media_file` table without one.
+        if let Some(media) = &self.media {
+            commands.push(Box::new(prune::PruneMediaCommand::new(
+                media.storage.clone(),
+                media.dir.clone(),
+            )));
+        }
+        commands
     }
 
     fn on_ready(&self, _ctx: &AppContext) -> Result<(), umbral::plugin::PluginError> {

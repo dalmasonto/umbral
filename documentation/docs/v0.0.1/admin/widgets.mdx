@@ -5,7 +5,7 @@ sidebar_position: 1
 icon: layout-dashboard
 ---
 
-The admin dashboard is more than a list of tables. Cards summarise the day, charts trace trends, tables surface recent activity, donuts show distribution. Each one is a `Widget`: declared in Rust, registered against `AdminPlugin`, and rendered through ApexCharts (charts) or minijinja (cards / tables / feed).
+The admin dashboard is more than a list of tables. Cards summarise the day, charts trace trends, tables surface recent activity, donuts show distribution. Each one is a `Widget`: declared in Rust, registered against `AdminPlugin`, and drawn by the [admin app](/docs/v0.0.1/admin/spa): ApexCharts for the charts, plain components for cards, tables and feeds. The Rust side only returns data; the app draws it from the [dashboard endpoints](/docs/v0.0.1/admin/data-api#dashboard).
 
 The shape is the same across every kind: pick a `WidgetKind`, declare a `default_span` (grid cells wide by rows tall), and hand a `WidgetDataFn` async closure that returns a typed payload.
 
@@ -39,6 +39,10 @@ pub fn shop_customers_card() -> Widget {
 Prefer `Widget::new(..)` over a `Widget { .. }` struct literal. `Widget` grows fields as the dashboard grows — `filters` was added this way — and every new field breaks every literal that spells out the old ones. The builder makes the next field free.
 </Callout>
 
+<Callout type="info">
+The payload types you build a widget's data from are `#[non_exhaustive]` too, so a field added to one later breaks nobody: build each with its `new` and chain the optional parts. `ChartPoint::new(x, y)`, `Series::new(name, points)`, `LinePayload::new(series).x_type("date")` (and `.area()`), `BarPayload::new(series).x_type("category")` (and `.horizontal()`, `.view_all_url(..)`), `KpiPayload::new("42").unit("rows")`, `DonutSlice::new(label, value)`, `RadialTrack::new(label, value)`, `HeatmapCell::new(x, y)`, `HeatmapRow::new(name, cells)`, `ProgressItem::new(label, display, percent)` and `FeedItem::new(actor, verb, object, at)`. A struct literal of one of them outside `umbral-admin` no longer compiles.
+</Callout>
+
 Then register it in the dashboard:
 
 ```rust
@@ -68,18 +72,18 @@ Then register it in the dashboard:
 
 ## Span: sizing widgets on the grid
 
-The dashboard is a 12-column grid; rows auto-size to 120px each. `Span { cols, rows }` says how many cells a widget occupies.
+The dashboard is a 12-column grid. `Span { cols, rows }` says how wide a widget is: `cols` is a whole number from 1 to 12. The app draws a tile from `cols` and lets its height follow its content, so `rows` is kept (it is saved and returned with the layout) but does not change how tall the tile is. On a narrow window the tiles stack, so your span applies only once there is room for it; the breakpoints are the app's, not yours.
 
 ```rust
-default_span: Span { cols: 3, rows: 2 },   // 1/4 width, 240px tall, standard card
-default_span: Span { cols: 8, rows: 3 },   // 2/3 width, 360px tall, line chart
-default_span: Span { cols: 12, rows: 4 },  // full width, 480px tall, big table
+default_span: Span { cols: 3, rows: 2 },   // 1/4 width, a standard card
+default_span: Span { cols: 8, rows: 3 },   // 2/3 width, a line chart
+default_span: Span { cols: 12, rows: 4 },  // full width, a big table
 ```
 
 A user override (via `Widget::with_span(cols, rows)`) wins over `default_span` at registration time:
 
 ```rust
-umbral_admin::builtin_total_models_widget().with_span(8, 2)
+shop_total_sales_widget().with_span(8, 2)
 ```
 
 ## Sections: grouping widgets
@@ -104,7 +108,7 @@ umbral_admin::builtin_total_models_widget().with_span(8, 2)
 )
 ```
 
-Sections render top-to-bottom in registration order with a heading band between each. Past roughly 3 widgets per section, sections beat a single mega-grid for visual scanability.
+Sections render top-to-bottom in registration order with a heading band between each. Past roughly 3 widgets per section, sections beat a single mega-grid for visual scanability. A widget you register with `register_widget(..)` instead of a section goes into one implicit last section titled "Widgets". A user can reorder tiles, but a tile stays in the section it was declared in: a saved layout that places it in another section is refused.
 
 ## Card
 
@@ -151,27 +155,24 @@ data: WidgetDataFn::with_params(|_user, params| async move {
         .map(|(i, y)| {
             let back = (days - 1 - i as i64).max(0);
             let day  = now - chrono::Duration::days(back);
-            ChartPoint { x: day.format("%b %-d").to_string(), y }
+            ChartPoint::new(day.format("%b %-d").to_string(), y)
         })
         .collect();
-    WidgetPayload::Line(LinePayload {
-        series: vec![Series { name: "USD".to_string(), points }],
-        x_type: "date".to_string(),
-    })
+    WidgetPayload::Line(LinePayload::new(vec![Series::new("USD", points)]).x_type("date"))
 }),
 ```
 
 For multi-series, pass two or more `Series`. The renderer drops the heavy gradient fill so overlaid lines stay readable and surfaces a legend strip in the header:
 
 ```rust
-WidgetPayload::Line(LinePayload {
-    series: vec![
-        Series { name: "Orders".into(),         points: orders_points },
-        Series { name: "Items sold".into(),     points: items_points },
-        Series { name: "New customers".into(),  points: customers_points },
-    ],
-    x_type: "date".to_string(),
-})
+WidgetPayload::Line(
+    LinePayload::new(vec![
+        Series::new("Orders", orders_points),
+        Series::new("Items sold", items_points),
+        Series::new("New customers", customers_points),
+    ])
+    .x_type("date"),
+)
 ```
 
 ### Period chips
@@ -236,15 +237,15 @@ The chart center shows the total automatically. Legend renders to the right (or 
 Same `Series` shape as Line, rendered as vertical bars. Use for low-cardinality categorical counts that exceed donut's 6-slice readability.
 
 ```rust
-WidgetPayload::Bar(BarPayload {
-    series: vec![Series {
-        name: "Models".into(),
-        points: counts.into_iter()
-            .map(|(plugin, n)| ChartPoint { x: plugin, y: n as f64 })
+WidgetPayload::Bar(
+    BarPayload::new(vec![Series::new(
+        "Models",
+        counts.into_iter()
+            .map(|(plugin, n)| ChartPoint::new(plugin, n as f64))
             .collect(),
-    }],
-    x_type: "category".to_string(),
-})
+    )])
+    .x_type("category"),
+)
 ```
 
 ## Radial
@@ -327,9 +328,9 @@ Three to four columns, 5-10 rows, optional "View all" link in the header.
 ```rust
 data: WidgetDataFn::new(|_user| async move {
     let columns = vec![
-        TableColumn { key: "number".into(),      label: "Order".into() },
-        TableColumn { key: "status".into(),      label: "Status".into() },
-        TableColumn { key: "grand_total".into(), label: "Total".into() },
+        TableColumn::new("number", "Order"),
+        TableColumn::new("status", "Status").kind(ColumnKind::Status),
+        TableColumn::new("grand_total", "Total").kind(ColumnKind::Money),
     ];
     let rows: Vec<serde_json::Value> = Order::objects()
         .order_by(order::PLACED_AT.desc())
@@ -344,12 +345,14 @@ data: WidgetDataFn::new(|_user| async move {
         .collect();
     WidgetPayload::Table(
         TablePayload::new(columns, rows)
-            .view_all_for::<Order>(),       // auto-resolves to {admin_base}/order/
+            .view_all_for::<Order>(),       // the Order list in the admin: <base>/models/order
     )
 }),
 ```
 
-The `view_all_for::<T>()` helper takes any `T: Model` and resolves to the admin changelist URL for that table (`{admin_base}/<table>/`). No string-typing, rename-safe: a `#[umbral(table = "...")]` change to the model propagates without chasing strings in the widget code. For a non-managed target, set `view_all_url(...)` explicitly.
+Each column says what it holds with `.kind(ColumnKind::…)`: `Text` (the default: a name or prose, which shares the leftover width and is cut with an ellipsis), `Number` and `Money` (aligned to the right), `Status` and `Date` (never wrap, never cut). A `Date` cell written as an RFC 3339 timestamp (`2026-12-23T13:03:27Z`) is shown as relative time ("14 hours ago") with the full date in the viewer's time zone on hover, like the feed's times; any other text, a day on its own included, is shown exactly as it was sent. The dashboard lays the table out from the kind and never guesses it from the strings, so a string column you leave as `Text` is treated as prose. A cell whose JSON value is a number is still drawn as a number (right-aligned, tabular, never cut) whatever the column's kind, so a widget that never sets kinds keeps its numbers right. It is sent as `"kind": "text" | "number" | "status" | "date" | "money"` on every column. `TableColumn` is `#[non_exhaustive]`: build it with `TableColumn::new(key, label)` and the setters, so a field added later does not break your widget.
+
+The `view_all_for::<T>()` helper takes any `T: Model` and resolves to the admin list of that table (`<base>/models/<table>`, following the admin's base path). No string-typing, rename-safe: a `#[umbral(table = "...")]` change to the model propagates without chasing strings in the widget code. For a non-managed target, set `view_all_url(...)` explicitly. To link to the admin from anywhere else, use `umbral_admin::admin_model_url(table, id)` and `umbral_admin::admin_view_url(path)`, which know where the app lives; a path written by hand does not follow it.
 
 ## Feed
 
@@ -362,19 +365,16 @@ WidgetPayload::Feed(FeedPayload {
         .limit(5)
         .fetch().await.unwrap_or_default()
         .into_iter()
-        .map(|u| FeedItem {
-            actor: u.username.clone(),
-            verb: "signed".into(),
-            object: "up".into(),
-            object_link: None,
-            at: u.date_joined.to_rfc3339(),
-        })
+        .map(|u| FeedItem::new(u.username.clone(), "signed", "up", u.date_joined.to_rfc3339()))
         .collect(),
-    view_all_url: Some("/admin/auth_user/".into()),
+    view_all_url: Some(umbral_admin::admin_model_url("auth_user", None)),
+    view_all_label: Some("View all users".into()),
 })
 ```
 
-The `at` value is an RFC 3339 timestamp string; the feed template renders it through the admin's `naturaltime` filter ("2 hours ago") with the absolute date in a hover tooltip.
+`actor` is the name to show; an empty string means nobody acted (a background job, the CLI), and the admin words it "No user". Build `view_all_url` with `admin_model_url` or `admin_system_url`, never by hand: they follow the admin's base path.
+
+The `at` value is an RFC 3339 timestamp string; the admin shows it as relative time ("2 hours ago") with the absolute date in a hover tooltip.
 
 ## WidgetDataFn: closure shapes
 
@@ -399,58 +399,40 @@ WidgetDataFn::with_params(|user, params| async move {
 
 ## Built-ins
 
-Two builtins ship with `umbral-admin`:
+The dashboard ships its own widgets: the "At a glance" section shows them without any code, and you choose which ones with `AdminPlugin::default_widgets([..])`. They are listed on the [default dashboard widgets](/docs/v0.0.1/admin/default-widgets) page.
 
-- `umbral_admin::builtin_total_models_widget()`: a bar chart of model counts grouped by plugin.
-- `umbral_admin::builtin_recent_users_widget()`: a feed of the 5 most-recent signups.
+Two older helpers are **deprecated since 0.0.14** and will be removed. Each has a replacement in `umbral_admin::defaults`:
 
-Both are regular `Widget` values you opt into via `.widget(...)` on a section. Register them where you want, override `with_span(cols, rows)` for a non-default size, and skip them if your dashboard doesn't need them.
+- `umbral_admin::builtin_total_models_widget()` is now `umbral_admin::defaults::models_by_plugin()`: the same bar chart of model counts grouped by plugin.
+- `umbral_admin::builtin_recent_users_widget()` is now `umbral_admin::defaults::recent_signups()`. The new one is a table with the username, email and join time, where the old one was a feed.
 
-```rust
-.dashboard_section(
-    WidgetSection::new("System")
-        .subtitle("Framework-wide health")
-        .widget(umbral_admin::builtin_total_models_widget().with_span(8, 2))
-        .widget(umbral_admin::builtin_recent_users_widget().with_span(4, 2)),
-)
-```
-
-## Model cards section
-
-Below the widget sections, the dashboard renders one card per registered model, quick access to every CRUD table. Configure via:
+A default widget is a `DefaultWidget`. `.with_span(cols, rows)` resizes it and `.into_widget()` gives the plain `Widget` that `.widget(...)` takes. The default section already shows each one, so putting one in your own section as well draws it twice: drop it from `.default_widgets([..])` (or call `.no_default_widgets()`) when you place it yourself.
 
 ```rust
 AdminPlugin::default()
-    .dashboard_models_title("Data")
-    .dashboard_models_subtitle("Jump straight to a managed table")
-    .dashboard_models_only(&umbral::models![     // type-safe table list
-        ecommerce::models::Product,
-        ecommerce::models::Order,
-        ecommerce::models::Customer,
-        content::models::Post,
-    ])
+    .default_widgets([defaults::users(), defaults::signups()])
+    .dashboard_section(
+        WidgetSection::new("System")
+            .subtitle("Framework-wide health")
+            .widget(defaults::models_by_plugin().with_span(8, 2).into_widget()),
+    )
 ```
 
-`umbral::models![T, U, V]` expands to `[T::TABLE, U::TABLE, V::TABLE]`, rename-safe (a `#[umbral(table = "...")]` change propagates) and type-checked at compile time.
+## There is no model grid on the dashboard
 
-Three modes:
-
-- `.dashboard_models_only(&[...])`: show exactly these tables
-- `.dashboard_models_hidden()`: hide the section entirely
-- (default): show every registered model card
+Earlier releases drew a card per registered model below the widget sections, configured with `dashboard_models_title`, `dashboard_models_subtitle`, `dashboard_models_only` and `dashboard_models_hidden`. The app has no such grid: the sidebar lists every model the signed-in user may view, and the dashboard is made of widgets. Those methods are deprecated and change nothing. To feature a model on the dashboard, give it a widget (a card with a count, or a table of recent rows with `view_all_for::<Model>()`) in a `dashboard_section`, and to hide a model, take the permission away. See [Admin plugin](/docs/v0.0.1/plugins/admin#what-was-removed).
 
 ## How it wires together
 
 The runtime contract:
 
 1. `AdminPlugin::dashboard_section(...)` collects `WidgetSection` values during App build.
-2. The dashboard handler (`GET /admin/`) renders the section frame for each section + a placeholder skeleton per widget.
-3. Each skeleton kicks off an HTMX `hx-get="/admin/api/dashboard/widgets/<key>/data"` request.
-4. The widget-data handler calls the widget's `data: WidgetDataFn`, which returns a `WidgetPayload`.
-5. The handler renders the per-kind macro (`card.html` / `line.html` / `donut.html` / etc.) and HTMX swaps it into the placeholder.
-6. ApexCharts mounts on `[data-umbral-chart="<kind>"]` divs that the macros emit.
+2. `GET /admin/api/dashboard/catalog` lists the widgets the viewer may see, in the order and at the size they arranged them.
+3. The dashboard draws a skeleton per widget, then asks `GET /admin/api/dashboard/widgets/<key>/data` for each.
+4. The widget-data handler calls the widget's `data: WidgetDataFn`, which returns a `WidgetPayload`, and answers it as JSON.
+5. The app draws the payload with the component for its kind (card, line, donut, table, ...); ApexCharts draws the charts.
 
-The skeleton-first shape means the dashboard paints fast: every widget loads in parallel after the initial HTML lands.
+The skeleton-first shape means the dashboard paints fast: every widget loads in parallel after the shell lands.
 
 ## Filters: making a widget answer a question
 
@@ -486,7 +468,7 @@ Four kinds, because each reaches the closure by a different route:
 |---|---|---|
 | `WidgetFilter::period([...])` | chip strip | `params.period_days()` |
 | `WidgetFilter::date_range()` | two date inputs | `params.date_range()` → `Some((start, end))` |
-| `WidgetFilter::datetime_range()` | the single-page admin only | `params.datetime_range()` → `Some((start, end))`, two UTC `DateTime`s |
+| `WidgetFilter::datetime_range()` | a calendar with times, in the user's time zone | `params.datetime_range()` → `Some((start, end))`, two UTC `DateTime`s |
 | `WidgetFilter::choice(key, label, [...])` | `<select>` | `params.choice(key)` |
 
 `WidgetFilter::period_default()` is the conventional `7d / 30d / 90d` strip. Give any filter a first-paint value with `.with_default("paid")`.
@@ -495,13 +477,13 @@ Four kinds, because each reaches the closure by a different route:
 **Filters are sticky.** The value a user picks is saved to their admin preferences and restored on the next visit — a dashboard you re-open every morning shouldn't make you re-pick "status = paid" every time. Selecting one control also preserves the others, so choosing a status doesn't silently reset the period.
 </Callout>
 
-`datetime_range()` writes `?start=` and `?end=`, the same pair `date_range()` writes, so a `choice` filter must not use those keys and a widget declares one range filter, not both (declaring two panics when the widget is built). It is read by the same parser as the audit trail's window: each end is an RFC 3339 instant **with an offset**, the window is half-open (a row stamped exactly `start` is in it, one stamped exactly `end` is not), and anything else (a time with no offset, an unparseable value, an end that is not after the start, or one end alone) is a `422` before your data closure runs, so `params.datetime_range()` is `None` only when no window was asked for. The rules are in [Date windows](/docs/v0.0.1/admin/data-api#date-windows). The template admin has no input for it yet; only the single-page admin draws the control.
+`datetime_range()` writes `?start=` and `?end=`, the same pair `date_range()` writes, so a `choice` filter must not use those keys and a widget declares one range filter, not both (declaring two panics when the widget is built). It is read by the same parser as the audit trail's window: each end is an RFC 3339 instant **with an offset**, the window is half-open (a row stamped exactly `start` is in it, one stamped exactly `end` is not), and anything else (a time with no offset, an unparseable value, an end that is not after the start, or one end alone) is a `422` before your data closure runs, so `params.datetime_range()` is `None` only when no window was asked for. The rules are in [Date windows](/docs/v0.0.1/admin/data-api#date-windows).
 
 A **half-specified date range is refused**: "from March" with no end date is not a window, and guessing an end would show data nobody asked for. The data endpoint answers a `422` on the missing end, so fill both boxes (or empty both to clear the range). A `date_range` is read by the same rules as the audit trail's window: each bound is a calendar day written `YYYY-MM-DD`, **both days are included** (`params.date_range()` hands you the two days as picked, so `start=2026-12-19&end=2026-12-19` is the single day Dec 19, and an `end` of Dec 19 includes Dec 19), and a day that is not a calendar day or an `end` before the `start` is a `422` before your data closure runs. See [Date windows](/docs/v0.0.1/admin/data-api#date-windows).
 
 ## Export: the rows behind the picture
 
-Any widget whose payload has rows — line, bar, donut, radial, heatmap, progress, table — gets a **CSV** link in its header. The export runs the widget's own data closure with the *same filters currently in force*, so the file matches the chart you exported it from.
+Any widget whose payload has rows — line, bar, donut, radial, heatmap, progress, table — gets an **Export** button in its header (a plain CSV download). The export runs the widget's own data closure with the *same filters currently in force*, so the file matches the chart you exported it from.
 
 ```
 GET /admin/api/dashboard/widgets/{key}/export.csv?status=paid&period=7d
@@ -511,7 +493,7 @@ A KPI tile or a feed exports nothing (404): a single number is not a table. The 
 
 ## Reordering: the dashboard is the user's
 
-Drag any widget onto another and the grid reorders. The new arrangement is saved per user (`PUT /admin/api/dashboard/layout`) and honoured on the next render, spans included.
+Every tile has an options menu with **Move earlier** and **Move later**. The move shows at once and is saved at once, for that user only (`PUT /admin/api/dashboard/layout`), and it is honoured on the next visit. A tile cannot leave the section it was declared in: a layout that puts one in another section is refused with `A widget stays in its section.`
 
 A widget the saved layout doesn't mention — a plugin you installed last week — still appears, after the placed ones, rather than vanishing because it was missing from a layout saved a month ago. A layout is a *preference*, never a permission: an entry for a widget you may not see is ignored.
 
@@ -536,5 +518,6 @@ See [Custom views](/docs/v0.0.1/admin/custom-views) for the page itself.
 ## Related
 
 - [Plugin trait](/docs/v0.0.1/plugins/the-plugin-trait): `AdminPlugin` IS a plugin; widgets are how it exposes a customisation surface.
-- [Admin plugin](/docs/v0.0.1/plugins/admin): the broader admin features (CRUD, filters, search, permissions).
+- [Admin plugin](/docs/v0.0.1/plugins/admin): installing the admin and configuring models, actions, branding and permissions.
+- [The admin app](/docs/v0.0.1/admin/spa): what the dashboard looks like to the person using it.
 - [user in templates](/docs/v0.0.1/auth/user-in-templates): widget headers can branch on `user.is_staff` for staff-only widgets.

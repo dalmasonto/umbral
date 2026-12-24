@@ -24,13 +24,10 @@
 mod api_support;
 
 use api_support::{Browser, Reply, get, grant_perm, session_cookie, signed_in, sqlite_pool};
-use axum::body::Body;
-use axum::http::{Method, Request, StatusCode, header};
-use http_body_util::BodyExt;
+use axum::http::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
-use tower::ServiceExt;
 
 use umbral_admin::{AdminModel, AdminPlugin};
 use umbral_auth::{AuthPlugin, AuthUser};
@@ -346,32 +343,6 @@ async fn the_nav_lists_neither_trail_table_even_when_one_is_registered_explicitl
 // The template admin
 // ---------------------------------------------------------------------------
 
-/// One request as the template admin's browser sends it: the session cookie and,
-/// for a write, a form body.
-async fn html(method: Method, uri: &str, cookie: &str, form: Option<&str>) -> (StatusCode, String) {
-    let f = boot().await;
-    let mut builder = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header(header::COOKIE, cookie);
-    let body = match form {
-        Some(f) => {
-            builder = builder.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-            Body::from(f.to_string())
-        }
-        None => Body::empty(),
-    };
-    let resp = f
-        .router
-        .clone()
-        .oneshot(builder.body(body).expect("request"))
-        .await
-        .expect("oneshot");
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.expect("body").to_bytes();
-    (status, String::from_utf8_lossy(&bytes).into_owned())
-}
-
 /// Every template route that takes a table, with a body where it takes one.
 /// `{t}` is the table, `{id}` a row id.
 const TEMPLATE_ROUTES: &[(&str, &str, Option<&str>)] = &[
@@ -415,90 +386,6 @@ const TEMPLATE_ROUTES: &[(&str, &str, Option<&str>)] = &[
     ),
     ("DELETE", "/admin/{t}/{id}", None),
 ];
-
-#[tokio::test]
-async fn no_template_route_serves_or_changes_a_trail_table() {
-    let f = boot().await;
-    let before = trail_rows().await;
-
-    for table in TRAIL_TABLES {
-        let id = first_row_id(table).await.to_string();
-        for (method, route, form) in TEMPLATE_ROUTES {
-            let uri_for = |t: &str| route.replace("{t}", t).replace("{id}", &id);
-            let method: Method = method.parse().expect("method");
-
-            // What the admin says about a table that does not exist at all.
-            let (control, _) = html(
-                method.clone(),
-                &uri_for("no_such_table"),
-                &f.root_cookie,
-                *form,
-            )
-            .await;
-            assert!(
-                !control.is_success(),
-                "{method} {route}: the control must not succeed ({control})"
-            );
-
-            let (status, body) = html(method.clone(), &uri_for(table), &f.root_cookie, *form).await;
-            assert_eq!(
-                status,
-                control,
-                "{method} {} must answer as for a missing table; body: {body}",
-                uri_for(table)
-            );
-        }
-    }
-
-    assert_eq!(trail_rows().await, before, "a trail row moved");
-}
-
-#[tokio::test]
-async fn the_template_sidebar_and_palette_do_not_offer_a_trail_table() {
-    let f = boot().await;
-
-    let (status, page) = html(Method::GET, "/admin/?dashboard=1", &f.root_cookie, None).await;
-    assert_eq!(status, StatusCode::OK, "dashboard: {page}");
-    assert!(page.contains("/admin/trailnote"), "the sidebar is empty");
-    for table in TRAIL_TABLES {
-        assert!(
-            !page.contains(&format!("/admin/{table}")),
-            "the sidebar links to {table}"
-        );
-    }
-
-    // The palette searches rows across models; the seed row's table name is in
-    // both trails, so a palette that included them would find it there.
-    let (status, found) = html(
-        Method::GET,
-        "/admin/api/palette/search?q=trailnote",
-        &f.root_cookie,
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "palette: {found}");
-    for table in TRAIL_TABLES {
-        assert!(
-            !found.contains(&format!("/admin/{table}")),
-            "the palette links to {table}: {found}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn an_ordinary_records_history_page_still_works() {
-    let f = boot().await;
-
-    let (status, page) = html(
-        Method::GET,
-        &format!("/admin/trailnote/{}/history", f.note),
-        &f.root_cookie,
-        None,
-    )
-    .await;
-
-    assert_eq!(status, StatusCode::OK, "{page}");
-}
 
 // ---------------------------------------------------------------------------
 // bootstrap.capabilities

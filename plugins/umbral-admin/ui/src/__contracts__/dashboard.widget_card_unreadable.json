@@ -1,0 +1,22 @@
+{
+  "body": {
+    "exportable": false,
+    "filters": [],
+    "key": "card_unreadable",
+    "kind": "card",
+    "payload": {
+      "delta_label": null,
+      "delta_percent": null,
+      "icon": "users",
+      "kind": "card",
+      "sparkline": null,
+      "state": "unreadable",
+      "subtitle": null,
+      "unit": null,
+      "value": "—"
+    },
+    "title": "card_unreadable"
+  },
+  "request": "GET /admin/api/dashboard/widgets/card_unreadable/data",
+  "status": 200
+}

@@ -41,7 +41,7 @@ Every policy receives `user_id: Option<&str>` - the authenticated user's PK stri
 Two ways to populate it:
 
 <Tabs>
-<Tab title="umbral-auth sessions">
+<Tab label="umbral-auth sessions">
 
 If you use `umbral-auth`, enable the `auth` feature and call `with_auth_sessions()`. It reads the session cookie at the handshake and resolves the logged-in user's id:
 
@@ -51,7 +51,7 @@ RealtimePlugin::new()
 ```
 
 </Tab>
-<Tab title="Custom resolver (JWT / API key)">
+<Tab label="Custom resolver (JWT / API key)">
 
 For any other scheme, supply an async closure mapping request headers to a user id:
 

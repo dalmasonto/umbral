@@ -2,28 +2,11 @@
   "body": {
     "apps": [
       {
-        "label": "admin",
+        "label": "Auth",
         "models": [
           {
-            "icon": "settings-2",
-            "label": "User preference",
-            "perms": {
-              "add": true,
-              "change": true,
-              "delete": true,
-              "view": true
-            },
-            "table": "admin_user_pref"
-          }
-        ],
-        "plugin": "admin"
-      },
-      {
-        "label": "auth",
-        "models": [
-          {
-            "icon": "database",
-            "label": "AuthChallenge",
+            "icon": "table",
+            "label": "Auth challenges",
             "perms": {
               "add": true,
               "change": true,
@@ -33,8 +16,8 @@
             "table": "auth_challenge"
           },
           {
-            "icon": "database",
-            "label": "AuthToken",
+            "icon": "table",
+            "label": "Auth tokens",
             "perms": {
               "add": true,
               "change": true,
@@ -44,8 +27,8 @@
             "table": "auth_token"
           },
           {
-            "icon": "database",
-            "label": "AuthUser",
+            "icon": "table",
+            "label": "Users",
             "perms": {
               "add": true,
               "change": true,
@@ -58,13 +41,13 @@
         "plugin": "auth"
       },
       {
-        "label": "permissions",
+        "label": "Permissions",
         "models": [
           {
             "icon": "list",
             "label": "Content types",
             "perms": {
-              "add": true,
+              "add": false,
               "change": true,
               "delete": true,
               "view": true
@@ -130,11 +113,11 @@
         "plugin": "permissions"
       },
       {
-        "label": "sessions",
+        "label": "Sessions",
         "models": [
           {
-            "icon": "database",
-            "label": "Session",
+            "icon": "table",
+            "label": "Sessions",
             "perms": {
               "add": true,
               "change": true,
@@ -147,11 +130,11 @@
         "plugin": "sessions"
       },
       {
-        "label": "app",
+        "label": "App",
         "models": [
           {
-            "icon": "database",
-            "label": "CAuthor",
+            "icon": "table",
+            "label": "CAuthors",
             "perms": {
               "add": true,
               "change": true,
@@ -161,8 +144,8 @@
             "table": "cauthor"
           },
           {
-            "icon": "database",
-            "label": "CComment",
+            "icon": "table",
+            "label": "CComments",
             "perms": {
               "add": true,
               "change": true,
@@ -172,8 +155,8 @@
             "table": "ccomment"
           },
           {
-            "icon": "database",
-            "label": "CTag",
+            "icon": "table",
+            "label": "CTags",
             "perms": {
               "add": true,
               "change": true,
@@ -183,7 +166,7 @@
             "table": "ctag"
           },
           {
-            "icon": "database",
+            "icon": "table",
             "label": "Posts",
             "perms": {
               "add": true,

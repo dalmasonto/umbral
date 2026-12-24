@@ -322,6 +322,13 @@ async fn the_audit_system_and_schema_fixtures_match_the_api() {
     )
     .await;
 
+    // ---- An audited model says so --------------------------------------------
+    // The schema carries `audited`, so a client offers "Open in audit log" for this model
+    // and for no other (the other schema fixtures record `audited: false`).
+    let uri = "/admin/api/models/ctnote/schema";
+    let schema = root.get(&router, uri).await;
+    c.record("schema.audited_model", &format!("GET {uri}"), 200, &schema);
+
     // ---- The Audit log -----------------------------------------------------
     let uri = "/admin/api/audit?page_size=50";
     let list = root.get(&router, uri).await;
@@ -446,6 +453,7 @@ async fn the_audit_system_and_schema_fixtures_match_the_api() {
         ("schema.graph", "/admin/api/schema/graph"),
         ("schema.views", "/admin/api/schema/views"),
         ("typescript.ctpost", "/admin/api/models/ctpost/typescript"),
+        ("schema.model_ctpost", "/admin/api/schema/models/ctpost"),
     ] {
         c.record(
             name,

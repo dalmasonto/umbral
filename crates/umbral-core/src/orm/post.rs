@@ -65,6 +65,7 @@ impl crate::orm::Model for Post {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,
@@ -104,6 +105,7 @@ impl crate::orm::Model for Post {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,
@@ -143,6 +145,7 @@ impl crate::orm::Model for Post {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,
@@ -182,6 +185,7 @@ impl crate::orm::Model for Post {
             secret: false,
             db_constraint: true,
             noedit: false,
+            nolink: false,
             auto_user_add: false,
             auto_user: false,
             is_string_repr: false,
@@ -243,4 +247,21 @@ pub mod post {
     pub const TITLE: StrCol<Post> = StrCol::new("title");
     pub const BODY: StrCol<Post> = StrCol::new("body");
     pub const PUBLISHED_AT: NullableDateTimeCol<Post> = NullableDateTimeCol::new("published_at");
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::orm::Model;
+
+    use super::Post;
+
+    /// `Post` is the one hand-written `impl Model` in the crate and it names no
+    /// icon, so it reads what the TRAIT defaults to. The derive sets its own
+    /// default (pinned in umbral-macros' display_icon tests); this pins the
+    /// other half, the one a hand-written model gets: a table, not a database,
+    /// because a model is a table of rows.
+    #[test]
+    fn a_hand_written_model_that_names_no_icon_gets_the_table_icon() {
+        assert_eq!(<Post as Model>::ICON, "table");
+    }
 }

@@ -39,7 +39,7 @@ use crate::discovery::{find_model, pk_column};
 use crate::pagination::{Pagination, parse_column_filters, parse_list_params};
 use crate::permcheck::{Action as Perm, AdminPerms};
 use crate::rows::{QueryRefusal, effective_search_fields_owned, is_queryable_col, list_queryset};
-use crate::view::{input_kind, sql_type_name};
+use crate::view::{editor_kind, sql_type_name};
 
 /// A facet lists at most this many distinct values; a column with more (a
 /// near-unique text column used as a filter) reports `truncated: true`.
@@ -125,6 +125,9 @@ pub(crate) async fn list(
             link_foreign_keys(&cx, &mut rows, &col.name, target).await;
         }
     }
+
+    // A file cell is its descriptor, one `media_file` lookup for the whole page.
+    super::uploads::describe_in_place(meta, &mut rows, cx.user.id).await;
 
     let columns: Vec<Value> = display
         .iter()
@@ -254,9 +257,9 @@ fn column_json(col: &Column, cfg: Option<&AdminConfig>) -> Value {
     });
     json!({
         "key": col.name,
-        "label": labels::humanize(&col.name),
+        "label": labels::sentence_case(&col.name),
         "type": sql_type_name(col.ty),
-        "kind": input_kind(col),
+        "kind": editor_kind(col),
         "sortable": is_queryable_col(col),
         "align": if numeric { "right" } else { "left" },
         "width": width,
@@ -346,7 +349,7 @@ pub(super) async fn related_labels(
 /// A foreign key or many-to-many facet carries its `relation` so the client
 /// fetches options on demand instead of loading the related table here.
 async fn facet_json(meta: &ModelMeta, field: &str) -> Option<Value> {
-    let label = labels::humanize(field);
+    let label = labels::sentence_case(field);
     if let Some(rel) = meta.m2m_relations.iter().find(|r| r.field_name == field) {
         return Some(json!({
             "field": field,

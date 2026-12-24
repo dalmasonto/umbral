@@ -1,0 +1,187 @@
+{
+  "body": {
+    "active_backend": "sqlite",
+    "backends": [
+      "postgres",
+      "sqlite"
+    ],
+    "close": {
+      "rust": "}",
+      "sql": {
+        "postgres": ");\nCREATE INDEX IF NOT EXISTS \"idx_ctpost_author\" ON \"ctpost\" (\"author\");\nCREATE INDEX IF NOT EXISTS \"idx_ctpost_vault\" ON \"ctpost\" (\"vault\");",
+        "sqlite": ");\nCREATE INDEX IF NOT EXISTS \"idx_ctpost_author\" ON \"ctpost\" (\"author\");\nCREATE INDEX IF NOT EXISTS \"idx_ctpost_vault\" ON \"ctpost\" (\"vault\");"
+      },
+      "ts": "}"
+    },
+    "constraints": [
+      {
+        "column": "id",
+        "detail": "Identifies the record: never empty, never repeated.",
+        "kind": "primary",
+        "target": null
+      },
+      {
+        "column": "author",
+        "detail": "Foreign key to",
+        "kind": "foreign",
+        "target": {
+          "label": "Ct authors",
+          "table": "ctauthor"
+        }
+      },
+      {
+        "column": "vault",
+        "detail": "Foreign key to",
+        "kind": "foreign",
+        "target": {
+          "label": "Ct vaults",
+          "table": "ctvault"
+        }
+      }
+    ],
+    "fields": [
+      {
+        "default": "Auto",
+        "key": "primary",
+        "name": "id",
+        "notes": [],
+        "nullable": false,
+        "rust": {
+          "attrs": [
+            "#[umbral(primary_key)]"
+          ],
+          "target": null,
+          "type": "i64"
+        },
+        "sql": {
+          "postgres": "\"id\" bigserial NOT NULL PRIMARY KEY",
+          "sqlite": "\"id\" integer NOT NULL PRIMARY KEY AUTOINCREMENT"
+        },
+        "sql_note": null,
+        "sql_type": {
+          "postgres": "bigserial",
+          "sqlite": "integer"
+        },
+        "ts": "number"
+      },
+      {
+        "default": null,
+        "key": null,
+        "name": "title",
+        "notes": [],
+        "nullable": false,
+        "rust": {
+          "attrs": [],
+          "target": null,
+          "type": "String"
+        },
+        "sql": {
+          "postgres": "\"title\" text NOT NULL",
+          "sqlite": "\"title\" text NOT NULL"
+        },
+        "sql_note": null,
+        "sql_type": {
+          "postgres": "text",
+          "sqlite": "text"
+        },
+        "ts": "string"
+      },
+      {
+        "default": null,
+        "key": "foreign",
+        "name": "author",
+        "notes": [],
+        "nullable": false,
+        "rust": {
+          "attrs": [],
+          "target": {
+            "label": "Ct authors",
+            "table": "ctauthor"
+          },
+          "type": "ForeignKey<CtAuthor>"
+        },
+        "sql": {
+          "postgres": "\"author\" text NOT NULL REFERENCES \"ctauthor\"(\"slug\") DEFERRABLE INITIALLY IMMEDIATE",
+          "sqlite": "\"author\" text NOT NULL REFERENCES \"ctauthor\"(\"slug\")"
+        },
+        "sql_note": null,
+        "sql_type": {
+          "postgres": "text",
+          "sqlite": "text"
+        },
+        "ts": "string"
+      },
+      {
+        "default": null,
+        "key": "foreign",
+        "name": "vault",
+        "notes": [],
+        "nullable": true,
+        "rust": {
+          "attrs": [],
+          "target": {
+            "label": "Ct vaults",
+            "table": "ctvault"
+          },
+          "type": "Option<ForeignKey<CtVault>>"
+        },
+        "sql": {
+          "postgres": "\"vault\" bigint REFERENCES \"ctvault\"(\"id\") DEFERRABLE INITIALLY IMMEDIATE",
+          "sqlite": "\"vault\" bigint REFERENCES \"ctvault\"(\"id\")"
+        },
+        "sql_note": null,
+        "sql_type": {
+          "postgres": "bigint",
+          "sqlite": "bigint"
+        },
+        "ts": "number | null"
+      },
+      {
+        "default": null,
+        "key": null,
+        "name": "tags",
+        "notes": [],
+        "nullable": true,
+        "rust": {
+          "attrs": [
+            "#[umbral(m2m = \"cttag\")]"
+          ],
+          "target": {
+            "label": "Ct tags",
+            "table": "cttag"
+          },
+          "type": "M2M<CtTag>"
+        },
+        "sql": null,
+        "sql_note": "Stored in the join table \"ctpost_tags\", not in a column here.",
+        "sql_type": null,
+        "ts": "CtTag[]"
+      }
+    ],
+    "model": {
+      "audited": false,
+      "database": "default",
+      "hidden_columns": 1,
+      "label": "Ct posts",
+      "name": "CtPost",
+      "plugin": "app",
+      "soft_delete": false,
+      "table": "ctpost",
+      "view": false
+    },
+    "open": {
+      "rust": [
+        "#[derive(Model)]",
+        "#[umbral(table = \"ctpost\")]",
+        "pub struct CtPost {"
+      ],
+      "sql": {
+        "postgres": "CREATE TABLE \"ctpost\" (",
+        "sqlite": "CREATE TABLE \"ctpost\" ("
+      },
+      "ts": "export interface CtPost {"
+    }
+  },
+  "request": "GET /admin/api/schema/models/ctpost",
+  "status": 200
+}

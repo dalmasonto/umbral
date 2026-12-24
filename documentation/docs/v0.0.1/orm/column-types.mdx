@@ -72,7 +72,7 @@ pub struct Article {
 |---|---|
 | Postgres DDL | column emits as `VARCHAR(64)`, so PG enforces the cap with the same error path it uses for any constraint |
 | SQLite DDL | column stays `TEXT`. SQLite's type system is affinity-based; `VARCHAR(64)` and `TEXT` carry the same affinity and SQLite never enforces declared length. Nothing changes for you on SQLite. |
-| Admin form widget | `Text + max_length > 0` renders as `<input type="text" maxlength="64">` (single-line). Without `max_length`, the field renders as a `<textarea>` (prose). |
+| Admin form widget | A one-line input by default, whatever the cap (`max_length = 64`, or none). It is a multi-line `textarea` only when the model says so with `#[umbral(widget = "textarea")]`, when `max_length` is past 255, or when an unbounded `String` is named one of `description`, `body`, `content`, `notes`, `message`, `bio` or `summary` (exact names, lower case; `short_description` is one line). |
 | Admin changelist | The value is truncated at `N` characters when rendered in `list_display`, with `…` appended so the cut is visible. |
 
 `#[umbral(string)]` is the sibling attribute - it marks one field as the model's human-readable label, so the admin's default `list_display` becomes `[<that field>, <other short columns>]` when no explicit config is registered. See [Models - Display hints](./models#display-hints-string-max_length) for the full opt-in story.
@@ -134,7 +134,7 @@ These four attributes configure the model as a whole. They go **on the struct**,
 | `#[umbral(table = "...")]` | Override the snake_case-of-struct-name table default. |
 | `#[umbral(plugin = "...")]` | Prefix the table with the plugin namespace (`blog_post`). Skipped silently when `plugin = "app"` since that's the implicit user-binary namespace. |
 | `#[umbral(display = "...")]` | Human label shown in the admin sidebar. Defaults to the struct name. |
-| `#[umbral(icon = "...")]` | Lucide icon slug. Defaults to `database`. |
+| `#[umbral(icon = "...")]` | Lucide icon slug. Defaults to `table`. |
 
 ```rust
 // ← Struct-level attributes go HERE, above the struct keyword
@@ -169,7 +169,8 @@ The macro reads each field-level attribute straight off the struct field. Empty 
 | `#[umbral(auto_now_add)]` | Stamp `Utc::now()` on INSERT. The required-field check skips the column; clients can omit it from the body and the ORM fills it in at the write seam. Standard `created_at` pattern. |
 | `#[umbral(auto_now)]` | Stamp `Utc::now()` on INSERT **and every UPDATE**. `auto_now_add` columns stay frozen at their creation timestamp; `auto_now` columns refresh continuously. Standard `updated_at` pattern. |
 | `#[umbral(noform)]` | Client never writes - stripped from `insert_json` / `update_json` bodies. The admin hides the column on every form. Use for `password_hash`, internal tokens, server-managed audit fields. |
-| `#[umbral(noedit)]` | Admin edit form shows the field read-only (UX hint, not an API contract). REST writes still accept the value. |
+| `#[umbral(noedit)]` | Set once: a create writes it, and an update that tries to change it is refused (a field error naming the column: `400` over REST, `422` from the admin API). Naming the value it already holds is accepted and writes nothing. The admin edit form shows it as read-only text with a lock. |
+| `#[umbral(nolink)]` | On a `FileField` / `ImageField` (or an `Option` of one): takes an upload only. A file or image field also takes an `https://` link by default, stored as given and never fetched; this refuses one (`This field does not take a link.`) on every write path that validates (REST, GraphQL, the admin, `create`). A link already stored stays readable and can be cleared. A compile error on any other column. |
 | `#[umbral(index)]` | Single-column index in the DDL. The migration engine emits `CREATE INDEX` on both backends. |
 | `#[umbral(unique)]` | UNIQUE constraint in the DDL. UNIQUE violations on insert / update surface as `WriteError::UniqueViolation { field, value }` - REST renders them as `{ "slug": ["A row with slug='widget' already exists."] }`. |
 | `#[umbral(default = "...")]` | DDL default for the column - the string lands verbatim in the `DEFAULT` clause (booleans are translated to `1`/`0` on SQLite). For a `choices` field use the DB literal (`"draft"`), **not** the Rust path (`"PostStatus::Draft"`); see [Defaults: two mechanisms](#defaults-two-mechanisms-two-layers). Required when adding a NOT NULL column to a populated table - Postgres / SQLite reject the ALTER otherwise. Also the value the DB uses when an INSERT omits the column. |
@@ -181,7 +182,7 @@ The macro reads each field-level attribute straight off the struct field. Empty 
 | `#[umbral(min = N)]` / `#[umbral(max = N)]` | Numeric range validator. The dynamic-write path returns `WriteError::Validator { field, message }`; Postgres also gets a DDL CHECK so direct DB writes are caught. SQLite skips the CHECK (its CHECK syntax is more friction than safety here). |
 | `#[umbral(backend = "postgres")]` / `#[umbral(backend = "sqlite")]` | Restrict this field to a specific backend. The boot-time system check fails when the active backend isn't in the allow-list. Repeat the attribute to allow several. |
 | `#[umbral(string)]` / `#[umbral(string = true)]` | Mark this field as the model's human-readable label (display field). The admin uses it as the label column in the default `list_display` and as the picker label in FK / M2M choosers. See [Models - Display hints](./models#display-hints-string-max_length). |
-| `#[umbral(max_length = N)]` | Cap on a `String` field. Postgres DDL emits `VARCHAR(N)`; SQLite stays `TEXT` (affinity-equivalent). Admin form renders as `<input maxlength="N">` instead of `<textarea>`; changelist truncates display at N chars. |
+| `#[umbral(max_length = N)]` | Cap on a `String` field. Postgres DDL emits `VARCHAR(N)`; SQLite stays `TEXT` (affinity-equivalent). In the admin it is a one-line input up to 255 characters and a `textarea` past that. |
 | `#[umbral(choices)]` | The field's type implements [`umbral::orm::ChoiceField`] (typically via `#[derive(Choices)]`). Stored as TEXT; admin renders a `<select>`; Postgres gets a CHECK constraint. See ["Using a Rust enum"](#derivechoices---using-a-rust-enum-as-a-field-type) below. |
 | `#[umbral(cidr)]` | On an `ipnetwork::IpNetwork` field, declare it as Postgres `CIDR` (network address) instead of the default `INET`. Postgres-only. |
 | `#[umbral(macaddr)]` | Explicit marker for a `mac_address::MacAddress` field (`MACADDR`). The type already auto-detects, so this only documents intent. Postgres-only. |
@@ -278,7 +279,7 @@ use umbral::prelude::*;
     table   = "blog_post",    // override the snake_case-of-struct-name default
     plugin  = "blog",         // prefix the table (no-op when plugin = "app")
     display = "Blog post",    // human label shown in the admin sidebar
-    icon    = "newspaper",    // Lucide icon slug (defaults to `database`)
+    icon    = "newspaper",    // Lucide icon slug (defaults to `table`)
 )]
 pub struct Post {
     pub id: i64,
@@ -286,9 +287,9 @@ pub struct Post {
     #[umbral(string, max_length = 80)]     // __str__ label + VARCHAR(80) on PG
     pub title: String,
 
-    pub body: String,                      // unbounded TEXT, renders as <textarea>
+    pub body: String,                      // unbounded TEXT; `body` is a prose name, so a <textarea>
 
-    #[umbral(noedit)]                       // read-only on edit, hidden on create
+    #[umbral(noedit)]                       // set on create, read-only after
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 ```
@@ -300,7 +301,7 @@ pub struct Post {
 | `table = "..."` | SQL table name. Default: snake_case of struct ident. |
 | `plugin = "..."` | Table prefix (`blog_post`). `plugin = "app"` is a no-op since `"app"` is the implicit user-binary namespace. |
 | `display = "..."` | Sidebar label in the admin. Default: struct name. |
-| `icon = "..."` | Lucide icon slug. Default: `"database"`. |
+| `icon = "..."` | Lucide icon slug. Default: `"table"`. |
 
 ### `#[derive(Form)]` - request-boundary validation
 
@@ -431,7 +432,7 @@ The two usually agree (`#[default] Draft` + `default = "draft"`), but they may d
 
 | Item | Why |
 |---|---|
-| `impl umbral::orm::ChoiceField` | Trait carrying `VALUES` (DB strings) + `LABELS` (admin display) + `as_str` + `from_str_ok`. The `Model` derive reads `VALUES` / `LABELS` at compile time to populate the column's `FieldSpec`. |
+| `impl umbral::orm::ChoiceField` | Trait carrying `VALUES` (DB strings) + `LABELS` (admin display) + `TONES` and `ICONS` (optional badge hints, below) + `as_str` + `from_str_ok`. The `Model` derive reads `VALUES` / `LABELS` at compile time to populate the column's `FieldSpec`. |
 | `impl Display` + `impl FromStr` | String round-trip. |
 | `impl sqlx::Type` + `Encode` + `Decode` for `Sqlite` and `Postgres` | The bind / decode path. `sqlx::query!` works without per-variant glue. |
 
@@ -442,6 +443,24 @@ The two usually agree (`#[default] Draft` + `default = "draft"`), but they may d
 | Enum | `rename_all = "..."` | Naming convention for the DB-stored variant strings. Accepts `lowercase` (default), `UPPERCASE`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `none` (preserve variant ident as-is). |
 | Variant | `value = "..."` | Override the DB string for one variant. Bypasses `rename_all`. |
 | Variant | `label = "..."` | Override the admin-form label for one variant. Defaults to the Rust variant ident verbatim. |
+| Variant | `tone = "..."` | A semantic badge colour for the admin: `primary`, `success`, `warning`, `info`, `destructive`, `accent` or `muted`, in any letter case. Any other value is a compile error that lists the known tones. A variant without a tone gets none. |
+| Variant | `icon = "..."` | A [Lucide](https://lucide.dev/icons/) icon slug, such as `check-circle`, shown with the badge. umbral does not check the name at compile time. |
+
+The same keys are accepted as `#[umbral(...)]` on a variant, so a variant can carry its label, tone and icon together:
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, umbral::orm::Choices)]
+enum OrderStatus {
+    #[umbral(label = "Pending", tone = "warning", icon = "clock")]
+    Pending,
+    #[umbral(label = "Paid", tone = "success", icon = "check-circle")]
+    Paid,
+    #[umbral(label = "Refunded", tone = "destructive", icon = "rotate-ccw")]
+    Refunded,
+}
+```
+
+`ChoiceField::TONES` and `ICONS` list the hints in declaration order, with an empty string for a variant that sets none, and are empty slices when no variant sets any (`OrderStatus::TONES` is `["warning", "success", "destructive"]` above). The `Model` derive collects them for each choices column as `Model::CHOICE_BADGES`, which the admin reads to draw its status badges.
 
 #### Validation, layered
 
@@ -453,9 +472,17 @@ The two usually agree (`#[default] Draft` + `default = "draft"`), but they may d
 
 This composes with `#[derive(Form)]` if you have additional request-shape rules beyond the variant list (e.g. `published` only allowed when the row is `noform`-immutable elsewhere): use the Form derive at the boundary, the `Choices`-typed field on the model.
 
+A nullable choice is an `Option<T>` of the enum:
+
+```rust
+#[umbral(choices)]
+pub priority: Option<Priority>,
+```
+
+The column is nullable, `None` round-trips, and `#[derive(Form)]` treats the field as not required. The `CHECK` constraint still lists the enum's variants.
+
 #### Limits at v1
 
-- `Option<T>` of a `Choices` enum isn't accepted by the derive yet. For a nullable choice, add a `None` variant to the enum and use the non-Option field. (Tracked.)
 - Adding a new variant to the enum doesn't auto-rewrite the existing Postgres `CHECK` constraint - re-running `make` after adding a variant generates a migration that drops + re-adds the constraint, which is fine but requires the migration step.
 - Removing a variant is a data migration the user owns: existing rows that hold the dropped variant become invalid; clean up the data first, then drop the variant.
 
@@ -683,26 +710,28 @@ When `noform` is set, `noedit` is moot (noform takes precedence). Sensitive colu
 
 ### `#[umbral(noedit)]`
 
-The column appears on the edit form as a read-only display, but cannot be changed. The user sees the value without being able to modify it. On create forms the column is omitted entirely (it has no value yet):
+The column is set once, when the record is created, and is read-only after that. The create form and a create body (admin or REST) accept a value for it. An update that tries to change it is refused, and the whole write with it, with a field error naming the column ("This field cannot be changed after it is created.": `422` from the admin API, `400` from REST). Naming the column with the value it already holds is not a change, so a `PUT` that carries the whole record back still saves and writes nothing to that column. The edit form shows it as read-only text with a lock:
 
 ```rust
 #[derive(Debug, sqlx::FromRow, umbral::orm::Model)]
 pub struct AuthUser {
     pub id: i64,
     pub username: String,
-    #[umbral(noedit)]       // shown read-only on edit; hidden on create
+    #[umbral(noedit)]       // set on create; shown read-only on edit
     pub email: String,
     #[umbral(noform)]       // never shown
     pub password_hash: String,
 }
 ```
 
-The admin renders a `(read-only)` badge next to the label and disables the input element.
+In the admin's Data API the schema marks the field `readonly` (it cannot change once the record exists) and `readonly_on_create: false` (a create may supply it). A create that leaves out a `NOT NULL` one is a 422 naming the field, and an update that names it succeeds and leaves the stored value unchanged. A `noform` column is never written, on a create or an update.
+
+Only untrusted bodies are checked: the JSON write paths behind the admin and REST APIs (`update_json`). Typed `QuerySet` / `Manager` writes in your own code are not. Echoing back a primary key, or a column the framework fills in itself, is never refused.
 
 ### Order of precedence
 
 1. If `noform` is set, the field is skipped on all forms. `noedit` is not checked.
-2. If `noedit` is set (and `noform` is not), the field is shown read-only on edit and hidden on create.
+2. If `noedit` is set (and `noform` is not), the field is accepted on create and shown read-only on edit, and an update that changes it is refused.
 3. If `AdminModel::readonly_fields(&["..."])` also lists the column, it is always read-only regardless of `noedit`.
 
 See the [admin reference](../plugins/admin) for the `password_field(...)` builder that combines `noform` with a dedicated password-change flow.

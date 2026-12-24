@@ -8,11 +8,10 @@
 //! { "error": { "code": "unauthenticated", "message": "Sign in required.", "login_url": "/admin/login" } }
 //! ```
 //!
-//! The template admin's gate (`auth::require_staff`) answers "not signed in"
-//! with a redirect to an HTML page and "not staff" with plain text. That is
-//! right for a browser navigating pages and wrong for a `fetch()` from the
-//! single-page admin, which is why the API has its own error type instead of
-//! reusing [`crate::AdminError`].
+//! A redirect to an HTML page for "not signed in", or plain text for "not
+//! staff", is right for a browser navigating pages and wrong for a `fetch()`
+//! from the single-page admin, which is why the API has its own error type
+//! instead of reusing [`crate::AdminError`].
 
 use std::collections::BTreeMap;
 
@@ -38,6 +37,9 @@ pub(crate) enum ApiError {
     NotFound(String),
     /// The request itself is malformed, e.g. a body that is not JSON (400).
     BadRequest(String),
+    /// The request body is larger than the server takes (413), e.g. an upload
+    /// past what the model's file fields accept in all.
+    TooLarge(String),
     /// The request is well-formed but the data's current state forbids it, e.g.
     /// deleting a record that other records still reference (409).
     Conflict(String),
@@ -67,6 +69,7 @@ impl ApiError {
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
             ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            ApiError::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             ApiError::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             ApiError::Validation { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
@@ -81,6 +84,7 @@ impl ApiError {
             ApiError::NotFound(_) => "not_found",
             ApiError::Conflict(_) => "conflict",
             ApiError::BadRequest(_) => "bad_request",
+            ApiError::TooLarge(_) => "payload_too_large",
             ApiError::InvalidCredentials => "invalid_credentials",
             ApiError::RateLimited { .. } => "rate_limited",
             ApiError::Validation { .. } => "validation_failed",
@@ -96,7 +100,7 @@ impl ApiError {
                 "The CSRF token is missing or invalid. Reload and try again.".to_string()
             }
             ApiError::NotFound(what) | ApiError::Conflict(what) => what.clone(),
-            ApiError::BadRequest(why) => why.clone(),
+            ApiError::BadRequest(why) | ApiError::TooLarge(why) => why.clone(),
             ApiError::InvalidCredentials => "The username or password is incorrect.".to_string(),
             ApiError::RateLimited { .. } => {
                 "Too many sign-in attempts. Try again later.".to_string()

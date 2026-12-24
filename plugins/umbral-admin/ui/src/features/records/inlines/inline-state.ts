@@ -1,6 +1,7 @@
 import { ApiError } from "@/lib/api";
 import type { InlineSpec, SchemaField } from "@/lib/api-types";
 import { emptyFormValue, sameFormValue, toApiValue, toFormValue } from "@/features/records/field-codecs";
+import { isReadonlyIn, type FormMode } from "@/features/records/form-state";
 import type { FormValues } from "@/features/records/form-state";
 
 /** One child row in the form. `id` is null until it is saved; `deleted` marks a saved row to remove on Save. */
@@ -23,13 +24,31 @@ export function inlineColumns(spec: InlineSpec): SchemaField[] {
 }
 
 /** The columns a person can edit; the rest are shown read-only. */
-export function editableInlineColumns(spec: InlineSpec): SchemaField[] {
+export function editableInlineColumns(spec: InlineSpec, mode: FormMode = "edit"): SchemaField[] {
   // A write-only field (a password) is written through the record's own body; the inline payload has no contract for
-  // one, so it is not offered here (gaps8 #57).
-  return inlineColumns(spec).filter((field) => field.in_form && !field.readonly && !field.write_only && !spec.readonly_fields.includes(field.name));
+  // one, so it is not offered here (gaps8 #57). A file is the same: the multipart write names a file part by the record's own
+  // field, so a child row has no way to carry one, and its stored file is shown read-only instead (gaps8 #111).
+  return inlineColumns(spec).filter(
+    (field) =>
+      field.in_form && !isReadonlyIn(field, mode) && !field.write_only && field.kind !== "file" && field.kind !== "image" && !spec.readonly_fields.includes(field.name),
+  );
 }
 
 export const isEditableInline = (spec: InlineSpec) => spec.perms.change || spec.perms.add;
+
+/**
+ * The file or image columns a NEW row of this inline must fill in: required, and a person is meant to fill them (not a column the server fills
+ * in, not one the model marks read-only). A child row cannot carry a file (gaps8 #111), so a new row of such an inline can never be valid here.
+ */
+export function requiredFileColumns(spec: InlineSpec): SchemaField[] {
+  return inlineColumns(spec).filter(
+    (field) =>
+      (field.kind === "file" || field.kind === "image") && field.required && field.in_form && !isReadonlyIn(field, "create") && !spec.readonly_fields.includes(field.name),
+  );
+}
+
+/** Whether the editor offers new rows: the viewer may add them, and a new row can be completed here (no required picture or file to give it). */
+export const canAddInlineRows = (spec: InlineSpec) => spec.perms.add && requiredFileColumns(spec).length === 0;
 
 function rowFrom(spec: InlineSpec, raw: Record<string, unknown>): InlineRow {
   const values: FormValues = {};
@@ -41,16 +60,17 @@ function rowFrom(spec: InlineSpec, raw: Record<string, unknown>): InlineRow {
 let blankCounter = 0;
 export function blankRow(spec: InlineSpec): InlineRow {
   const values: FormValues = {};
-  for (const field of editableInlineColumns(spec)) values[field.name] = emptyFormValue(field);
+  // A new row is a create: a `noedit` column is an input on it.
+  for (const field of editableInlineColumns(spec, "create")) values[field.name] = emptyFormValue(field);
   return { key: `new:${++blankCounter}`, id: null, values, raw: {}, deleted: false };
 }
 
-/** The rows the form opens with: what is saved, plus the blank rows the model asks to offer (when adding is allowed). */
+/** The rows the form opens with: what is saved, plus the blank rows the model asks to offer (when a new row can be added and completed here). */
 export function initialInlines(specs: InlineSpec[]): InlineValues {
   const out: InlineValues = {};
   for (const spec of specs) {
     const saved = (spec.rows ?? []).map((raw) => rowFrom(spec, raw));
-    const blanks = spec.perms.add ? Array.from({ length: spec.extra }, () => blankRow(spec)) : [];
+    const blanks = canAddInlineRows(spec) ? Array.from({ length: spec.extra }, () => blankRow(spec)) : [];
     out[spec.model] = [...saved, ...blanks];
   }
   return out;
@@ -59,7 +79,7 @@ export function initialInlines(specs: InlineSpec[]): InlineValues {
 /** A new row nobody has typed in: it is not sent, so the blank rows offered by `extra` cost nothing if left alone. */
 function isUntouchedBlank(spec: InlineSpec, row: InlineRow): boolean {
   if (row.id !== null) return false;
-  return editableInlineColumns(spec).every((field) => sameFormValue(row.values[field.name], emptyFormValue(field)));
+  return editableInlineColumns(spec, "create").every((field) => sameFormValue(row.values[field.name], emptyFormValue(field)));
 }
 
 /** Whether anything about the inlines differs from what the form opened with. */
@@ -96,7 +116,8 @@ export interface InlinePayload {
 export function buildInlinePayload(specs: InlineSpec[], initial: InlineValues, current: InlineValues): InlinePayload {
   const out: InlinePayload = { body: {}, sent: {}, errors: {} };
   for (const spec of specs) {
-    const columns = editableInlineColumns(spec);
+    const columns = editableInlineColumns(spec, "edit");
+    const newColumns = editableInlineColumns(spec, "create");
     const entries: Array<Record<string, unknown>> = [];
     const keys: string[] = [];
     for (const row of current[spec.model] ?? []) {
@@ -122,7 +143,7 @@ export function buildInlinePayload(specs: InlineSpec[], initial: InlineValues, c
         keys.push(row.key);
       } else if (!row.deleted && !isUntouchedBlank(spec, row)) {
         const entry: Record<string, unknown> = {};
-        for (const field of columns) {
+        for (const field of newColumns) {
           const converted = toApiValue(field, row.values[field.name]);
           if (!converted.ok) (out.errors[row.key] ??= {})[field.name] = [converted.message];
           else if (converted.value !== undefined) entry[field.name] = converted.value;
@@ -167,4 +188,16 @@ export function sortInlineErrors(error: ApiError, sent: InlinePayload["sent"]): 
     else slot.row.push(...messages);
   }
   return { errors, unplaced };
+}
+
+/**
+ * What the server said about cells of a row that have no input on it (a stored file is shown, not edited; a column the form does not show),
+ * as sentences for the row's own line: "Image: This field is required." A message must never be dropped because the cell it names cannot show
+ * it. `drawn` is the names of the cells that do show their own errors.
+ */
+export function undrawnFieldErrors(spec: InlineSpec, byField: Record<string, string[]>, drawn: ReadonlySet<string>): string[] {
+  const labels = new Map(spec.fields.map((field) => [field.name, field.label]));
+  return Object.entries(byField)
+    .filter(([name]) => !drawn.has(name))
+    .map(([name, messages]) => `${labels.get(name) ?? name}: ${messages.join(" ")}`);
 }

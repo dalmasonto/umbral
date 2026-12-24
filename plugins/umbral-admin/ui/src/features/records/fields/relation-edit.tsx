@@ -12,6 +12,7 @@ import { paths } from "@/lib/links";
 import { isRecordRef } from "@/lib/record-ref";
 import { useDebounced } from "@/lib/use-debounced";
 import { cn } from "@/lib/utils";
+import { inProse } from "@/lib/text";
 
 /** The label a chosen row shows: its name, or "Restricted" when the viewer may not view that model (never a bare id). */
 function nameOf(ref: RecordRef) {
@@ -64,7 +65,7 @@ function OptionsPopover({ table, field, chosen, onPick, trigger, open, onOpenCha
       <PopoverContent className="w-(--radix-popover-trigger-width) min-w-64 p-0" align="start">
         {/* The server does the matching, so cmdk must not filter what it was given a second time. */}
         <Command shouldFilter={false}>
-          <CommandInput value={search} onValueChange={setSearch} placeholder={`Search ${field.label.toLowerCase()}…`} />
+          <CommandInput value={search} onValueChange={setSearch} placeholder={`Search ${inProse(field.label)}…`} />
           <CommandList>
             {restricted ? (
               <p className="flex items-center justify-center gap-1.5 px-3 py-6 text-sm text-muted-foreground" title="You do not have permission to view the choices.">
@@ -158,7 +159,7 @@ export function FkEdit({ field, value, onChange, id, invalid, describedBy, disab
       />
       {selected && selected.label !== null && (
         <Button asChild variant="ghost" size="icon" className="size-7 text-muted-foreground">
-          <Link to={paths.record(selected.table, selected.id)} title={`Open this ${field.label.toLowerCase()}`} aria-label={`Open ${field.label} ${selected.label}`}>
+          <Link to={paths.record(selected.table, selected.id)} title={`Open this ${inProse(field.label)}`} aria-label={`Open ${field.label} ${selected.label}`}>
             <Icon name="arrow-up-right" className="size-3.5" />
           </Link>
         </Button>
@@ -219,7 +220,7 @@ export function ManyToManyEdit({ field, value, onChange, id, invalid, describedB
             className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <Icon name="plus" className="size-3" />
-            {chosen.length === 0 ? `Add ${field.label.toLowerCase()}` : "Add"}
+            {chosen.length === 0 ? `Add ${inProse(field.label)}` : "Add"}
           </button>
         }
       />

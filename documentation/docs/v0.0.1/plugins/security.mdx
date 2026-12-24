@@ -33,6 +33,18 @@ For JavaScript or htmx writes, send the raw token as a header instead. One attri
 Token-authenticated APIs carry no session cookie, so their writes would 403. Exempt them with the chainable shorthand — `SecurityPlugin::new().csrf_exempt(["/api"])` — or via `csrf_exempt_paths` on a full `SecurityConfig`. The shorthand appends, so it composes with `with_config` and repeated calls.
 </Callout>
 
+### Exempting bearer-token clients without listing paths
+
+If you serve a token-authenticated API next to browser pages, you can skip CSRF by *credential* instead of by path:
+
+```rust
+SecurityPlugin::new().csrf_exempt_bearer(true)
+```
+
+It is **off by default**. When on, a request is exempt only if it carries an `Authorization` header **and no session cookie**. It does not inspect the scheme, so any `Authorization` header counts. A browser that still holds a session cookie is checked as usual, so an attacker can't add a header to a cross-site request to get around CSRF.
+
+Path prefixes given to `csrf_exempt` are sanity-checked when the plugin starts. An empty or root (`/`) prefix would switch CSRF off for the whole app, so it is ignored with a warning, and a prefix missing its leading slash has one added (also with a warning). Check the log if a route you meant to exempt still returns 403.
+
 ### Seeing the token in your page source is expected
 
 The CSRF token is not a secret. umbral uses **double-submit**: the same value lives in a non-`HttpOnly` cookie and in the page, and a write is accepted only when the two match. JavaScript has to be able to read it, which means anyone viewing source can too. What stops an attacker is the same-origin policy — a page on `evil.example` can neither read your cookie nor read the body of a response from your origin, so it cannot produce a matching pair. Tokens are also HMAC-signed with your app's `secret_key` by default (`signed_csrf: true`), so a cookie planted by a sibling subdomain can't forge a valid signature, and stale or unsigned cookies rotate automatically on the next safe request.

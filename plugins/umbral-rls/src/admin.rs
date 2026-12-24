@@ -7,7 +7,7 @@
 //! - [`admin_card_widget`] — single-stat KPI tile alternative for compact
 //!   dashboards.
 //! - [`admin_view`] — full read-only inspection page mounted at
-//!   `{admin_base}/custom-views/security/rls/` composed of three
+//!   `{admin_base}/views/security/rls` composed of three
 //!   [`WidgetSection`]s: Overview KPIs, Managed Tables & Policy Matrix, and
 //!   Health & Drift Checks.
 //!
@@ -34,18 +34,19 @@
 
 use serde_json::json;
 use umbral_admin::{
-    AdminView, CardPayload, TableColumn, TablePayload, Widget, WidgetDataFn, WidgetKind,
-    WidgetPayload, WidgetSection, admin_base_path,
+    AdminView, CardPayload, ColumnKind, TableColumn, TablePayload, Widget, WidgetDataFn,
+    WidgetKind, WidgetPayload, WidgetSection, admin_view_url,
 };
 
 use crate::status::{RlsBackendState, RlsStatusReport, rls_status};
 
-/// Canonical subpath of the full RLS inspection page under `{admin_base}/custom-views/`.
+/// Canonical path of the full RLS inspection page, as `AdminPlugin::view` registers it.
 pub const ADMIN_VIEW_PATH: &str = "security/rls";
 
-/// Full URL to the RLS inspection page, honoring any custom admin base path.
+/// Full URL to the RLS inspection page, honoring any custom admin base path. The admin
+/// says where a view lives ([`admin_view_url`]), so this follows it if that address moves.
 pub fn admin_rls_url() -> String {
-    format!("{}/custom-views/{}/", admin_base_path(), ADMIN_VIEW_PATH)
+    admin_view_url(ADMIN_VIEW_PATH)
 }
 
 /// Compact read-only dashboard widget summarizing Row-Level Security status,
@@ -86,8 +87,8 @@ pub fn admin_card_widget() -> Widget {
     .superuser_only()
 }
 
-/// Full read-only RLS inspection page for `umbral-admin`, mounted at
-/// `{admin_base}/custom-views/security/rls/`.
+/// Full read-only RLS inspection page for `umbral-admin`, served at
+/// `{admin_base}/views/security/rls`.
 ///
 /// Superuser-only: every section and widget enforces `is_superuser`.
 pub fn admin_view() -> AdminView {
@@ -265,14 +266,8 @@ pub(crate) fn build_summary_table_payload(
     };
 
     let columns = vec![
-        TableColumn {
-            key: "metric".to_string(),
-            label: "Check".to_string(),
-        },
-        TableColumn {
-            key: "value".to_string(),
-            label: "Status".to_string(),
-        },
+        TableColumn::new("metric", "Check"),
+        TableColumn::new("value", "Status").kind(ColumnKind::Status),
     ];
     let rows = vec![
         json!({ "metric": "Backend", "value": report.backend.label() }),
@@ -399,26 +394,11 @@ fn bool_cell(v: Option<bool>) -> &'static str {
 
 pub(crate) fn build_tables_table_payload(report: &RlsStatusReport) -> WidgetPayload {
     let columns = vec![
-        TableColumn {
-            key: "table".to_string(),
-            label: "Table".to_string(),
-        },
-        TableColumn {
-            key: "live_enabled".to_string(),
-            label: "ENABLE RLS".to_string(),
-        },
-        TableColumn {
-            key: "live_forced".to_string(),
-            label: "FORCE RLS".to_string(),
-        },
-        TableColumn {
-            key: "declared_policies".to_string(),
-            label: "Declared Policies".to_string(),
-        },
-        TableColumn {
-            key: "live_policies".to_string(),
-            label: "Live Policies".to_string(),
-        },
+        TableColumn::new("table", "Table"),
+        TableColumn::new("live_enabled", "ENABLE RLS"),
+        TableColumn::new("live_forced", "FORCE RLS"),
+        TableColumn::new("declared_policies", "Declared Policies").kind(ColumnKind::Number),
+        TableColumn::new("live_policies", "Live Policies").kind(ColumnKind::Number),
     ];
     let rows = report
         .tables
@@ -438,30 +418,12 @@ pub(crate) fn build_tables_table_payload(report: &RlsStatusReport) -> WidgetPayl
 
 pub(crate) fn build_policies_table_payload(report: &RlsStatusReport) -> WidgetPayload {
     let columns = vec![
-        TableColumn {
-            key: "table".to_string(),
-            label: "Table".to_string(),
-        },
-        TableColumn {
-            key: "name".to_string(),
-            label: "Policy".to_string(),
-        },
-        TableColumn {
-            key: "action".to_string(),
-            label: "Action".to_string(),
-        },
-        TableColumn {
-            key: "using".to_string(),
-            label: "USING".to_string(),
-        },
-        TableColumn {
-            key: "with_check".to_string(),
-            label: "WITH CHECK".to_string(),
-        },
-        TableColumn {
-            key: "status".to_string(),
-            label: "Sync Status".to_string(),
-        },
+        TableColumn::new("table", "Table"),
+        TableColumn::new("name", "Policy"),
+        TableColumn::new("action", "Action"),
+        TableColumn::new("using", "USING"),
+        TableColumn::new("with_check", "WITH CHECK"),
+        TableColumn::new("status", "Sync Status").kind(ColumnKind::Status),
     ];
     let rows = report
         .policies
@@ -492,22 +454,10 @@ pub(crate) fn build_policies_table_payload(report: &RlsStatusReport) -> WidgetPa
 
 pub(crate) fn build_health_table_payload(report: &RlsStatusReport) -> WidgetPayload {
     let columns = vec![
-        TableColumn {
-            key: "severity".to_string(),
-            label: "Severity".to_string(),
-        },
-        TableColumn {
-            key: "check".to_string(),
-            label: "Check".to_string(),
-        },
-        TableColumn {
-            key: "target".to_string(),
-            label: "Target".to_string(),
-        },
-        TableColumn {
-            key: "message".to_string(),
-            label: "Details".to_string(),
-        },
+        TableColumn::new("severity", "Severity").kind(ColumnKind::Status),
+        TableColumn::new("check", "Check"),
+        TableColumn::new("target", "Target"),
+        TableColumn::new("message", "Details"),
     ];
     let mut rows: Vec<serde_json::Value> = report
         .findings
@@ -582,13 +532,13 @@ mod tests {
         };
         let report = reconcile_status(&snap, None);
         let WidgetPayload::Table(table) =
-            build_summary_table_payload(&report, "/admin/custom-views/security/rls/".to_string())
+            build_summary_table_payload(&report, "/admin/views/security/rls".to_string())
         else {
             panic!("expected Table payload");
         };
         assert_eq!(
             table.view_all_url.as_deref(),
-            Some("/admin/custom-views/security/rls/")
+            Some("/admin/views/security/rls")
         );
         let serialized = serde_json::to_string(&table.rows).unwrap();
         assert!(serialized.contains("SQLite (skipped)"));

@@ -14,19 +14,25 @@ import { cn } from "@/lib/utils";
  * Written out in full so Tailwind can see every class: a tile takes all 12 columns on a phone, spans of 4 or less
  * pair up from `sm`, and the declared span applies from `lg`.
  */
+/**
+ * The developer's span, from the grid's own width and not the window's (D8): a container query on the `grid` container (see
+ * `WidgetGrid`), because the sidebar takes 256px of the window and a tile that is "4 of 12" of a window is far narrower than that of the
+ * room the grid really has. Below 40rem every tile is a full row; from 40rem a tile of span 4 or less is half a row and a wider one is
+ * still a full row; from 56rem (`@4xl`) every tile has the span its developer gave it. Literal class names, so Tailwind sees them.
+ */
 const SPAN: Record<number, string> = {
-  1: "lg:col-span-1",
-  2: "lg:col-span-2",
-  3: "lg:col-span-3",
-  4: "lg:col-span-4",
-  5: "lg:col-span-5",
-  6: "lg:col-span-6",
-  7: "lg:col-span-7",
-  8: "lg:col-span-8",
-  9: "lg:col-span-9",
-  10: "lg:col-span-10",
-  11: "lg:col-span-11",
-  12: "lg:col-span-12",
+  1: "@4xl/grid:col-span-1",
+  2: "@4xl/grid:col-span-2",
+  3: "@4xl/grid:col-span-3",
+  4: "@4xl/grid:col-span-4",
+  5: "@4xl/grid:col-span-5",
+  6: "@4xl/grid:col-span-6",
+  7: "@4xl/grid:col-span-7",
+  8: "@4xl/grid:col-span-8",
+  9: "@4xl/grid:col-span-9",
+  10: "@4xl/grid:col-span-10",
+  11: "@4xl/grid:col-span-11",
+  12: "@4xl/grid:col-span-12",
 };
 
 /**
@@ -62,7 +68,8 @@ interface Props {
 export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, onFilter, refusal, onReset, exportHref, stale = false, arrange }: Props) {
   const cols = Math.min(12, Math.max(1, Math.round(spec.span.cols)));
   const icon = payload?.kind === "card" ? payload.icon : null;
-  const subtitle = payload?.kind === "card" ? null : null;
+  // A card's link is its title (a footer line would double a small card's height); every other kind keeps the footer link.
+  const titleHref = payload?.kind === "card" && payload.href && payload.href.startsWith("/") && !payload.href.startsWith("//") ? payload.href : null;
   const link = payload ? footerLink(payload) : null;
   const empty = status === "ready" && payload ? isEmptyPayload(payload as WidgetPayload & Record<string, unknown>) : false;
 
@@ -75,7 +82,7 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
         arrange?.ring && "ring-2 ring-ring ring-offset-2 ring-offset-background",
         // `@container` lets the tile's contents (the sparkline) answer to the tile's own width, not the window's.
         "@container col-span-12 flex min-w-0 flex-col rounded-lg border border-border bg-card text-card-foreground",
-        cols <= 4 && "sm:col-span-6",
+        cols <= 4 && "@min-[40rem]/grid:col-span-6",
         SPAN[cols],
       )}
     >
@@ -85,8 +92,15 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
             <div className="flex min-w-0 items-start gap-2">
               {icon && <Icon name={icon} className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
               <div className="min-w-0">
-                <h3 className="truncate text-sm font-medium">{spec.title}</h3>
-                {subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>}
+                <h3 className="truncate text-sm font-medium">
+                  {titleHref ? (
+                    <a href={titleHref} className={cn(TEXT_LINK, "rounded-sm focus-visible:ring-2 focus-visible:ring-ring")}>
+                      {spec.title}
+                    </a>
+                  ) : (
+                    spec.title
+                  )}
+                </h3>
               </div>
             </div>
             {(spec.filters.length > 0 || exportHref) && (
@@ -101,7 +115,13 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
                   />
                 ))}
                 {exportHref && (
-                  <Button asChild variant="ghost" size="icon" className="size-8 text-muted-foreground">
+                  <Button
+                    asChild
+                    variant="ghost"
+                    size="icon"
+                    // Beside filters it is their height and sits on their line; alone it sits on the title's line, like the options button.
+                    className={cn("text-muted-foreground", spec.filters.length > 0 ? "size-8" : "-my-2 size-9 sm:-my-1 sm:size-7")}
+                  >
                     <a href={exportHref} download aria-label={`Export ${spec.title} as CSV`} title="Export CSV">
                       <Icon name="download" className="size-4" />
                     </a>
@@ -116,7 +136,7 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
               </p>
             )}
           </div>
-          {arrange && <TileOptions title={spec.title} arrange={arrange} withFilters={spec.filters.length > 0 || exportHref !== undefined} />}
+          {arrange && <TileOptions title={spec.title} arrange={arrange} withFilters={spec.filters.length > 0} />}
         </div>
         {arrange?.refusal !== undefined && <MoveRefusal reason={arrange.refusal} onDismiss={arrange.onDismissRefusal} />}
       </header>
@@ -166,8 +186,8 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
 
       {status === "ready" && link && (
         <div className="border-t border-border px-4 py-2.5">
-          <a href={link} className={cn(TEXT_LINK, "rounded-sm text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring")}>
-            View all
+          <a href={link.href} className={cn(TEXT_LINK, "rounded-sm text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring")}>
+            {link.label}
           </a>
         </div>
       )}
@@ -175,7 +195,10 @@ export function WidgetTile({ spec, status, payload, onRetry, filterStates = {}, 
   );
 }
 
-/** The dashboard's 12-column grid. Every tile is a `WidgetTile`, whatever its kind. */
+/**
+ * The dashboard's 12-column grid. Every tile is a `WidgetTile`, whatever its kind. It is a named container (`grid`), so the tiles' spans
+ * follow the width the grid really has (see `SPAN`), which a window breakpoint cannot know: it does not see the sidebar, open or collapsed.
+ */
 export function WidgetGrid({ children }: { children: React.ReactNode }) {
-  return <div className="grid grid-cols-12 gap-4">{children}</div>;
+  return <div className="@container/grid grid grid-cols-12 gap-4">{children}</div>;
 }

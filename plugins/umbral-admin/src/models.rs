@@ -41,7 +41,14 @@ use umbral::orm::Model;
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, Model)]
 // gaps8 #31 `internal`: per-user UI state is the admin's own bookkeeping,
 // closed to REST by default.
-#[umbral(display = "User preference", icon = "settings-2", internal)]
+// gaps8 #91 `admin_create = false`: one row per user, kept so by this module's helpers
+// (the framework cannot yet express UNIQUE here), so a second row made by hand breaks it.
+#[umbral(
+    display = "User preference",
+    icon = "settings-2",
+    internal,
+    admin_create = false
+)]
 pub struct AdminUserPref {
     pub id: i64,
     /// FK to `auth_user` (typed FK at the Model level is a follow-on;
@@ -90,12 +97,17 @@ pub struct AdminUserPref {
 impl AdminUserPref {
     /// Default prefs for a brand-new admin user. The struct is returned
     /// with `id = 0` so a subsequent `.save()` becomes an INSERT.
+    ///
+    /// The theme follows the device (`system`) and rows are `compact`: the
+    /// defaults the single-page admin was designed with. A person who has
+    /// already saved a row keeps what they chose; only a person with no row
+    /// gets these.
     pub fn default_for(user_id: i64) -> Self {
         Self {
             id: 0,
             user_id,
-            theme: "dark".to_string(),
-            density: "comfortable".to_string(),
+            theme: "system".to_string(),
+            density: "compact".to_string(),
             sidebar_collapsed: false,
             dashboard_layout: "[]".to_string(),
             preferences: None,
@@ -127,9 +139,8 @@ pub struct TablePref {
     pub per_page: Option<u32>,
     /// Hidden columns on this table. Round-2 follow-up to the
     /// initial gaps2 #11 ship. Render path filters
-    /// `display_cols` against this list; the toggle endpoint
-    /// `POST /admin/{table}/columns/{column}/toggle` flips
-    /// membership and returns an HX-Trigger to refresh the table.
+    /// `display_cols` against this list; [`toggle_table_col`] flips
+    /// membership.
     /// Empty vec = every column visible (the default).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_cols: Vec<String>,
@@ -190,6 +201,67 @@ pub async fn set_table_pref(
     let mut next = existing;
     next.preferences = Some(root.to_string());
     upsert(next).await?;
+    Ok(())
+}
+
+/// Every table's hidden columns for the person whose preferences these are,
+/// as stored under `preferences.tables.<table>.hidden_cols`. A table with none
+/// hidden is absent. A malformed blob reads as "none hidden", like
+/// [`get_table_pref`], and the next write replaces it.
+pub fn hidden_columns_of(prefs: &AdminUserPref) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut out = std::collections::BTreeMap::new();
+    let Some(raw) = prefs.preferences.as_deref() else {
+        return out;
+    };
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return out;
+    };
+    let Some(tables) = root.get("tables").and_then(|t| t.as_object()) else {
+        return out;
+    };
+    for (table, value) in tables {
+        if let Ok(pref) = serde_json::from_value::<TablePref>(value.clone())
+            && !pref.hidden_cols.is_empty()
+        {
+            out.insert(table.clone(), pref.hidden_cols);
+        }
+    }
+    out
+}
+
+/// Set the hidden columns of `table` on `prefs` in memory, keeping everything
+/// else stored for that table (its saved filters, search, sort and page size)
+/// and for every other table. The caller saves the row, so a request that
+/// changes several preferences writes once. The error is the table's preferences
+/// failing to serialize, which a plain struct of strings does not do; it is
+/// returned rather than written as a `null` that would erase them.
+pub fn set_hidden_columns_in(
+    prefs: &mut AdminUserPref,
+    table: &str,
+    columns: &[String],
+) -> Result<(), serde_json::Error> {
+    let mut root: serde_json::Value = prefs
+        .preferences
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    let tables = root
+        .as_object_mut()
+        .expect("root is an object")
+        .entry("tables")
+        .or_insert_with(|| serde_json::json!({}));
+    if !tables.is_object() {
+        *tables = serde_json::json!({});
+    }
+    let tables = tables.as_object_mut().expect("tables is an object");
+    let mut pref: TablePref = tables
+        .get(table)
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    pref.hidden_cols = columns.to_vec();
+    tables.insert(table.to_string(), serde_json::to_value(&pref)?);
+    prefs.preferences = Some(root.to_string());
     Ok(())
 }
 
@@ -379,7 +451,7 @@ pub async fn set_widget_filter(
 /// `preferences.tables.<table>.hidden_cols`. Idempotent toggle:
 /// already-hidden → visible, already-visible → hidden. Returns
 /// the new visibility (`true` = now visible, `false` = now hidden)
-/// so the caller can emit a precise HX-Trigger payload.
+/// so the caller can report what happened.
 pub async fn toggle_table_col(
     user_id: i64,
     table: &str,
@@ -460,7 +532,12 @@ pub struct AdminAuditLog {
     /// audited is not an audit trail.
     #[umbral(noedit)]
     pub object_id: Option<String>,
-    /// Short human description, e.g. `"created Post #42"`.
+    /// What the write remembers about the change, as text a program reads: small JSON
+    /// (`{"fields":["name","slug"]}`) that names the fields an update changed and never holds a
+    /// value, or, in an entry an older version wrote, a free-text sentence such as
+    /// `"created Post #42 (via api)"`. It is not for showing to a person. The sentence a person
+    /// reads ("changed name and slug") is composed from it and `action` by
+    /// [`AuditEntry::description`].
     #[umbral(noedit)]
     pub diff_summary: String,
     #[umbral(noedit)]
@@ -491,9 +568,53 @@ pub async fn log(
     }
 }
 
+/// What a write log entry remembers about the change, stored as JSON in `diff_summary`.
+///
+/// The sentence a person reads ("changed name and slug") is composed when a record's History is
+/// read, from this and the entry's `action`, so it uses the model's words as they are now and
+/// entries older than this format (a free-text sentence naming the table and the id) read in the
+/// same words with the fields unknown. Nothing here is a value: a field is named, never quoted,
+/// and a password is the fact that it changed.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Change {
+    /// Columns and relations the write changed, in the model's declared order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
+    /// The child tables of the inline rows the write saved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inlines: Vec<String>,
+    /// The write set a password.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub password: bool,
+    /// An action that was run and failed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub failed: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+impl Change {
+    /// The text stored in `diff_summary`.
+    pub(crate) fn to_text(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    /// Read a stored `diff_summary`: `Some` for an entry written in this format, `None` for
+    /// the free-text sentence older versions wrote.
+    pub(crate) fn from_text(text: &str) -> Option<Self> {
+        let trimmed = text.trim_start();
+        if !trimmed.starts_with('{') {
+            return None;
+        }
+        serde_json::from_str(trimmed).ok()
+    }
+}
+
 /// Fetch the last `limit` audit entries for one object, newest first.
-/// Returned as template-friendly [`AuditEntry`] values (timestamps
-/// formatted as strings) for direct rendering by minijinja.
+/// Returned as [`AuditEntry`] values (timestamps formatted as strings). To show an entry to a
+/// person, call [`AuditEntry::description`]; its `diff_summary` is structured text, not a sentence.
 pub async fn audit_for_object(
     model: &str,
     object_id: &str,
@@ -538,8 +659,7 @@ pub async fn audit_page(
         .await
 }
 
-/// Template-friendly audit entry — `created_at` rendered as RFC 3339
-/// for minijinja, which has no `DateTime` codec.
+/// A flattened audit entry — `created_at` rendered as RFC 3339.
 #[derive(Debug, Clone, Serialize)]
 pub struct AuditEntry {
     pub id: i64,
@@ -549,6 +669,24 @@ pub struct AuditEntry {
     pub object_id: Option<String>,
     pub diff_summary: String,
     pub created_at: String,
+}
+
+impl AuditEntry {
+    /// The sentence a record's History shows for this entry, about THAT record: "created this
+    /// brand", "changed name and slug", "saved this brand with no changes", "deleted this brand",
+    /// "ran Mark active", "tried to run Mark active, but it failed". It is the function the admin's
+    /// own History endpoint calls, so a plugin that showed `diff_summary` moves to this one call
+    /// and reads the same, for an entry written now and for one an older version wrote (which has
+    /// no field list, so it reads "changed this brand").
+    ///
+    /// `model_label` is the model's singular label as the caller names it ("Brand"). Field labels
+    /// come from the model as it is declared; an action reads as its key read as a label
+    /// (`mark_active` is "Mark active") unless the admin's own History, which knows the action's
+    /// configured label, is the caller.
+    pub fn description(&self, model_label: &str) -> String {
+        crate::api::history::Words::standalone(model_label, &self.model)
+            .sentence(&self.action, &self.diff_summary)
+    }
 }
 
 impl From<AdminAuditLog> for AuditEntry {

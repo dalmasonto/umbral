@@ -39,16 +39,10 @@ fn widget(key: &'static str, cols: u8, rows: u8) -> Widget {
         key,
         WidgetKind::Bar,
         WidgetDataFn::with_params(|_user, _params| async move {
-            WidgetPayload::Bar(BarPayload {
-                series: vec![Series {
-                    name: "x".to_string(),
-                    points: vec![ChartPoint {
-                        x: "x".to_string(),
-                        y: 1.0,
-                    }],
-                }],
-                x_type: "t".to_string(),
-            })
+            WidgetPayload::Bar(
+                BarPayload::new(vec![Series::new("x", vec![ChartPoint::new("x", 1.0)])])
+                    .x_type("t"),
+            )
         }),
     )
     .with_span(cols, rows)
@@ -65,6 +59,9 @@ async fn boot() -> &'static axum::Router {
             .plugin(SessionsPlugin::default().without_auto_layer())
             .plugin(
                 AdminPlugin::default()
+                    // These tests pin the exact widgets they register, so the default "At a glance"
+                    // section stays out of them (it has its own tests in `default_widgets*.rs`).
+                    .no_default_widgets()
                     // Registered in this order, each at its own default size.
                     .register_widget(widget("alpha", 3, 1))
                     .register_widget(widget("beta", 4, 2))

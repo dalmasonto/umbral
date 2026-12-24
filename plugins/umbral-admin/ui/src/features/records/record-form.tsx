@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { describedByFor, FieldShell } from "@/features/records/fields/field-shell";
+import { ATTENTION_SUMMARY } from "@/features/records/focus-attention";
 import { rendererFor } from "@/features/records/fields/registry";
 import type { FormValue } from "@/features/records/field-codecs";
 import { readOnlyFields, type FormValues, type ServerErrors } from "@/features/records/form-state";
@@ -8,7 +9,9 @@ import type { ModelSchema, RecordDoc, SchemaField } from "@/lib/api-types";
 import { cn } from "@/lib/utils";
 
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const hintFor = (field: SchemaField) => (field.kind === "datetime-local" ? `Your time zone: ${ZONE}.` : undefined);
+/** A `noedit` column on the create form says it can be given a value now and never again: the server's own sentence, shortened to a hint. */
+const hintFor = (field: SchemaField, creating: boolean) =>
+  field.kind === "datetime-local" ? `Your time zone: ${ZONE}.` : creating && field.readonly && !field.readonly_on_create ? "Cannot be changed after it is created." : undefined;
 
 interface Props {
   formId: string;
@@ -46,7 +49,7 @@ export function RecordForm({ formId, schema, doc, fields, values, onChange, erro
       className="space-y-6"
     >
       {(failing > 0 || errors.general.length > 0) && (
-        <div role="alert" className="flex gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm">
+        <div role="alert" tabIndex={-1} {...{ [ATTENTION_SUMMARY]: "" }} className="flex gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm outline-none">
           <Icon name="circle-alert" className="mt-0.5 size-4 shrink-0 text-destructive" />
           <div className="space-y-0.5">
             {failing > 0 && <p className="font-medium text-foreground">{failing === 1 ? "1 field needs attention" : `${failing} fields need attention`}</p>}
@@ -66,7 +69,7 @@ export function RecordForm({ formId, schema, doc, fields, values, onChange, erro
           const { Edit, wide } = rendererFor(field);
           const id = `${uid}-${field.name}`;
           const fieldErrors = errors.byField[field.name] ?? [];
-          const hint = hintFor(field);
+          const hint = hintFor(field, creating);
           // A write-only field is required on create only: saving an existing record without it keeps what is stored.
           const shown = field.write_only && !creating && field.required ? { ...field, required: false } : field;
           return (
@@ -102,7 +105,7 @@ export function RecordForm({ formId, schema, doc, fields, values, onChange, erro
                   <Icon name="lock" className="size-3" aria-label="Read-only" role="img" />
                 </dt>
                 <dd className="mt-0.5">
-                  <Display field={field} value={field.kind === "m2m" ? doc.m2m[field.name] : doc.record[field.name]} badges={schema.badges[field.name]} />
+                  <Display field={field} value={field.kind === "m2m" ? doc.m2m[field.name] : doc.record[field.name]} badges={schema.badges[field.name]} locked />
                 </dd>
               </div>
             );

@@ -1,11 +1,10 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { EntityLink } from "@/components/entity-link";
 import { Icon } from "@/components/icon";
 import { QueryBoundary } from "@/components/query-boundary";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePlugins } from "@/features/system/api";
-import { useNav } from "@/app/nav";
 import type { MigrationStatus, PluginInfo } from "@/lib/api-types";
 import { cn } from "@/lib/utils";
 
@@ -36,6 +35,14 @@ function StatusMark({ status }: { status: MigrationStatus }) {
 function MigrationSummary({ plugin }: { plugin: PluginInfo }) {
   if (!plugin.migrations) return <span className="text-muted-foreground">Unavailable</span>;
   const { counts } = plugin.migrations;
+  // A plugin with no migrations at all says nothing, as an em dash: "0 applied" reads as a problem it does not have.
+  if (counts.applied + counts.pending + counts.out_of_order + counts.applied_but_missing === 0) {
+    return (
+      <span className="text-muted-foreground" aria-label="No migrations" title="No migrations">
+        —
+      </span>
+    );
+  }
   const unusual = (["pending", "out_of_order", "applied_but_missing"] as const).filter((status) => counts[status] > 0);
   return (
     <span className="tabular-nums">
@@ -89,7 +96,7 @@ function PluginDetail({ plugin, label, labelOf, onSelect }: { plugin: PluginInfo
           <ul className="mt-2 divide-y divide-border rounded-md border border-border text-sm">
             {plugin.models.map((model) => (
               <li key={model.table} className="px-3 py-1.5">
-                <EntityLink to={{ kind: "model", table: model.table, target: model.target }} className="font-medium">
+                <EntityLink to={{ kind: "model", table: model.table, target: model.target, note: model.target_note }} className="font-medium">
                   {model.label}
                 </EntityLink>
               </li>
@@ -159,11 +166,8 @@ function ordinal(n: number): string {
  */
 export function PluginsPage() {
   const query = usePlugins();
-  const nav = useNav();
   const [search, setSearch] = useSearchParams();
   const [filter, setFilter] = useState("");
-  const labels = useMemo(() => new Map((nav.data?.apps ?? []).map((app) => [app.plugin, app.label])), [nav.data]);
-  const labelOf = (name: string) => labels.get(name) ?? humanize(name);
   const term = filter.trim().toLowerCase();
 
   return (
@@ -175,8 +179,14 @@ export function PluginsPage() {
 
       <QueryBoundary query={query} isEmpty={(data) => data.plugins.length === 0} empty={<p className="text-sm text-muted-foreground">No plugins are loaded.</p>}>
         {(data) => {
+          // A plugin is named by the registry's own title (`PluginInfo.title`: "REST", "OAuth", "Row-level security"), which is sent for EVERY
+          // plugin: the sidebar's labels exist only for plugins that own a model, and a title derived from the key spells "Rest" and "Oauth".
+          // A name the registry does not list (a dependency that was never registered) is shown as the key it was given.
+          const titles = new Map(data.plugins.map((plugin) => [plugin.name, plugin.title]));
+          const labelOf = (name: string) => titles.get(name) ?? name;
           const shown = data.plugins.filter((plugin) => !term || plugin.name.toLowerCase().includes(term) || labelOf(plugin.name).toLowerCase().includes(term));
-          const selected = data.plugins.find((plugin) => plugin.name === search.get("plugin")) ?? null;
+          // The one the address names, else the first: the detail pane is never an empty box with an instruction in it.
+          const selected = data.plugins.find((plugin) => plugin.name === search.get("plugin")) ?? data.plugins[0];
           const select = (name: string) => setSearch((current) => { const next = new URLSearchParams(current); next.set("plugin", name); return next; });
           return (
             <div className="grid grid-cols-12 items-start gap-4">
@@ -233,11 +243,7 @@ export function PluginsPage() {
                 {!data.migrations_available && <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">Migration status could not be read, so it is not shown.</p>}
               </div>
               <div className="col-span-12 lg:sticky lg:top-20 lg:col-span-5">
-                {selected ? (
-                  <PluginDetail plugin={selected} label={labelOf(selected.name)} labelOf={labelOf} onSelect={select} />
-                ) : (
-                  <p className="rounded-lg border border-dashed border-border p-6 text-sm text-muted-foreground">Choose a plugin to see its models, migrations and commands.</p>
-                )}
+                {selected && <PluginDetail plugin={selected} label={labelOf(selected.name)} labelOf={labelOf} onSelect={select} />}
               </div>
             </div>
           );

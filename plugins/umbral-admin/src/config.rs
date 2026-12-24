@@ -51,14 +51,15 @@ impl ToastLevel {
 
 /// The result an action handler returns to the admin runtime.
 ///
-/// The runtime encodes each variant as HTMX response directives:
-/// - `Toast` → `HX-Trigger: {"showToast": {...}}`
-/// - `RefreshTable` → rows fragment swap
-/// - `OpenRecord` → `HX-Trigger: {"openSheet": {...}}` (the id is a string,
+/// The action runner answers with one JSON object per variant (`POST
+/// <base>/api/models/{table}/actions/{key}`):
+/// - `Toast` → `{"kind": "toast", "level", "message"}`
+/// - `RefreshTable` → `{"kind": "refresh"}`
+/// - `OpenRecord` → `{"kind": "open_record", "table", "id"}` (the id is a string,
 ///   so any primary-key type works)
-/// - `OpenSheet` → the same trigger; deprecated, see below
-/// - `Download` → `Content-Disposition: attachment` bytes
-/// - `Redirect` → `HX-Redirect` header
+/// - `OpenSheet` → the same object; deprecated, see below
+/// - `Download` → the bytes, as a `Content-Disposition: attachment` response
+/// - `Redirect` → `{"kind": "redirect", "url"}`, only for a same-origin path
 #[derive(Debug, Clone)]
 pub enum ActionResult {
     Toast {
@@ -404,6 +405,36 @@ pub(crate) fn effective_actions(
     } else {
         configured.to_vec()
     }
+}
+
+/// Resolve the dispatchable action set for `table` (gaps2 #35).
+///
+/// The developer's configured actions, plus — for a `soft_delete`
+/// model — the built-in trash actions (`restore_selected`,
+/// `delete_permanently`). The built-ins are appended only when not
+/// already present so a developer who lists them explicitly doesn't get
+/// duplicates. A non-soft-delete model returns its configured set
+/// verbatim.
+pub(crate) fn resolve_actions(
+    cfg: Option<&AdminConfig>,
+    table: &str,
+) -> Vec<crate::config::Action> {
+    let mut actions: Vec<crate::config::Action> =
+        cfg.map(|c| c.actions.clone()).unwrap_or_default();
+    let soft_delete = crate::discovery::find_model(table)
+        .map(|(_, meta)| meta.soft_delete)
+        .unwrap_or(false);
+    if soft_delete {
+        for builtin in [
+            crate::config::Action::restore_selected(),
+            crate::config::Action::delete_permanently(),
+        ] {
+            if !actions.iter().any(|a| a.key() == builtin.key()) {
+                actions.push(builtin);
+            }
+        }
+    }
+    actions
 }
 
 fn is_action_key_char(c: char) -> bool {
@@ -758,6 +789,8 @@ pub struct AdminModel {
     pub(crate) list_per_page: usize,
     pub(crate) inlines: Vec<InlineModel>,
     pub(crate) label: Option<String>,
+    /// What ONE record is called ("User"), when the developer says so. See [`AdminModel::label_singular`].
+    pub(crate) label_singular: Option<String>,
     pub(crate) icon: Option<String>,
     /// Fields that support double-click inline edit in the DataTable.
     pub(crate) inline_edit_fields: Vec<String>,
@@ -774,6 +807,44 @@ pub struct AdminModel {
     pub(crate) password_field: Option<String>,
     /// Per-field semantic badge overrides (gaps8 #27).
     pub(crate) field_badges: std::collections::HashMap<String, BadgeMap>,
+    /// What each file or image field accepts (`file_field(..)`).
+    pub(crate) file_fields: std::collections::HashMap<String, FileOptions>,
+}
+
+/// What one file or image field accepts: the largest upload and the types let
+/// through. Anything left unset keeps its default (10 MiB; for an image field the
+/// image types, for a file field anything).
+///
+/// ```ignore
+/// AdminModel::new("profile").file_field(
+///     "avatar",
+///     FileOptions::new().max_size(2 * 1024 * 1024).accept(&["image/png", "image/jpeg"]),
+/// )
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileOptions {
+    pub(crate) max_size: Option<u64>,
+    pub(crate) accept: Option<Vec<String>>,
+}
+
+impl FileOptions {
+    /// Defaults for everything; chain the setters below.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The largest upload, in bytes.
+    pub fn max_size(mut self, bytes: u64) -> Self {
+        self.max_size = Some(bytes);
+        self
+    }
+
+    /// The MIME types let through: exact (`image/png`) or a family
+    /// (`image/*`). An empty list accepts anything.
+    pub fn accept(mut self, types: &[&str]) -> Self {
+        self.accept = Some(types.iter().map(|t| (*t).to_string()).collect());
+        self
+    }
 }
 
 /// Names of sensitive columns that are always read-only by default.
@@ -797,12 +868,28 @@ impl AdminModel {
             list_per_page: 25,
             inlines: Vec::new(),
             label: None,
+            label_singular: None,
             icon: None,
             inline_edit_fields: Vec::new(),
             column_widths: Vec::new(),
             password_field: None,
             field_badges: std::collections::HashMap::new(),
+            file_fields: std::collections::HashMap::new(),
         }
+    }
+
+    /// Set the limits of one file or image field: the largest upload and the
+    /// types let through. The single-page admin enforces them on a record's
+    /// `POST` and `PATCH` and reports them in the schema, so a form can say them
+    /// before anything is sent.
+    pub fn file_field(mut self, field: impl Into<String>, options: FileOptions) -> Self {
+        self.file_fields.insert(field.into(), options);
+        self
+    }
+
+    /// The options set for `field` with [`AdminModel::file_field`], if any.
+    pub(crate) fn file_options(&self, field: &str) -> Option<&FileOptions> {
+        self.file_fields.get(field)
     }
 
     /// Attach a semantic badge map to `field` (for booleans, status strings,
@@ -890,8 +977,19 @@ impl AdminModel {
         self
     }
 
+    /// What the sidebar and the model's pages call the model, in the plural
+    /// ("Users"). Without [`Self::label_singular`], one record of it is called the
+    /// singular of this word ("User"), so the two cannot disagree.
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// What ONE record is called ("User"): the "New user" button, "Created the
+    /// user.", "Delete the user". Optional: with only [`Self::label`] set it is that
+    /// plural's singular, and with neither it is the model's display name.
+    pub fn label_singular(mut self, label: impl Into<String>) -> Self {
+        self.label_singular = Some(label.into());
         self
     }
 

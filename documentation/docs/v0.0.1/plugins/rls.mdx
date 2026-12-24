@@ -18,6 +18,8 @@ environments.
 cargo add umbral-rls
 ```
 
+The read-only admin widget and inspection page sit behind the opt-in `admin` feature (see [Admin dashboard visibility](#admin-dashboard-visibility)); the status API (`rls_status`) does not need it.
+
 ## Quickstart
 
 Add `umbral-rls` to your `Cargo.toml`, then wire it in the builder:
@@ -203,9 +205,10 @@ explicitly in SQL, since the plugin only reconciles tables it still manages.
 
 ## Admin dashboard visibility
 
-With the default `admin` feature enabled (disable via `default-features = false`
-for slim builds without `umbral-admin`), `umbral-rls` exposes a **read-only**,
-**superuser-only** dashboard widget and full inspection page:
+With the `admin` cargo feature enabled (`cargo add umbral-rls --features admin`; it is
+off by default, so apps that do not use the widgets do not compile `umbral-admin`),
+`umbral-rls` exposes a **read-only**, **superuser-only** dashboard widget and full
+inspection page:
 
 ```rust
 App::builder()
@@ -221,7 +224,7 @@ App::builder()
 - `umbral_rls::admin_widget()` adds a compact summary card on the admin
   dashboard (backend state, managed/forced table counts, declared vs live
   policies, detected session GUCs, and drift/SQLite warnings) linking directly
-  to `/admin/custom-views/security/rls/`.
+  to `/admin/views/security/rls`.
 - `umbral_rls::admin_view()` mounts the full read-only inspection page under the
   **Security** sidebar group with live `pg_class` / `pg_policies` drift
   reconciliation on Postgres and an explicit SQLite no-op warning on SQLite.

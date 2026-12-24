@@ -1,0 +1,123 @@
+{
+  "body": {
+    "actions": [
+      {
+        "builtin": true,
+        "confirm": null,
+        "icon": "eye",
+        "key": "view",
+        "label": "View",
+        "permission": null,
+        "requires_confirm": false,
+        "scope": "row",
+        "variant": "default"
+      },
+      {
+        "builtin": true,
+        "confirm": null,
+        "icon": "pencil",
+        "key": "edit",
+        "label": "Edit",
+        "permission": null,
+        "requires_confirm": false,
+        "scope": "row",
+        "variant": "default"
+      },
+      {
+        "builtin": true,
+        "confirm": "Delete this record? This cannot be undone.",
+        "icon": "trash-2",
+        "key": "delete",
+        "label": "Delete",
+        "permission": null,
+        "requires_confirm": true,
+        "scope": "both",
+        "variant": "danger"
+      }
+    ],
+    "audited": true,
+    "badges": {},
+    "fields": [
+      {
+        "choices": [],
+        "default": null,
+        "filterable": false,
+        "help": "",
+        "in_form": false,
+        "kind": "number",
+        "label": "ID",
+        "max_length": null,
+        "multi": false,
+        "name": "id",
+        "nullable": false,
+        "primary_key": true,
+        "readonly": true,
+        "readonly_on_create": true,
+        "relation": null,
+        "required": false,
+        "searchable": false,
+        "sortable": true,
+        "takes_link": false,
+        "type": "bigint",
+        "unique": false,
+        "widget": null
+      },
+      {
+        "choices": [],
+        "default": null,
+        "filterable": false,
+        "help": "",
+        "in_form": true,
+        "kind": "text",
+        "label": "Title",
+        "max_length": 40,
+        "multi": false,
+        "name": "title",
+        "nullable": false,
+        "primary_key": false,
+        "readonly": false,
+        "readonly_on_create": false,
+        "relation": null,
+        "required": true,
+        "searchable": true,
+        "sortable": true,
+        "takes_link": false,
+        "type": "text",
+        "unique": false,
+        "widget": null
+      }
+    ],
+    "icon": "table",
+    "inlines": [],
+    "label": "Notes",
+    "label_singular": "Note",
+    "list": {
+      "column_widths": {},
+      "display": [
+        "id",
+        "title"
+      ],
+      "filters": [],
+      "inline_edit": [],
+      "ordering": [],
+      "per_page": 25,
+      "search_fields": [
+        "title"
+      ]
+    },
+    "password_field": null,
+    "perms": {
+      "add": true,
+      "change": true,
+      "delete": true,
+      "view": true
+    },
+    "pk": "id",
+    "plugin": "app",
+    "searchable": true,
+    "soft_delete": false,
+    "table": "ctnote"
+  },
+  "request": "GET /admin/api/models/ctnote/schema",
+  "status": 200
+}

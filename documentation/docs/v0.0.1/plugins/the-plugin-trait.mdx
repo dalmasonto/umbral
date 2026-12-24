@@ -80,6 +80,7 @@ Every method below is a real trait method with a default impl (only `name()` is 
 | Method | Signature | Default | What it contributes |
 |---|---|---|---|
 | `name` | `fn name(&self) -> &'static str` | - (required) | Stable identifier; migration-tracking key. |
+| `title` | `fn title(&self) -> String` | the key in title case | How a person reads the plugin's name: the title of its group in the admin's sidebar and of its row on the System plugins page. A key that is an acronym or a house spelling (`rest`, `oauth`) states its own (`"REST"`, `"OAuth"`). |
 | `dependencies` | `fn dependencies(&self) -> &'static [&'static str]` | `&[]` | Plugins that must load first. |
 | `models` | `fn models(&self) -> Vec<ModelMeta>` | empty | The plugin's models, the migration diff target. |
 | `routes` | `fn routes(&self) -> Router` | `Router::new()` | HTTP routes, merged flat into the app router. |
@@ -152,18 +153,33 @@ pub struct AppContext {
 
 ## Asking what is installed
 
-`App::build()` consumes the plugin list, so a running app cannot walk it again. It records what each plugin declared first, and `umbral::migrate::plugin_info()` hands that record back: every installed plugin, in the order migrations run (dependencies first, the implicit `app` plugin last), with the plugins it depends on and the commands it contributes.
+`App::build()` consumes the plugin list, so a running app cannot walk it again. It records what each plugin declared first, and `umbral::migrate::plugin_info()` hands that record back: every installed plugin, in the order migrations run (dependencies first, the implicit `app` plugin last), with its title, the plugins it depends on and the commands it contributes.
 
 ```rust
 for plugin in umbral::migrate::plugin_info() {
-    println!("{} <- {:?}", plugin.name, plugin.dependencies);
+    println!("{} ({}) <- {:?}", plugin.title, plugin.name, plugin.dependencies);
     for command in &plugin.commands {
         println!("  {}: {}", command.name, command.about);
     }
 }
 ```
 
-It lists plugins that own no model, which `umbral::migrate::registered_plugins()` (model owners only) does not. The `app` entry carries the commands you registered directly with `App::builder().command(..)`. It is read-only introspection: nothing about the plugin contract changes. It is empty until `App::build()` has run, and the admin's [System API](/docs/v0.0.1/admin/system-api) is built on it.
+It lists plugins that own no model, which `umbral::migrate::registered_plugins()` (model owners only) does not. The `app` entry carries the commands you registered directly with `App::builder().command(..)`. It is read-only introspection: nothing about the plugin contract changes beyond one optional method. It is empty until `App::build()` has run, and the admin's [System API](/docs/v0.0.1/admin/system-api) is built on it.
+
+`PluginInfo` is `#[non_exhaustive]`: the record grows (the title is the latest field), so a struct literal would break at every addition. Build one, in a test or a tool of yours, with `PluginInfo::new("name")` and the setters `.title(..)`, `.dependencies(..)` and `.commands(..)`; reading its fields is unchanged. `PluginCommandInfo`, the entries of `commands`, is `#[non_exhaustive]` too: build one with `PluginCommandInfo::new("name", "about")`.
+
+### A plugin's title
+
+`name()` is a key, not something to show a person. `Plugin::title()` is what the admin shows: it defaults to the key in title case (`"plugin_directory"` is `"Plugin Directory"`, from `umbral::plugin::default_title`), and a plugin whose key reads wrong that way returns its own spelling:
+
+```rust
+impl Plugin for RestPlugin {
+    fn name(&self) -> &'static str { "rest" }
+    fn title(&self) -> String { "REST".to_string() }
+}
+```
+
+`umbral::migrate::plugin_title(key)` answers for any key: the installed plugin's title, or the key in title case when no plugin has it (the owner of a model you registered by hand). The admin keeps no table of its own, so a plugin written as `"OAuth"` is written that way everywhere.
 
 ## The proof
 

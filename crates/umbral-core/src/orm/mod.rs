@@ -100,9 +100,19 @@ pub fn pk_key(value: &serde_json::Value) -> String {
 /// of silently changing what the app serves. A failure here means the row's
 /// decoded JSON does not round-trip through the model's own `Deserialize` —
 /// a decode/deserialize shape mismatch, not a data condition.
+///
+/// **What the caller sees (gaps8 #116).** A stored value never causes this any more: a
+/// `FileField` / `ImageField` reads whatever the column holds (the rules for a value run
+/// where it is written), so a row written before those rules hydrates. What remains is a
+/// framework decode bug, and it is reported at `error` level, not returned: the read itself
+/// succeeded and the main row is complete, only the related row is missing, and
+/// `HydrateRelated::hydrate_fk` is a public trait method that returns `()`, so an error value
+/// would break every implementor for a case that is a bug to fix and not a condition a caller
+/// can act on. The relation stays unresolved, and `.author().await` style accessors still fetch
+/// it on demand.
 #[doc(hidden)]
 pub fn __hydrate_failed(model: &str, field: &str, err: &serde_json::Error) {
-    tracing::warn!(
+    tracing::error!(
         target: "umbral::orm::hydrate",
         model,
         field,
@@ -162,9 +172,10 @@ impl Subquery {
 }
 pub use choices::ChoiceField;
 pub use dynamic::{
-    Cmp, CsvImportReport, DirectJsonPage, DynError, DynQuerySet, InsertedPk, decode_to_string,
-    import_table_rows, never_matches, typed_cmp_condition, typed_eq_condition, typed_eq_expr,
-    typed_json_value, typed_timestamp_window,
+    Cmp, CsvImportReport, DirectJsonPage, DynError, DynQuerySet, InsertedPk, SearchMatch,
+    decode_to_string, import_table_rows, never_matches, stored_value_unchanged,
+    typed_cmp_condition, typed_eq_condition, typed_eq_expr, typed_json_value,
+    typed_timestamp_window,
 };
 pub use expr::{F, FColExt, FExpr, Q};
 pub use file_field::{FileField, ImageField};

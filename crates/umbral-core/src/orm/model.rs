@@ -278,11 +278,11 @@ pub trait Model: Sized + Send + Sync + Unpin + 'static {
     const STR_TEMPLATE: ::core::option::Option<&'static str> = ::core::option::Option::None;
 
     /// Lucide icon slug shown next to this model in the admin sidebar.
-    /// Defaults to `"database"`. Any valid Lucide icon name works; unknown
+    /// Defaults to `"table"`. Any valid Lucide icon name works; unknown
     /// names are silently ignored by Lucide at render time.
     ///
     /// Override via `#[umbral(icon = "users")]` on the struct.
-    const ICON: &'static str = "database";
+    const ICON: &'static str = "table";
 
     /// Database alias this model lives on, when the app registers more
     /// than one pool via `AppBuilder::database(...)`. `None` (the
@@ -354,6 +354,21 @@ pub trait Model: Sized + Send + Sync + Unpin + 'static {
     /// A plugin marks its own tables `internal`; the framework never has to know
     /// their names. Default `false`, so application models keep today's behaviour.
     const INTERNAL: bool = false;
+
+    /// gaps8 #91 — `#[umbral(admin_create = false)]`. The framework owns this
+    /// table's rows (a media-tracking row that feeds the file access gate, a
+    /// content type, a per-user preference row), so the admin must not create
+    /// them by hand. It may still list, edit and delete them for a staff user who
+    /// holds those permissions.
+    ///
+    /// The admin refuses a create with a 403, and reports `perms.add: false` so a
+    /// client leaves its "New" button out. A permission cannot do this job: a
+    /// superuser holds every one. `noedit` cannot either: it is about changing a
+    /// column AFTER a record exists, not about whether the record may exist.
+    ///
+    /// Read through [`ModelMeta::admin_create`](crate::migrate::ModelMeta::admin_create).
+    /// Default `true`, so application models keep today's behaviour.
+    const ADMIN_CREATE: bool = true;
 
     /// gaps8 #18 — optional tenant/scope column name set via
     /// `#[umbral(audited(scope = "club_id"))]`. When set, every audit row
@@ -735,20 +750,46 @@ pub struct FieldSpec {
     /// gaps2 #22. Ignored for non-FK fields.
     pub db_constraint: bool,
 
-    /// When `true`, the admin shows this field disabled on the edit
-    /// form. Pure UX hint — no effect on the REST API or the OpenAPI
-    /// spec; clients can still POST/PUT/PATCH the column normally.
-    /// Set via `#[umbral(noedit)]`.
+    /// When `true`, the column is a value supplied ONCE, when the record is
+    /// created, and read-only afterwards. Set via `#[umbral(noedit)]`.
+    ///
+    /// A create writes it, so a NOT NULL `noedit` column (an account's
+    /// `email`) can be filled in on the admin's create form or in a REST
+    /// create body. An UPDATE that tries to CHANGE it is refused, with the
+    /// whole write: the admin API and REST answer with a field error naming
+    /// the column (gaps8 #104), and `DynQuerySet::update_json` returns a
+    /// `WriteError::Validator`, so a model has one meaning of "set once" on
+    /// every surface instead of an admin-only hint. Naming it with the value
+    /// it already holds is not a change (a PUT carries the whole object, so a
+    /// client echoing a record back sends it unchanged): that is accepted and
+    /// writes nothing to the column. The admin's edit form shows it disabled.
+    /// The typed `QuerySet` / `Manager` writes in your own code are not an
+    /// untrusted body and are not checked, and
+    /// `DynQuerySet::update_server_column` exists for values the framework
+    /// produced itself.
     ///
     /// Use case: a value the user supplies once at signup (`email`,
-    /// `username`) but isn't supposed to change later through the
-    /// admin. The REST API may still accept updates — gate that
-    /// separately via `ResourceConfig::hide(...)` or a permission
-    /// class if you want hard enforcement. To block writes entirely,
-    /// use `noform` instead.
+    /// `username`), or an owner or key column, that isn't supposed to change
+    /// later. To block writes entirely, use `noform` instead.
     ///
-    /// Has no effect when `noform` is also set.
+    /// Has no effect when `noform` is also set (a `noform` column is never
+    /// written from a body and is dropped silently), and a primary key or any
+    /// column the framework fills in itself (`Column::is_server_managed`) is
+    /// never refused: a client may echo those back.
     pub noedit: bool,
+
+    /// A `FileField` / `ImageField` that takes an upload only: a link written to it is
+    /// refused on every write that takes client input (the JSON and form writes, so REST,
+    /// the admin and GraphQL, and the typed `create` and `bulk_create`). The typed
+    /// `update_values` and `update_expr` write the program's own values and are not
+    /// checked (gaps8 #115). Set via `#[umbral(nolink)]`; the macro refuses it on any
+    /// other column.
+    ///
+    /// A file or image column takes an `https://` link as well as an upload by default
+    /// (the value is stored as given and never fetched); this is the per-field opt-out.
+    /// A link already stored in the column stays readable and can be cleared, and a write
+    /// that sends the stored link back unchanged is not a new link.
+    pub nolink: bool,
 
     /// When `true`, this field is the display string for the
     /// model — the admin uses it as the default label in
@@ -1054,6 +1095,7 @@ impl FieldSpec {
         secret: false,
         db_constraint: true,
         noedit: false,
+        nolink: false,
         is_string_repr: false,
         max_length: 0,
         choices: &[],
@@ -1105,6 +1147,7 @@ const fn copy_field_spec(f: &FieldSpec) -> FieldSpec {
         secret: f.secret,
         db_constraint: f.db_constraint,
         noedit: f.noedit,
+        nolink: f.nolink,
         is_string_repr: f.is_string_repr,
         max_length: f.max_length,
         choices: f.choices,

@@ -61,6 +61,20 @@ describe("previewing a record", () => {
     expect(related).toHaveTextContent("2");
   });
 
+  it("names each related list by the model's own label in running text, keeping an acronym's capitals", async () => {
+    const doc = recordDoc({
+      reverse: [
+        { table: "coupon_product", field: "post", label: "Coupon products", count: 4 },
+        { table: "api_token", field: "post", label: "API tokens", count: 1 },
+      ],
+    });
+    renderApp({ api: recordServer({ doc }), entries: ["/staff/app/models/post?record=1"] });
+    const dialog = await sheet();
+    // The model's label, read as a sentence: its first letter goes down, an acronym is left alone (toLowerCase() made it "api tokens").
+    expect(await within(dialog).findByRole("link", { name: /Coupon products/ })).toHaveTextContent("View coupon products for this post");
+    expect(within(dialog).getByRole("link", { name: /API tokens/ })).toHaveTextContent("View API tokens for this post");
+  });
+
   it("opening a row in the list puts the record in the URL, and closing it leaves the list as it was", async () => {
     const { router } = renderApp({ api: recordServer(), entries: ["/staff/app/models/post?search=hello"] });
     await userEvent.click(await screen.findByRole("link", { name: "Hello world" }));
@@ -71,6 +85,75 @@ describe("previewing a record", () => {
     // The header's X and the footer's Close do the same thing.
     await userEvent.click(within(await sheet()).getAllByRole("button", { name: "Close" })[0]!);
     await waitFor(() => expect(router.state.location.search).toBe("?search=hello"));
+  });
+
+  describe("closing the sheet puts focus back on the row that opened it (K1)", () => {
+    // While the sheet is open the list behind it is aria-hidden, so it is looked up by its address, not by its accessible name.
+    const rowLink = () => document.querySelector<HTMLAnchorElement>('a[href$="?record=1"]')!;
+    const open = async () => {
+      const view = renderApp({ api: recordServer(), entries: ["/staff/app/models/post"] });
+      await userEvent.click(await screen.findByRole("link", { name: "Hello world" }));
+      await sheet();
+      return view;
+    };
+
+    it("after Esc, from the preview", async () => {
+      await open();
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(rowLink()).toHaveFocus());
+    });
+
+    it("after Close, from the preview", async () => {
+      await open();
+      await userEvent.click(within(await sheet()).getAllByRole("button", { name: "Close" })[0]!);
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(rowLink()).toHaveFocus());
+    });
+
+    it("after Esc, from the editor the preview was switched into", async () => {
+      await open();
+      await userEvent.keyboard("e");
+      await screen.findByLabelText(/^Title/);
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(rowLink()).toHaveFocus());
+    });
+
+    it("on the row that stands for the same record when the link that had focus was replaced by a new element", async () => {
+      // The rows are drawn again while the sheet is open (a refetch after a save elsewhere), so the element that had focus is gone: the
+      // focus goes to the link that now stands for the same record, not to the page. The replacement is made by hand, here, because
+      // React keeps an unchanged row's element and the test has to be about the case where it does not.
+      await open();
+      const old = rowLink();
+      old.replaceWith(old.cloneNode(true));
+      expect(old.isConnected).toBe(false);
+      await userEvent.click(within(await sheet()).getAllByRole("button", { name: "Close" })[0]!);
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(rowLink()).toHaveFocus());
+      expect(rowLink()).not.toBe(old);
+    });
+
+    it("a record opened from a link on another screen has no row that opened it: focus goes to the record's own row on the list behind", async () => {
+      // Designer, 2026-12-24: the actor's name in the audit list opens the user's sheet; on close focus fell to <body>. There is no opener to
+      // return to (it was on another screen), so the page the sheet was over takes it: the row for the same record.
+      renderApp({ api: recordServer(), entries: ["/staff/app/models/post?record=1"] });
+      await sheet();
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(rowLink()).toHaveFocus());
+    });
+
+    it("and to the page heading when that record is not on the page behind", async () => {
+      const api = recordServer();
+      api.handlers["GET /staff/api/models/post/99"] = () => json(200, recordDoc({ label: "Far away", record: { id: 99, title: "Far away", status: "draft", views: 0, author: null, published_at: null } }));
+      api.handlers["GET /staff/api/models/post/99/history"] = () => json(200, { table: "post", id: "99", entries: [], page: { page: 1, page_size: 5, total: 0, total_pages: 1 } });
+      renderApp({ api, entries: ["/staff/app/models/post?record=99"] });
+      await sheet();
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: /Posts/ })).toHaveFocus());
+    });
   });
 
   it("'e' switches to editing, and does nothing while you are typing", async () => {
@@ -105,11 +188,20 @@ describe("previewing a record", () => {
     expect(gone.queryByRole("link", { name: "Search the audit log" })).not.toBeInTheDocument();
     first.unmount();
 
-    const audited = recordServer();
+    const audited = recordServer({ schema: modelSchema({ label_singular: "Post", audited: true }) });
     audited.handlers[`GET ${DOC}`] = () => envelope(404, "not_found", "No such post.");
     audited.handlers["GET /staff/api/bootstrap"] = () => json(200, bootstrapPayload({ capabilities: { audit_log: true, system: false } }));
     renderApp({ api: audited, entries: ["/staff/app/models/post?record=1"] });
     expect(await within(await sheet()).findByRole("link", { name: "Search the audit log" })).toHaveAttribute("href", "/staff/app/system/audit?model=post&row=1");
+    cleanup();
+
+    // A model that is not audited has nothing in the audit store to search: no link, even for someone who may read it.
+    const unaudited = recordServer();
+    unaudited.handlers[`GET ${DOC}`] = () => envelope(404, "not_found", "No such post.");
+    unaudited.handlers["GET /staff/api/bootstrap"] = () => json(200, bootstrapPayload({ capabilities: { audit_log: true, system: false } }));
+    renderApp({ api: unaudited, entries: ["/staff/app/models/post?record=1"] });
+    expect(await within(await sheet()).findByText("This post doesn't exist")).toBeInTheDocument();
+    expect(within(await sheet()).queryByRole("link", { name: "Search the audit log" })).not.toBeInTheDocument();
     cleanup();
 
     const hidden = recordServer();

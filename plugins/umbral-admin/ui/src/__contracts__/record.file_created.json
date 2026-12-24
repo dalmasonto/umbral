@@ -1,0 +1,83 @@
+{
+  "body": {
+    "inlines": [],
+    "label": "Ada",
+    "link": {
+      "id": 1,
+      "label": "Ada",
+      "table": "cprofile"
+    },
+    "m2m": {},
+    "perms": {
+      "add": true,
+      "change": true,
+      "delete": true,
+      "view": true
+    },
+    "pk": "id",
+    "record": {
+      "avatar": {
+        "filename": "ada.png",
+        "height": null,
+        "key": "uploads/ada.png",
+        "language": null,
+        "mime": "image/png",
+        "preview_kind": "image",
+        "size": null,
+        "thumbnail_url": null,
+        "url": "/admin/api/files/uploads/ada.png?exp=<exp>&sig=<sig>",
+        "width": null
+      },
+      "badge": {
+        "filename": "badge.png",
+        "height": null,
+        "key": "uploads/badge.png",
+        "language": null,
+        "mime": "image/png",
+        "preview_kind": "image",
+        "size": null,
+        "thumbnail_url": null,
+        "url": "/admin/api/files/uploads/badge.png?exp=<exp>&sig=<sig>",
+        "width": null
+      },
+      "id": 1,
+      "name": "Ada"
+    },
+    "reverse": [],
+    "row_actions": [
+      "view",
+      "edit",
+      "delete"
+    ],
+    "soft_delete": false,
+    "table": "cprofile",
+    "uploaded": {
+      "avatar": {
+        "filename": "ada.png",
+        "height": 480,
+        "key": "uploads/ada.png",
+        "language": null,
+        "mime": "image/png",
+        "preview_kind": "image",
+        "size": 29,
+        "thumbnail_url": null,
+        "url": "/admin/api/files/uploads/ada.png?exp=<exp>&sig=<sig>",
+        "width": 640
+      },
+      "badge": {
+        "filename": "badge.png",
+        "height": 64,
+        "key": "uploads/badge.png",
+        "language": null,
+        "mime": "image/png",
+        "preview_kind": "image",
+        "size": 29,
+        "thumbnail_url": null,
+        "url": "/admin/api/files/uploads/badge.png?exp=<exp>&sig=<sig>",
+        "width": 64
+      }
+    }
+  },
+  "request": "POST /admin/api/models/cprofile (multipart: body, badge, avatar)",
+  "status": 201
+}

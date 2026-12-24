@@ -24,8 +24,8 @@ const pageOf = (entries: HistoryEntry[], total = entries.length, page = 1, pageS
 });
 
 /** A record whose history answers per request: `answer` gets the query and decides. */
-function server(answer: (query: URLSearchParams) => Response, capabilities = { audit_log: false, system: false }) {
-  const api = postServer(undefined, modelSchema({ label_singular: "Post" }));
+function server(answer: (query: URLSearchParams) => Response, capabilities = { audit_log: false, system: false }, audited = false) {
+  const api = postServer(undefined, modelSchema({ label_singular: "Post", audited }));
   api.handlers["GET /staff/api/bootstrap"] = () => json(200, bootstrapPayload({ capabilities }));
   api.handlers[`GET ${DOC}`] = () => json(200, recordDoc());
   api.handlers[`GET ${HISTORY}`] = (request) => answer(new URL(request.url).searchParams);
@@ -85,15 +85,31 @@ describe("the History block in a record's preview", () => {
   });
 
   it("'Open in audit log' is offered only to someone who may read the audit log, and opens on this record", async () => {
-    const first = renderApp({ api: server(() => json(200, pageOf([entry(1)], 1)), { audit_log: false, system: false }), entries: preview });
+    const first = renderApp({ api: server(() => json(200, pageOf([entry(1)], 1)), { audit_log: false, system: false }, true), entries: preview });
     const dialog = await sheet();
     await within(dialog).findByText("updated Post #1 (via api) 1");
     expect(within(dialog).queryByRole("link", { name: "Open in audit log" })).not.toBeInTheDocument();
     first.unmount();
 
-    renderApp({ api: server(() => json(200, pageOf([entry(1)], 1)), { audit_log: true, system: false }), entries: preview });
+    renderApp({ api: server(() => json(200, pageOf([entry(1)], 1)), { audit_log: true, system: false }, true), entries: preview });
     const link = await within(await sheet()).findByRole("link", { name: "Open in audit log" });
     expect(link).toHaveAttribute("href", "/staff/app/system/audit?model=post&row=1");
+  });
+
+  it("is not offered for a model that is not audited: the Audit log page reads the audit store, which holds audited models alone, so it would open on nothing", async () => {
+    // The sheet's own History (the admin's write log) is there for every model; only the link to the other store goes.
+    const caps = { audit_log: true, system: false };
+    const first = renderApp({ api: server(() => json(200, pageOf([entry(1)], 1)), caps, false), entries: preview });
+    const dialog = await sheet();
+    await within(dialog).findByText("updated Post #1 (via api) 1");
+    expect(within(dialog).getByRole("heading", { name: "History" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("link", { name: "Open in audit log" })).not.toBeInTheDocument();
+    first.unmount();
+
+    // Nor from the full history of the record.
+    renderApp({ api: server(() => json(200, pageOf([entry(1)], 1)), caps, false), entries: ["/staff/app/models/post?record=1&mode=history"] });
+    await within(await sheet()).findByRole("heading", { name: /All changes/ });
+    expect(within(await sheet()).queryByRole("link", { name: "Open in audit log" })).not.toBeInTheDocument();
   });
 });
 

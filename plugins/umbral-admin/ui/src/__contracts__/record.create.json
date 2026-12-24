@@ -11,7 +11,7 @@
             "filterable": false,
             "help": "",
             "in_form": true,
-            "kind": "textarea",
+            "kind": "text",
             "label": "Text",
             "max_length": null,
             "multi": false,
@@ -19,10 +19,12 @@
             "nullable": false,
             "primary_key": false,
             "readonly": false,
+            "readonly_on_create": false,
             "relation": null,
             "required": true,
             "searchable": false,
             "sortable": true,
+            "takes_link": false,
             "type": "text",
             "unique": false,
             "widget": null
@@ -30,7 +32,7 @@
         ],
         "fk_field": "post",
         "kind": "tabular",
-        "label": "CComment",
+        "label": "CComments",
         "label_singular": "CComment",
         "model": "ccomment",
         "perms": {
@@ -97,7 +99,7 @@
       {
         "count": 1,
         "field": "post",
-        "label": "CComment",
+        "label": "CComments",
         "table": "ccomment"
       }
     ],

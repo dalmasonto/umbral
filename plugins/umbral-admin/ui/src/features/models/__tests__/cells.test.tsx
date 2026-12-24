@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import type { ListColumn } from "@/lib/api-types";
@@ -46,10 +46,14 @@ describe("numbers", () => {
 describe("booleans", () => {
   it("are icons with an accessible name, and false is not confused with null", () => {
     const { unmount } = cell({ value: true, column: col("bool") });
-    expect(screen.getByRole("img", { name: "Yes" })).toBeInTheDocument();
+    // The check is ink, not the success green: only a yes draws the eye and it does not depend on a theme's green.
+    expect(screen.getByRole("img", { name: "Yes" })).toHaveClass("text-foreground");
+    expect(screen.getByRole("img", { name: "Yes" })).not.toHaveClass("text-success");
     unmount();
     const second = cell({ value: false, column: col("bool") });
-    expect(screen.getByRole("img", { name: "No" })).toBeInTheDocument();
+    // False is a muted dash, not a cross: a column of booleans is a column of checks with gaps.
+    expect(screen.getByRole("img", { name: "No" })).toHaveClass("text-muted-foreground");
+    expect(screen.getByRole("img", { name: "No" }).getAttribute("class")).toContain("lucide-minus");
     second.unmount();
     cell({ value: null, column: col("bool") });
     expect(screen.getByLabelText("No value")).toBeInTheDocument();
@@ -146,6 +150,7 @@ describe("long and structured values", () => {
 
 describe("files", () => {
   const descriptor = {
+    key: "uploads/invoice.pdf",
     filename: "invoice.pdf",
     size: 2048,
     mime: "application/pdf",
@@ -153,20 +158,93 @@ describe("files", () => {
     url: "/media/invoice.pdf",
     thumbnail_url: null,
     language: null,
+    width: null,
+    height: null,
   };
 
-  it("a file is a chip with its name and size, linking to it", () => {
+  it("a file is its name as a link that opens it in a new tab, with its size on hover and not in the cell", () => {
     cell({ value: descriptor, column: col("file") });
-    const link = screen.getByRole("link", { name: /invoice\.pdf/ });
+    const link = screen.getByRole("link", { name: "invoice.pdf" });
     expect(link).toHaveAttribute("href", "/media/invoice.pdf");
-    expect(link).toHaveTextContent("2 KB");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("title", "invoice.pdf (2 KB)");
+    expect(link).not.toHaveTextContent("KB");
   });
 
-  it("an image is its thumbnail", () => {
+  it("a file stored with no recorded size says only its name, never '0 KB'", () => {
+    // A file stored before the storage plugin was installed has no `media_file` row, so the server sends `size: null`.
+    cell({ value: { ...descriptor, size: null }, column: col("file") });
+    const link = screen.getByRole("link", { name: "invoice.pdf" });
+    expect(link).toHaveTextContent(/^invoice\.pdf$/);
+    expect(link).toHaveAttribute("title", "invoice.pdf");
+  });
+
+  it("a thumbnail that cannot be loaded is the image mark in the same 24px tile, and the link keeps its name and address", () => {
     cell({
       value: { ...descriptor, filename: "logo.png", mime: "image/png", preview_kind: "image", thumbnail_url: "/media/logo.thumb.png" },
       column: col("image"),
     });
-    expect(screen.getByRole("img", { name: "logo.png" })).toHaveAttribute("src", "/media/logo.thumb.png");
+    // Still on its way: the picture is there, the mark is not.
+    const picture = screen.getByRole("img", { name: "logo.png" });
+    expect(picture.closest("a")!.querySelector("svg")).toBeNull();
+
+    fireEvent.error(picture);
+    const link = screen.getByRole("link", { name: "logo.png" });
+    expect(link).toHaveAttribute("href", "/media/invoice.pdf");
+    expect(link).toHaveClass("size-6");
+    expect(link.querySelector("svg.lucide-image")).not.toBeNull();
+    expect(screen.queryByRole("img", { name: "logo.png" })).not.toBeInTheDocument();
+  });
+
+  it("an image is its 24px thumbnail, and it links to the full picture", () => {
+    cell({
+      value: { ...descriptor, filename: "logo.png", mime: "image/png", preview_kind: "image", thumbnail_url: "/media/logo.thumb.png" },
+      column: col("image"),
+    });
+    const picture = screen.getByRole("img", { name: "logo.png" });
+    expect(picture).toHaveAttribute("src", "/media/logo.thumb.png");
+    expect(picture.closest("a")).toHaveAttribute("href", "/media/invoice.pdf");
+    expect(picture.closest("a")).toHaveClass("size-6");
+  });
+});
+
+describe("links and values that are neither, in a file or image column", () => {
+  const link = { kind: "link" as const, url: "https://files.club.example/agreements/agreement-mbr-01043.pdf", host: "files.club.example" };
+
+  it("a link is the site's name with the outside mark, opens in a new tab and tells the other site nothing, with the whole link on hover", () => {
+    cell({ value: link, column: col("file") });
+    const anchor = screen.getByRole("link", { name: "files.club.example" });
+    expect(anchor).toHaveAttribute("href", link.url);
+    expect(anchor).toHaveAttribute("target", "_blank");
+    expect(anchor.getAttribute("rel")).toContain("noopener");
+    expect(anchor.getAttribute("rel")).toContain("noreferrer");
+    expect(anchor).toHaveAttribute("title", link.url);
+    expect(anchor.querySelector("svg.lucide-external-link")).not.toBeNull();
+  });
+
+  it("is never a picture, in an image column too: the admin loads nothing from other sites", () => {
+    const { container } = cell({ value: { ...link, url: "https://cdn.club.example/members/amina.png", host: "cdn.club.example" }, column: col("image") });
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByRole("link", { name: "cdn.club.example" })).toHaveAttribute("href", "https://cdn.club.example/members/amina.png");
+  });
+
+  it("a value that is neither is its own text, muted and cut, and never a link, whatever it looks like", () => {
+    const { container } = cell({ value: { kind: "invalid", value: "/static/members/old/wanjiru-kamau.png" }, column: col("image") });
+    const text = screen.getByText("/static/members/old/wanjiru-kamau.png");
+    expect(text).toHaveClass("truncate", "text-muted-foreground");
+    expect(text).toHaveAttribute("title", "/static/members/old/wanjiru-kamau.png. Not a valid file or link.");
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(container.querySelector("img, a")).toBeNull();
+  });
+
+  it("an address-shaped value that is neither is still only text", () => {
+    cell({ value: { kind: "invalid", value: "http://img.example.com/hedy.png" }, column: col("file") });
+    expect(screen.getByText("http://img.example.com/hedy.png")).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("no value is the muted dash, as in any other cell", () => {
+    cell({ value: null, column: col("file") });
+    expect(screen.getByLabelText("No value")).toHaveTextContent("—");
   });
 });

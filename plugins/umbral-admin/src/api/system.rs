@@ -134,11 +134,12 @@ pub(crate) async fn plugins(
     let mut models: HashMap<String, Vec<(String, Value)>> = HashMap::new();
     for (owner, meta) in discover_models() {
         let label = state.registry.label_for(&meta);
-        let model = json!({
+        let mut model = json!({
             "table": meta.table,
             "target": catalog::target_of(&meta.table),
             "label": label,
         });
+        catalog::add_target_note(&mut model, "target_note", &meta.table);
         models.entry(owner).or_default().push((label, model));
     }
 
@@ -168,6 +169,7 @@ pub(crate) async fn plugins(
 
             json!({
                 "name": info.name,
+                "title": info.title,
                 "order": index + 1,
                 "depends_on": info.dependencies,
                 "models": owned,

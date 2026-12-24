@@ -34,23 +34,24 @@
         },
         "models": [
           {
-            "label": "AuthChallenge",
+            "label": "Auth challenges",
             "table": "auth_challenge",
             "target": "model"
           },
           {
-            "label": "AuthToken",
+            "label": "Auth tokens",
             "table": "auth_token",
             "target": "model"
           },
           {
-            "label": "AuthUser",
+            "label": "Users",
             "table": "auth_user",
             "target": "model"
           }
         ],
         "name": "auth",
-        "order": 1
+        "order": 1,
+        "title": "Auth"
       },
       {
         "commands": [
@@ -76,13 +77,14 @@
         },
         "models": [
           {
-            "label": "Session",
+            "label": "Sessions",
             "table": "session",
             "target": "model"
           }
         ],
         "name": "sessions",
-        "order": 2
+        "order": 2,
+        "title": "Sessions"
       },
       {
         "commands": [],
@@ -134,7 +136,8 @@
           }
         ],
         "name": "permissions",
-        "order": 3
+        "order": 3,
+        "title": "Permissions"
       },
       {
         "commands": [],
@@ -158,18 +161,21 @@
         },
         "models": [
           {
-            "label": "Audit log",
+            "label": "Audit logs",
             "table": "admin_audit_log",
-            "target": "none"
+            "target": "none",
+            "target_note": "Read through each record's History."
           },
           {
-            "label": "User preference",
+            "label": "User preferences",
             "table": "admin_user_pref",
-            "target": "model"
+            "target": "none",
+            "target_note": "Each person's own theme, sidebar, list and dashboard settings, saved as they use the admin."
           }
         ],
         "name": "admin",
-        "order": 4
+        "order": 4,
+        "title": "Admin"
       },
       {
         "commands": [],
@@ -199,37 +205,37 @@
             "target": "audit"
           },
           {
-            "label": "CtAuthor",
-            "table": "ctauthor",
-            "target": "model"
-          },
-          {
-            "label": "CtAuthorStats",
+            "label": "Ct author stats",
             "table": "ctauthorstats",
             "target": "model"
           },
           {
-            "label": "CtPost",
+            "label": "Ct authors",
+            "table": "ctauthor",
+            "target": "model"
+          },
+          {
+            "label": "Ct posts",
             "table": "ctpost",
             "target": "model"
           },
           {
-            "label": "CtProfile",
+            "label": "Ct profiles",
             "table": "ctprofile",
             "target": "model"
           },
           {
-            "label": "CtShelf",
+            "label": "Ct shelves",
             "table": "ctshelf",
             "target": "model"
           },
           {
-            "label": "CtTag",
+            "label": "Ct tags",
             "table": "cttag",
             "target": "model"
           },
           {
-            "label": "CtVault",
+            "label": "Ct vaults",
             "table": "ctvault",
             "target": "model"
           },
@@ -240,7 +246,8 @@
           }
         ],
         "name": "app",
-        "order": 5
+        "order": 5,
+        "title": "App"
       }
     ],
     "views": [

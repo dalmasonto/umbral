@@ -14,6 +14,11 @@
         "after_unavailable": false,
         "at": "<timestamp>",
         "erased": false,
+        "field_labels": [
+          "ID",
+          "Title",
+          "Token"
+        ],
         "fields": [
           "id",
           "title",
@@ -33,7 +38,8 @@
           "target": "model"
         },
         "scope": null,
-        "source": null
+        "source": null,
+        "source_label": null
       },
       {
         "action": "update",
@@ -41,6 +47,7 @@
         "after_unavailable": false,
         "at": "<timestamp>",
         "erased": true,
+        "field_labels": [],
         "fields": [],
         "id": 6,
         "model": {
@@ -56,7 +63,8 @@
           "target": "model"
         },
         "scope": null,
-        "source": null
+        "source": null,
+        "source_label": null
       },
       {
         "action": "update",
@@ -64,6 +72,10 @@
         "after_unavailable": false,
         "at": "<timestamp>",
         "erased": false,
+        "field_labels": [
+          "Title",
+          "Token"
+        ],
         "fields": [
           "title",
           "token"
@@ -82,7 +94,8 @@
           "target": "model"
         },
         "scope": null,
-        "source": null
+        "source": null,
+        "source_label": null
       }
     ]
   },

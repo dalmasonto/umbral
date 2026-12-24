@@ -1,7 +1,10 @@
 import { useMemo, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { QueryBoundary } from "@/components/query-boundary";
+import { NotFoundPage } from "@/features/not-found/not-found-page";
+import { usePageName } from "@/app/page-name";
 import { useModelSchema } from "@/features/models/api";
+import { useRecord } from "@/features/records/api";
 import type { RecordNav } from "@/features/records/record-nav";
 import { RecordSurface } from "@/features/records/record-surface";
 import type { ModelSchema } from "@/lib/api-types";
@@ -17,7 +20,7 @@ const Description = ({ children }: { children: ReactNode }) => <p className="tru
 export function RecordPage() {
   const { table = "", id = "" } = useParams();
   const schema = useModelSchema(table);
-  return <QueryBoundary query={schema}>{(data) => <RecordPageBody key={`${table}/${id}`} schema={data} id={id} />}</QueryBoundary>;
+  return <QueryBoundary query={schema} notFound={<NotFoundPage />}>{(data) => <RecordPageBody key={`${table}/${id}`} schema={data} id={id} />}</QueryBoundary>;
 }
 
 function RecordPageBody({ schema, id }: { schema: ModelSchema; id: string }) {
@@ -25,6 +28,10 @@ function RecordPageBody({ schema, id }: { schema: ModelSchema; id: string }) {
   const [search] = useSearchParams();
   const mode = search.get("mode") === "edit" ? "edit" : search.get("mode") === "history" ? "history" : "preview";
   const table = schema.table;
+  // The tab names the record the way its heading does, once it has loaded (the route only knows "#5"). The surface reads the same
+  // query, so this costs no request.
+  const doc = useRecord(table, id).data;
+  usePageName({ title: doc && "record" in doc ? doc.label : undefined });
   const nav = useMemo<RecordNav>(
     () => ({
       toPreview: (to) => void navigate(paths.recordPage(table, to)),
@@ -32,6 +39,7 @@ function RecordPageBody({ schema, id }: { schema: ModelSchema; id: string }) {
       toHistory: (to) => void navigate(`${paths.recordPage(table, to)}?mode=history`),
       toCreate: () => void navigate(paths.create(table)),
       close: () => void navigate(paths.model(table)),
+      deleted: () => void navigate(paths.model(table)),
     }),
     [navigate, table],
   );

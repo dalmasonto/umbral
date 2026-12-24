@@ -254,6 +254,14 @@ The write signals already exist and fire on **every** write path — a GraphQL m
 
 A deleted row can't be re-read, so `productDeleted` yields the **ID**, not an object — echoing the last-known row would be that same leak, and a "row" that no longer exists is a lie besides.
 
+### The WebSocket refuses cross-origin pages
+
+A browser always sends an `Origin` header on a WebSocket handshake, and cookies ride along, so a hostile page could open `/graphql/ws` as your signed-in user (cross-site WebSocket hijacking). `GET /graphql/ws` therefore compares the `Origin` host with the request's `Host` and answers `403 cross-origin WebSocket rejected` when they differ. It's on for everyone and has no switch. The SSE endpoint (`POST /graphql/sse`) goes through the same JSON-only CSRF defence as `/graphql` itself.
+
+<Callout type="warning">
+Because the check compares `Origin` against `Host`, a single-page app served from a **different origin** than your API can't open the GraphQL WebSocket, and neither can a proxy that rewrites the `Host` header. Serve the app and the API from one origin, or have your reverse proxy forward the original `Host`.
+</Callout>
+
 ### Two things to know
 
 **The gate is checked when the subscription is established, not per event.** A caller demoted mid-stream keeps receiving until they reconnect. If that matters for your app, keep streams short-lived.

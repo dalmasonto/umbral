@@ -324,6 +324,8 @@ plugin
 
 The pool lands in a runtime registry (`umbral::db::register_tenant_pool`), so `pool_for_dispatched` resolves it even though it was added after `App::build`. Each tenant database carries its own `umbral_migrations` ledger.
 
+Registered pools live in memory, so after a restart an already-onboarded tenant has no pool until you restore it. Call `ensure_tenant_database(name, alias, domain, pool)` at boot for each one: it is the same operation as `register_tenant_database` (calling it again for an existing tenant is safe), named for that purpose.
+
 **Picking a strategy.** Schema-per-tenant is the default - cheaper (one pool, zero-round-trip routing), ideal for many tenants. Database-per-tenant is for stronger isolation, per-tenant backup/restore, compliance boundaries, or a few large tenants - at the cost of a pool per tenant.
 
 ## How resolution works
@@ -333,6 +335,7 @@ The plugin's middleware (a `Plugin::wrap_router` layer) runs per request:
 1. Extract the tenant key - the configured header (e.g. `X-Network`, wins), else the `Host` subdomain under the configured base.
 2. Look the `Tenant` up by `domain` **in public** (no tenant context yet, so the registry read stays in `public`) - via the ORM, never raw SQL.
 3. If found and active, scope the rest of the request under `RouteContext::new().with_tenant(TenantKey::new(tenant.schema_name))`. Otherwise apply the `on_missing_tenant` policy.
+4. In schema mode the stored `schema_name` must be a valid Postgres identifier. A tenant row whose `schema_name` is not (a dash, a leading digit, an empty string) **fails closed**: the request gets a `500` ("tenant resolution failed") and the problem is logged, instead of quietly running against the `public` schema as earlier versions did. Fix the registry row; normalise names when you create tenants.
 
 Because the scope spans the whole handler - every `.await`, every ORM call - the `TenantRouter` sees the active tenant for the entire request.
 

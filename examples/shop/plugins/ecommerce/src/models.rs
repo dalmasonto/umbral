@@ -25,9 +25,13 @@ pub enum ProductStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
 #[choices(rename_all = "lowercase")]
 pub enum Currency {
+    #[choices(label = "USD")]
     Usd,
+    #[choices(label = "EUR")]
     Eur,
+    #[choices(label = "GBP")]
     Gbp,
+    #[choices(label = "KES")]
     Kes,
 }
 
@@ -97,30 +101,35 @@ pub struct Brand {
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, Model)]
 pub struct Product {
     pub id: i64,
-    #[umbral(unique)]
+    #[umbral(unique, widget = "text")]
     pub sku: String,
-    #[umbral(unique)]
+    #[umbral(unique, widget = "text")]
     pub slug: String,
-    #[umbral(string)]
+    #[umbral(string, widget = "text")]
     pub name: String,
     pub description: String,
     #[umbral(choices)]
     pub status: ProductStatus,
     pub category: ForeignKey<Category>,
     pub brand: Option<ForeignKey<Brand>>,
+    #[umbral(widget = "text")]
     pub price: String,
+    #[umbral(widget = "text")]
     pub compare_at_price: Option<String>,
+    #[umbral(widget = "text")]
     pub cost: String,
     #[umbral(choices)]
     pub currency: Currency,
-    #[umbral(default = "0")]
+    #[umbral(default = "0", widget = "text")]
     pub tax_rate: String,
     #[umbral(default = "0")]
     pub stock_quantity: i32,
     pub weight_kg: Option<f64>,
     pub dimensions: Option<serde_json::Value>,
     pub barcode: Option<String>,
-    pub thumbnail: Option<String>,
+    /// The product picture. An image field: upload a file, or paste an https link
+    /// to a picture that lives elsewhere (stored as given, never fetched).
+    pub thumbnail: Option<ImageField>,
     pub spec_sheet: Option<String>,
     #[umbral(default = "false")]
     pub is_featured: bool,
@@ -142,7 +151,9 @@ pub struct Product {
 pub struct ProductImage {
     pub id: i64,
     pub product: ForeignKey<Product>,
-    pub image: String,
+    /// The picture itself, uploaded or linked. It was a plain `String` holding the same
+    /// storage key in the same TEXT column, so this is a type change and no migration.
+    pub image: ImageField,
     pub alt_text: Option<String>,
     #[umbral(default = "0")]
     pub position: i32,
@@ -155,6 +166,7 @@ pub struct ProductVariant {
     #[umbral(max_length = 64)]
     pub sku: String,
     pub attributes: serde_json::Value,
+    #[umbral(widget = "text")]
     pub price_override: Option<String>,
     #[umbral(default = "0")]
     pub stock_quantity: i32,

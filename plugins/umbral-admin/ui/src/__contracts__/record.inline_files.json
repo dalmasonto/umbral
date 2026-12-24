@@ -1,0 +1,142 @@
+{
+  "body": {
+    "inlines": [
+      {
+        "can_delete": true,
+        "extra": 1,
+        "fields": [
+          {
+            "choices": [],
+            "default": null,
+            "filterable": false,
+            "help": "",
+            "in_form": true,
+            "kind": "text",
+            "label": "Caption",
+            "max_length": 40,
+            "multi": false,
+            "name": "caption",
+            "nullable": false,
+            "primary_key": false,
+            "readonly": false,
+            "readonly_on_create": false,
+            "relation": null,
+            "required": true,
+            "searchable": false,
+            "sortable": true,
+            "takes_link": false,
+            "type": "text",
+            "unique": false,
+            "widget": null
+          },
+          {
+            "choices": [],
+            "default": null,
+            "filterable": false,
+            "help": "",
+            "in_form": true,
+            "kind": "file",
+            "label": "File",
+            "max_length": null,
+            "multi": false,
+            "name": "file",
+            "nullable": true,
+            "primary_key": false,
+            "readonly": false,
+            "readonly_on_create": false,
+            "relation": null,
+            "required": false,
+            "searchable": false,
+            "sortable": true,
+            "takes_link": true,
+            "type": "text",
+            "unique": false,
+            "widget": "file"
+          }
+        ],
+        "fk_field": "folder",
+        "kind": "tabular",
+        "label": "CFolder files",
+        "label_singular": "CFolder file",
+        "model": "cfolderfile",
+        "perms": {
+          "add": true,
+          "change": true,
+          "delete": true
+        },
+        "readonly_fields": [],
+        "rows": [
+          {
+            "caption": "spec",
+            "file": {
+              "host": "docs.example.com",
+              "kind": "link",
+              "url": "https://docs.example.com/spec.pdf"
+            },
+            "id": 1
+          },
+          {
+            "caption": "stored",
+            "file": {
+              "filename": "ada.png",
+              "height": null,
+              "key": "uploads/ada.png",
+              "language": null,
+              "mime": "image/png",
+              "preview_kind": "image",
+              "size": null,
+              "thumbnail_url": null,
+              "url": "/admin/api/files/uploads/ada.png?exp=<exp>&sig=<sig>",
+              "width": null
+            },
+            "id": 2
+          },
+          {
+            "caption": "legacy",
+            "file": {
+              "kind": "invalid",
+              "value": "/static/old.png"
+            },
+            "id": 3
+          }
+        ],
+        "truncated": false
+      }
+    ],
+    "label": "Docs",
+    "link": {
+      "id": 1,
+      "label": "Docs",
+      "table": "cfolder"
+    },
+    "m2m": {},
+    "perms": {
+      "add": true,
+      "change": true,
+      "delete": true,
+      "view": true
+    },
+    "pk": "id",
+    "record": {
+      "id": 1,
+      "name": "Docs"
+    },
+    "reverse": [
+      {
+        "count": 3,
+        "field": "folder",
+        "label": "CFolder files",
+        "table": "cfolderfile"
+      }
+    ],
+    "row_actions": [
+      "view",
+      "edit",
+      "delete"
+    ],
+    "soft_delete": false,
+    "table": "cfolder"
+  },
+  "request": "GET /admin/api/models/cfolder/1 (inline rows: a link, a stored file, an invalid value)",
+  "status": 200
+}

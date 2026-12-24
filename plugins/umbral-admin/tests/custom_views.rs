@@ -51,12 +51,7 @@ fn tiny_kpi(key: &'static str) -> Widget {
         default_period: None,
         filters: Vec::new(),
         data: WidgetDataFn::new(|_user| async move {
-            WidgetPayload::Kpi(KpiPayload {
-                value: "42".to_string(),
-                unit: Some("units".to_string()),
-                delta: None,
-                sparkline: None,
-            })
+            WidgetPayload::Kpi(KpiPayload::new("42").unit("units"))
         }),
     }
 }
@@ -70,14 +65,7 @@ fn tiny_kpi_permissioned(key: &'static str, perm: &'static str) -> Widget {
         permission: Some(perm),
         default_period: None,
         filters: Vec::new(),
-        data: WidgetDataFn::new(|_user| async move {
-            WidgetPayload::Kpi(KpiPayload {
-                value: "99".to_string(),
-                unit: None,
-                delta: None,
-                sparkline: None,
-            })
-        }),
+        data: WidgetDataFn::new(|_user| async move { WidgetPayload::Kpi(KpiPayload::new("99")) }),
     }
 }
 
@@ -112,6 +100,9 @@ async fn boot() -> &'static axum::Router {
             .plugin(PermissionsPlugin)
             .plugin(
                 AdminPlugin::default()
+                    // These tests pin the exact widgets they register, so the default "At a glance"
+                    // section stays out of them (it has its own tests in `default_widgets*.rs`).
+                    .no_default_widgets()
                     // Visible view with a "rpt_total" KPI widget — covers
                     // page render + widget-data reachability tests.
                     .view(
@@ -232,47 +223,6 @@ async fn cookie_for(username: &str) -> String {
 // Tests
 // =========================================================================
 
-/// A registered view renders a 200 response that includes:
-///  - the page title ("Sales report")
-///  - a widget cell with `id="widget-rpt_total"` (the template emits this
-///    via the shared `widget_grid` macro for HTMX self-load)
-///  - the widget data URL the cell will load from
-///    (`/api/dashboard/widgets/rpt_total/data`)
-#[tokio::test]
-async fn test_custom_view_page_renders() {
-    let _guard = LOCK.lock().await;
-    let router = boot().await;
-    let cookie = cookie_for("cv_staff").await;
-
-    let req = Request::builder()
-        .uri("/admin/custom-views/reports/sales/")
-        .header(header::COOKIE, cookie)
-        .body(Body::empty())
-        .unwrap();
-    let resp = router.clone().oneshot(req).await.unwrap();
-    assert_eq!(
-        resp.status(),
-        StatusCode::OK,
-        "custom view page must return 200"
-    );
-
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    let html = String::from_utf8_lossy(&body);
-
-    assert!(
-        html.contains("Sales report"),
-        "page must contain the view title 'Sales report'"
-    );
-    assert!(
-        html.contains("id=\"widget-rpt_total\""),
-        "page must contain a widget cell with id=\"widget-rpt_total\" (widget_grid macro)"
-    );
-    assert!(
-        html.contains("/api/dashboard/widgets/rpt_total/data"),
-        "page must embed the HTMX data URL for the rpt_total widget"
-    );
-}
-
 /// A widget registered inside a custom view section is flattened into the
 /// global widget catalog on `App::build`, so the per-key data endpoint
 /// resolves it exactly as it would for a dashboard widget.
@@ -295,55 +245,6 @@ async fn test_custom_view_widget_data_served() {
         resp.status(),
         StatusCode::OK,
         "widget registered in a custom view's section must be reachable via the global data endpoint"
-    );
-}
-
-/// The page handler enforces `require_codename` when `PermissionsPlugin` is
-/// installed: a staff user WITHOUT the codename gets 403, not 200.
-///
-/// Security path: inverting the `!` in `require_codename` would let the
-/// handler proceed, changing the 403 to 200 and failing this test. The
-/// sidebar-filter assertions in custom_views_sidebar.rs do NOT exercise the
-/// page handler gate — that path returns early before reaching the handler.
-#[tokio::test]
-async fn test_custom_view_page_permission_gate_403() {
-    let _guard = LOCK.lock().await;
-    let router = boot().await;
-    // cv_staff holds NO custom codename → must be denied with 403.
-    let cookie = cookie_for("cv_staff").await;
-
-    let req = Request::builder()
-        .uri("/admin/custom-views/reports/secret/")
-        .header(header::COOKIE, cookie)
-        .body(Body::empty())
-        .unwrap();
-    let resp = router.clone().oneshot(req).await.unwrap();
-    assert_eq!(
-        resp.status(),
-        StatusCode::FORBIDDEN,
-        "staff user without the codename must get 403 on the gated view's page"
-    );
-}
-
-/// Counterpart to the 403 test: a staff user WHO HOLDS the codename reaches
-/// the page (200). Proves the gate passes valid holders, not a constant-deny.
-#[tokio::test]
-async fn test_custom_view_page_permission_gate_200_with_codename() {
-    let _guard = LOCK.lock().await;
-    let router = boot().await;
-    // cv_priv was granted SECRET_CODENAME in boot() → must succeed.
-    let cookie = cookie_for("cv_priv").await;
-
-    let req = Request::builder()
-        .uri("/admin/custom-views/reports/secret/")
-        .header(header::COOKIE, cookie)
-        .body(Body::empty())
-        .unwrap();
-    let resp = router.clone().oneshot(req).await.unwrap();
-    assert_eq!(
-        resp.status(),
-        StatusCode::OK,
-        "staff user holding the codename must reach the gated view (200)"
     );
 }
 
@@ -405,61 +306,6 @@ async fn test_custom_view_widget_data_gated_200_with_codename() {
 // =========================================================================
 // Per-widget permission tests (Widget::permission enforcement)
 // =========================================================================
-
-/// A dashboard widget with `permission: Some(codename)` must be OMITTED from
-/// the rendered dashboard page for a staff user who lacks that codename.
-///
-/// Mutation-check: without the render filter in `accessible_widget_sections_json`
-/// the widget renders for every staff user and the "absent" assertion below fails.
-#[tokio::test]
-async fn test_widget_permission_filters_dashboard_render() {
-    let _guard = LOCK.lock().await;
-    let router = boot().await;
-
-    // cv_staff has NO codenames → the permissioned widget must be absent.
-    let cookie_no_perm = cookie_for("cv_staff").await;
-    let req = Request::builder()
-        // ?dashboard=1 bypasses the restore_last_path redirect so we
-        // actually get the dashboard HTML, not a redirect.
-        .uri("/admin/?dashboard=1")
-        .header(header::COOKIE, cookie_no_perm)
-        .body(Body::empty())
-        .unwrap();
-    let resp = router.clone().oneshot(req).await.unwrap();
-    assert_eq!(
-        resp.status(),
-        StatusCode::OK,
-        "dashboard must load for cv_staff"
-    );
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    let html = String::from_utf8_lossy(&body);
-    assert!(
-        !html.contains(&format!("id=\"widget-{DASH_WIDGET_KEY}\"")),
-        "dashboard must NOT render the permissioned widget for a user lacking the codename; \
-         found id=\"widget-{DASH_WIDGET_KEY}\" in body"
-    );
-
-    // cv_priv HOLDS SECRET_CODENAME → the widget must appear.
-    let cookie_with_perm = cookie_for("cv_priv").await;
-    let req2 = Request::builder()
-        .uri("/admin/?dashboard=1")
-        .header(header::COOKIE, cookie_with_perm)
-        .body(Body::empty())
-        .unwrap();
-    let resp2 = router.clone().oneshot(req2).await.unwrap();
-    assert_eq!(
-        resp2.status(),
-        StatusCode::OK,
-        "dashboard must load for cv_priv"
-    );
-    let body2 = resp2.into_body().collect().await.unwrap().to_bytes();
-    let html2 = String::from_utf8_lossy(&body2);
-    assert!(
-        html2.contains(&format!("id=\"widget-{DASH_WIDGET_KEY}\"")),
-        "dashboard MUST render the permissioned widget for a user who holds the codename; \
-         id=\"widget-{DASH_WIDGET_KEY}\" not found in body"
-    );
-}
 
 /// The widget-data endpoint must return 403 for a staff user who lacks the
 /// per-widget codename, and 200 for one who holds it.
