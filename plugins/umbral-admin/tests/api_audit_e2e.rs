@@ -49,7 +49,7 @@ struct E2eNote {
 
 /// Audited parent of [`E2eLine`].
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
-#[umbral(table = "e2eorder", audited)]
+#[umbral(table = "e2eorder", audited, display = "Order")]
 struct E2eOrder {
     id: i64,
     #[umbral(max_length = 20)]
@@ -58,7 +58,7 @@ struct E2eOrder {
 
 /// Audited inline child, edited on its parent.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
-#[umbral(table = "e2eline", audited)]
+#[umbral(table = "e2eline", audited, display = "Line")]
 struct E2eLine {
     id: i64,
     parent: ForeignKey<E2eOrder>,
@@ -69,7 +69,7 @@ struct E2eLine {
 
 /// Audited, with a secret column the admin sets through the record's `password` key.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
-#[umbral(table = "e2eaccount", audited)]
+#[umbral(table = "e2eaccount", audited, display = "Account")]
 struct E2eAccount {
     id: i64,
     #[umbral(max_length = 40)]
@@ -553,5 +553,93 @@ async fn a_password_change_is_recorded_as_changed_and_the_hash_is_never_shown() 
     assert!(
         !raw.contains(&stored),
         "the hash is in the audit log: {raw}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// What a record's History says (HS1)
+// ---------------------------------------------------------------------------
+
+/// The sentences of a record's own History, newest first.
+async fn sheet_history(table: &str, id: i64) -> Vec<String> {
+    let f = boot().await;
+    let r = f
+        .alice
+        .get(
+            &f.router,
+            &format!("/admin/api/models/{table}/{id}/history"),
+        )
+        .await;
+    assert_eq!(r.status.as_u16(), 200, "history: {}", r.raw);
+    r.body["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|e| e["summary"].as_str().expect("summary").to_string())
+        .collect()
+}
+
+/// Fields and inline rows saved together are one list, in words, with no counts and no
+/// `inlines ... +1 ~0 -0` notation.
+#[tokio::test]
+async fn a_save_of_fields_and_inline_rows_reads_as_one_list_of_what_changed() {
+    let f = boot().await;
+    let (_, order) = create_as(
+        &f.alice,
+        "e2eorder",
+        json!({ "number": "H-1", "inlines": { "e2eline": [{ "sku": "X1", "qty": 1 }] } }),
+    )
+    .await;
+
+    let inline_only = patch_as(
+        &f.alice,
+        "e2eorder",
+        order,
+        json!({ "inlines": { "e2eline": [{ "sku": "X2", "qty": 2 }] } }),
+    )
+    .await;
+    assert_eq!(inline_only.status.as_u16(), 200, "{}", inline_only.raw);
+    let both = patch_as(
+        &f.alice,
+        "e2eorder",
+        order,
+        json!({ "number": "H-2", "inlines": { "e2eline": [{ "sku": "X3", "qty": 3 }] } }),
+    )
+    .await;
+    assert_eq!(both.status.as_u16(), 200, "{}", both.raw);
+
+    assert_eq!(
+        sheet_history("e2eorder", order).await,
+        [
+            "changed number and lines",
+            "changed lines",
+            "created this order"
+        ]
+    );
+}
+
+/// A password change says THAT the password changed, as a change like any other.
+#[tokio::test]
+async fn a_password_change_reads_as_changing_the_password() {
+    let f = boot().await;
+    let account: i64 =
+        sqlx::query("INSERT INTO e2eaccount (name, pw) VALUES ('hist-svc', 'placeholder')")
+            .execute(&umbral::db::pool())
+            .await
+            .expect("seed account")
+            .last_insert_rowid();
+
+    let changed = patch_as(
+        &f.alice,
+        "e2eaccount",
+        account,
+        json!({ "password": NEW_PASSWORD, "password_confirm": NEW_PASSWORD }),
+    )
+    .await;
+    assert_eq!(changed.status.as_u16(), 200, "{}", changed.raw);
+
+    assert_eq!(
+        sheet_history("e2eaccount", account).await,
+        ["changed password"]
     );
 }

@@ -10,7 +10,7 @@
         },
         "at": "<timestamp>",
         "id": 2,
-        "summary": "updated CPost #13 (via api)"
+        "summary": "changed title and tags"
       },
       {
         "action": "create",
@@ -21,7 +21,7 @@
         },
         "at": "<timestamp>",
         "id": 1,
-        "summary": "created CPost #13 (via api; inlines ccomment +1 ~0 -0)"
+        "summary": "created this post"
       }
     ],
     "id": "13",

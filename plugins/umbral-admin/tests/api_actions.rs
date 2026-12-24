@@ -653,6 +653,49 @@ async fn an_anonymous_run_is_a_401() {
     assert!(r.is_json(), "{}", r.raw);
 }
 
+/// A record's History says what an action did to it by the action's label, and a run that failed
+/// by that it failed: the action's own refusal text is for the person who ran it, never for
+/// whoever reads the History later.
+#[tokio::test]
+async fn a_run_reads_in_the_history_by_the_actions_label_and_a_failed_one_by_that_it_failed() {
+    let f = boot().await;
+    let id = seed("history-run", "history-run").await;
+
+    run("publish", json!({ "ids": [id] })).await;
+    let refused = run("refuse", json!({ "ids": [id] })).await;
+    assert!(
+        !refused.status.is_success(),
+        "the action refuses: {}",
+        refused.raw
+    );
+
+    let history = f
+        .staff
+        .get(
+            &f.router,
+            &format!("/admin/api/models/actpost/{id}/history"),
+        )
+        .await;
+    assert_eq!(history.status.as_u16(), 200, "{}", history.raw);
+    let sentences: Vec<&str> = history.body["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|e| e["summary"].as_str().expect("summary"))
+        .collect();
+    assert_eq!(
+        sentences,
+        ["tried to run Refuse, but it failed", "ran Publish"],
+        "{}",
+        history.raw
+    );
+    assert!(
+        !history.raw.contains("Cannot publish an empty post"),
+        "the action's refusal is not part of the history: {}",
+        history.raw
+    );
+}
+
 #[tokio::test]
 async fn every_run_is_audit_logged_under_the_action_key() {
     let id = seed("audit", "audit").await;

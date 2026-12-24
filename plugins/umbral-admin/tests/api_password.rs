@@ -459,8 +459,8 @@ async fn the_audit_entry_says_the_password_changed_and_never_to_what() {
         .await;
 
     assert_eq!(history.status.as_u16(), 200, "body: {}", history.raw);
-    assert!(
-        history.raw.contains("password changed"),
+    assert_eq!(
+        history.body["entries"][0]["summary"], "changed password",
         "the entry says it changed: {}",
         history.raw
     );

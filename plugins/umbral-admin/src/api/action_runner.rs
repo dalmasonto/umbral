@@ -49,9 +49,6 @@ use crate::rows::{ColumnFilter, list_queryset};
 /// `all_matching` (and `ids`) resolve to at most this many rows.
 const ALL_MATCHING_CAP: usize = 10_000;
 
-/// How many ids an audit entry lists before it says "and N more".
-const AUDIT_IDS: usize = 20;
-
 /// What the built-in delete says it did: it names the thing, in the same words the confirm
 /// dialog uses ("Deleted the brand." for one, "Deleted 2 brands." for several), not a
 /// count of "record(s)". `singular` and `plural` are the model's labels in sentence case.
@@ -155,8 +152,8 @@ pub(crate) async fn run(
                     level: crate::config::ToastLevel::Success,
                 }),
                 Err(e) => {
-                    let why = e.to_string();
-                    audit(&cx, &key, &pks, Some(why.as_str())).await;
+                    tracing::warn!(error = %e, table = %cx.meta.table, "umbral-admin: api action: delete failed");
+                    audit(&cx, &key, &pks, true).await;
                     return Err(delete_failure(e));
                 }
             }
@@ -175,7 +172,10 @@ pub(crate) async fn run(
 
     // One audit entry per run, whatever the outcome, so the history shows what
     // was invoked and by whom.
-    audit(&cx, &key, &pks, result.as_ref().err().map(String::as_str)).await;
+    if let Err(why) = &result {
+        tracing::warn!(action = %key, table = %cx.meta.table, error = %why, "umbral-admin: api action: failed");
+    }
+    audit(&cx, &key, &pks, result.is_err()).await;
 
     match result {
         Ok(ActionResult::Download {
@@ -493,26 +493,19 @@ fn file_response(key: &str, filename: &str, content_type: &str, bytes: Vec<u8>) 
     response
 }
 
-/// Write the audit entry for a run: `action:<key>`, naming the first row (like
-/// the template dispatcher) and summarising the rest.
-async fn audit(cx: &ModelCx, key: &str, pks: &[String], failure: Option<&str>) {
-    let shown: Vec<&str> = pks.iter().take(AUDIT_IDS).map(String::as_str).collect();
-    let more = pks.len().saturating_sub(AUDIT_IDS);
-    let ids = if more > 0 {
-        format!("{shown:?} and {more} more")
-    } else {
-        format!("{shown:?}")
-    };
-    let summary = match failure {
-        None => format!("ran action `{key}` on {} #{ids} (via api)", cx.meta.table),
-        Some(why) => format!("action `{key}` on {} failed: {why}", cx.meta.table),
+/// Write the log entry for a run: `action:<key>`, against the first row it ran on. Whether it
+/// failed is kept; why is not (the cause goes to the server log, never to a client).
+async fn audit(cx: &ModelCx, key: &str, pks: &[String], failed: bool) {
+    let change = crate::models::Change {
+        failed,
+        ..Default::default()
     };
     crate::models::log(
         cx.user.id,
         &format!("action:{key}"),
         &cx.meta.table,
         pks.first().cloned(),
-        &summary,
+        &change.to_text(),
     )
     .await;
 }

@@ -385,13 +385,13 @@ fn inline_err(child_table: &str, row_idx: usize, e: umbral::orm::DynError) -> Ad
             if let Some(column) = crate::util::parse_unique_violation_column(&message) {
                 return AdminError::Write(WriteError::Validator {
                     field: format!("{path}.{column}"),
-                    message: format!("A record with this `{column}` already exists."),
+                    message: crate::util::UNIQUE_VALUE.to_string(),
                 });
             }
             if crate::util::is_unique_violation(&message) {
                 return AdminError::Write(WriteError::Validator {
                     field: String::new(),
-                    message: format!("{row}: A record with one of these values already exists."),
+                    message: format!("{row}: {}", crate::util::UNIQUE_ONE_OF),
                 });
             }
             AdminError::Sqlx(err)
