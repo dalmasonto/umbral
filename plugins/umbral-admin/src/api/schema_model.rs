@@ -333,10 +333,10 @@ fn column_row(model: &Model<'_>, shown: &ModelMeta, col: &Column) -> Value {
         Value::Object(out)
     };
 
-    let target = (col.ty == SqlType::ForeignKey)
-        .then(|| col.fk_target.as_deref())
-        .flatten()
-        .and_then(|table| target_link(model, table));
+    let target = match (col.ty, col.fk_target.as_deref()) {
+        (SqlType::ForeignKey, Some(table)) => target_link(model, table),
+        _ => None,
+    };
     json!({
         "name": col.name,
         "rust": {
