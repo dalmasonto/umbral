@@ -695,7 +695,6 @@ fn emit(w: &Work<'_, '_>, plan: &mut WritePlan) {
         }
     }
     if inserts + updates + deletes > 0 {
-        plan.inline_changes
-            .push(format!("{table} +{inserts} ~{updates} -{deletes}"));
+        plan.inline_changes.push(table.to_string());
     }
 }

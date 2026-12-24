@@ -52,6 +52,7 @@ use crate::AdminState;
 use crate::config::{Action, AdminConfig};
 use crate::discovery::{discover_models, find_model, pk_column};
 use crate::error::AdminError;
+use crate::models::Change;
 use crate::permcheck::{Action as Perm, AdminPerms};
 use crate::rows::{WriteMode, readonly_set};
 use crate::util::{is_unique_violation, parse_unique_violation_column};
@@ -133,7 +134,7 @@ pub(crate) async fn create(
             return Err(write_failure(e));
         }
     };
-    audit(&cx, "create", &id, &plan.audit_detail()).await;
+    audit(&cx, "create", &id, &Change::default()).await;
 
     let mut document = present(&state, &cx, pk, &id).await?;
     if plan.password.is_some() {
@@ -204,6 +205,9 @@ pub(crate) async fn update(
         })
         .map(|c| c.name.clone())
         .collect();
+    // What this save changes, read before it writes: a field the body names with the value the
+    // record already holds is not a change.
+    let change = update_change(&cx, pk, &id, &body, &plan, &touched).await?;
     let before = uploads::current_keys(&cx.meta, pk, &id, &touched).await;
     let stored = uploads::store(checked, &cx.user.id.to_string()).await?;
     plan.attach_files(&stored);
@@ -234,7 +238,7 @@ pub(crate) async fn update(
             uploads::discard(&stored).await;
             return Err(write_failure(e));
         }
-        audit(&cx, "update", &id, &plan.audit_detail()).await;
+        audit(&cx, "update", &id, &change).await;
     }
     // The password goes last, after the fields it was sent with are saved (see
     // `password::set`). The audit entry says it changed, never to what.
@@ -245,7 +249,7 @@ pub(crate) async fn update(
         (Some(plaintext), Some(pw_col)) => {
             let outcome = password::set(&cx, pk, &id, pw_col, plaintext, &headers).await?;
             if !saved_fields {
-                audit(&cx, "update", &id, &plan.audit_detail()).await;
+                audit(&cx, "update", &id, &change).await;
             }
             Some(outcome)
         }
@@ -319,7 +323,7 @@ pub(crate) async fn delete(
     if removed == 0 {
         return Err(not_found(&table, &id));
     }
-    audit(&cx, "delete", &id, "").await;
+    audit(&cx, "delete", &id, &Change::default()).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -563,8 +567,8 @@ pub(super) struct WritePlan {
     /// The many-to-many relations the body names, with the ids it selects.
     pub(super) named_m2m: HashSet<String>,
     m2m_ids: BTreeMap<String, Vec<String>>,
-    /// What the inline rows do, per inline (`"<table> +1 ~2 -0"`), for the
-    /// audit entry. Empty when the body writes no inline row.
+    /// The child tables of the inline rows the body writes, for the log entry. Empty
+    /// when the body writes no inline row.
     pub(super) inline_changes: Vec<String>,
     /// The `noedit` columns an UPDATE body names, to be compared with the stored record.
     noedit: Vec<String>,
@@ -601,27 +605,6 @@ impl WritePlan {
             .entry(field.to_string())
             .or_default()
             .push(message.to_string());
-    }
-
-    /// The audit entry's note about inline rows and a changed password, or
-    /// nothing. It says THAT the password changed, never what it was set to.
-    fn audit_detail(&self) -> String {
-        let mut detail = String::new();
-        if !self.inline_changes.is_empty() {
-            detail.push_str(&format!("; inlines {}", self.inline_changes.join(", ")));
-        }
-        if self.password.is_some() {
-            detail.push_str("; password changed");
-        }
-        if !self.uploaded.is_empty() {
-            detail.push_str(&format!("; uploaded {}", self.uploaded.join(", ")));
-        }
-        if !self.links.is_empty() {
-            let mut fields: Vec<&str> = self.links.keys().map(String::as_str).collect();
-            fields.sort_unstable();
-            detail.push_str(&format!("; linked {}", fields.join(", ")));
-        }
-        detail
     }
 }
 
@@ -1157,17 +1140,64 @@ async fn exists(meta: &ModelMeta, pk: &Column, id: &str) -> Result<bool, ApiErro
     Ok(n > 0)
 }
 
-/// Write the audit entry for a mutation. Unlike the template admin's create
-/// (which has no id to name), the entry always carries the record's id.
-async fn audit(cx: &ModelCx, verb: &str, id: &str, detail: &str) {
+/// Write the log entry for a mutation. Unlike the template admin's create (which has no id to
+/// name), the entry always carries the record's id. What it says about the change is
+/// [`Change`]; the sentence is composed when History is read.
+async fn audit(cx: &ModelCx, verb: &str, id: &str, change: &Change) {
     crate::models::log(
         cx.user.id,
         verb,
         &cx.meta.table,
         Some(id.to_string()),
-        &format!("{verb}d {} #{id} (via api{detail})", cx.meta.name),
+        &change.to_text(),
     )
     .await;
+}
+
+/// What an update changes, for its log entry: the columns the body names whose value differs
+/// from the stored record (one keyed read, the same comparison a `noedit` column gets), the file
+/// columns it acts on, the relations it names, the inline tables it saves, and whether it sets a
+/// password. Columns come in the model's order, then relations by name.
+async fn update_change(
+    cx: &ModelCx,
+    pk: &Column,
+    id: &str,
+    body: &Map<String, Value>,
+    plan: &WritePlan,
+    files: &[String],
+) -> Result<Change, ApiError> {
+    let named: Vec<(&Column, &Value)> = cx
+        .meta
+        .fields
+        .iter()
+        .filter(|c| plan.form.contains_key(&c.name) && !uploads::is_file_column(c))
+        .filter_map(|c| Some((c, body.get(&c.name)?)))
+        .collect();
+    let mut changed: HashSet<String> = changed_noedit(&cx.meta, pk, id, &named)
+        .await?
+        .into_iter()
+        .collect();
+    changed.extend(files.iter().cloned());
+    changed.extend(plan.named_m2m.iter().cloned());
+    let mut fields: Vec<String> = cx
+        .meta
+        .fields
+        .iter()
+        .filter(|c| changed.contains(&c.name))
+        .map(|c| c.name.clone())
+        .collect();
+    let mut relations: Vec<String> = changed
+        .into_iter()
+        .filter(|name| !fields.contains(name))
+        .collect();
+    relations.sort();
+    fields.extend(relations);
+    Ok(Change {
+        fields,
+        inlines: plan.inline_changes.clone(),
+        password: plan.password.is_some(),
+        failed: false,
+    })
 }
 
 /// A failed create or update, as the client should see it: constraint
