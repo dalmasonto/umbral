@@ -506,3 +506,50 @@ async fn a_blank_file_input_in_an_inline_row_clears_a_nullable_column() {
         r.raw
     );
 }
+
+/// A client that echoes a record as text, not as the descriptor a read returned, sends
+/// the stored link back as a plain string. On an inline row of a column that turned links
+/// off that is the link the row already holds, so it saves, exactly as on the record
+/// itself; a different link is still a new link.
+#[tokio::test]
+async fn an_inline_column_that_turned_links_off_takes_its_stored_link_echoed_as_text() {
+    let owner = seed_owner("inl-text-echo").await;
+    let held = "https://img.example.com/held-as-text.png";
+    let id = seed_doc(owner, "held", None, Some(held)).await;
+
+    let saved = patch_owner(
+        owner,
+        json!({ "inlines": { "inldoc": [
+            { "id": id, "label": "held, renamed", "cover": held },
+        ] } }),
+    )
+    .await;
+    assert_eq!(saved.status.as_u16(), 200, "body: {}", saved.raw);
+    assert_eq!(
+        doc(id).await,
+        Some((
+            "held, renamed".to_string(),
+            None,
+            Some(held.to_string())
+        )),
+        "the stored link echoed as text is unchanged"
+    );
+
+    let other = patch_owner(
+        owner,
+        json!({ "inlines": { "inldoc": [
+            { "id": id, "cover": "https://img.example.com/other.png" },
+        ] } }),
+    )
+    .await;
+    assert_eq!(other.status.as_u16(), 422, "body: {}", other.raw);
+    assert_eq!(
+        field_errors(&other, "inlines.inldoc.0.cover"),
+        json!(["This field does not take a link."])
+    );
+    assert_eq!(
+        doc(id).await.map(|d| d.2),
+        Some(Some(held.to_string())),
+        "the refused write changed nothing"
+    );
+}

@@ -755,10 +755,12 @@ fn take_link(plan: &mut WritePlan, col: &Column, text: &str) {
 /// link or `null`, never name a key, and a value that is neither is refused. (The form
 /// path the row is written through already refuses a malformed key and a bad link, but
 /// it takes any well-formed key, so a row could be pointed at somebody else's file.)
-/// An inline row has no stored value to compare at this point,
-/// so a column that turned links off takes no new link here, and the link object a read
-/// returned (`kind: "link"`) means "unchanged" on it: it writes nothing, so it cannot
-/// give the column a value.
+/// An inline row has no stored value to compare at this point, so whether a link may go
+/// into a column that turned links off is left to the write itself: the form write
+/// (`check_form_write`) refuses it with "This field does not take a link." unless the row
+/// already holds exactly that link, which is what lets a client echo a stored link back
+/// as text. The link object a read returned (`kind: "link"`) means "unchanged" on such a
+/// column: it writes nothing, so it cannot give the column a value.
 pub(super) fn file_text(col: &Column, value: &Value) -> Result<Option<String>, String> {
     let text = match value {
         Value::Null if col.nullable => return Ok(Some(String::new())),
@@ -784,15 +786,15 @@ pub(super) fn file_text(col: &Column, value: &Value) -> Result<Option<String>, S
     if let Some(problem) = umbral::orm::FileField::link_problem(text) {
         return Err(problem.to_string());
     }
-    if col.nolink {
-        return Err("This field does not take a link.".to_string());
-    }
     Ok(Some(text.to_string()))
 }
 
 /// A link written to a column marked `#[umbral(nolink)]` is refused, unless it is the
-/// link the record already holds (a client echoing the record back). Decided here
-/// because the admin writes through the form path, which runs no ORM validators.
+/// link the record already holds (a client echoing the record back). Decided here, before
+/// anything is written, so the refusal names the field in the admin's own sentence; the
+/// form write then judges the same value again (`check_form_write` runs
+/// `validate_file_links` with the stored rows, as `update_json` does), so a caller that
+/// does not come through here is held to the same rule.
 async fn refuse_links_where_not_taken(
     meta: &ModelMeta,
     plan: &mut WritePlan,
@@ -817,7 +819,7 @@ async fn refuse_links_where_not_taken(
             .any(|(name, value)| name == &field && plan.links.get(&field) == Some(value));
         if !unchanged {
             plan.links.remove(&field);
-            plan.reject(&field, "This field does not take a link.");
+            plan.reject(&field, NO_LINK_TAKEN);
         }
     }
     Ok(())
@@ -832,8 +834,13 @@ pub(super) fn server_managed(col: &Column) -> bool {
 /// What a `noedit` column that an update tries to change is told (gaps8 #104).
 pub(super) const NOEDIT_CHANGED: &str = "This field cannot be changed after it is created.";
 
-/// The names of the `noedit` columns in `named` whose supplied value differs from what record
-/// `id` of `meta` stores (gaps8 #104). One keyed read, for those columns only. A record that is
+/// What a link for a column marked `#[umbral(nolink)]` is told, in the words the ORM uses
+/// when it refuses the same value.
+pub(super) const NO_LINK_TAKEN: &str = "This field does not take a link.";
+
+/// The names of the columns in `named` whose supplied value differs from what record `id` of
+/// `meta` stores: the `noedit` columns of an update (gaps8 #104), and the links an inline row
+/// gives a column that turned links off. One keyed read, for those columns only. A record that is
 /// not there has nothing to protect; the caller's own existence check answers for it.
 pub(super) async fn changed_noedit(
     meta: &ModelMeta,

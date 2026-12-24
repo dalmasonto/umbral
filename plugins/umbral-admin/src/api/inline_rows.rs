@@ -45,8 +45,8 @@ use super::error::ApiError;
 use super::list::link_foreign_keys;
 use super::model::ModelCx;
 use super::records::{
-    NOEDIT_CHANGED, WritePlan, changed_noedit, dangling_foreign_keys, file_text, form_string,
-    is_rfc3339_instant, scalar_id, server_managed,
+    NO_LINK_TAKEN, NOEDIT_CHANGED, WritePlan, changed_noedit, dangling_foreign_keys, file_text,
+    form_string, is_rfc3339_instant, scalar_id, server_managed,
 };
 use super::{labels, schema, uploads};
 use crate::AdminState;
@@ -251,6 +251,9 @@ struct Row {
     /// The `noedit` columns an EXISTING row names, with what it says they are, to be compared
     /// with the stored row (gaps8 #104).
     noedit: Vec<(String, Value)>,
+    /// The links an EXISTING row gives a column that turned links off, to be compared with
+    /// the stored row: the link it already holds, sent back as text, is not a new link.
+    nolink: Vec<(String, Value)>,
 }
 
 struct Work<'r, 'c> {
@@ -400,6 +403,7 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
             intent: Intent::Delete,
             values: HashMap::new(),
             noedit: Vec::new(),
+            nolink: Vec::new(),
         });
     }
 
@@ -410,6 +414,7 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
     });
     let mut values = HashMap::new();
     let mut noedit: Vec<(String, Value)> = Vec::new();
+    let mut nolink: Vec<(String, Value)> = Vec::new();
     for (name, value) in map {
         if name == "id" || name == "_delete" {
             continue;
@@ -460,6 +465,16 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
         if uploads::is_file_column(col) {
             match file_text(col, value) {
                 Ok(Some(text)) => {
+                    // A link for a column that turned links off: a new row takes none, and
+                    // an existing row takes only the link it already holds, which
+                    // `validate_rows` finds out from the stored row.
+                    if col.nolink && umbral::orm::FileField::looks_like_link(&text) {
+                        if id.is_none() {
+                            plan.reject(&field_key, NO_LINK_TAKEN);
+                            continue;
+                        }
+                        nolink.push((name.clone(), Value::String(text.clone())));
+                    }
                     values.insert(name.clone(), text);
                 }
                 Ok(None) => {}
@@ -484,6 +499,7 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
             intent: Intent::Insert,
             values,
             noedit: Vec::new(),
+            nolink: Vec::new(),
         }),
         Some(_) => Some(Row {
             index,
@@ -491,6 +507,7 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
             intent: Intent::Update,
             values,
             noedit,
+            nolink,
         }),
     }
 }
@@ -539,6 +556,21 @@ async fn validate_rows(w: &Work<'_, '_>, plan: &mut WritePlan) -> Result<(), Api
                 plan.reject(
                     &key(&child.table, row.index, Some(name.as_str())),
                     NOEDIT_CHANGED,
+                );
+            }
+            // A link a column that turned links off already holds, sent back as text, is not
+            // a new link; any other link is.
+            let links: Vec<(&Column, &Value)> = row
+                .nolink
+                .iter()
+                .filter_map(|(name, value)| {
+                    Some((child.fields.iter().find(|c| &c.name == name)?, value))
+                })
+                .collect();
+            for name in changed_noedit(child, child_pk, id, &links).await? {
+                plan.reject(
+                    &key(&child.table, row.index, Some(name.as_str())),
+                    NO_LINK_TAKEN,
                 );
             }
         }
