@@ -111,6 +111,19 @@ pub(crate) const MAX_LINK_LEN: usize = 2048;
 /// no `//` after the colon (`javascript:alert(1)`, `data:text/html,...`).
 const OPAQUE_SCHEMES: &[&str] = &["javascript", "vbscript", "data", "blob", "file", "about"];
 
+/// `value` as a browser looks at it when it is put in an `href` or an `src`: leading
+/// control characters and spaces are dropped, and every tab and newline is removed
+/// wherever it is (the WHATWG URL parser's first two steps). `" javascript:x"` and
+/// `"java\tscript:x"` are both the script link `"javascript:x"` to it, whatever bytes
+/// are stored.
+fn as_a_browser_reads_it(value: &str) -> String {
+    value
+        .trim_start_matches(|c: char| c <= ' ')
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .collect()
+}
+
 /// `true` when `value` is shaped like a URL rather than a storage key: a scheme
 /// (RFC 3986 grammar) followed by `//`, or one of [`OPAQUE_SCHEMES`].
 ///
@@ -301,7 +314,8 @@ impl FileField {
     /// production posture — the boot system check enforces it for any model with
     /// a file/image field), this returns `storage.url(key)`. When none is
     /// registered, it falls back to the raw key so a template render never
-    /// panics. A value shaped like a URL that fails the link rules gives an empty
+    /// panics. A value shaped like a URL that fails the link rules, or that a
+    /// browser would read as one (a leading space, a tab inside the scheme), gives an empty
     /// string. See the module docs.
     pub fn url(&self) -> String {
         if self.is_link() {
@@ -310,8 +324,10 @@ impl FileField {
         // A value shaped like a URL that is not a valid link (a legacy `javascript:` or
         // `http://` string) is never returned as a URL, with or without a backend: asking
         // storage about it would build `/media/javascript:...`, and with no backend the
-        // raw value would come back verbatim to be put in an `href`.
-        if is_link_shaped(&self.0) {
+        // raw value would come back verbatim to be put in an `href`. It is judged the
+        // way a browser will judge it, so a value stored with a leading space or a tab
+        // inside the scheme (which no write allows now, but an older one did) is caught.
+        if is_link_shaped(&as_a_browser_reads_it(&self.0)) {
             return String::new();
         }
         crate::storage::storage_opt()
@@ -865,5 +881,30 @@ mod tests {
         );
         assert_eq!(FileField::from("posts/a.png").url(), "posts/a.png");
         assert_eq!(FileField::default().url(), "");
+    }
+
+    /// A browser reads an `href` the way it reads a location bar: it drops leading control
+    /// characters and spaces and every tab and newline, then looks at the scheme. A value
+    /// written before the key rule (or by raw SQL) can start with one of those, so the
+    /// scheme check has to look at what the browser will look at, not at the stored bytes.
+    #[test]
+    fn the_url_of_a_value_a_browser_would_read_as_a_link_is_empty() {
+        for stored in [
+            " javascript:alert(1)",
+            "\u{1}javascript:alert(1)",
+            "\n\tjavascript:alert(1)",
+            "java\tscript:alert(1)",
+            "javascript\n:alert(1)",
+            "  http://example.com/a.png",
+            "ht\ttp://example.com/a.png",
+            " https://example.com/a.png",
+        ] {
+            assert_eq!(FileField::from(stored).url(), "", "{stored:?}");
+            assert_eq!(ImageField::from(stored).url(), "", "{stored:?}");
+        }
+        // A name with a space or a colon inside it is still a key.
+        for key in ["posts/my photo.png", "a1b2-report:v2.pdf", "posts/a.png"] {
+            assert_eq!(FileField::from(key).url(), key, "{key:?}");
+        }
     }
 }
