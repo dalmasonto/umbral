@@ -401,6 +401,69 @@ const DASHBOARD_GRID_STEPS = `(() => {
   return problems;
 })()`;
 
+/**
+ * Schema v2's mapping card (Designer's pass, S1): the three headings sit in their own columns and the database switch can be
+ * clicked. A column span built at runtime is a class Tailwind never emitted, so the row collapsed into its left corner, "Rust"
+ * read "R…", and the TypeScript copy icon covered the SQLite button. Then (S3) the Columns table fits its card.
+ */
+const SCHEMA_MAPPING_DRAWN = `(() => {
+  const problems = [];
+  const mapping = document.querySelector("section[aria-label='Type mapping']");
+  if (!mapping) return ["no type mapping on the Schema screen"];
+  for (const name of ["PostgreSQL", "SQLite"]) {
+    const button = [...mapping.querySelectorAll("button[aria-pressed]")].find((b) => b.textContent.trim() === name && b.offsetParent !== null);
+    if (!button) { problems.push("no visible " + name + " switch"); continue; }
+    const box = button.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    if (!hit || !(button === hit || button.contains(hit))) problems.push("the " + name + " switch is covered at its centre by " + (hit?.getAttribute("aria-label") ?? hit?.tagName ?? "nothing"));
+  }
+  for (const title of ["Rust", "SQL", "TypeScript"]) {
+    const el = [...mapping.querySelectorAll("div.truncate")].find((d) => d.textContent.trim() === title && d.offsetParent !== null);
+    if (!el) problems.push("no visible '" + title + "' heading");
+    else if (el.scrollWidth > el.clientWidth + 1) problems.push("the '" + title + "' heading is cut to " + el.clientWidth + "px");
+  }
+  const columns = document.querySelector("table caption")?.closest("table")?.parentElement;
+  const wrapper = [...document.querySelectorAll("table")].find((t) => t.querySelector("caption")?.textContent.startsWith("Columns of"))?.parentElement;
+  if (!wrapper) problems.push("no Columns table");
+  else if (wrapper.scrollWidth > wrapper.clientWidth + 1) problems.push("the Columns table is " + wrapper.scrollWidth + "px in a " + wrapper.clientWidth + "px card");
+  return problems;
+})()`;
+
+/**
+ * The real `schema.model_ctpost` with fifteen more columns carrying the longest names a real model has (Designer's pass measured
+ * them on the shop's Orders: `timestamp_with_timezone_text`, `Option<ForeignKey<Address>>`), so the 1280px fit and the phone
+ * checks see the worst case, not a five-column model that fits anyway.
+ */
+const WIDE_SCHEMA = () => {
+  const base = fixture("schema.model_ctpost");
+  const extra = Array.from({ length: 15 }, (_, i) => ({
+    name: `shipping_address_${i}`,
+    rust: { attrs: [], type: "Option<ForeignKey<ShippingAddress>>", target: null },
+    sql: { postgres: `"shipping_address_${i}" timestamptz`, sqlite: `"shipping_address_${i}" timestamp_with_timezone_text` },
+    sql_note: null,
+    ts: "string | null",
+    sql_type: { postgres: "timestamp with time zone", sqlite: "timestamp_with_timezone_text" },
+    nullable: false,
+    key: null,
+    default: null,
+    notes: ["Where the order goes; set when the customer confirms the cart"],
+  }));
+  return { ...base, fields: [...base.fields, ...extra] };
+};
+
+/** No sideways scroll of the whole page (S2: absolutely positioned screen-reader labels in a table sized the page on a phone). */
+const PAGE_NO_SIDEWAYS = `(() => {
+  // The document and every container the shell scrolls (the page's own content area, not a table's deliberate scroll box).
+  const scrollers = [document.documentElement, document.body, ...document.querySelectorAll("main, [data-slot=sidebar-inset]")];
+  const problems = [];
+  for (const el of new Set(scrollers)) {
+    const overflowX = getComputedStyle(el).overflowX;
+    if (overflowX === "hidden" || overflowX === "clip") continue;
+    if (el.scrollWidth > el.clientWidth + 1) problems.push("the page scrolls sideways (" + el.tagName.toLowerCase() + "): " + el.scrollWidth + "px of content in " + el.clientWidth + "px");
+  }
+  return problems;
+})()`;
+
 const SCREENS = [
   // Tall, so every tile is on screen (and in the screenshot) at once.
   { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT, TEXT_COLUMNS_SHARE_BY_NEED, TAB_TITLE("Dashboard · umbral admin"), DASHBOARD_GRID_STEPS] },
@@ -418,6 +481,9 @@ const SCREENS = [
   { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED, TAB_TITLE("Posts · umbral admin")] },
   // The mock answers 404 for a model it does not know, as the server does: the one Not found screen, titled so in the tab.
   { name: "a model that does not exist", path: "/admin/app/models/nope", steps: [wait(2500)], checks: [NOT_FOUND_SCREEN, TAB_TITLE("Not found · umbral admin")] },
+  { name: "schema, a model at 1280px with the sidebar open", path: "/admin/app/system/schema?model=ctpost", viewport: [1280, 1400], steps: [wait(3000)], checks: [SCHEMA_MAPPING_DRAWN, PAGE_NO_SIDEWAYS] },
+  { name: "schema, a model on a phone", path: "/admin/app/system/schema?model=ctpost", viewport: [390, 1600], steps: [wait(3000)], checks: [PAGE_NO_SIDEWAYS] },
+  { name: "schema, a model that does not exist", path: "/admin/app/system/schema?model=nope", steps: [wait(2500)], checks: [NOT_FOUND_SCREEN, TAB_TITLE("Not found · umbral admin")] },
   { name: "record sheet open", path: "/admin/app/models/cpost?record=1", steps: [wait(3000)] },
   { name: "audit log, entry open in the sheet, at 1280px", path: "/admin/app/system/audit?entry=1", viewport: [1280, 800], steps: [wait(2500)], checks: [AUDIT_SHEET_FITS] },
   { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)], checks: [MENU_LABELS_QUIET] },
@@ -452,6 +518,8 @@ function serve(dist) {
         return json(res, 200, { key, kind: PAYLOADS[key].kind, title: CATALOG.find((e) => e.key === key).title, payload: PAYLOADS[key], exportable: false, filters: [] });
       }
       if (api === "/models/cpost/schema") return json(res, 200, fixture("schema.cpost"));
+      if (api === "/schema/graph") return json(res, 200, fixture("schema.graph"));
+      if (api === "/schema/models/ctpost") return json(res, 200, WIDE_SCHEMA());
       if (api === "/models/cpost") return json(res, 200, fixture("list.page_1"));
       if (api === "/models/cpost/1") return json(res, 200, fixture("record.detail"));
       if (api === "/models/cpost/1/history") return json(res, 200, fixture("history"));

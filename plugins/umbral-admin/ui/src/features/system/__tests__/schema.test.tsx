@@ -275,7 +275,9 @@ describe("a model as Rust, SQL and TypeScript", () => {
     expect(within(mapping).getAllByText("For comparison").length).toBeGreaterThan(0);
     expect(within(mapping).getByText('"id" integer PRIMARY KEY AUTOINCREMENT,')).toBeInTheDocument();
     expect(within(columns).getByRole("columnheader", { name: "SQLite type" })).toBeInTheDocument();
-    expect(within(within(columns).getByRole("row", { name: /^joined_at/ })).getByText("timestamp_with_timezone_text")).toBeInTheDocument();
+    // A type name is split into parts with break opportunities between them, so read the cell's text, not one text node.
+    const joined = within(columns).getByRole("row", { name: /^joined_at/ });
+    expect([...joined.querySelectorAll("td")].map((cell) => cell.textContent)).toContain("timestamp_with_timezone_text");
   });
 
   it("lists the columns as facts, with a dash where there is no column, key or default", async () => {
@@ -328,6 +330,15 @@ describe("the CREATE TABLE text", () => {
     // On SQLite the decimal column is absent, so joined_at is the last column there and has no comma.
     expect(sqlColumnLines(m, "sqlite").get("joined_at")).toBe('"joined_at" timestamp_with_timezone_text NOT NULL');
     expect(sqlColumnLines(m, "postgres").get("joined_at")).toBe('"joined_at" timestamptz NOT NULL,');
+  });
+
+  it("breaks a long type name only between its parts, never inside a word", async () => {
+    renderApp({ api: server({ "GET /staff/api/schema/graph": () => json(200, graph) }), entries: ["/staff/app/system/schema?model=membership"] });
+    const columns = await screen.findByRole("table", { name: "Columns of Memberships" });
+    const cell = [...within(columns).getByRole("row", { name: /^account/ }).querySelectorAll("td")].find((td) => td.textContent === "ForeignKey<Account>")!;
+    // One break opportunity, after the "<": "ForeignKey<" | "Account>".
+    expect(cell.querySelectorAll("wbr")).toHaveLength(1);
+    expect([...cell.querySelectorAll("span")].map((s) => s.textContent)).toEqual(["ForeignKey<", "Account>"]);
   });
 
   it("splits a Rust type around the model it names, and leaves a plain type alone", () => {
