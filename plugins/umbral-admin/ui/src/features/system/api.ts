@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useApi } from "@/app/services";
-import type { DatabasesPayload, MigrationsPayload, PluginsPayload, SchemaGraph, SchemaViews } from "@/lib/api-types";
+import type { DatabasesPayload, MigrationsPayload, PluginsPayload, SchemaGraph, SchemaModel, SchemaViews } from "@/lib/api-types";
 
 /** What the app loads and what each plugin adds. Superuser only: anyone else gets a 403 the screen draws as such. */
 export function usePlugins() {
@@ -24,6 +24,16 @@ export function useMigrations() {
 export function useSchemaGraph() {
   const api = useApi();
   return useQuery({ queryKey: ["schema", "graph"], queryFn: () => api.get<SchemaGraph>("/schema/graph") });
+}
+
+/** One model as Rust, SQL and TypeScript, with its columns and constraints. Off until a model is chosen. */
+export function useSchemaModel(table: string | undefined) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["schema", "model", table],
+    queryFn: () => api.get<SchemaModel>(`/schema/models/${encodeURIComponent(table ?? "")}`),
+    enabled: Boolean(table),
+  });
 }
 
 /** The models backed by a SQL view, with their definitions. */

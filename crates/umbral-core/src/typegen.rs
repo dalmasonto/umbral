@@ -131,19 +131,14 @@ pub fn typescript_resolving(
         for (name, column) in &enums {
             out.push('\n');
             push_choice_docs(&mut out, column);
-            let variants: Vec<String> = column
-                .choices
-                .iter()
-                .map(|c| format!("\"{}\"", escape(c)))
-                .collect();
-            let _ = writeln!(out, "export type {name} = {};", variants.join(" | "));
+            let _ = writeln!(out, "export type {name} = {};", choice_union(column));
         }
     }
 
     for model in models {
         out.push('\n');
         push_model_docs(&mut out, model);
-        let _ = writeln!(out, "export interface {} {{", model.name);
+        let _ = writeln!(out, "{}", interface_open(model));
         for column in &model.fields {
             push_field(
                 &mut out,
@@ -154,14 +149,16 @@ pub fn typescript_resolving(
             );
         }
         for relation in &model.m2m_relations {
-            let target = resolver
-                .model_name(&relation.target_table)
-                .unwrap_or(&relation.target_name);
             out.push_str(
                 "  /** Many-to-many. The related rows when the query used \
                  `.prefetch_related(...)`; `[]` otherwise. */\n",
             );
-            let _ = writeln!(out, "  {}: {target}[];", relation.field_name);
+            let _ = writeln!(
+                out,
+                "  {}: {};",
+                relation.field_name,
+                m2m_type(&resolver, relation)
+            );
         }
         out.push_str("}\n");
     }
@@ -305,14 +302,88 @@ fn push_field(
     }
     push_docs(out, &docs, "  ");
 
-    let base = base_type_with_resolver(resolver, model, column);
-    let ty = if column.nullable {
+    let ty = field_type(resolver, model, column, false);
+    let q = if optional { "?" } else { "" };
+    let _ = writeln!(out, "  {}{q}: {ty};", column.name);
+}
+
+/// The line that opens a model's interface: `export interface Post {`.
+fn interface_open(model: &ModelMeta) -> String {
+    format!("export interface {} {{", model.name)
+}
+
+/// A choices column's closed set as a TypeScript union: `"free" | "pro"`. The alias an
+/// interface refers to (`export type PostTier = ...`) is exactly this.
+fn choice_union(column: &Column) -> String {
+    column
+        .choices
+        .iter()
+        .map(|c| format!("\"{}\"", escape(c)))
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+/// The type an interface writes after a column's name: the base type (see
+/// [`base_type_with_resolver`]) with `| null` for a nullable column. With `inline_choices` a
+/// choices column writes its union out (`"free" | "pro"`) where an interface refers to the
+/// alias (`PostTier`) declared above it.
+fn field_type(
+    resolver: &Resolver<'_>,
+    model: &ModelMeta,
+    column: &Column,
+    inline_choices: bool,
+) -> String {
+    let base = if inline_choices && enum_name(model, column).is_some() {
+        choice_union(column)
+    } else {
+        base_type_with_resolver(resolver, model, column)
+    };
+    if column.nullable {
         format!("{base} | null")
     } else {
         base
-    };
-    let q = if optional { "?" } else { "" };
-    let _ = writeln!(out, "  {}{q}: {ty};", column.name);
+    }
+}
+
+/// The type an interface writes for a many-to-many field: the target's interface name in an
+/// array, falling back to the name the relation recorded when the target is not in the
+/// registry the resolver reads.
+fn m2m_type(resolver: &Resolver<'_>, relation: &crate::migrate::M2MRelation) -> String {
+    let target = resolver
+        .model_name(&relation.target_table)
+        .unwrap_or(&relation.target_name);
+    format!("{target}[]")
+}
+
+/// What an interface writes after a column's name, as `umbral typegen` writes it: `string`,
+/// `number | null`, `PostTier`. `all_models` resolves a foreign key's target.
+///
+/// Public so a screen that draws one model's interface a field at a time shows the text
+/// `umbral typegen` writes and cannot drift from it: the interface is built from this same
+/// function.
+pub fn ts_field_type(all_models: &[ModelMeta], model: &ModelMeta, column: &Column) -> String {
+    field_type(&Resolver::new(all_models), model, column, false)
+}
+
+/// [`ts_field_type`] with a choices column's union written out (`"free" | "pro"`) in place of
+/// the alias an interface refers to, for a screen that has no room for the declaration above
+/// the interface.
+pub fn ts_field_type_inline(
+    all_models: &[ModelMeta],
+    model: &ModelMeta,
+    column: &Column,
+) -> String {
+    field_type(&Resolver::new(all_models), model, column, true)
+}
+
+/// What an interface writes after a many-to-many field's name: `Tag[]`.
+pub fn ts_m2m_type(all_models: &[ModelMeta], relation: &crate::migrate::M2MRelation) -> String {
+    m2m_type(&Resolver::new(all_models), relation)
+}
+
+/// The line that opens `model`'s interface: `export interface Post {`. Its closing line is `}`.
+pub fn ts_interface_open(model: &ModelMeta) -> String {
+    interface_open(model)
 }
 
 fn push_model_docs(out: &mut String, model: &ModelMeta) {

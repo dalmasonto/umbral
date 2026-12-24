@@ -446,6 +446,7 @@ async fn the_audit_system_and_schema_fixtures_match_the_api() {
         ("schema.graph", "/admin/api/schema/graph"),
         ("schema.views", "/admin/api/schema/views"),
         ("typescript.ctpost", "/admin/api/models/ctpost/typescript"),
+        ("schema.model_ctpost", "/admin/api/schema/models/ctpost"),
     ] {
         c.record(
             name,
