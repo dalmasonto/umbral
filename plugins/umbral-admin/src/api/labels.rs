@@ -330,7 +330,9 @@ mod tests {
         assert_eq!(singularize_label("Order SKUs"), "Order SKU");
         assert_eq!(singularize_label("Categories"), "Category");
         assert_eq!(singularize_label("People"), "Person");
-        // Already singular, or no singular at all.
+        // The last word is singularized whatever it is, so a plural that is also a name
+        // ("Settings") loses its `s` ("Deleted the setting."); a word the rules call
+        // uncountable stays as it is.
         assert_eq!(singularize_label("Settings"), "Setting");
         assert_eq!(singularize_label("Media"), "Media");
         assert_eq!(singularize_label(""), "");
