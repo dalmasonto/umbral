@@ -74,6 +74,12 @@ pub(crate) async fn resolve_any(
         if matches!(need, [Action::Add]) && !meta.admin_create {
             return Err(ApiError::Forbidden(crate::rows::NOT_CREATABLE));
         }
+        // Likewise for a table the framework keeps a record in: say what it is.
+        if matches!(need, [Action::Add] | [Action::Change] | [Action::Delete])
+            && crate::discovery::is_read_only_table(&meta.table)
+        {
+            return Err(ApiError::Forbidden(crate::rows::READ_ONLY_TABLE));
+        }
         return Err(ApiError::Forbidden(match need {
             [Action::View] => "You do not have permission to view this model.",
             [Action::Add] => "You do not have permission to add to this model.",

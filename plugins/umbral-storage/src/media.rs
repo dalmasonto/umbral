@@ -1012,10 +1012,12 @@ async fn record_tracking_row(filename: &str, content_type: &str, stored: &Stored
 pub struct MediaFile {
     pub id: i64,
     /// Storage key — the relative path under the media dir.
-    #[umbral(noedit, string)]
+    #[umbral(noedit)]
     pub key: String,
-    /// Original filename the client sent.
-    #[umbral(noedit, max_length = 200)]
+    /// Original filename the client sent. The record is named by it (`string`): the admin's
+    /// sheet title, its list's first column and its search palette show "report.pdf", not the
+    /// `<uuid>-report.pdf` key the file is stored under.
+    #[umbral(noedit, string, max_length = 200)]
     pub filename: String,
     /// MIME type as declared by the client.
     #[umbral(noedit, max_length = 80)]

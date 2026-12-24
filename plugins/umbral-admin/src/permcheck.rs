@@ -174,7 +174,9 @@ impl AdminPerms {
 
     /// [`Self::for_viewer`] for a model whose metadata is in hand: a model that opts
     /// out of creation through the admin (`#[umbral(admin_create = false)]`,
-    /// gaps8 #91) never allows `add`, whatever the viewer holds. Every place that
+    /// gaps8 #91) never allows `add`, and a read-only table
+    /// ([`crate::discovery::READ_ONLY_TABLES`]) never allows `add`, `change` or `delete`,
+    /// whatever the viewer holds. Every place that
     /// reports or enforces `add` goes through here, so the sidebar, the schema, the
     /// record document and the create endpoint cannot disagree.
     pub(crate) fn for_model(
@@ -185,6 +187,12 @@ impl AdminPerms {
         let mut perms = Self::for_viewer(codenames, plugin, &meta.table);
         if !meta.admin_create {
             perms.can_add = false;
+        }
+        // A table the framework keeps a record in is read here and written nowhere else.
+        if crate::discovery::is_read_only_table(&meta.table) {
+            perms.can_add = false;
+            perms.can_change = false;
+            perms.can_delete = false;
         }
         perms
     }
