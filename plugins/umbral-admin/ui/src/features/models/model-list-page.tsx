@@ -31,6 +31,7 @@ import { isApiError } from "@/lib/api";
 import { Pager } from "@/features/models/pager";
 import { EMPTY_SELECTION, bulkTarget, selectAllMatching, selectionCount, togglePage, toggleRow, type Selection } from "@/features/models/selection";
 import { SelectionBanner } from "@/features/models/selection-banner";
+import { columnOverride } from "@/features/models/column-overrides";
 
 export function ModelListPage() {
   const { table = "" } = useParams();
@@ -328,9 +329,9 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
                   stale={list.isPlaceholderData}
                   activeId={sheet?.record}
                   caption={schema.label}
-                  renderCell={(row, column) => (
-                    <Cell value={row[column.key]} column={column} field={fields.get(column.key)} badges={schema.badges[column.key]} />
-                  )}
+                  renderCell={(row, column) =>
+                    columnOverride(schema.table, column.key, row[column.key]) ?? <Cell value={row[column.key]} column={column} field={fields.get(column.key)} badges={schema.badges[column.key]} />
+                  }
                   renderRowActions={
                     data.rows.some((row) => rowActionsFor(schema.actions, data.row_actions[String(row[schema.pk])]).length > 0)
                       ? (row) => {
