@@ -15,7 +15,7 @@ Not every public item carries the same promise.
 ## Versioning
 
 - **One lockstep version across all crates.** Every published `umbral-*` crate shares a single version (release-plz `version_group = "umbral"`); they release together. So "umbral 0.0.13" is unambiguous across the facade, core, macros, CLI, and every plugin.
-- **Semver, pre-1.0 reading.** While 0.x: breaking changes to any tier may land in a MINOR bump (0.Y.0); additive changes and fixes land in a PATCH (0.y.Z). We will not knowingly break the **Stable** tier in a PATCH. Every breaking change to the Stable tier ships with a migration note in the changelog.
+- **Semver, pre-1.0 reading.** While 0.0.x, every release is a breaking release: Cargo already treats each 0.0.Z as incompatible with the one before it (`^0.0.13` matches only 0.0.13), so any tier may change in any 0.0.Z release, and every breaking change ships with a migration note in the changelog's Upgrading section. From 0.1.0 on: breaking changes to any tier may land in a MINOR bump (0.Y.0); additive changes and fixes land in a PATCH (0.y.Z), and we will not knowingly break the **Stable** tier in a PATCH.
 
 ## Deprecation windows
 
@@ -25,8 +25,8 @@ Not every public item carries the same promise.
 
 ## MSRV (Minimum Supported Rust Version)
 
-- MSRV is **Rust 1.94** (Rust edition 2024), declared as `rust-version` in the workspace `Cargo.toml`. CI (`.github/workflows/ci.yml`) enforces `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and slim feature checks on stable Rust; dedicated MSRV-toolchain pinning in CI is tracked for the 1.0 gate below.
-- MSRV is raised only in a MINOR release, with a changelog note. A PATCH never raises MSRV.
+- MSRV is **Rust 1.94** (Rust edition 2024; raised from 1.85 in 0.0.14, required by sqlx 0.9), declared as `rust-version` in the workspace `Cargo.toml`. CI (`.github/workflows/ci.yml`) enforces `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and slim feature checks on stable Rust; dedicated MSRV-toolchain pinning in CI is tracked for the 1.0 gate below.
+- While 0.0.x, MSRV may be raised in any release, always with a changelog note. From 0.1.0 on, MSRV is raised only in a MINOR release, with a changelog note; a PATCH never raises MSRV.
 
 ## Plugin compatibility
 
