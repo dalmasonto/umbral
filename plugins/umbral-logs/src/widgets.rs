@@ -313,31 +313,21 @@ pub fn logs_status_distribution() -> Widget {
                     .hourly_labels
                     .iter()
                     .zip(vals.iter())
-                    .map(|(x, &y)| ChartPoint { x: x.clone(), y })
+                    .map(|(x, &y)| ChartPoint::new(x.clone(), y))
                     .collect()
             };
-            WidgetPayload::Bar(BarPayload {
-                series: vec![
-                    Series {
-                        name: "2xx".to_string(),
-                        points: to_points(&stats.hourly_2xx),
-                    },
-                    Series {
-                        name: "4xx".to_string(),
-                        points: to_points(&stats.hourly_4xx),
-                    },
-                    Series {
-                        name: "5xx".to_string(),
-                        points: to_points(&stats.hourly_5xx),
-                    },
-                    Series {
-                        name: format!("Slow (>{SLOW_REQUEST_THRESHOLD_MS}ms)"),
-                        points: to_points(&stats.hourly_slow),
-                    },
-                ],
-                x_type: "category".to_string(),
-                ..Default::default()
-            })
+            WidgetPayload::Bar(
+                BarPayload::new(vec![
+                    Series::new("2xx", to_points(&stats.hourly_2xx)),
+                    Series::new("4xx", to_points(&stats.hourly_4xx)),
+                    Series::new("5xx", to_points(&stats.hourly_5xx)),
+                    Series::new(
+                        format!("Slow (>{SLOW_REQUEST_THRESHOLD_MS}ms)"),
+                        to_points(&stats.hourly_slow),
+                    ),
+                ])
+                .x_type("category"),
+            )
         }),
     )
     .with_span(12, 2)

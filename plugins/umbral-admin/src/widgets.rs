@@ -15,12 +15,7 @@
 //!     default_span: Span { cols: 3, rows: 1 },
 //!     permission:   None,
 //!     data:         WidgetDataFn::new(|_user| async move {
-//!         WidgetPayload::Kpi(KpiPayload {
-//!             value:     "42".to_string(),
-//!             unit:      None,
-//!             delta:     None,
-//!             sparkline: None,
-//!         })
+//!         WidgetPayload::Kpi(KpiPayload::new("42"))
 //!     }),
 //! });
 //! ```
@@ -135,7 +130,21 @@ impl WidgetKind {
 // =========================================================================
 
 /// KPI card payload.
+///
+/// `#[non_exhaustive]`: build it with [`KpiPayload::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = KpiPayload::new("42").unit("rows").delta(5.0).sparkline([1.0, 2.0, 3.0]);
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = KpiPayload { value: String::new(), unit: None, delta: None, sparkline: None };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct KpiPayload {
     /// The primary metric value (displayed large).
     pub value: String,
@@ -145,6 +154,37 @@ pub struct KpiPayload {
     pub delta: Option<f64>,
     /// Optional sparkline data points (values only; x is implicit index).
     pub sparkline: Option<Vec<f64>>,
+}
+
+impl KpiPayload {
+    /// A KPI with just its primary value. The value is shown as it is given: format it first
+    /// ([`humanize_number`] / [`format_thousands`]).
+    pub fn new(value: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            unit: None,
+            delta: None,
+            sparkline: None,
+        }
+    }
+
+    /// The unit label shown beside the value, e.g. `"rows"` or `"MB"`.
+    pub fn unit(mut self, unit: impl Into<String>) -> Self {
+        self.unit = Some(unit.into());
+        self
+    }
+
+    /// The change since the last period as a signed percentage; positive is up.
+    pub fn delta(mut self, percent: f64) -> Self {
+        self.delta = Some(percent);
+        self
+    }
+
+    /// A trend trail drawn under the value: the values only, `x` is the index.
+    pub fn sparkline(mut self, points: impl IntoIterator<Item = f64>) -> Self {
+        self.sparkline = Some(points.into_iter().collect());
+        self
+    }
 }
 
 // =========================================================================
@@ -372,17 +412,62 @@ pub fn format_thousands(n: f64) -> String {
 }
 
 /// One data series for Line or Bar charts.
+///
+/// `#[non_exhaustive]`: build it with [`Series::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = Series::new("Orders", vec![ChartPoint::new("Mon", 3.0)]);
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = Series { name: String::new(), points: Vec::new() };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Series {
     pub name: String,
     pub points: Vec<ChartPoint>,
 }
 
+impl Series {
+    /// A named series of points.
+    pub fn new(name: impl Into<String>, points: Vec<ChartPoint>) -> Self {
+        Self {
+            name: name.into(),
+            points,
+        }
+    }
+}
+
 /// X/Y data point. X is a string for flexible labeling.
+///
+/// `#[non_exhaustive]`: build it with [`ChartPoint::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = ChartPoint::new("Mon", 3.0);
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = ChartPoint { x: String::new(), y: 0.0 };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ChartPoint {
     pub x: String,
     pub y: f64,
+}
+
+impl ChartPoint {
+    /// One point: `x` is its label (a date, a category), `y` its value.
+    pub fn new(x: impl Into<String>, y: f64) -> Self {
+        Self { x: x.into(), y }
+    }
 }
 
 /// `skip_serializing_if` for a flag that is only on the wire when it is on.
@@ -392,9 +477,23 @@ fn is_false(flag: &bool) -> bool {
 
 /// Line chart payload.
 ///
-/// Build it with a struct literal and `..Default::default()` for the fields you do not set, so
+/// Build it with [`LinePayload::new`] and the chained setters. It is `#[non_exhaustive]`, so
 /// the next optional field costs your widget nothing.
+///
+/// `#[non_exhaustive]`: build it with [`LinePayload::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = LinePayload::new(vec![]).x_type("date").area();
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = LinePayload { ..Default::default() };
+/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LinePayload {
     pub series: Vec<Series>,
     /// Describes what `x` represents; e.g. "date", "category".
@@ -405,6 +504,20 @@ pub struct LinePayload {
 }
 
 impl LinePayload {
+    /// A line chart of `series`. Say what `x` is with [`Self::x_type`].
+    pub fn new(series: Vec<Series>) -> Self {
+        Self {
+            series,
+            ..Self::default()
+        }
+    }
+
+    /// What `x` represents: `"date"`, `"category"`.
+    pub fn x_type(mut self, x_type: impl Into<String>) -> Self {
+        self.x_type = x_type.into();
+        self
+    }
+
     /// Draw the line as an area chart.
     pub fn area(mut self) -> Self {
         self.area = true;
@@ -414,8 +527,22 @@ impl LinePayload {
 
 /// Bar chart payload (same shape as Line).
 ///
-/// Build it with a struct literal and `..Default::default()` for the fields you do not set.
+/// Build it with [`BarPayload::new`] and the chained setters. It is `#[non_exhaustive]`.
+///
+/// `#[non_exhaustive]`: build it with [`BarPayload::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = BarPayload::new(vec![]).x_type("category").horizontal();
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = BarPayload { ..Default::default() };
+/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct BarPayload {
     pub series: Vec<Series>,
     pub x_type: String,
@@ -432,6 +559,20 @@ pub struct BarPayload {
 }
 
 impl BarPayload {
+    /// A bar chart of `series`. Say what `x` is with [`Self::x_type`].
+    pub fn new(series: Vec<Series>) -> Self {
+        Self {
+            series,
+            ..Self::default()
+        }
+    }
+
+    /// What `x` represents: `"date"`, `"category"`.
+    pub fn x_type(mut self, x_type: impl Into<String>) -> Self {
+        self.x_type = x_type.into();
+        self
+    }
+
     /// Draw the bars sideways.
     pub fn horizontal(mut self) -> Self {
         self.horizontal = true;
@@ -452,7 +593,21 @@ impl BarPayload {
 }
 
 /// One slice of a donut chart.
+///
+/// `#[non_exhaustive]`: build it with [`DonutSlice::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = DonutSlice::new("Paid", 12.0).color("#16a34a");
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = DonutSlice { label: String::new(), value: 0.0, color: None };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DonutSlice {
     pub label: String,
     pub value: f64,
@@ -460,6 +615,23 @@ pub struct DonutSlice {
     /// `None` falls back to the chart's default palette.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+}
+
+impl DonutSlice {
+    /// One slice: its label and its value. The chart works out each slice's share.
+    pub fn new(label: impl Into<String>, value: f64) -> Self {
+        Self {
+            label: label.into(),
+            value,
+            color: None,
+        }
+    }
+
+    /// An explicit color (CSS hex / rgb / token name) instead of the chart's palette.
+    pub fn color(mut self, color: impl Into<String>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
 }
 
 /// Donut chart payload — categorical breakdown summing to 100%.
@@ -490,7 +662,21 @@ impl DonutPayload {
 }
 
 /// One arc of a [`RadialPayload`] gauge — a labeled 0–100% value.
+///
+/// `#[non_exhaustive]`: build it with [`RadialTrack::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = RadialTrack::new("Quota", 73.0).color("#2563eb");
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = RadialTrack { label: String::new(), value: 0.0, color: None };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RadialTrack {
     pub label: String,
     /// Percent in `[0, 100]`. The `RadialPayload` constructors clamp
@@ -500,6 +686,24 @@ pub struct RadialTrack {
     /// `None` falls back to the chart's default palette.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+}
+
+impl RadialTrack {
+    /// One arc: its label and its percent. The value is kept as given; the
+    /// [`RadialPayload`] constructors are what clamp it into `[0, 100]`.
+    pub fn new(label: impl Into<String>, value: f64) -> Self {
+        Self {
+            label: label.into(),
+            value,
+            color: None,
+        }
+    }
+
+    /// An explicit arc color (CSS hex / rgb / token name) instead of the chart's palette.
+    pub fn color(mut self, color: impl Into<String>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
 }
 
 /// Radial gauge payload — one or more 0–100% tracks rendered as
@@ -631,7 +835,21 @@ fn clamp_percent(v: f64) -> f64 {
 }
 
 /// One cell in a [`HeatmapRow`] — an x-axis bucket and its magnitude.
+///
+/// `#[non_exhaustive]`: build it with [`HeatmapCell::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = HeatmapCell::new("09", 4.0);
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = HeatmapCell { x: String::new(), y: 0.0 };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct HeatmapCell {
     /// X-axis label for this cell (e.g. an hour `"09"`, a month `"Mar"`).
     pub x: String,
@@ -639,12 +857,43 @@ pub struct HeatmapCell {
     pub y: f64,
 }
 
+impl HeatmapCell {
+    /// One cell: its x-axis label and the value that colors it.
+    pub fn new(x: impl Into<String>, y: f64) -> Self {
+        Self { x: x.into(), y }
+    }
+}
+
 /// One row (series) of a [`HeatmapPayload`] — a label plus its cells
 /// across the shared x-axis.
+///
+/// `#[non_exhaustive]`: build it with [`HeatmapRow::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = HeatmapRow::new("Mon", vec![HeatmapCell::new("09", 4.0)]);
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = HeatmapRow { name: String::new(), cells: Vec::new() };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct HeatmapRow {
     pub name: String,
     pub cells: Vec<HeatmapCell>,
+}
+
+impl HeatmapRow {
+    /// One row: its label and its cells across the shared x-axis.
+    pub fn new(name: impl Into<String>, cells: Vec<HeatmapCell>) -> Self {
+        Self {
+            name: name.into(),
+            cells,
+        }
+    }
 }
 
 /// Heatmap payload — a 2-D grid of cells colored by magnitude
@@ -712,7 +961,21 @@ impl HeatmapPayload {
 }
 
 /// One row of a [`ProgressPayload`] — a labeled horizontal bar.
+///
+/// `#[non_exhaustive]`: build it with [`ProgressItem::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = ProgressItem::new("Pro", "48,200", 100.0).color("#2563eb");
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = ProgressItem { label: String::new(), display: String::new(), percent: 0.0, color: None };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ProgressItem {
     pub label: String,
     /// Pre-formatted value shown at the right of the row (the
@@ -725,6 +988,25 @@ pub struct ProgressItem {
     /// Optional explicit bar color (CSS hex / rgb / token name).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+}
+
+impl ProgressItem {
+    /// One bar: its label, the text shown at its right (taken verbatim), and how full it is,
+    /// `0` to `100`.
+    pub fn new(label: impl Into<String>, display: impl Into<String>, percent: f64) -> Self {
+        Self {
+            label: label.into(),
+            display: display.into(),
+            percent,
+            color: None,
+        }
+    }
+
+    /// An explicit bar color (CSS hex / rgb / token name).
+    pub fn color(mut self, color: impl Into<String>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
 }
 
 /// Progress-bar list payload — a ranked set of labeled horizontal bars,
@@ -937,7 +1219,21 @@ impl TablePayload {
 }
 
 /// One item in an activity feed.
+///
+/// `#[non_exhaustive]`: build it with [`FeedItem::new`] and the chained setters, so a field added
+/// later breaks nobody. A struct literal of it outside `umbral-admin` does not compile:
+///
+/// ```
+/// # use umbral_admin::*;
+/// let _ = FeedItem::new("ada", "created", "note #2", "2026-12-23T10:00:00Z").object_link("/admin/notes/2");
+/// ```
+///
+/// ```compile_fail,E0639
+/// # use umbral_admin::*;
+/// let _ = FeedItem { actor: String::new(), verb: String::new(), object: String::new(), object_link: None, at: String::new() };
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FeedItem {
     /// Who did it. An empty string means nobody did: a background job, the CLI, a
     /// migration. The client draws its own "No user" for it, so the wording is in one
@@ -947,6 +1243,31 @@ pub struct FeedItem {
     pub object: String,
     pub object_link: Option<String>,
     pub at: String,
+}
+
+impl FeedItem {
+    /// One entry: who did it (empty for nobody: a job, the CLI), what they did, to what, and
+    /// when (the string is shown as given).
+    pub fn new(
+        actor: impl Into<String>,
+        verb: impl Into<String>,
+        object: impl Into<String>,
+        at: impl Into<String>,
+    ) -> Self {
+        Self {
+            actor: actor.into(),
+            verb: verb.into(),
+            object: object.into(),
+            object_link: None,
+            at: at.into(),
+        }
+    }
+
+    /// Make the object a link to a local path.
+    pub fn object_link(mut self, link: impl Into<String>) -> Self {
+        self.object_link = Some(link.into());
+        self
+    }
 }
 
 /// Activity feed payload.
@@ -2077,6 +2398,123 @@ mod tests {
             .map(|c| c["kind"].as_str().expect("kind"))
             .collect();
         assert_eq!(kinds, ["text", "status", "money"]);
+    }
+}
+
+#[cfg(test)]
+mod payload_constructor_tests {
+    //! The payload types a widget's data is built from are `#[non_exhaustive]` and built with
+    //! `new` + setters. What goes on the wire is what the struct literal used to put there, so
+    //! nothing the client reads changed: these pin each type's JSON, with and without its
+    //! optional parts.
+    use super::*;
+    use serde_json::json;
+
+    fn wire<T: Serialize>(value: &T) -> serde_json::Value {
+        serde_json::to_value(value).expect("serialize")
+    }
+
+    #[test]
+    fn line_and_bar_charts_read_on_the_wire_as_their_literals_did() {
+        let series = || vec![Series::new("Orders", vec![ChartPoint::new("Mon", 3.0)])];
+        let points = json!([{ "name": "Orders", "points": [{ "x": "Mon", "y": 3.0 }] }]);
+
+        assert_eq!(
+            wire(&LinePayload::new(series()).x_type("date")),
+            json!({ "series": points, "x_type": "date" }),
+            "`area` is left out when it is off"
+        );
+        assert_eq!(
+            wire(&LinePayload::new(series()).x_type("date").area()),
+            json!({ "series": points, "x_type": "date", "area": true })
+        );
+        assert_eq!(
+            wire(&BarPayload::new(series())),
+            json!({ "series": points, "x_type": "" }),
+            "an unset x_type is the empty string, as `..Default::default()` left it"
+        );
+        assert_eq!(
+            wire(
+                &BarPayload::new(series())
+                    .x_type("category")
+                    .horizontal()
+                    .view_all_url("/admin/orders")
+                    .view_all_label("All orders")
+            ),
+            json!({
+                "series": points,
+                "x_type": "category",
+                "horizontal": true,
+                "view_all_url": "/admin/orders",
+                "view_all_label": "All orders",
+            })
+        );
+    }
+
+    #[test]
+    fn a_kpi_reads_on_the_wire_as_its_literal_did() {
+        assert_eq!(
+            wire(&KpiPayload::new("9")),
+            json!({ "value": "9", "unit": null, "delta": null, "sparkline": null })
+        );
+        assert_eq!(
+            wire(
+                &KpiPayload::new("42")
+                    .unit("rows")
+                    .delta(-5.5)
+                    .sparkline([1.0, 2.0])
+            ),
+            json!({ "value": "42", "unit": "rows", "delta": -5.5, "sparkline": [1.0, 2.0] })
+        );
+    }
+
+    #[test]
+    fn a_feed_item_reads_on_the_wire_as_its_literal_did() {
+        let item = FeedItem::new("ada", "created", "note #2", "2026-12-23T10:00:00Z");
+        assert_eq!(
+            wire(&item),
+            json!({
+                "actor": "ada", "verb": "created", "object": "note #2",
+                "object_link": null, "at": "2026-12-23T10:00:00Z",
+            })
+        );
+        assert_eq!(
+            wire(&item.object_link("/admin/notes/2"))["object_link"],
+            json!("/admin/notes/2")
+        );
+    }
+
+    #[test]
+    fn the_parts_of_a_donut_radial_heatmap_and_progress_read_on_the_wire_as_their_literals_did() {
+        // An unset color is left out, not `null`.
+        assert_eq!(
+            wire(&DonutSlice::new("Paid", 12.0)),
+            json!({ "label": "Paid", "value": 12.0 })
+        );
+        assert_eq!(
+            wire(&DonutSlice::new("Paid", 12.0).color("#16a34a")),
+            json!({ "label": "Paid", "value": 12.0, "color": "#16a34a" })
+        );
+        assert_eq!(
+            wire(&RadialTrack::new("Quota", 73.0)),
+            json!({ "label": "Quota", "value": 73.0 })
+        );
+        assert_eq!(
+            wire(&RadialTrack::new("Quota", 73.0).color("#2563eb")),
+            json!({ "label": "Quota", "value": 73.0, "color": "#2563eb" })
+        );
+        assert_eq!(
+            wire(&HeatmapRow::new("Mon", vec![HeatmapCell::new("09", 4.0)])),
+            json!({ "name": "Mon", "cells": [{ "x": "09", "y": 4.0 }] })
+        );
+        assert_eq!(
+            wire(&ProgressItem::new("Pro", "48,200", 100.0)),
+            json!({ "label": "Pro", "display": "48,200", "percent": 100.0 })
+        );
+        assert_eq!(
+            wire(&ProgressItem::new("Pro", "48,200", 100.0).color("#2563eb")),
+            json!({ "label": "Pro", "display": "48,200", "percent": 100.0, "color": "#2563eb" })
+        );
     }
 }
 

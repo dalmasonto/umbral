@@ -51,12 +51,7 @@ fn tiny_kpi(key: &'static str) -> Widget {
         default_period: None,
         filters: Vec::new(),
         data: WidgetDataFn::new(|_user| async move {
-            WidgetPayload::Kpi(KpiPayload {
-                value: "42".to_string(),
-                unit: Some("units".to_string()),
-                delta: None,
-                sparkline: None,
-            })
+            WidgetPayload::Kpi(KpiPayload::new("42").unit("units"))
         }),
     }
 }
@@ -70,14 +65,7 @@ fn tiny_kpi_permissioned(key: &'static str, perm: &'static str) -> Widget {
         permission: Some(perm),
         default_period: None,
         filters: Vec::new(),
-        data: WidgetDataFn::new(|_user| async move {
-            WidgetPayload::Kpi(KpiPayload {
-                value: "99".to_string(),
-                unit: None,
-                delta: None,
-                sparkline: None,
-            })
-        }),
+        data: WidgetDataFn::new(|_user| async move { WidgetPayload::Kpi(KpiPayload::new("99")) }),
     }
 }
 
