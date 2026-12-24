@@ -602,6 +602,25 @@ const INLINE_INPUTS_KEEP_WIDTH = `(() => {
   return problems;
 })()`;
 
+/**
+ * The pager on a phone (PG1): Previous, "Page 3 of 8", Next, with no numbered buttons, all inside the window. With 8 pages the numbered row alone was
+ * 437px in a 390px window and Next was out of reach.
+ */
+const PAGER_IS_COMPACT = `(() => {
+  const nav = document.querySelector("nav[aria-label=pagination]");
+  if (!nav) return ["no pager on the list"];
+  const problems = [];
+  const text = nav.textContent.replace(/\\s+/g, " ").trim();
+  if (!/Page 3 of 8/.test(text)) problems.push("the pager does not read 'Page 3 of 8': " + JSON.stringify(text));
+  if ([...nav.querySelectorAll("button")].some((b) => /^Page \\d+$/.test(b.getAttribute("aria-label") ?? ""))) problems.push("numbered page buttons on a phone");
+  for (const name of ["Previous page", "Next page"]) {
+    const button = nav.querySelector("button[aria-label='" + name + "']");
+    if (!button) problems.push("no " + name + " button");
+    else if (button.getBoundingClientRect().right > window.innerWidth) problems.push(name + " is out of the window: right edge " + Math.round(button.getBoundingClientRect().right) + "px of " + window.innerWidth + "px");
+  }
+  return problems;
+})()`;
+
 const SCREENS = [
   // Tall, so every tile is on screen (and in the screenshot) at once.
   { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT, TEXT_COLUMNS_SHARE_BY_NEED, TAB_TITLE("Dashboard · umbral admin"), DASHBOARD_GRID_STEPS] },
@@ -640,8 +659,9 @@ const SCREENS = [
   // The sheet is 461px wide in a 768px window: too narrow for the name beside four controls, though the window is not a phone's.
   { name: "the record sheet's header at 768px (SH1, the sheet's own width)", path: "/admin/app/models/cpost?record=2", viewport: [768, 900], steps: [wait(2800)], checks: [SHEET_TITLE_NOT_CUT] },
   // `cpost` record 3 carries an inline (the contract's `cfolderfile`: a caption, a file) with a number column added, edited on a phone.
-  // The pager of a list with several pages (rows per page, then the page buttons) did not wrap: 427px of content in a 380px window at 390px.
-  { name: "a list's pager on a phone", path: "/admin/app/models/cpost", viewport: [390, 900], steps: [wait(2500)], checks: [PAGE_NO_SIDEWAYS] },
+  // The pager of a list with several pages (rows per page, then the page buttons) did not wrap: 427px of content in a 380px window at 390px; then with 8
+  // pages "Previous 1 2 3 4 5 … 8 Next" alone was 437px (PG1). Page 3 of the mock's 8 pages (`?page=3`, see the list route) is the widest case it draws.
+  { name: "a list's pager on a phone, with 8 pages (PG1)", path: "/admin/app/models/cpost?page=3", viewport: [390, 900], steps: [wait(2500)], checks: [PAGE_NO_SIDEWAYS, PAGER_IS_COMPACT] },
   { name: "an inline's inputs on a phone (IN4)", path: "/admin/app/models/cpost?record=3&mode=edit", viewport: [390, 900], steps: [wait(2800)], checks: [PAGE_NO_SIDEWAYS, INLINE_INPUTS_KEEP_WIDTH] },
   { name: "a record's history times stay on one line (HS2)", path: "/admin/app/models/cpost?record=2&mode=history", steps: [wait(2800)], checks: [HISTORY_TIMES_ONE_LINE] },
   { name: "values that are neither a file nor a link", path: "/admin/app/models/cprofile?record=3&mode=edit", steps: [wait(2800)], checks: [INVALID_VALUE_IS_TEXT] },
@@ -694,7 +714,10 @@ function serve(dist) {
       if (api === "/models/cpost") {
         const list = fixture("list.page_1");
         const rows = list.rows.filter((row) => !mock.deleted.has(String(row.id)));
-        return json(res, 200, { ...list, rows, page: { ...list.page, total: list.page.total - mock.deleted.size } });
+        // `?page=3` is a list of 192 rows in 8 pages, for the pager's widest case on a phone; the rows are the same.
+        const third = new URL(req.url ?? "/", "http://mock").searchParams.get("page") === "3";
+        const page = third ? { page: 3, page_size: 25, total: 192, total_pages: 8 } : { ...list.page, total: list.page.total - mock.deleted.size };
+        return json(res, 200, { ...list, rows, page });
       }
       if (api === "/models/cpost/1") return json(res, 200, fixture("record.detail"));
       if (api === "/models/cpost/1/history") return json(res, 200, fixture("history"));

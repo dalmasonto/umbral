@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelAction } from "@/lib/api-types";
-import { envelope, json, listPayload, listRequests, modelSchema, postServer, renderApp } from "@/__tests__/harness";
+import { envelope, json, listPayload, listRequests, modelSchema, postServer, renderApp, setNarrowViewport } from "@/__tests__/harness";
 
 const action = (key: string, over: Partial<ModelAction> = {}): ModelAction => ({
   key,
@@ -188,6 +188,93 @@ describe("asking first", () => {
     await openMenu("Hello world");
     await userEvent.click(await screen.findByRole("menuitem", { name: "Archive" }));
     expect(within(await screen.findByRole("alertdialog")).getByText(/Archive this post and hide it from readers\?/)).toBeInTheDocument();
+  });
+});
+
+describe("closing a confirmation gives the focus back (FC1)", () => {
+  const ask = async (opener: () => Promise<void>) => {
+    await opener();
+    return within(await screen.findByRole("alertdialog"));
+  };
+
+  it("from the bulk bar: Cancel, and Escape, put the focus back on the button that asked", async () => {
+    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    await table();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select Hello world" }));
+    const bar = await screen.findByRole("toolbar");
+    const delete1 = within(bar).getByRole("button", { name: "Delete" });
+
+    const dialog = await ask(() => userEvent.click(delete1));
+    await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(within(await screen.findByRole("toolbar")).getByRole("button", { name: "Delete" })).toHaveFocus();
+
+    // By keyboard alone: Enter on the button opens it, Escape closes it, and the focus is where it was.
+    within(screen.getByRole("toolbar")).getByRole("button", { name: "Delete" }).focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("alertdialog");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(within(screen.getByRole("toolbar")).getByRole("button", { name: "Delete" })).toHaveFocus();
+  });
+
+  it("from a row's menu: the focus goes back to that row's \"Actions for\" button, not to the menu item that is gone", async () => {
+    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    await table();
+    await openMenu("Hello world");
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Actions for Hello world" })).toHaveFocus());
+  });
+});
+
+describe("tick boxes are drawn only when something can be done to several rows (MF4)", () => {
+  // A read-only model (the framework's own media ledger), or a person who may only view: the only action is View, which is for one row.
+  const readOnly = () =>
+    postServer(
+      () => json(200, listPayload({ row_actions: { "1": ["view"], "2": ["view"] } })),
+      modelSchema({ perms: { view: true, add: false, change: false, delete: false }, actions: [action("view", { scope: "row", builtin: true })] }),
+    );
+
+  it("a list whose only action is for one row has no tick boxes, in the table or in the cards, and its rows still open", async () => {
+    renderApp({ api: readOnly(), entries: ["/staff/app/models/post"] });
+    const table = await screen.findByRole("table", { name: "Posts" });
+    expect(within(table).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
+    await userEvent.click(within(table).getByRole("link", { name: "Hello world" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("the same on a phone, where each row is a card", async () => {
+    const restore = setNarrowViewport();
+    try {
+      renderApp({ api: readOnly(), entries: ["/staff/app/models/post"] });
+      const cards = await screen.findByRole("list", { name: "Posts" });
+      expect(within(cards).getAllByRole("listitem").length).toBeGreaterThan(0);
+      expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("control: one action that applies to several rows brings the tick boxes back, in both layouts", async () => {
+    const withExport = () =>
+      postServer(() => json(200, listPayload({ row_actions: { "1": ["view"], "2": ["view"] } })), modelSchema({ actions: [action("view", { scope: "row", builtin: true }), action("export", { scope: "bulk" })] }));
+    const wide = renderApp({ api: withExport(), entries: ["/staff/app/models/post"] });
+    const table = await screen.findByRole("table", { name: "Posts" });
+    expect(within(table).getByRole("checkbox", { name: "Select all rows on this page" })).toBeInTheDocument();
+    expect(within(table).getByRole("checkbox", { name: "Select Hello world" })).toBeInTheDocument();
+    wide.unmount();
+
+    const restore = setNarrowViewport();
+    try {
+      renderApp({ api: withExport(), entries: ["/staff/app/models/post"] });
+      await screen.findByRole("list", { name: "Posts" });
+      expect(screen.getByRole("checkbox", { name: "Select Hello world" })).toBeInTheDocument();
+    } finally {
+      restore();
+    }
   });
 });
 

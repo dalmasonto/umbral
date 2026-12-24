@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
+import type { ModelAction } from "@/lib/api-types";
 import { bootstrapPayload, envelope, json, listPayload, listRequests, modelSchema, postServer, renderApp } from "@/__tests__/harness";
 
 afterEach(() => window.localStorage.clear());
@@ -323,9 +324,12 @@ describe("searching, filtering, sorting and paging all go through the URL", () =
 describe("selecting", () => {
   const manyRows = () =>
     json(200, listPayload({ page: { page: 1, page_size: 25, total: 2814, total_pages: 113 } }));
+  // Tick boxes are drawn only when some action applies to several rows (MF4): the server always sends the built-in Delete for a model that can be edited.
+  const bulkDelete: ModelAction = { key: "delete", label: "Delete", icon: null, variant: "danger", scope: "both", confirm: null, requires_confirm: false, permission: null, builtin: true };
+  const deletable = () => modelSchema({ actions: [bulkDelete] });
 
   it("ticking the page offers to select every match, and clearing it goes back to the page", async () => {
-    renderApp({ api: postServer(manyRows), entries: [open()] });
+    renderApp({ api: postServer(manyRows, deletable()), entries: [open()] });
     await findTable();
 
     await userEvent.click(screen.getByRole("checkbox", { name: "Select all rows on this page" }));
@@ -340,7 +344,7 @@ describe("selecting", () => {
   });
 
   it("a new search starts a new selection", async () => {
-    renderApp({ api: postServer(), entries: [open()] });
+    renderApp({ api: postServer(undefined, deletable()), entries: [open()] });
     await findTable();
     await userEvent.click(screen.getByRole("checkbox", { name: "Select Hello world" }));
     expect(screen.getByRole("checkbox", { name: "Select Hello world" })).toBeChecked();
@@ -350,7 +354,7 @@ describe("selecting", () => {
   });
 
   it("no banner when the whole result already fits on the page", async () => {
-    renderApp({ api: postServer(), entries: [open()] });
+    renderApp({ api: postServer(undefined, deletable()), entries: [open()] });
     await findTable();
     await userEvent.click(screen.getByRole("checkbox", { name: "Select all rows on this page" }));
     expect(screen.queryByRole("status")).not.toBeInTheDocument();

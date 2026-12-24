@@ -20,6 +20,11 @@ export interface DataTableProps {
   rows: Row[];
   pk: string;
   selection: Selection;
+  /**
+   * Whether rows can be ticked. A list offers it only when there is something to do to several rows at once (`bulkActionsFor`): a read-only
+   * model, or a person who may only view, would get tick boxes that lead to a bar offering "Clear". Defaults to true.
+   */
+  selectable?: boolean;
   sort: SortState;
   /** Asked for the next sort of a column; the table does not sort, the server does. */
   onSort: (key: string) => void;
@@ -58,19 +63,22 @@ function SortIcon({ active, order }: { active: boolean; order: "asc" | "desc" })
 /** Below `md` a row is a card: the same checkbox and actions menu, the first column as its title, one choice as a badge, then a few details. */
 function CardList(props: DataTableProps & { pageSelected: boolean; someSelected: boolean; onOpenRow: (row: Row) => (event: MouseEvent) => void; onKeyRow: (row: Row) => (event: KeyboardEvent) => void }) {
   const { columns, rows, pk, selection, stale, activeId, caption } = props;
+  const selectable = props.selectable ?? true;
   const [first, ...others] = columns;
   const badge = others.find((column) => column.kind === "select");
   const details = others.filter((column) => column !== badge && column.kind !== "json").slice(0, 4);
   return (
     <div className={cn("transition-opacity", stale && "opacity-60")} aria-busy={stale || undefined}>
-      <label className="flex items-center gap-2.5 bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground">
-        <Checkbox
-          aria-label="Select all rows on this page"
-          checked={props.pageSelected ? true : props.someSelected ? "indeterminate" : false}
-          onCheckedChange={() => props.onTogglePage()}
-        />
-        {caption}
-      </label>
+      {selectable && (
+        <label className="flex items-center gap-2.5 bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground">
+          <Checkbox
+            aria-label="Select all rows on this page"
+            checked={props.pageSelected ? true : props.someSelected ? "indeterminate" : false}
+            onCheckedChange={() => props.onTogglePage()}
+          />
+          {caption}
+        </label>
+      )}
       <ul aria-label={caption}>
         {rows.map((row) => {
           const id = String(row[pk]);
@@ -95,7 +103,7 @@ function CardList(props: DataTableProps & { pageSelected: boolean; someSelected:
               )}
             >
               <div className="flex items-center gap-2.5">
-                <Checkbox aria-label={`Select ${props.rowLabel(row)}`} checked={selected} onCheckedChange={() => props.onToggleRow(id)} />
+                {selectable && <Checkbox aria-label={`Select ${props.rowLabel(row)}`} checked={selected} onCheckedChange={() => props.onToggleRow(id)} />}
                 <div className="min-w-0 flex-1 text-sm font-medium">
                   {link ? (
                     <Link to={href} data-row-name className={TEXT_LINK}>
@@ -109,7 +117,7 @@ function CardList(props: DataTableProps & { pageSelected: boolean; someSelected:
                 {props.renderRowActions?.(row)}
               </div>
               {details.length > 0 && (
-                <dl className="grid grid-cols-2 gap-x-3 gap-y-1 pl-6 text-xs">
+                <dl className={cn("grid grid-cols-2 gap-x-3 gap-y-1 text-xs", selectable && "pl-6")}>
                   {details.map((column) => (
                     <div key={column.key} className="min-w-0">
                       <dt className="text-muted-foreground">{column.label}</dt>
@@ -143,6 +151,9 @@ export const ACTIONS_WIDTH = "w-20 min-w-20 max-w-20";
 
 export function DataTable(props: DataTableProps) {
   const { columns, rows, pk, selection, sort, density, stale, activeId, caption } = props;
+  const selectable = props.selectable ?? true;
+  // The first column is pinned after the checkbox column (40px), or at the edge when there is none.
+  const firstLeft = selectable ? "left-10" : "left-0";
   const wide = useMediaQuery(MD_UP);
   const pageSelected = props.pageIds.length > 0 && props.pageIds.every((id) => isSelected(selection, id));
   const someSelected = !pageSelected && props.pageIds.some((id) => isSelected(selection, id));
@@ -176,19 +187,21 @@ export function DataTable(props: DataTableProps) {
         <caption className="sr-only">{caption}</caption>
         <TableHeader>
           <TableRow className="group/row hover:bg-transparent">
-            <TableHead className={cn(CHECKBOX_WIDTH, "sticky left-0 z-10 bg-card")}>
-              <Checkbox
-                aria-label="Select all rows on this page"
-                checked={pageSelected ? true : someSelected ? "indeterminate" : false}
-                onCheckedChange={() => props.onTogglePage()}
-              />
-            </TableHead>
+            {selectable && (
+              <TableHead className={cn(CHECKBOX_WIDTH, "sticky left-0 z-10 bg-card")}>
+                <Checkbox
+                  aria-label="Select all rows on this page"
+                  checked={pageSelected ? true : someSelected ? "indeterminate" : false}
+                  onCheckedChange={() => props.onTogglePage()}
+                />
+              </TableHead>
+            )}
             {columns.map((column, index) => {
               const active = sort.key === column.key;
               return (
                 <TableHead
                   key={column.key}
-                  className={cn("whitespace-nowrap", ALIGN[column.align], index === 0 && cn("sticky left-10 z-10 bg-card", edges.start && "border-r border-border"))}
+                  className={cn("whitespace-nowrap", ALIGN[column.align], index === 0 && cn("sticky z-10 bg-card", firstLeft, edges.start && "border-r border-border"))}
                   aria-sort={active ? (sort.order === "asc" ? "ascending" : "descending") : column.sortable ? "none" : undefined}
                 >
                   {column.sortable ? (
@@ -233,19 +246,21 @@ export function DataTable(props: DataTableProps) {
                 onClick={openFromClick(row)}
                 onKeyDown={openFromKey(row)}
               >
-                <TableCell className={cn(cellPad, CHECKBOX_WIDTH, PINNED, "left-0")}>
-                  <Checkbox
-                    aria-label={`Select ${props.rowLabel(row)}`}
-                    checked={selected}
-                    onCheckedChange={() => props.onToggleRow(id)}
-                  />
-                </TableCell>
+                {selectable && (
+                  <TableCell className={cn(cellPad, CHECKBOX_WIDTH, PINNED, "left-0")}>
+                    <Checkbox
+                      aria-label={`Select ${props.rowLabel(row)}`}
+                      checked={selected}
+                      onCheckedChange={() => props.onToggleRow(id)}
+                    />
+                  </TableCell>
+                )}
                 {columns.map((column, index) => {
                   const content = props.renderCell(row, column);
                   const href = props.rowHref?.(row);
                   const wrap = index === 0 && href !== undefined && LINKABLE_KINDS.has(column.kind) && row[column.key] != null;
                   return (
-                    <TableCell key={column.key} className={cn(cellPad, ALIGN[column.align], index === 0 && cn(PINNED, "left-10", edges.start && "border-r border-border"))}>
+                    <TableCell key={column.key} className={cn(cellPad, ALIGN[column.align], index === 0 && cn(PINNED, firstLeft, edges.start && "border-r border-border"))}>
                       {wrap ? (
                         <Link to={href} data-row-name className={cn(TEXT_LINK, "font-medium")}>
                           {content}
