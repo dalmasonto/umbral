@@ -327,6 +327,10 @@ impl Plugin for OAuthPlugin {
         "oauth"
     }
 
+    fn title(&self) -> String {
+        "OAuth".to_string()
+    }
+
     /// Depends on `auth` and `sessions`.
     ///
     /// `auth`: the `SocialAccount.user` FK targets `auth_user`, so the auth

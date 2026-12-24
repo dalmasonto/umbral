@@ -26,7 +26,6 @@ use umbral::web::{HeaderMap, Json};
 
 use super::error::ApiError;
 use super::gate;
-use super::labels;
 use crate::AdminState;
 use crate::discovery::discover_models;
 use crate::permcheck::{self, AdminPerms};
@@ -130,7 +129,7 @@ pub(crate) async fn nav(
                     model
                 })
                 .collect();
-            json!({ "plugin": owner, "label": labels::plugin_title(owner), "models": models })
+            json!({ "plugin": owner, "label": umbral::migrate::plugin_title(owner), "models": models })
         })
         .collect();
 

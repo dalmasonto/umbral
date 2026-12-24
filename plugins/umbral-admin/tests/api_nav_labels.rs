@@ -1,10 +1,10 @@
 //! What the sidebar calls things: a plugin's group, and a model nobody labelled.
 //!
-//! A plugin has a key, not a title, so its group is the key as a title; a model
-//! is its display name as a plural in sentence case. Both come from ONE function
-//! each (`labels::plugin_title`, `labels::model_label`), so the sidebar, the
-//! record page's reverse relations and the System plugins page cannot name the
-//! same thing differently. Registering a model to configure it does not rename
+//! A plugin states its own title (`Plugin::title`), the key in title case unless it
+//! says otherwise; a model is its display name as a plural in sentence case. Each comes
+//! from ONE function (`umbral::migrate::plugin_title`, `labels::model_label`), so the
+//! sidebar, the record page's reverse relations and the System plugins page cannot name
+//! the same thing differently. Registering a model to configure it does not rename
 //! it, and an explicit `label` always wins.
 
 #![allow(dead_code)]
@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::OnceCell;
 
+use umbral::migrate::ModelMeta;
+use umbral::plugin::Plugin;
 use umbral_admin::{AdminModel, AdminPlugin};
 use umbral_auth::{AuthPlugin, AuthUser};
 use umbral_sessions::SessionsPlugin;
@@ -74,6 +76,34 @@ struct NlPinned {
     name: String,
 }
 
+/// Owned by [`NlTitled`], which is not an admin registration: the sidebar finds it by
+/// discovery and groups it under its plugin.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "nlowned")]
+struct NlOwned {
+    id: i64,
+    #[umbral(string)]
+    name: String,
+}
+
+/// A plugin whose key reads wrong in title case (`nltitled` would be "Nltitled"), so it
+/// states how it is written.
+struct NlTitled;
+
+impl Plugin for NlTitled {
+    fn name(&self) -> &'static str {
+        "nltitled"
+    }
+
+    fn title(&self) -> String {
+        "NL titled".to_string()
+    }
+
+    fn models(&self) -> Vec<ModelMeta> {
+        vec![ModelMeta::for_::<NlOwned>()]
+    }
+}
+
 struct Fixture {
     router: axum::Router,
     staff: Browser,
@@ -90,6 +120,7 @@ async fn boot() -> &'static Fixture {
             .database("default", pool)
             .plugin(AuthPlugin::<AuthUser>::default())
             .plugin(SessionsPlugin::default().without_auto_layer())
+            .plugin(NlTitled)
             .plugin(
                 AdminPlugin::default()
                     .register(AdminModel::new("nlorderline").list_display(&["note"]))
@@ -185,4 +216,26 @@ async fn a_plugins_group_is_titled_from_its_key() {
     assert_eq!(group(&nav, "auth")["label"], "Auth");
     // The key stays the key: it is what a client matches on.
     assert_eq!(group(&nav, "app")["plugin"], "app");
+}
+
+/// A plugin that states a title is grouped under it, and the System plugins page writes the
+/// same plugin the same way: one function answers for both, so they cannot drift.
+#[tokio::test]
+async fn a_plugin_that_states_its_title_is_grouped_and_listed_under_it() {
+    let f = boot().await;
+    let nav = nav().await;
+
+    assert_eq!(group(&nav, "nltitled")["label"], "NL titled");
+    // The key stays the key: it is what a client matches on.
+    assert_eq!(group(&nav, "nltitled")["plugin"], "nltitled");
+
+    let plugins = f.staff.get(&f.router, "/admin/api/system/plugins").await;
+    assert_eq!(plugins.status.as_u16(), 200, "body: {}", plugins.raw);
+    let row = plugins.body["plugins"]
+        .as_array()
+        .expect("plugins")
+        .iter()
+        .find(|p| p["name"] == "nltitled")
+        .unwrap_or_else(|| panic!("no `nltitled` row in {}", plugins.raw));
+    assert_eq!(row["title"], "NL titled");
 }

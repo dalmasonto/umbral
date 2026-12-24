@@ -5,15 +5,20 @@ import type { MigrationCounts, PluginInfo, PluginsPayload } from "@/lib/api-type
 import { superuserBootstrap, envelope, json, renderApp, signedInServer } from "@/__tests__/harness";
 
 const counts = (over: Partial<MigrationCounts> = {}): MigrationCounts => ({ applied: 0, pending: 0, out_of_order: 0, applied_but_missing: 0, ...over });
-const plugin = (over: Partial<PluginInfo> = {}): PluginInfo => ({
-  name: "auth",
-  order: 1,
-  depends_on: [],
-  models: [{ table: "auth_user", label: "Users" }],
-  commands: [],
-  migrations: { counts: counts({ applied: 2 }), entries: [{ name: "0001_initial", status: "applied" }, { name: "0002_user_flags", status: "applied" }] },
-  ...over,
-});
+// The title is the key in title case unless the plugin states a spelling, which is what the server sends (`plugin_title`).
+const plugin = (over: Partial<PluginInfo> = {}): PluginInfo => {
+  const name = over.name ?? "auth";
+  return {
+    name,
+    title: name.charAt(0).toUpperCase() + name.slice(1),
+    order: 1,
+    depends_on: [],
+    models: [{ table: "auth_user", label: "Users" }],
+    commands: [],
+    migrations: { counts: counts({ applied: 2 }), entries: [{ name: "0001_initial", status: "applied" }, { name: "0002_user_flags", status: "applied" }] },
+    ...over,
+  };
+};
 const payload = (plugins: PluginInfo[], over: Partial<PluginsPayload> = {}): PluginsPayload => ({ plugins, views: [], migrations_available: true, ...over });
 
 const superuser = superuserBootstrap();
@@ -23,6 +28,7 @@ const open = ["/staff/app/system/plugins"];
 
 const CLUB = plugin({
   name: "blog",
+  title: "Blog",
   order: 2,
   depends_on: ["auth"],
   models: [{ table: "post", label: "Posts" }, { table: "comment", label: "Comments" }],
@@ -142,6 +148,38 @@ describe("the plugins screen", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Auth" }));
     expect(router.state.location.search).toBe("?plugin=auth");
     expect(await screen.findByRole("heading", { name: "Auth" })).toBeInTheDocument();
+  });
+
+  describe("a plugin is named by its own title", () => {
+    // `rest` owns no model, so the sidebar has no label for it; a title derived from the key would spell it "Rest" and "Oauth".
+    const REST = plugin({ name: "rest", title: "REST", order: 3, depends_on: ["oauth"], models: [] });
+    const OAUTH = plugin({ name: "oauth", title: "OAuth", order: 2, models: [] });
+    const RLS = plugin({ name: "umbral-rls", title: "Row-level security", order: 4, models: [] });
+
+    it("in the list, as the heading of its detail, and on the button of the plugin it depends on: the title, never the key in title case", async () => {
+      renderApp({ api: server(payload([plugin(), OAUTH, REST, RLS])), entries: ["/staff/app/system/plugins?plugin=rest"] });
+      expect(await screen.findByRole("row", { name: "REST" })).toBeInTheDocument();
+      expect(screen.getByRole("row", { name: "OAuth" })).toBeInTheDocument();
+      expect(screen.getByRole("row", { name: "Row-level security" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "REST" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "OAuth" })).toBeInTheDocument();
+      // The derived spellings are nowhere on the screen.
+      for (const wrong of ["Rest", "Oauth", "Umbral rls", "Umbral-rls"]) expect(screen.queryByText(wrong)).not.toBeInTheDocument();
+    });
+
+    it("the filter finds it by its title, not only by its key", async () => {
+      renderApp({ api: server(payload([plugin(), OAUTH, REST, RLS])), entries: open });
+      await screen.findByRole("table", { name: "Plugins in load order" });
+      await userEvent.type(screen.getByRole("textbox", { name: "Filter plugins" }), "row-level");
+      expect(screen.getByRole("row", { name: "Row-level security" })).toBeInTheDocument();
+      expect(screen.queryByRole("row", { name: "Auth" })).not.toBeInTheDocument();
+    });
+
+    it("a dependency the registry does not list is shown as the key it was given, not as an invented title", async () => {
+      renderApp({ api: server(payload([plugin({ name: "tenants", title: "Tenants", order: 2, depends_on: ["ghost_plugin"], models: [] })])), entries: ["/staff/app/system/plugins?plugin=tenants"] });
+      expect(await screen.findByRole("button", { name: "ghost_plugin" })).toBeInTheDocument();
+      expect(screen.queryByText("Ghost plugin")).not.toBeInTheDocument();
+    });
   });
 
   it("when the migration report cannot be built it says unavailable, never a zero", async () => {

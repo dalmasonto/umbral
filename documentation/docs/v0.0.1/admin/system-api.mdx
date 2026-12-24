@@ -17,6 +17,7 @@ These endpoints show how your app is assembled, so they are **superuser-only**: 
   "plugins": [
     {
       "name": "sessions",
+      "title": "Sessions",
       "order": 2,
       "depends_on": [],
       "models": [{ "table": "session", "target": "model", "label": "Session" }],
@@ -34,6 +35,7 @@ These endpoints show how your app is assembled, so they are **superuser-only**: 
 }
 ```
 
+- `name` is the plugin's key, what `depends_on` and the model owners match on. `title` is how a person reads it, the same words the sidebar groups the plugin's models under: the plugin's own `Plugin::title()`, which is the key in title case unless the plugin states a spelling (`"REST"`, `"OAuth"`). A client draws `title` and never derives one from `name`. See [A plugin's title](/docs/v0.0.1/plugins/the-plugin-trait#a-plugins-title).
 - `models` are the models the plugin owns, as `{ table, target, label }` with the label the sidebar shows. `target` says which screen a link to the table opens, see [Where a link goes](#where-a-link-goes).
 - `commands` are the management commands the plugin adds. The `app` entry carries the commands you registered with `App::builder().command(..)`.
 - `migrations` is `null` and `migrations_available` is `false` when the migration report could not be built (the cause is logged on the server). The rest of the response is still served.

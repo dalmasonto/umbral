@@ -766,6 +766,8 @@ export type ModelTarget = "model" | "audit" | "none";
 
 export interface PluginInfo {
   name: string;
+  /** What the plugin is called on screen: its own spelling ("REST", "OAuth", "Row-level security"), else the key in title case. Sent for every plugin, models or none. */
+  title: string;
   /** 1-based position in load (migration) order: dependencies first, the app last. */
   order: number;
   depends_on: string[];
