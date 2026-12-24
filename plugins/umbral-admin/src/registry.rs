@@ -88,6 +88,15 @@ impl AdminRegistry {
             );
             return;
         }
+        if crate::discovery::is_own_state_table(&model.table) {
+            tracing::warn!(
+                table = %model.table,
+                "umbral-admin: this table holds the admin's own state (each person's theme, \
+                 density, hidden columns and dashboard layout), not a model the admin serves, so \
+                 its registration is ignored. People change those in the admin's own controls."
+            );
+            return;
+        }
         let label = model.label.clone().unwrap_or_else(|| {
             // Default: title-case the table name (replace `_` with space).
             titlecase(&model.table)
@@ -136,7 +145,7 @@ impl AdminRegistry {
         // Walk every plugin known to the migration registry.
         for plugin_name in umbral::migrate::registered_plugins() {
             for meta in umbral::migrate::models_for_plugin(&plugin_name) {
-                if crate::discovery::is_trail_table(&meta.table) {
+                if crate::discovery::is_unserved_table(&meta.table) {
                     continue;
                 }
                 let label = model_label(&meta.display);
@@ -157,7 +166,9 @@ impl AdminRegistry {
         // appear in `registered_plugins()` if `"app"` contributed zero models
         // via a Plugin impl.
         for meta in umbral::migrate::registered_models() {
-            if !merged.contains_key(&meta.table) && !crate::discovery::is_trail_table(&meta.table) {
+            if !merged.contains_key(&meta.table)
+                && !crate::discovery::is_unserved_table(&meta.table)
+            {
                 let label = model_label(&meta.display);
                 let icon = meta.icon.clone();
                 let table = meta.table.clone();
