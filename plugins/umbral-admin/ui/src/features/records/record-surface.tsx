@@ -12,6 +12,7 @@ import { useBootstrapData } from "@/app/session";
 import { auditForRecord } from "@/features/audit/audit-params";
 import { useRecord } from "@/features/records/api";
 import { isApiError } from "@/lib/api";
+import { useCreatePrefill } from "@/features/records/create-prefill";
 import { RecordEditor } from "@/features/records/record-editor";
 import type { RecordNav } from "@/features/records/record-nav";
 import { HistoryPane } from "@/features/records/history";
@@ -125,7 +126,7 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
 
       {creating ? (
         schema.perms.add ? (
-          <RecordEditor schema={schema} doc={null} nav={nav} />
+          <NewRecord schema={schema} nav={nav} />
         ) : (
           <Body>
             <ForbiddenState message={`You may not add ${inProse(schema.label)}.`} />
@@ -182,6 +183,22 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
       )}
     </div>
   );
+}
+
+/**
+ * The form for a new record. A list filtered by exactly one value of a link column opens it with that value chosen (the child rows of one record are
+ * added to that record), so the form waits for the name of what is chosen, which the list's own filter chip has already asked for.
+ */
+function NewRecord({ schema, nav }: { schema: ModelSchema; nav: RecordNav }) {
+  const prefill = useCreatePrefill(schema, true);
+  if (!prefill.ready) {
+    return (
+      <Body>
+        <LoadingState label="Opening the form" />
+      </Body>
+    );
+  }
+  return <RecordEditor schema={schema} doc={null} nav={nav} prefill={prefill.values} />;
 }
 
 function Body({ children }: { children: ReactNode }) {
