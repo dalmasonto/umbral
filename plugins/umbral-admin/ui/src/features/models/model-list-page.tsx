@@ -323,6 +323,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
                   rows={data.rows}
                   pk={schema.pk}
                   selection={selection}
+                  selectable={bulkActions.length > 0}
                   sort={{ key: params.sort, order: params.order }}
                   onSort={onSort}
                   density={prefs.density}

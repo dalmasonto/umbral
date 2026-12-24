@@ -13,8 +13,10 @@ beforeEach(() => {
 });
 afterEach(() => restore());
 
+// Tick boxes are drawn only when some action applies to several rows (MF4): the server always sends the built-in Delete for a model that can be edited.
+const bulkDelete: ModelAction = { ...action("delete", "Delete"), scope: "both", variant: "danger" };
 const server = () => {
-  const api = postServer(undefined, modelSchema({ label_singular: "Post", actions: [action("view", "Open"), action("edit", "Edit")] }));
+  const api = postServer(undefined, modelSchema({ label_singular: "Post", actions: [action("view", "Open"), action("edit", "Edit"), bulkDelete] }));
   api.handlers["GET /staff/api/models/post/1"] = () => json(200, recordDoc());
   return api;
 };
