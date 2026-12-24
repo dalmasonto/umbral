@@ -194,7 +194,7 @@ async fn postgis_real_data_round_trip_and_spatial_queries() {
     // `geometry(Point,4326)` typmod, `CREATE EXTENSION postgis`, and the GiST
     // index end to end (a failure here means the generated DDL is wrong).
     for t in ["umbral_postgis_facility", "umbral_postgis_county"] {
-        sqlx::query(&format!("DROP TABLE IF EXISTS {t}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {t}")))
             .execute(&pool)
             .await
             .unwrap();
