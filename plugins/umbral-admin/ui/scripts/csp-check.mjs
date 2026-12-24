@@ -196,6 +196,8 @@ const chooseFile = (selector) => ({ choose: selector });
 const realClick = (selector) => ({ realClick: selector });
 /** A real key press, sent to whatever has focus (only Escape is mapped: the protocol wants its virtual key code). */
 const realKey = (key) => ({ realKey: key });
+/** A real mouse click on the first button or menu item whose text is exactly `text` (a Radix menu opens on a real pointer, and its items live outside the dialog). */
+const realClickText = (text) => ({ realClickText: text });
 const KEY_CODES = { Escape: 27 };
 /** No chart label reads "NaN", "undefined" or "Infinity": a formatter given the wrong kind of value (a number formatter on category names) prints that. */
 const NO_BROKEN_LABELS = `(() => [...document.querySelectorAll("svg text")].map((t) => t.textContent.trim()).filter((text) => /^(NaN|undefined|Infinity|-Infinity|null)$/.test(text)).slice(0, 3).map((text) => "a chart label reads " + JSON.stringify(text)))()`;
@@ -401,6 +403,60 @@ const DASHBOARD_GRID_STEPS = `(() => {
   return problems;
 })()`;
 
+/**
+ * A saved link in the edit sheet (`#1719`): each link row stays inside itself and inside the sheet at a phone's width, its text is two spans (the start
+ * may shrink, the last 20 characters never are cut), and the anchor tells the other site nothing (`rel="noopener noreferrer"`). The page never scrolls sideways.
+ */
+const LINK_ROW_FITS = `(() => {
+  const problems = [];
+  const sheet = document.querySelector("[role=dialog]");
+  if (!sheet) return ["the sheet is not open"];
+  const rows = [...sheet.querySelectorAll("[role=group]")].filter((row) => row.querySelector("a[target=_blank]"));
+  if (rows.length < 2) return ["expected the two link rows (avatar and badge), found " + rows.length];
+  for (const row of rows) {
+    const name = row.getAttribute("aria-label");
+    const box = row.getBoundingClientRect();
+    if (row.scrollWidth > row.clientWidth + 1) problems.push(name + ": the row is wider than itself (" + row.scrollWidth + "px in " + row.clientWidth + "px)");
+    for (const control of row.querySelectorAll("button, a")) {
+      const r = control.getBoundingClientRect();
+      if (r.right > box.right + 1 || r.left < box.left - 1) problems.push(name + ": " + (control.textContent.trim() || "a control") + " is outside its row");
+    }
+    const link = row.querySelector("a[target=_blank]");
+    const [head, tail] = link.querySelectorAll("span");
+    if (!head || !tail) problems.push(name + ": the link text is not in two spans");
+    else if (tail.scrollWidth > tail.clientWidth + 1) problems.push(name + ": the last part of the link is cut");
+    if (link.getAttribute("rel") !== "noopener noreferrer") problems.push(name + ": the link's rel is " + JSON.stringify(link.getAttribute("rel")));
+    if (row.querySelector("img")) problems.push(name + ": a link is drawn as a picture");
+  }
+  const page = document.documentElement;
+  if (page.scrollWidth > page.clientWidth + 1) problems.push("the page scrolls sideways");
+  return problems;
+})()`;
+
+/** The link box is open with the focus in it (and not the form's own Cancel and Save are the only buttons left). */
+const LINK_BOX_OPEN = `(() => {
+  const box = document.querySelector("input[aria-label='Link to the file']");
+  if (!box) return ["the link box did not open"];
+  return document.activeElement === box ? [] : ["the link box is open but does not have the focus"];
+})()`;
+
+/** Escape in the link box puts the row back and does NOT close the sheet: a real key, which a Radix dialog listens for on the whole document. */
+const LINK_BOX_ESCAPE = `(() => {
+  const problems = [];
+  if (!document.querySelector("[role=dialog]")) problems.push("Escape in the link box closed the whole sheet");
+  if (document.querySelector("input[aria-label='Link to the file']")) problems.push("the link box is still open after Escape");
+  return problems;
+})()`;
+
+/** A value that is neither a file nor a link: text only. No anchor, no picture, and the reason under it. */
+const INVALID_VALUE_IS_TEXT = `(() => {
+  const sheet = document.querySelector("[role=dialog]");
+  if (!sheet) return ["the sheet is not open"];
+  const rows = [...sheet.querySelectorAll("[role=group]")].filter((row) => row.textContent.includes("Not a valid file or link."));
+  if (rows.length < 2) return ["expected both columns to hold a value that is neither a file nor a link, found " + rows.length];
+  return rows.flatMap((row) => (row.querySelector("a, img") ? [row.getAttribute("aria-label") + ": a value that is neither is an anchor or a picture"] : []));
+})()`;
+
 const SCREENS = [
   // Tall, so every tile is on screen (and in the screenshot) at once.
   { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT, TEXT_COLUMNS_SHARE_BY_NEED, TAB_TITLE("Dashboard · umbral admin"), DASHBOARD_GRID_STEPS] },
@@ -423,6 +479,11 @@ const SCREENS = [
   { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)], checks: [MENU_LABELS_QUIET] },
   { name: "record sheet closed with Esc, focus back on its row", path: "/admin/app/models/cpost", steps: [wait(2500), realClick("a[href$='?record=1']"), wait(2500), realKey("Escape"), wait(1500)], checks: [FOCUS_BACK_ON_ROW] },
   // `cprofile` is the contract fixtures' model with image columns (`schema.file_field`, `record.file_descriptor`).
+  // `cprofile` records 2 and 3 hold links and values that are neither (`record.file_link`, `record.file_invalid`).
+  { name: "saved links in the edit sheet at 390px", path: "/admin/app/models/cprofile?record=2&mode=edit", viewport: [390, 900], steps: [wait(2800)], checks: [LINK_ROW_FITS] },
+  { name: "values that are neither a file nor a link", path: "/admin/app/models/cprofile?record=3&mode=edit", steps: [wait(2800)], checks: [INVALID_VALUE_IS_TEXT] },
+  { name: "Paste a link opens the box with the focus", path: "/admin/app/models/cprofile?record=2&mode=edit", steps: [wait(2800), realClickText("Replace"), wait(700), realClickText("Paste a link"), wait(700)], checks: [LINK_BOX_OPEN] },
+  { name: "Escape in the link box keeps the sheet open", path: "/admin/app/models/cprofile?record=2&mode=edit", steps: [wait(2800), realClickText("Replace"), wait(700), realClickText("Paste a link"), wait(700), realKey("Escape"), wait(700)], checks: [LINK_BOX_ESCAPE] },
   { name: "file row, an image chosen", path: "/admin/app/models/cprofile?record=1", steps: [wait(3000), clickText("Edit"), wait(1500), chooseFile("input[type=file]"), wait(2000)], checks: [FILE_PICK_DRAWN, STORED_PICTURE_FAILED] },
 ];
 
@@ -459,6 +520,9 @@ function serve(dist) {
       if (api === "/models/cprofile") return json(res, 200, { ...fixture("list.page_1"), rows: [], row_actions: {}, facets: [], searchable: false, page: { page: 1, page_size: 10, total: 0, total_pages: 1 } });
       if (api === "/models/cprofile/1") return json(res, 200, fixture("record.file_descriptor"));
       if (api === "/models/cprofile/1/history") return json(res, 200, { ...fixture("history"), entries: [] });
+      if (api === "/models/cprofile/2") return json(res, 200, fixture("record.file_link"));
+      if (api === "/models/cprofile/3") return json(res, 200, fixture("record.file_invalid"));
+      if (api === "/models/cprofile/2/history" || api === "/models/cprofile/3/history") return json(res, 200, { ...fixture("history"), entries: [] });
       return json(res, 404, { error: { code: "not_found", message: `mock API has no ${api}` } });
     }
     const rel = path.startsWith(`${BASE}/app/`) ? path.slice(`${BASE}/app/`.length) : null;
@@ -568,6 +632,14 @@ try {
       if (step.realClick) {
         const at = (await cdp.call("Runtime.evaluate", { expression: `(() => { const el = document.querySelector(${JSON.stringify(step.realClick)}); if (!el) return null; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`, returnByValue: true })).result.result.value;
         if (!at) throw new Error(`${screen.name}: no element matches ${step.realClick}, so there is nothing to click`);
+        const { x, y } = JSON.parse(at);
+        await cdp.call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none" });
+        await cdp.call("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+        await cdp.call("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+      }
+      if (step.realClickText) {
+        const at = (await cdp.call("Runtime.evaluate", { expression: `(() => { const el = [...document.querySelectorAll("[role=dialog] button, [role=menuitem]")].find((b) => b.textContent.trim() === ${JSON.stringify(step.realClickText)}); if (!el) return null; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`, returnByValue: true })).result.result.value;
+        if (!at) throw new Error(`${screen.name}: no button or menu item reads "${step.realClickText}", so there is nothing to click`);
         const { x, y } = JSON.parse(at);
         await cdp.call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none" });
         await cdp.call("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
