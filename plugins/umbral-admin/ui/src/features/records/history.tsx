@@ -14,12 +14,12 @@ const RESTRICTED = "You do not have permission to view this record.";
 /** The History endpoint takes 1 to 100 a page. */
 const HISTORY_PAGE_SIZES = [10, 25, 50, 100];
 
-/** The time of an entry on one line, as wide as it needs: a fixed 144px broke "Dec 24, 2026, 12:09 PM" before the "PM". The width is a floor, so short times still line up. */
+/** The time of an entry: one column (10.5rem, wide enough for "Dec 24, 2026, 12:09 PM") that never breaks over two lines, so every name after it starts at the same place. */
 function When({ at }: { at: string }) {
   const when = parseTemporal(at, "datetime");
-  if (!when) return <span className="min-w-36 shrink-0 whitespace-nowrap text-muted-foreground">{at}</span>;
+  if (!when) return <span className="min-w-42 shrink-0 whitespace-nowrap text-muted-foreground">{at}</span>;
   return (
-    <time dateTime={when.toISOString()} title={`${formatDate(when, "datetime")} · ${formatRelative(when, new Date())}`} className="min-w-36 shrink-0 whitespace-nowrap tabular-nums text-muted-foreground">
+    <time dateTime={when.toISOString()} title={`${formatDate(when, "datetime")} · ${formatRelative(when, new Date())}`} className="min-w-42 shrink-0 whitespace-nowrap tabular-nums text-muted-foreground">
       {formatDate(when, "datetime")}
     </time>
   );
@@ -43,10 +43,11 @@ function Entries({ entries }: { entries: HistoryEntry[] }) {
   return (
     <ul className="divide-y divide-border rounded-md border border-border text-sm">
       {entries.map((entry) => (
-        <li key={entry.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+        <li key={entry.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2">
           <When at={entry.at} />
           <Actor actor={entry.actor} />
-          <span className="text-muted-foreground">{entry.summary}</span>
+          {/* In a narrow sheet the sentence goes under the time and the name instead of squeezing them. */}
+          <span className="min-w-0 flex-1 basis-40 text-muted-foreground">{entry.summary}</span>
         </li>
       ))}
     </ul>

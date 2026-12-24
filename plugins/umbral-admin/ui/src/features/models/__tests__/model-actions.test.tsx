@@ -240,6 +240,19 @@ describe("the bulk bar", () => {
     });
   });
 
+  it("one ticked row is named in the question about it, as the row's own menu names it; two rows are counted (DL1)", async () => {
+    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    await table();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select Hello world" }));
+    await userEvent.click(within(await screen.findByRole("toolbar")).getByRole("button", { name: "Delete" }));
+    expect(within(await screen.findByRole("alertdialog")).getByText("Delete Hello world?")).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select Second post" }));
+    await userEvent.click(within(await screen.findByRole("toolbar")).getByRole("button", { name: "Delete" }));
+    expect(within(await screen.findByRole("alertdialog")).getByText("Delete 2 posts?")).toBeInTheDocument();
+  });
+
   it("a destructive action over everything that matches says so, with the size of it", async () => {
     renderApp({ api: server({}, 2814), entries: ["/staff/app/models/post"] });
     await table();

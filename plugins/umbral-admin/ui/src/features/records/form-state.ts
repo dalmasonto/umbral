@@ -37,11 +37,14 @@ export function readOnlyFields(schema: ModelSchema, doc: RecordDoc): SchemaField
   );
 }
 
-/** What each editable field holds when the form opens: the saved record's values, or the schema's defaults for a new one. */
-export function initialValues(schema: ModelSchema, doc: RecordDoc | null): FormValues {
+/**
+ * What each editable field holds when the form opens: the saved record's values, or the schema's defaults for a new one, with the columns a list
+ * filtered by one value started filled in (`prefill`, for a new record only).
+ */
+export function initialValues(schema: ModelSchema, doc: RecordDoc | null, prefill: FormValues = {}): FormValues {
   const values: FormValues = {};
   for (const field of editableFields(schema, doc ? "edit" : "create")) {
-    values[field.name] = doc ? toFormValue(field, doc.record[field.name], doc.m2m[field.name]) : emptyFormValue(field);
+    values[field.name] = doc ? toFormValue(field, doc.record[field.name], doc.m2m[field.name]) : (prefill[field.name] ?? emptyFormValue(field));
   }
   return values;
 }
