@@ -794,10 +794,26 @@ pub struct PluginInfo {
 /// One management command a plugin contributes: the literal a user types
 /// after the program name, and the one-line description from its `clap`
 /// definition (empty when the command declared none).
+///
+/// `#[non_exhaustive]`, like [`PluginInfo`]: the record may grow, and a struct literal
+/// would break at every addition. Build one with [`PluginCommandInfo::new`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginCommandInfo {
+    /// The command's name, as typed after the program name.
     pub name: String,
+    /// Its one-line description (empty when the command declared none).
     pub about: String,
+}
+
+impl PluginCommandInfo {
+    /// A command called `name`, described by `about` (an empty string for none).
+    pub fn new(name: impl Into<String>, about: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            about: about.into(),
+        }
+    }
 }
 
 impl PluginInfo {
@@ -860,10 +876,10 @@ impl PluginInfo {
             .iter()
             .map(|c| {
                 let clap = c.command();
-                PluginCommandInfo {
-                    name: clap.get_name().to_string(),
-                    about: clap.get_about().map(|s| s.to_string()).unwrap_or_default(),
-                }
+                PluginCommandInfo::new(
+                    clap.get_name(),
+                    clap.get_about().map(|s| s.to_string()).unwrap_or_default(),
+                )
             })
             .collect()
     }
