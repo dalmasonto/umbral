@@ -6,7 +6,7 @@ import { describedByFor, errorId } from "@/features/records/fields/field-shell";
 import { rendererFor } from "@/features/records/fields/registry";
 import { InlineCell } from "@/features/records/inlines/inline-cell";
 import { NEEDS_ATTENTION } from "@/features/records/focus-attention";
-import { blankRow, editableInlineColumns, inlineColumns, type InlineErrors, type InlineRow } from "@/features/records/inlines/inline-state";
+import { blankRow, canAddInlineRows, editableInlineColumns, inlineColumns, requiredFileColumns, undrawnFieldErrors, type InlineErrors, type InlineRow } from "@/features/records/inlines/inline-state";
 import type { FormValue } from "@/features/records/field-codecs";
 import type { InlineSpec } from "@/lib/api-types";
 import { paths } from "@/lib/links";
@@ -21,6 +21,11 @@ interface Props {
   disabled: boolean;
   /** The parent's id, to link "Open as a list" to the child rows of this record. */
   parentId: string | null;
+}
+
+/** What a new row of this inline needs and cannot be given here: "a picture" when every such column is an image, else "a file". */
+function needsLine(spec: InlineSpec): string {
+  return requiredFileColumns(spec).every((field) => field.kind === "image") ? "a picture" : "a file";
 }
 
 /**
@@ -80,6 +85,11 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId 
               const rowErrors = errors[row.key];
               const mayEdit = row.id === null ? spec.perms.add : spec.perms.change;
               const name = `${spec.label_singular} ${index + 1}`;
+              // A cell with an input shows its own errors. What the server said about any other cell (a stored file is shown, not edited) is said on the row's own line.
+              const hasInput = (field: { name: string }) => (row.id === null ? editableOnNew : editableOnSaved).has(field.name) && mayEdit;
+              const rowMessages = rowErrors
+                ? [...rowErrors.row, ...undrawnFieldErrors(spec, rowErrors.byField, new Set(columns.filter(hasInput).map((field) => field.name)))]
+                : [];
               if (row.deleted) {
                 return (
                   <tr key={row.key} className="border-t border-border bg-destructive/5">
@@ -101,8 +111,8 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId 
                     const id = `${uid}-${row.key}-${field.name}`;
                     const cellErrors = rowErrors?.byField[field.name] ?? [];
                     return (
-                      <td key={field.name} className="px-2 py-1.5" {...(cellErrors.length > 0 && { [NEEDS_ATTENTION]: "" })}>
-                        {(row.id === null ? editableOnNew : editableOnSaved).has(field.name) && mayEdit ? (
+                      <td key={field.name} className="px-2 py-1.5" {...(hasInput(field) && cellErrors.length > 0 && { [NEEDS_ATTENTION]: "" })}>
+                        {hasInput(field) ? (
                           <>
                             <label htmlFor={id} className="sr-only">
                               {field.label}, {name}
@@ -149,10 +159,10 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId 
                     )}
                   </td>
                 </tr>,
-                rowErrors && rowErrors.row.length > 0 ? (
+                rowMessages.length > 0 ? (
                   <tr key={`${row.key}:errors`} className={cn("bg-destructive/5")}>
                     <td colSpan={columns.length + 1} role="alert" tabIndex={-1} {...{ [NEEDS_ATTENTION]: "" }} className="px-3 py-1.5 text-xs font-medium text-destructive outline-none">
-                      {name}: {rowErrors.row.join(" ")}
+                      {name}: {rowMessages.join(" ")}
                     </td>
                   </tr>
                 ) : null,
@@ -160,7 +170,13 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId 
             })}
           </tbody>
         </table>
-        {spec.perms.add && (
+        {spec.perms.add && !canAddInlineRows(spec) && (
+          // A new row of this inline needs a file or an image, and a child row cannot carry one here: it is added from the list, where the child has its own form.
+          <p className="border-t border-border px-3 py-2 text-sm text-muted-foreground">
+            {spec.label} need {needsLine(spec)}, so add them from the list.
+          </p>
+        )}
+        {canAddInlineRows(spec) && (
           <button
             type="button"
             disabled={disabled}

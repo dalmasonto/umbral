@@ -5,10 +5,13 @@ import type { InlineSpec } from "@/lib/api-types";
 import {
   blankRow,
   buildInlinePayload,
+  canAddInlineRows,
   editableInlineColumns,
   initialInlines,
   inlinesChanged,
+  requiredFileColumns,
   sortInlineErrors,
+  undrawnFieldErrors,
   type InlineValues,
 } from "@/features/records/inlines/inline-state";
 
@@ -50,6 +53,31 @@ describe("which columns an inline edits", () => {
       ],
     });
     expect(editableInlineColumns(withFiles).map((f) => f.name)).toEqual(["name", "phone"]);
+  });
+});
+
+describe("an inline whose new rows could never be completed here", () => {
+  const withPicture = (over: Parameters<typeof schemaField>[3] = {}, kind: "image" | "file" = "image") =>
+    spec({ fields: [...spec().fields, schemaField("photo", kind, kind, { required: true, ...over })] });
+
+  it("a required file or image column is one a new row must fill in and cannot be given here (gaps8 #111)", () => {
+    expect(requiredFileColumns(withPicture()).map((f) => f.name)).toEqual(["photo"]);
+    expect(requiredFileColumns(withPicture({}, "file")).map((f) => f.name)).toEqual(["photo"]);
+    expect(canAddInlineRows(withPicture())).toBe(false);
+  });
+
+  it("controls: an optional picture, a required column of another kind, a column the server fills in, and a read-only one do not stop new rows", () => {
+    expect(canAddInlineRows(spec())).toBe(true);
+    expect(canAddInlineRows(withPicture({ required: false, nullable: true }))).toBe(true);
+    expect(canAddInlineRows(withPicture({ in_form: false }))).toBe(true);
+    expect(canAddInlineRows(withPicture({ readonly: true, readonly_on_create: true }))).toBe(true);
+    expect(canAddInlineRows({ ...withPicture(), readonly_fields: ["photo"] })).toBe(true);
+    expect(canAddInlineRows(spec({ fields: [...spec().fields, schemaField("email", "text", "text", { required: true })] }))).toBe(true);
+  });
+
+  it("offers no blank rows either, so nothing in the editor can be typed into that the server would have to refuse", () => {
+    const opened = initialInlines([withPicture()]);
+    expect(opened["contact"]!.map((r) => r.id)).toEqual(["7", "9"]);
   });
 });
 
@@ -153,5 +181,17 @@ describe("a 422 about inline rows", () => {
   it("never drops an error it cannot place", () => {
     const { unplaced } = sortInlineErrors(error({ "inlines.contact.5.name": ["Required."], "inlines.other.0": ["No."] }), { contact: ["row:7"] });
     expect(unplaced).toEqual(["inlines.contact.5.name: Required.", "inlines.other.0: No."]);
+  });
+});
+
+describe("what the server said about a cell with no input", () => {
+  it("is a sentence for the row's own line, under the column's label; a name the child does not have is still said", () => {
+    const withPhoto = spec({ fields: [...spec().fields, schemaField("photo", "image", "image", { required: true })] });
+    const sentences = undrawnFieldErrors(withPhoto, { photo: ["This field is required."], ghost: ["Nope.", "Never."], name: ["Taken."] }, new Set(["name"]));
+    expect(sentences).toEqual(["Photo: This field is required.", "ghost: Nope. Never."]);
+  });
+
+  it("is nothing when every cell it names shows its own error", () => {
+    expect(undrawnFieldErrors(spec(), { name: ["Taken."] }, new Set(["name", "phone"]))).toEqual([]);
   });
 });
