@@ -463,7 +463,7 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
         // form path below refuses a malformed key and a bad link, but it takes any
         // well-formed key, which would point this row at somebody else's stored file.
         if uploads::is_file_column(col) {
-            match file_text(col, value) {
+            match file_text(col, value, id.is_none()) {
                 Ok(Some(text)) => {
                     // A link for a column that turned links off: a new row takes none, and
                     // an existing row takes only the link it already holds, which
@@ -535,6 +535,28 @@ async fn validate_rows(w: &Work<'_, '_>, plan: &mut WritePlan) -> Result<(), Api
                 &message,
             );
         }
+        // `validate_form_in` leaves file and image columns alone (a record's own edit may keep
+        // the file it has by omitting the column), but a NEW row has no file to keep: one that
+        // leaves a required file column empty is refused on that column, by name, here, rather
+        // than failing in the write as one anonymous "validation error".
+        if row.intent == Intent::Insert {
+            let readonly = w.r.readonly(WriteMode::Create);
+            for col in &child.fields {
+                if required_file(col)
+                    && col.name != w.r.inline.fk_field
+                    && !readonly.contains(&col.name)
+                    && row
+                        .values
+                        .get(&col.name)
+                        .is_none_or(|v| v.trim().is_empty())
+                {
+                    plan.reject(
+                        &key(&child.table, row.index, Some(col.name.as_str())),
+                        "This file is required.",
+                    );
+                }
+            }
+        }
         for (field, message) in
             dangling_foreign_keys(child, &row.values, Some(w.r.inline.fk_field.as_str())).await?
         {
@@ -576,6 +598,16 @@ async fn validate_rows(w: &Work<'_, '_>, plan: &mut WritePlan) -> Result<(), Api
         }
     }
     Ok(())
+}
+
+/// A file or image column a row cannot be saved without: not nullable, no default, and not
+/// one the server fills in.
+fn required_file(col: &Column) -> bool {
+    uploads::is_file_column(col)
+        && !col.nullable
+        && col.default.is_empty()
+        && !col.primary_key
+        && !server_managed(col)
 }
 
 /// A row id the client names must be a row of THIS record, once.
