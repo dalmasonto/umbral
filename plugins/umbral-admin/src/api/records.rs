@@ -761,9 +761,19 @@ fn take_link(plan: &mut WritePlan, col: &Column, text: &str) {
 /// already holds exactly that link, which is what lets a client echo a stored link back
 /// as text. The link object a read returned (`kind: "link"`) means "unchanged" on such a
 /// column: it writes nothing, so it cannot give the column a value.
-pub(super) fn file_text(col: &Column, value: &Value) -> Result<Option<String>, String> {
+///
+/// `null` on a column that is not nullable has two meanings. On a row that already exists it
+/// is an attempt to remove the file it holds, which is refused: "This file is required, so it
+/// cannot be removed." On a NEW row there is nothing to remove, so it is the same as leaving
+/// the column out (`Some("")`), which the row's own required-file check then refuses with
+/// "This file is required." (one sentence, said once).
+pub(super) fn file_text(
+    col: &Column,
+    value: &Value,
+    is_new_row: bool,
+) -> Result<Option<String>, String> {
     let text = match value {
-        Value::Null if col.nullable => return Ok(Some(String::new())),
+        Value::Null if col.nullable || is_new_row => return Ok(Some(String::new())),
         Value::Null => return Err("This file is required, so it cannot be removed.".to_string()),
         echoed if uploads::is_echoed_descriptor(echoed) => return Ok(None),
         Value::Object(link)

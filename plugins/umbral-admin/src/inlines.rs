@@ -343,11 +343,58 @@ pub(crate) async fn authorize_rows(
     Ok(())
 }
 
-/// Wrap a child write error with the inline name + row index so the
-/// re-rendered parent form can name the offending row.
+/// A child write that failed, as the error the API reports for that row: every problem
+/// keyed `inlines.<child table>.<row>.<field>`, in a sentence a person can read, so the
+/// editor draws it on the row and the field it belongs to.
+///
+/// The ORM's own text (`umbral::orm::write: 1 validation error(s)`, the driver's
+/// `UNIQUE constraint failed: ...`) is never put in a response: a problem that belongs to a
+/// field is keyed on it, one that belongs to the row is named by the row, and anything that
+/// is our fault (a database error nobody expected) stays an `AdminError::Sqlx`, which the
+/// API answers as a logged 500 with no detail.
 fn inline_err(child_table: &str, row_idx: usize, e: umbral::orm::DynError) -> AdminError {
-    AdminError::BadInput(format!(
-        "Inline `{child_table}` row {} could not be saved: {e}",
+    use umbral::orm::{DynError, WriteError};
+    let path = format!("inlines.{child_table}.{row_idx}");
+    let row = format!(
+        "{} row {}",
+        crate::api::labels::sentence_case(child_table),
         row_idx + 1
-    ))
+    );
+    match e {
+        DynError::Write(w) if w.is_validation() => {
+            let mut errors: Vec<WriteError> = Vec::new();
+            for (field, messages) in w.field_errors_prefixed(&path) {
+                for message in messages {
+                    errors.push(WriteError::Validator {
+                        field: field.clone(),
+                        message,
+                    });
+                }
+            }
+            for message in w.non_field_errors() {
+                errors.push(WriteError::Validator {
+                    field: String::new(),
+                    message: format!("{row}: {message}"),
+                });
+            }
+            AdminError::Write(WriteError::Multiple { errors })
+        }
+        DynError::Write(other) => AdminError::Write(other),
+        DynError::Sqlx(err) => {
+            let message = err.to_string();
+            if let Some(column) = crate::util::parse_unique_violation_column(&message) {
+                return AdminError::Write(WriteError::Validator {
+                    field: format!("{path}.{column}"),
+                    message: format!("A record with this `{column}` already exists."),
+                });
+            }
+            if crate::util::is_unique_violation(&message) {
+                return AdminError::Write(WriteError::Validator {
+                    field: String::new(),
+                    message: format!("{row}: A record with one of these values already exists."),
+                });
+            }
+            AdminError::Sqlx(err)
+        }
+    }
 }
