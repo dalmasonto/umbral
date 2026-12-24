@@ -323,13 +323,13 @@ async fn do_signup(
 
     match crate::create_user(&f.username, &f.email, &f.password).await {
         Ok(user) => {
-            if crate::verified_email_required() {
-                if let Err(e) = crate::start_email_verification(&user).await {
-                    tracing::warn!(
-                        user_id = user.id,
-                        "umbral-auth form: auto-send verification on signup failed: {e}"
-                    );
-                }
+            if crate::verified_email_required()
+                && let Err(e) = crate::start_email_verification(&user).await
+            {
+                tracing::warn!(
+                    user_id = user.id,
+                    "umbral-auth form: auto-send verification on signup failed: {e}"
+                );
             }
             msgs.success("Account created! You can now sign in.").await;
             Redirect::to(&success_target(q.redirect.as_deref())).into_response()

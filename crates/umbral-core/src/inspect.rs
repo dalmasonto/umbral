@@ -1293,12 +1293,12 @@ pub fn render_models_with(
         std::collections::BTreeMap::new();
     for table in &schema.tables {
         for column in &table.columns {
-            if let Some(enum_type) = &column.enum_type {
-                if !column.choices.is_empty() {
-                    enums
-                        .entry(choices_enum_name(enum_type))
-                        .or_insert_with(|| column.choices.clone());
-                }
+            if let Some(enum_type) = &column.enum_type
+                && !column.choices.is_empty()
+            {
+                enums
+                    .entry(choices_enum_name(enum_type))
+                    .or_insert_with(|| column.choices.clone());
             }
         }
     }
@@ -1564,10 +1564,11 @@ fn apply_framework_column_names(schema: &mut IntrospectedSchema, framework: Fram
             std::collections::HashMap::new();
         let mut claimed: std::collections::HashSet<String> = std::collections::HashSet::new();
         for col in &table.columns {
-            if let Some(new) = framework_field_name(col, framework) {
-                if !existing.contains(new.as_str()) && claimed.insert(new.clone()) {
-                    renames.insert(col.name.clone(), new);
-                }
+            if let Some(new) = framework_field_name(col, framework)
+                && !existing.contains(new.as_str())
+                && claimed.insert(new.clone())
+            {
+                renames.insert(col.name.clone(), new);
             }
         }
         if renames.is_empty() {
@@ -2075,10 +2076,11 @@ fn fk_topo_order_tables(tables: &[IntrospectedTable]) -> Vec<&IntrospectedTable>
     for t in tables {
         let mut targets = HashSet::new();
         for col in &t.columns {
-            if let Some(target) = col.fk_target.as_deref() {
-                if target != t.table.as_str() && in_schema.contains(target) {
-                    targets.insert(target);
-                }
+            if let Some(target) = col.fk_target.as_deref()
+                && target != t.table.as_str()
+                && in_schema.contains(target)
+            {
+                targets.insert(target);
             }
         }
         deps.insert(t.table.as_str(), targets);

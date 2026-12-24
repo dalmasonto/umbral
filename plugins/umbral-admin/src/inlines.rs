@@ -99,17 +99,17 @@ pub(crate) fn validate_inline<'c>(
     }
     // fk_target is the table the FK points at. Tolerate a None target
     // (older metadata) but warn on an explicit mismatch.
-    if let Some(target) = &fk.fk_target {
-        if target != &parent.table {
-            tracing::warn!(
-                parent = %parent.table,
-                child = %child.table,
-                fk_field = %inline.fk_field,
-                fk_target = %target,
-                "admin inline: fk_field points at a different table than the parent; skipping inline"
-            );
-            return None;
-        }
+    if let Some(target) = &fk.fk_target
+        && target != &parent.table
+    {
+        tracing::warn!(
+            parent = %parent.table,
+            child = %child.table,
+            fk_field = %inline.fk_field,
+            fk_target = %target,
+            "admin inline: fk_field points at a different table than the parent; skipping inline"
+        );
+        return None;
     }
     Some(fk)
 }

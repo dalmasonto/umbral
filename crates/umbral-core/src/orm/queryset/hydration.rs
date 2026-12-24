@@ -149,10 +149,10 @@ pub(super) async fn hydrate_select_related<T: Model + HydrateRelated>(
             .collect();
 
         for row in rows.iter_mut() {
-            if let Some(fk_val) = row.fk_id_for(field_name.as_str()) {
-                if let Some(resolved_json) = id_to_json.get(&pk_json_key(&fk_val)) {
-                    row.hydrate_fk(field_name.as_str(), resolved_json);
-                }
+            if let Some(fk_val) = row.fk_id_for(field_name.as_str())
+                && let Some(resolved_json) = id_to_json.get(&pk_json_key(&fk_val))
+            {
+                row.hydrate_fk(field_name.as_str(), resolved_json);
             }
         }
     }
@@ -385,10 +385,10 @@ pub(super) async fn hydrate_select_related_nested<T: Model + HydrateRelated>(
         })
         .collect();
     for row in rows.iter_mut() {
-        if let Some(fk_val) = row.fk_id_for(first_field) {
-            if let Some(json) = first_by_pk.get(&pk_json_key(&fk_val)) {
-                row.hydrate_fk(first_field, json);
-            }
+        if let Some(fk_val) = row.fk_id_for(first_field)
+            && let Some(json) = first_by_pk.get(&pk_json_key(&fk_val))
+        {
+            row.hydrate_fk(first_field, json);
         }
     }
     Ok(())

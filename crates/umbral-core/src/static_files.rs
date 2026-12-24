@@ -545,14 +545,12 @@ pub async fn static_handler(
     // a recompile or a collect step. Only a namespace a plugin actually
     // declared takes this path; an unregistered first segment (e.g.
     // `css`) is not a namespace and flows to the steps below.
-    if state.dev {
-        if let Some((namespace, rest)) = split_namespace(rel) {
-            if let Some(source_dir) = state.registry.source_dir(namespace) {
-                if let Some(resolved) = resolve_under_root(source_dir, rest) {
-                    return serve_file(&resolved, true, req).await;
-                }
-            }
-        }
+    if state.dev
+        && let Some((namespace, rest)) = split_namespace(rel)
+        && let Some(source_dir) = state.registry.source_dir(namespace)
+        && let Some(resolved) = resolve_under_root(source_dir, rest)
+    {
+        return serve_file(&resolved, true, req).await;
     }
 
     // Step 2 — the collected/prod tree: `<static_root>/<full path>`. This

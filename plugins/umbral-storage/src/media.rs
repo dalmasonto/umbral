@@ -1142,13 +1142,13 @@ pub(crate) async fn save_through(
     content_type: &str,
     bytes: &[u8],
 ) -> Result<MediaSaveOutcome, MediaError> {
-    if let Some(cap) = max_size {
-        if bytes.len() as u64 > cap {
-            return Err(MediaError::TooLarge {
-                limit: cap,
-                actual: bytes.len() as u64,
-            });
-        }
+    if let Some(cap) = max_size
+        && bytes.len() as u64 > cap
+    {
+        return Err(MediaError::TooLarge {
+            limit: cap,
+            actual: bytes.len() as u64,
+        });
     }
 
     let stored = storage.store(filename, content_type, bytes).await?;
@@ -1220,13 +1220,13 @@ pub(crate) async fn save_deferred_through(
     content_type: &str,
     bytes: Vec<u8>,
 ) -> Result<MediaSaveOutcome, MediaError> {
-    if let Some(cap) = max_size {
-        if bytes.len() as u64 > cap {
-            return Err(MediaError::TooLarge {
-                limit: cap,
-                actual: bytes.len() as u64,
-            });
-        }
+    if let Some(cap) = max_size
+        && bytes.len() as u64 > cap
+    {
+        return Err(MediaError::TooLarge {
+            limit: cap,
+            actual: bytes.len() as u64,
+        });
     }
 
     // Same key-gen `store` uses (`<uuid>-<sanitised name>`) so the URL is

@@ -662,12 +662,12 @@ fn junction_pool_for_read_by_junction(
 }
 
 fn junction_pool_for_write(parent_model: Option<&str>) -> crate::db::DbPool {
-    if let Some(name) = parent_model {
-        if let Some(meta) = crate::migrate::model_meta_ref(name) {
-            let ctx = crate::db::route_context::current();
-            let alias = crate::db::router::router().db_for_write(meta, &ctx);
-            return crate::db::pool_for_dispatched(alias.as_str()).clone();
-        }
+    if let Some(name) = parent_model
+        && let Some(meta) = crate::migrate::model_meta_ref(name)
+    {
+        let ctx = crate::db::route_context::current();
+        let alias = crate::db::router::router().db_for_write(meta, &ctx);
+        return crate::db::pool_for_dispatched(alias.as_str()).clone();
     }
     crate::db::pool_dispatched().clone()
 }
@@ -676,12 +676,12 @@ fn junction_pool_for_write(parent_model: Option<&str>) -> crate::db::DbPool {
 /// `DatabaseRouter` when the model registry is available. See
 /// [`junction_pool_for_write`] for the routing rationale.
 fn junction_pool_for_read(parent_model: Option<&str>) -> crate::db::DbPool {
-    if let Some(name) = parent_model {
-        if let Some(meta) = crate::migrate::model_meta_ref(name) {
-            let ctx = crate::db::route_context::current();
-            let alias = crate::db::router::router().db_for_read(meta, &ctx);
-            return crate::db::pool_for_dispatched(alias.as_str()).clone();
-        }
+    if let Some(name) = parent_model
+        && let Some(meta) = crate::migrate::model_meta_ref(name)
+    {
+        let ctx = crate::db::route_context::current();
+        let alias = crate::db::router::router().db_for_read(meta, &ctx);
+        return crate::db::pool_for_dispatched(alias.as_str()).clone();
     }
     crate::db::pool_dispatched().clone()
 }

@@ -2777,10 +2777,10 @@ async fn run_in_sqlite_for_alias(
 
     let mut applied_count: u64 = 0;
     for plugin in plugin_order() {
-        if let Some(shared) = shared_only {
-            if !shared.contains(&plugin) {
-                continue;
-            }
+        if let Some(shared) = shared_only
+            && !shared.contains(&plugin)
+        {
+            continue;
         }
         let plugin_dir = dir.join(&plugin);
         let paths = list_migration_files(&plugin_dir)?;
@@ -3075,10 +3075,10 @@ async fn run_in_postgres_for_alias_locked(
         // app's tables (and its M2M junctions) are NOT created in `public` —
         // they belong only in each tenant schema. `None` = migrate everything
         // (the default single-DB behaviour, byte-identical to before).
-        if let Some(shared) = shared_only {
-            if !shared.contains(&plugin) {
-                continue;
-            }
+        if let Some(shared) = shared_only
+            && !shared.contains(&plugin)
+        {
+            continue;
         }
         let plugin_dir = dir.join(&plugin);
         let paths = list_migration_files(&plugin_dir)?;

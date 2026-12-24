@@ -380,11 +380,11 @@ where
             return None;
         }
     };
-    if !M::SIGNAL_SKIP_FIELDS.is_empty() {
-        if let Value::Object(map) = &mut v {
-            for field in M::SIGNAL_SKIP_FIELDS {
-                map.remove(*field);
-            }
+    if !M::SIGNAL_SKIP_FIELDS.is_empty()
+        && let Value::Object(map) = &mut v
+    {
+        for field in M::SIGNAL_SKIP_FIELDS {
+            map.remove(*field);
         }
     }
     Some(v)

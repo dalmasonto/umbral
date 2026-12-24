@@ -733,29 +733,28 @@ pub fn resolve_tenant_key(
     subdomain_base: Option<&str>,
 ) -> Option<String> {
     // 1. Explicit header wins.
-    if let Some(name) = tenant_header {
-        if let Some(val) = headers.get(name) {
-            if let Ok(s) = val.to_str() {
-                let s = s.trim();
-                if !s.is_empty() {
-                    return Some(s.to_string());
-                }
-            }
+    if let Some(name) = tenant_header
+        && let Some(val) = headers.get(name)
+        && let Ok(s) = val.to_str()
+    {
+        let s = s.trim();
+        if !s.is_empty() {
+            return Some(s.to_string());
         }
     }
     // 2. Subdomain of Host, when a base is configured.
-    if let Some(base) = subdomain_base {
-        if let Some(host) = host_header(headers) {
-            // Strip any :port.
-            let host = host.split(':').next().unwrap_or(host);
-            let suffix = format!(".{base}");
-            if let Some(sub) = host.strip_suffix(&suffix) {
-                // Only the left-most label (`a.b.example.com` → `a`); a bare
-                // `example.com` (no subdomain) strips to nothing → no tenant.
-                let label = sub.split('.').next().unwrap_or("");
-                if !label.is_empty() && label != "www" {
-                    return Some(label.to_string());
-                }
+    if let Some(base) = subdomain_base
+        && let Some(host) = host_header(headers)
+    {
+        // Strip any :port.
+        let host = host.split(':').next().unwrap_or(host);
+        let suffix = format!(".{base}");
+        if let Some(sub) = host.strip_suffix(&suffix) {
+            // Only the left-most label (`a.b.example.com` → `a`); a bare
+            // `example.com` (no subdomain) strips to nothing → no tenant.
+            let label = sub.split('.').next().unwrap_or("");
+            if !label.is_empty() && label != "www" {
+                return Some(label.to_string());
             }
         }
     }

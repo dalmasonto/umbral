@@ -805,19 +805,19 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         // transaction (rolls back with it). Mirrors the non-tx create's
         // serialized-row after-image — before is None.
         let meta = crate::migrate::ModelMeta::for_::<T>();
-        if meta.audited {
-            if let Ok(serde_json::Value::Object(after)) = serde_json::to_value(&row) {
-                let pk = crate::orm::audit::pk_of(&meta, &after);
-                crate::orm::audit::record_in_tx(
-                    &meta,
-                    &pk,
-                    crate::orm::audit::CREATE,
-                    None,
-                    Some(&after),
-                    self.tx,
-                )
-                .await;
-            }
+        if meta.audited
+            && let Ok(serde_json::Value::Object(after)) = serde_json::to_value(&row)
+        {
+            let pk = crate::orm::audit::pk_of(&meta, &after);
+            crate::orm::audit::record_in_tx(
+                &meta,
+                &pk,
+                crate::orm::audit::CREATE,
+                None,
+                Some(&after),
+                self.tx,
+            )
+            .await;
         }
         if let Some(payload) = crate::signals::serialize_for_signal(&row, "post_save") {
             let table = T::TABLE;

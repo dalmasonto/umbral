@@ -512,10 +512,10 @@ pub(crate) fn parse_search(
     let mut any = false;
 
     for col in columns {
-        if let Some(allow) = restrict_to {
-            if !allow.iter().any(|n| n == &col.name) {
-                continue;
-            }
+        if let Some(allow) = restrict_to
+            && !allow.iter().any(|n| n == &col.name)
+        {
+            continue;
         }
 
         // Match on the column's effective type: a FK to a String/Uuid-PK

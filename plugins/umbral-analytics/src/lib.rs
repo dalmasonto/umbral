@@ -280,12 +280,13 @@ fn percent_decode_segment(seg: &str) -> std::borrow::Cow<'_, str> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
-                out.push((hi << 4) | lo);
-                i += 3;
-                continue;
-            }
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
@@ -559,17 +560,17 @@ impl AnalyticsPlugin {
     /// `Settings::from_env()` only when no ambient settings exist yet.
     fn resolve_api_key(&self, settings: Option<&umbral::Settings>) -> Option<String> {
         // Builder arg wins.
-        if let Some(ref key) = self.api_key {
-            if !key.trim().is_empty() {
-                return Some(key.clone());
-            }
+        if let Some(ref key) = self.api_key
+            && !key.trim().is_empty()
+        {
+            return Some(key.clone());
         }
 
         // Environment variable next.
-        if let Ok(val) = std::env::var("UMBRAL_POSTHOG_API_KEY") {
-            if !val.trim().is_empty() {
-                return Some(val);
-            }
+        if let Ok(val) = std::env::var("UMBRAL_POSTHOG_API_KEY")
+            && !val.trim().is_empty()
+        {
+            return Some(val);
         }
 
         // Programmatic / ambient Settings next, then `from_env()` fallback.
@@ -585,10 +586,10 @@ impl AnalyticsPlugin {
         }
 
         // Environment variable.
-        if let Ok(val) = std::env::var("UMBRAL_POSTHOG_HOST") {
-            if !val.trim().is_empty() {
-                return val;
-            }
+        if let Ok(val) = std::env::var("UMBRAL_POSTHOG_HOST")
+            && !val.trim().is_empty()
+        {
+            return val;
         }
 
         // Programmatic / ambient Settings next, then `from_env()` fallback.

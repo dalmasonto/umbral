@@ -305,10 +305,11 @@ fn topo_order_by_fk(items: Vec<ResolvedTable<'_>>) -> Vec<ResolvedTable<'_>> {
     for (m, _) in &items {
         let mut d = std::collections::HashSet::new();
         for col in &m.fields {
-            if let Some(target) = &col.fk_target {
-                if target != &m.table && present.contains(target) {
-                    d.insert(target.clone());
-                }
+            if let Some(target) = &col.fk_target
+                && target != &m.table
+                && present.contains(target)
+            {
+                d.insert(target.clone());
             }
         }
         deps.insert(m.table.clone(), d);

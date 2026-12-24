@@ -162,10 +162,10 @@ fn register_recorder() {
 async fn wait_terminal(id: i64, bound: Duration) -> umbral_tasks::TaskStatus {
     let deadline = tokio::time::Instant::now() + bound;
     loop {
-        if let Some(st) = task_status(id).await.expect("status") {
-            if st.state.is_terminal() {
-                return st;
-            }
+        if let Some(st) = task_status(id).await.expect("status")
+            && st.state.is_terminal()
+        {
+            return st;
         }
         assert!(
             tokio::time::Instant::now() < deadline,

@@ -306,11 +306,11 @@ impl AuthToken {
             .filter(auth_token::KEY_HASH.eq(key_hash))
             .first()
             .await?;
-        if let Some(ref tok) = row {
-            if tok.is_expired_at(Utc::now(), configured_token_idle_timeout()) {
-                let _ = tok.revoke().await;
-                return Ok(None);
-            }
+        if let Some(ref tok) = row
+            && tok.is_expired_at(Utc::now(), configured_token_idle_timeout())
+        {
+            let _ = tok.revoke().await;
+            return Ok(None);
         }
         Ok(row)
     }
@@ -346,10 +346,10 @@ impl AuthToken {
     /// re-written on every request.
     pub(crate) async fn touch_last_used(&self) {
         let now = Utc::now();
-        if let Some(prev) = self.last_used_at {
-            if now.signed_duration_since(prev) < Self::TOUCH_COALESCE {
-                return;
-            }
+        if let Some(prev) = self.last_used_at
+            && now.signed_duration_since(prev) < Self::TOUCH_COALESCE
+        {
+            return;
         }
         let mut delta = serde_json::Map::new();
         delta.insert("last_used_at".to_string(), serde_json::json!(now));

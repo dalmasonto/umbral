@@ -267,10 +267,11 @@ pub fn fk_topo_plan(models: Vec<ModelMeta>) -> (Vec<Vec<ModelMeta>>, Vec<ModelMe
     for m in &models {
         let mut d = HashSet::new();
         for col in &m.fields {
-            if let Some(target) = &col.fk_target {
-                if target != &m.table && tables.contains(target) {
-                    d.insert(target.clone());
-                }
+            if let Some(target) = &col.fk_target
+                && target != &m.table
+                && tables.contains(target)
+            {
+                d.insert(target.clone());
             }
         }
         deps.insert(m.table.clone(), d);

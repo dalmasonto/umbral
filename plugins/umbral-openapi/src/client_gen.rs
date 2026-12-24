@@ -1131,10 +1131,10 @@ impl AuthModel {
                 }
                 Some("apiKey") => match v.get("in").and_then(Value::as_str) {
                     Some("header") => {
-                        if m.api_key_header.is_none() {
-                            if let Some(name) = v.get("name").and_then(Value::as_str) {
-                                m.api_key_header = Some(name.to_string());
-                            }
+                        if m.api_key_header.is_none()
+                            && let Some(name) = v.get("name").and_then(Value::as_str)
+                        {
+                            m.api_key_header = Some(name.to_string());
                         }
                     }
                     Some("cookie") => m.cookie = true,
@@ -1221,11 +1221,10 @@ impl AuthEndpoints {
                         e.login = Some(path.clone());
                         e.login_body = request_body_ts(op).unwrap_or_else(|| "unknown".into());
                         // login returns `{ user, token }` — lift the user shape.
-                        if let Some(schema) = response_schema(op) {
-                            if let Some(user) = schema.get("properties").and_then(|p| p.get("user"))
-                            {
-                                e.user = schema_to_ts(user);
-                            }
+                        if let Some(schema) = response_schema(op)
+                            && let Some(user) = schema.get("properties").and_then(|p| p.get("user"))
+                        {
+                            e.user = schema_to_ts(user);
                         }
                     }
                     "auth_logout" => e.logout = Some(path.clone()),
@@ -1235,10 +1234,10 @@ impl AuthEndpoints {
                     }
                     "auth_me" => {
                         e.me = Some(path.clone());
-                        if e.user.is_empty() {
-                            if let Some(schema) = response_schema(op) {
-                                e.user = schema_to_ts(&schema);
-                            }
+                        if e.user.is_empty()
+                            && let Some(schema) = response_schema(op)
+                        {
+                            e.user = schema_to_ts(&schema);
                         }
                     }
                     _ => {}

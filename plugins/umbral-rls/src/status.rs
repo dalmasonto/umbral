@@ -247,12 +247,12 @@ fn collect_gucs(expr: &str, out: &mut BTreeSet<String>) {
     while let Some(pos) = lower[offset..].find(needle) {
         let after = offset + pos + needle.len();
         let rest = expr[after..].trim_start();
-        if let Some(after_quote) = rest.strip_prefix('\'') {
-            if let Some(end) = after_quote.find('\'') {
-                let guc = after_quote[..end].trim();
-                if !guc.is_empty() {
-                    out.insert(guc.to_string());
-                }
+        if let Some(after_quote) = rest.strip_prefix('\'')
+            && let Some(end) = after_quote.find('\'')
+        {
+            let guc = after_quote[..end].trim();
+            if !guc.is_empty() {
+                out.insert(guc.to_string());
             }
         }
         offset = after;
@@ -265,11 +265,11 @@ fn collect_gucs(expr: &str, out: &mut BTreeSet<String>) {
 fn normalize_sql_expr(expr: &str) -> String {
     let mut s = expr.trim();
     loop {
-        if let Some(inner) = s.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
-            if parens_balanced(inner) {
-                s = inner.trim();
-                continue;
-            }
+        if let Some(inner) = s.strip_prefix('(').and_then(|t| t.strip_suffix(')'))
+            && parens_balanced(inner)
+        {
+            s = inner.trim();
+            continue;
         }
         break;
     }

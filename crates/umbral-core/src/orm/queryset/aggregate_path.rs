@@ -156,14 +156,13 @@ pub(crate) fn build_aggregate_subquery<T: Model>(
             // model's own column metadata, the same secrecy gate the read
             // path (`values`/serialization) already enforces elsewhere.
             if let Some(leaf_col) = leaf_meta.and_then(|m| m.fields.iter().find(|c| c.name == col))
+                && crate::orm::secrets::is_secret_column(leaf_col)
             {
-                if crate::orm::secrets::is_secret_column(leaf_col) {
-                    return Err(protocol_error(&format!(
-                        "cannot aggregate `{col}` on `{leaf_table}` — it is a masked/secret \
+                return Err(protocol_error(&format!(
+                    "cannot aggregate `{col}` on `{leaf_table}` — it is a masked/secret \
                          column and may never leave the database, including through SUM/AVG/\
                          MIN/MAX"
-                    )));
-                }
+                )));
             }
             let c = Expr::col((leaf_alias, Alias::new(col)));
             match agg {

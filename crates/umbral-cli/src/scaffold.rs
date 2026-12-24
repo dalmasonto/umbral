@@ -2347,13 +2347,14 @@ pub fn register_workspace_member(cargo_toml_path: &Path, name: &str) -> io::Resu
             in_workspace = trimmed == "[workspace]";
             continue;
         }
-        if in_workspace && trimmed.starts_with("members") {
-            if let Some((_, rhs)) = trimmed.split_once('=') {
-                let rhs = rhs.trim();
-                if rhs.starts_with('[') && rhs.ends_with(']') {
-                    members_line = Some(idx);
-                    break;
-                }
+        if in_workspace
+            && trimmed.starts_with("members")
+            && let Some((_, rhs)) = trimmed.split_once('=')
+        {
+            let rhs = rhs.trim();
+            if rhs.starts_with('[') && rhs.ends_with(']') {
+                members_line = Some(idx);
+                break;
             }
         }
     }

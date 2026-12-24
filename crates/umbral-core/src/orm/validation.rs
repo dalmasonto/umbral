@@ -536,22 +536,22 @@ pub fn validate_numeric_bounds(meta: &ModelMeta, body: &Map<String, Value>) -> V
         let Some(n) = parsed else {
             continue;
         };
-        if let Some(min) = col.min {
-            if n < min as f64 {
-                out.push(WriteError::Validator {
-                    field: col.name.clone(),
-                    message: format!("must be >= {min} (got {n})."),
-                });
-                continue;
-            }
+        if let Some(min) = col.min
+            && n < min as f64
+        {
+            out.push(WriteError::Validator {
+                field: col.name.clone(),
+                message: format!("must be >= {min} (got {n})."),
+            });
+            continue;
         }
-        if let Some(max) = col.max {
-            if n > max as f64 {
-                out.push(WriteError::Validator {
-                    field: col.name.clone(),
-                    message: format!("must be <= {max} (got {n})."),
-                });
-            }
+        if let Some(max) = col.max
+            && n > max as f64
+        {
+            out.push(WriteError::Validator {
+                field: col.name.clone(),
+                message: format!("must be <= {max} (got {n})."),
+            });
         }
     }
     out

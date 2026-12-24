@@ -55,10 +55,10 @@ fn is_write_visible(e: &Exposed, col_name: &str) -> bool {
     if umbral::orm::is_hard_denied_field(col_name) {
         return false;
     }
-    if let Some(col) = e.meta.fields.iter().find(|c| c.name == col_name) {
-        if umbral::orm::is_secret_column(col) {
-            return false;
-        }
+    if let Some(col) = e.meta.fields.iter().find(|c| c.name == col_name)
+        && umbral::orm::is_secret_column(col)
+    {
+        return false;
     }
     !e.hidden.iter().any(|h| h == col_name)
 }
@@ -427,17 +427,16 @@ fn write_error_to_graphql(w: WriteError) -> async_graphql::Error {
         };
         async_graphql::Error::new(msg).extend_with(|_, ext| {
             ext.set("code", code);
-            if let Ok(json) = serde_json::to_value(&field_errors) {
-                if let Ok(val) = async_graphql::Value::from_json(json) {
-                    ext.set("field_errors", val);
-                }
+            if let Ok(json) = serde_json::to_value(&field_errors)
+                && let Ok(val) = async_graphql::Value::from_json(json)
+            {
+                ext.set("field_errors", val);
             }
-            if !non_field_errors.is_empty() {
-                if let Ok(json) = serde_json::to_value(&non_field_errors) {
-                    if let Ok(val) = async_graphql::Value::from_json(json) {
-                        ext.set("non_field_errors", val);
-                    }
-                }
+            if !non_field_errors.is_empty()
+                && let Ok(json) = serde_json::to_value(&non_field_errors)
+                && let Ok(val) = async_graphql::Value::from_json(json)
+            {
+                ext.set("non_field_errors", val);
             }
         })
     } else if let WriteError::Sqlx(e) = w {

@@ -398,7 +398,7 @@ pub fn format_thousands(n: f64) -> String {
     let bytes = int_str.as_bytes();
     let mut grouped = String::with_capacity(int_str.len() + int_str.len() / 3);
     for (i, b) in bytes.iter().enumerate() {
-        if i > 0 && (bytes.len() - i) % 3 == 0 {
+        if i > 0 && (bytes.len() - i).is_multiple_of(3) {
             grouped.push(',');
         }
         grouped.push(*b as char);

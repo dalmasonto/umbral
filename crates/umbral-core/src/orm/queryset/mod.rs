@@ -7175,10 +7175,8 @@ impl<T: Model> Manager<T> {
             };
             // Fire pre_update before the UPDATE when both a snapshot exists
             // and a subscriber wants it.
-            if want_pre {
-                if let Some(prev) = &previous {
-                    crate::signals::emit_pre_update::<T>(prev, &instance).await;
-                }
+            if want_pre && let Some(prev) = &previous {
+                crate::signals::emit_pre_update::<T>(prev, &instance).await;
             }
 
             let mut stmt = Query::update();
@@ -7269,10 +7267,8 @@ impl<T: Model> Manager<T> {
             // gaps2 #92 — post_update carries the pre-UPDATE snapshot (old)
             // and the freshly-written row (new). Only when a subscriber
             // exists and the snapshot was captured.
-            if want_post {
-                if let Some(prev) = &previous {
-                    crate::signals::emit_post_update::<T>(prev, &row).await;
-                }
+            if want_post && let Some(prev) = &previous {
+                crate::signals::emit_post_update::<T>(prev, &row).await;
             }
             Ok(row)
         }
