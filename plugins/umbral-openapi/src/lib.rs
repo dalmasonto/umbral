@@ -217,6 +217,10 @@ impl Plugin for OpenApiPlugin {
         "openapi"
     }
 
+    fn title(&self) -> String {
+        "OpenAPI".to_string()
+    }
+
     fn dependencies(&self) -> &'static [&'static str] {
         &["rest"]
     }

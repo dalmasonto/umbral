@@ -50,7 +50,8 @@
           }
         ],
         "name": "auth",
-        "order": 1
+        "order": 1,
+        "title": "Auth"
       },
       {
         "commands": [
@@ -82,7 +83,8 @@
           }
         ],
         "name": "sessions",
-        "order": 2
+        "order": 2,
+        "title": "Sessions"
       },
       {
         "commands": [],
@@ -134,7 +136,8 @@
           }
         ],
         "name": "permissions",
-        "order": 3
+        "order": 3,
+        "title": "Permissions"
       },
       {
         "commands": [],
@@ -169,7 +172,8 @@
           }
         ],
         "name": "admin",
-        "order": 4
+        "order": 4,
+        "title": "Admin"
       },
       {
         "commands": [],
@@ -240,7 +244,8 @@
           }
         ],
         "name": "app",
-        "order": 5
+        "order": 5,
+        "title": "App"
       }
     ],
     "views": [

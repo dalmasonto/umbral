@@ -159,6 +159,10 @@ impl Plugin for PlaygroundPlugin {
         "umbral-playground"
     }
 
+    fn title(&self) -> String {
+        "Playground".to_string()
+    }
+
     fn routes(&self) -> axum::Router {
         // WEB-6: don't expose the request console in production unless the
         // developer explicitly opted in. `get_opt` (not `get`) so this

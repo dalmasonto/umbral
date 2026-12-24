@@ -371,10 +371,11 @@ describe("the System screens on the server's real answers", () => {
     });
   }
 
-  it("Plugins lists each plugin the server reports, in its load order", async () => {
+  it("Plugins lists each plugin the server reports, in its load order, named by the title the server sends", async () => {
     renderApp({ api: system(), entries: ["/staff/app/system/plugins"] });
-    const names = body<{ plugins: Array<{ name: string }> }>("system.plugins").plugins.map((plugin) => plugin.name);
-    for (const name of names) expect((await screen.findAllByText(name, { exact: false })).length).toBeGreaterThan(0);
+    const plugins = body<{ plugins: Array<{ name: string; title: string }> }>("system.plugins").plugins;
+    // A row is named by `title` (the registry's own spelling), read from the fixture so a regenerated one moves the test with it.
+    for (const { title } of plugins) expect(await screen.findByRole("row", { name: title })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
