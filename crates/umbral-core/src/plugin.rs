@@ -773,7 +773,13 @@ pub fn default_title(key: &str) -> String {
 /// The implicit `"app"` plugin (the home of `.model::<T>()` registrations) is
 /// included, with no dependencies and the commands registered directly on the
 /// builder through `AppBuilder::command`.
+///
+/// `#[non_exhaustive]`: the record grows (the title is the latest field), and a
+/// struct literal in a plugin or a test would break at every addition. Build one
+/// with [`PluginInfo::new`] and the chainable setters, which a new field extends
+/// without touching their callers.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginInfo {
     /// The plugin's [`Plugin::name`].
     pub name: String,
@@ -795,31 +801,58 @@ pub struct PluginCommandInfo {
 }
 
 impl PluginInfo {
+    /// A plugin named `name`, titled the way [`default_title`] writes its key, with no
+    /// dependencies and no commands. Set what it declares with the methods below.
+    pub fn new(name: impl Into<String>) -> Self {
+        let name = name.into();
+        Self {
+            title: default_title(&name),
+            name,
+            dependencies: Vec::new(),
+            commands: Vec::new(),
+        }
+    }
+
+    /// How a person reads the plugin's name ([`Plugin::title`]).
+    #[must_use]
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = title.into();
+        self
+    }
+
+    /// The plugins it declared a dependency on ([`Plugin::dependencies`]), in declaration
+    /// order.
+    #[must_use]
+    pub fn dependencies<I, S>(mut self, dependencies: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.dependencies = dependencies.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// The management commands it contributes ([`Plugin::commands`]), in declaration order.
+    #[must_use]
+    pub fn commands(mut self, commands: impl IntoIterator<Item = PluginCommandInfo>) -> Self {
+        self.commands = commands.into_iter().collect();
+        self
+    }
+
     /// Describe an installed plugin by asking it. `Plugin::commands()` only
     /// constructs the command values (it does no I/O), the same call the CLI
     /// makes on every run.
     pub(crate) fn of_plugin(plugin: &dyn Plugin) -> Self {
-        Self {
-            name: plugin.name().to_string(),
-            title: plugin.title(),
-            dependencies: plugin
-                .dependencies()
-                .iter()
-                .map(|d| (*d).to_string())
-                .collect(),
-            commands: Self::command_infos(&plugin.commands()),
-        }
+        Self::new(plugin.name())
+            .title(plugin.title())
+            .dependencies(plugin.dependencies().iter().copied())
+            .commands(Self::command_infos(&plugin.commands()))
     }
 
     /// The implicit `"app"` plugin: no dependencies, and whatever commands the
     /// project registered directly on the builder.
     pub(crate) fn of_app(name: &str, commands: &[Box<dyn crate::cli::PluginCommand>]) -> Self {
-        Self {
-            name: name.to_string(),
-            title: default_title(name),
-            dependencies: Vec::new(),
-            commands: Self::command_infos(commands),
-        }
+        Self::new(name).commands(Self::command_infos(commands))
     }
 
     fn command_infos(commands: &[Box<dyn crate::cli::PluginCommand>]) -> Vec<PluginCommandInfo> {

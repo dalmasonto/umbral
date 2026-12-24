@@ -150,27 +150,15 @@ async fn plugin_info_carries_dependencies_and_commands() {
     assert_eq!(
         plugin_info(),
         vec![
-            PluginInfo {
-                name: "info_base".to_string(),
-                title: "Info Base".to_string(),
-                dependencies: vec![],
-                commands: vec![cmd("base-cmd", "Run the base.")],
-            },
-            PluginInfo {
-                name: "info_child".to_string(),
-                title: "The child".to_string(),
-                dependencies: vec!["info_base".to_string()],
-                commands: vec![
+            PluginInfo::new("info_base").commands([cmd("base-cmd", "Run the base.")]),
+            PluginInfo::new("info_child")
+                .title("The child")
+                .dependencies(["info_base"])
+                .commands([
                     cmd("child-plain", ""),
-                    cmd("child-doc", "Documented child.")
-                ],
-            },
-            PluginInfo {
-                name: APP_PLUGIN_NAME.to_string(),
-                title: "App".to_string(),
-                dependencies: vec![],
-                commands: vec![cmd("app-cmd", "A project command.")],
-            },
+                    cmd("child-doc", "Documented child."),
+                ]),
+            PluginInfo::new(APP_PLUGIN_NAME).commands([cmd("app-cmd", "A project command.")]),
         ],
     );
 }
@@ -228,4 +216,28 @@ fn the_default_title_is_the_key_in_title_case() {
     assert_eq!(default_title("USD_rates"), "USD Rates");
     assert_eq!(default_title("a__b - c"), "A B C");
     assert_eq!(default_title(""), "");
+}
+
+/// `PluginInfo` is `#[non_exhaustive]`, so a plugin or a test builds one with `new` and the
+/// setters: a key's title in title case, nothing declared, until a setter says otherwise.
+#[test]
+fn a_plugin_info_is_built_with_new_and_its_setters() {
+    let bare = PluginInfo::new("plugin_directory");
+    assert_eq!(bare.name, "plugin_directory");
+    assert_eq!(bare.title, "Plugin Directory");
+    assert!(bare.dependencies.is_empty());
+    assert!(bare.commands.is_empty());
+
+    let full = PluginInfo::new("rest")
+        .title("REST")
+        .dependencies(["auth", "sessions"])
+        .commands([cmd("openapi", "Print the schema.")]);
+    assert_eq!(full.title, "REST");
+    assert_eq!(full.dependencies, vec!["auth", "sessions"]);
+    assert_eq!(full.commands, vec![cmd("openapi", "Print the schema.")]);
+    // Setting one thing leaves the rest as they were.
+    assert_eq!(
+        full.clone().title("Rest API").dependencies,
+        full.dependencies
+    );
 }
