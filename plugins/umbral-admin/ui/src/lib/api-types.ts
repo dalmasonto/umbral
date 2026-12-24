@@ -38,6 +38,15 @@ export interface Prefs {
   hidden_columns: Record<string, string[]>;
 }
 
+/** How tall a list's rows are. One choice for the person, not one per list. */
+export type Density = Prefs["density"];
+
+/**
+ * What `PATCH /prefs` takes: any subset of the preferences. A table named in `hidden_columns` has its list REPLACED (`[]` shows every
+ * column again); tables not named are left alone.
+ */
+export type PrefsChange = Partial<Omit<Prefs, "hidden_columns">> & { hidden_columns?: Record<string, string[]> };
+
 export interface Branding {
   site_title: string;
   site_description: string;

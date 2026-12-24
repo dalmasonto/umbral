@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { ColumnKind, TableColumn, WidgetPayload, WidgetSpec } from "@/lib/api-types";
+import { formatDate } from "@/lib/format";
 import { WidgetGrid, WidgetTile } from "@/features/widgets/widget-tile";
 import { filterParams, initialFilterStates, type FilterStates } from "@/features/widgets/widget-filters";
 
@@ -221,6 +222,23 @@ describe("tiles drawn without a chart library", () => {
       }
       for (const name of ["Tier", "Joined"]) expect(heading(name)).toHaveClass("w-px", "whitespace-nowrap");
       expect(heading("Tier")).not.toHaveClass("text-right");
+    });
+
+    it("a date column holding a moment reads relative, with the full date in the viewer's zone as its title; anything else is as the server sent it (G2)", () => {
+      const joined = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+      tile(table([text("name", "Name"), { key: "joined", label: "Joined", kind: "date" }, { key: "on", label: "On", kind: "date" }, { key: "when", label: "When", kind: "date" }], [{ name: "Ada", joined, on: "2026-12-20", when: "2026-12-23 13:03 UTC" }]));
+      const moment = screen.getByText("3 hours ago");
+      expect(moment.tagName).toBe("TIME");
+      expect(moment).toHaveAttribute("datetime", joined);
+      expect(moment).toHaveAttribute("title", formatDate(new Date(joined), "datetime"));
+      // Left aligned and as wide as it is, like every other kind that is not a number.
+      expect(moment.closest("td")).toHaveClass("w-px", "whitespace-nowrap");
+      expect(moment.closest("td")).not.toHaveClass("text-right");
+      // A day on its own is a day, and a ready-made string is not a moment this screen can read: both stay as sent, with no guessed title.
+      for (const sent of ["2026-12-20", "2026-12-23 13:03 UTC"]) {
+        expect(screen.getByText(sent)).not.toHaveAttribute("title");
+        expect(screen.getByText(sent).tagName).not.toBe("TIME");
+      }
     });
 
     it("a number and an amount are right aligned in tabular figures, as wide as their content", () => {

@@ -9,7 +9,9 @@ import { useDocumentTitle } from "@/app/document-title";
 import { cn } from "@/lib/utils";
 import { PaletteProvider, usePalette } from "@/app/palette";
 import { SHELL_HEADER_HEIGHT } from "@/app/shell-metrics";
+import { usePrefsUpdate } from "@/app/prefs";
 import { useBootstrapData } from "@/app/session";
+import { ThemeSync } from "@/app/theme-sync";
 
 function TopBar() {
   const { setOpen } = usePalette();
@@ -39,13 +41,16 @@ function TopBar() {
 /** The signed-in frame: sidebar (from the nav), top bar (breadcrumbs, theme), the ⌘K palette, and the routed screen. */
 export function AppShell() {
   const { prefs } = useBootstrapData();
+  const update = usePrefsUpdate();
   useDocumentTitle();
   return (
     <PaletteProvider>
       {/* Viewport-tall, with only the content pane scrolling: the document itself never scrolls. That keeps
           the modal dialogs' scroll-lock (which injects a <style>) with nothing to do, so a strict CSP that
           blocks it costs nothing. */}
-      <SidebarProvider defaultOpen={!prefs.sidebar_collapsed} className="h-svh min-h-0 overflow-hidden">
+      {/* Whether the sidebar is collapsed is the account's (it follows the person to every device), so the account is what says it is open. */}
+      <ThemeSync />
+      <SidebarProvider open={!prefs.sidebar_collapsed} onOpenChange={(open) => update({ sidebar_collapsed: !open })} className="h-svh min-h-0 overflow-hidden">
         <AppSidebar />
         <SidebarInset className="scrollbar-themed min-h-0 overflow-y-auto">
           <TopBar />

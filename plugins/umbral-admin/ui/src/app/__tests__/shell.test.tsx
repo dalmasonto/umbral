@@ -269,7 +269,8 @@ describe("the top bar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Change theme" }));
     await userEvent.click(await screen.findByRole("menuitemradio", { name: "Dark" }));
 
-    expect(document.documentElement).toHaveClass("dark");
+    // Signed in, the account says what the theme is (the session's copy is updated at once), so it shows a tick later, and this browser's copy follows.
+    await waitFor(() => expect(document.documentElement).toHaveClass("dark"));
     expect(document.documentElement).toHaveAttribute("data-theme", "dark");
     expect(JSON.parse(window.localStorage.getItem("umbral-admin-theme")!)).toEqual({ theme: "dark" });
   });
@@ -281,7 +282,7 @@ describe("the account menu", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Account menu for alice" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Appearance" }));
     await userEvent.click(await screen.findByRole("menuitemradio", { name: "Dark" }));
-    expect(document.documentElement).toHaveClass("dark");
+    await waitFor(() => expect(document.documentElement).toHaveClass("dark"));
   });
 });
 
