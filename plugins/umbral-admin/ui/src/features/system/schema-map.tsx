@@ -192,8 +192,17 @@ export function SchemaMap({ schema, href }: { schema: SchemaModel; href: (table:
             <caption className="sr-only">Columns of {schema.model.label}</caption>
             <thead className="bg-muted/40 text-xs font-medium text-muted-foreground">
               <tr>
-                {["Column", "Rust type", `${BACKEND_LABEL[backend]} type`, "Can be empty", "Key", "Default", "Notes"].map((title) => (
-                  <th key={title} scope="col" className="h-9 whitespace-nowrap px-3 font-medium">
+                {["Column", "Rust type", `${BACKEND_LABEL[backend]} type`, "Can be empty", "Key", "Default", "Notes"].map((title, i) => (
+                  <th
+                    key={title}
+                    scope="col"
+                    className={cn(
+                      "h-9 whitespace-nowrap px-3 font-medium",
+                      // The column name stays put when the table scrolls sideways; its heading needs an opaque card
+                      // under the row's tint, or the scrolled cells would show through.
+                      i === 0 && "sticky left-0 z-10 bg-card before:absolute before:inset-0 before:-z-10 before:bg-muted/40 before:content-['']",
+                    )}
+                  >
                     {title}
                   </th>
                 ))}
@@ -202,11 +211,15 @@ export function SchemaMap({ schema, href }: { schema: SchemaModel; href: (table:
             <tbody>
               {schema.fields.map((field) => (
                 <tr key={field.name} className="border-t border-border align-top">
-                  <td className="px-3 py-2 font-mono text-xs font-medium text-foreground">{field.name}</td>
-                  {/* Real type names are long (`timestamp_with_timezone_text`, `Option<ForeignKey<Address>>`): they break anywhere,
-                      so the table fits its card at 1280px with the sidebar open. */}
-                  <td className="break-all px-3 py-2 font-mono text-xs text-foreground">{field.rust.type}</td>
-                  <td className="break-all px-3 py-2 font-mono text-xs text-foreground">{field.sql_type?.[backend] ?? <Dash title="No column" />}</td>
+                  <td className="sticky left-0 z-10 bg-card px-3 py-2 font-mono text-xs font-medium text-foreground">{field.name}</td>
+                  {/* Real type names are long (`timestamp_with_timezone_text`, `Option<ForeignKey<Address>>`): they break between
+                      their parts, never inside a word, and only when the table would not fit otherwise (see Notes below). */}
+                  <td className="px-3 py-2 font-mono text-xs text-foreground">
+                    <TypeName text={field.rust.type} />
+                  </td>
+                  <td className="px-3 py-2 font-mono text-xs text-foreground">
+                    {field.sql_type?.[backend] ? <TypeName text={field.sql_type[backend]} /> : <Dash title="No column" />}
+                  </td>
                   <td className="px-3 py-2">
                     {field.nullable ? (
                       <>
@@ -224,7 +237,11 @@ export function SchemaMap({ schema, href }: { schema: SchemaModel; href: (table:
                   <td className="whitespace-nowrap px-3 py-2 text-foreground">
                     {field.default === null ? <Dash title="No default" /> : /^[a-z0-9]+$/.test(field.default) ? <span className="font-mono text-xs">{field.default}</span> : field.default}
                   </td>
-                  <td className="min-w-48 px-3 py-2 text-muted-foreground">{field.notes.join(". ")}</td>
+                  {/* `w-0 min-w-full`: the note claims its 12rem and no more when the table is sized, so the type names
+                      break only when the table would not fit otherwise (Designer's measurements, #18778). */}
+                  <td className="min-w-48 px-3 py-2 text-muted-foreground">
+                    <div className="w-0 min-w-full">{field.notes.join(". ")}</div>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -258,6 +275,24 @@ export function SchemaMap({ schema, href }: { schema: SchemaModel; href: (table:
         )}
       </section>
     </div>
+  );
+}
+
+/**
+ * A type name with break opportunities only between its parts: after `<`, `_`, `,` and `::`, never inside a word
+ * (`timestamp_with_timezone_text`, `Option<ForeignKey<Address>>`). Designer's S3 rule (#18778).
+ */
+function TypeName({ text }: { text: string }) {
+  const parts = text.split(/(?<=[<_,]|::)/);
+  return (
+    <>
+      {parts.map((part, i) => (
+        <span key={i}>
+          {i > 0 && <wbr />}
+          {part}
+        </span>
+      ))}
+    </>
   );
 }
 
