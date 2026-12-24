@@ -1,0 +1,81 @@
+---
+title: Default dashboard widgets
+description: The admin dashboard opens on an "At a glance" section: models, users, signups, sessions, audit events, migrations, the database, stored files. Comment a line out to drop one.
+sidebar_position: 3
+icon: layout-dashboard
+tags: [admin, dashboard, widgets]
+badge: new
+---
+
+# Default dashboard widgets
+
+A fresh admin is never empty. `AdminPlugin::default()` puts an **At a glance** section at the top of the dashboard: how many models there are, how many users and how many signed up, who is signed in, what changed today, whether migrations are pending, which database you are on. Each widget is an ordinary [dashboard widget](./widgets), built from the same payloads you use for your own, and each is shown only when what it reads exists: an app with no audited model has no audit widgets, and one without `umbral-storage` has no stored-files card.
+
+## Choose which ones
+
+Naming the widgets you want replaces the standard set with exactly your list, so commenting a line out removes that widget:
+
+```rust
+use umbral_admin::{AdminPlugin, defaults};
+
+AdminPlugin::default().default_widgets([
+    defaults::models(),
+    defaults::users(),
+    defaults::signups(),
+    // defaults::sessions(),
+    defaults::migrations(),
+]);
+```
+
+`.no_default_widgets()` turns them all off, and your own sections and widgets are all the dashboard shows. `.default_widgets([])` is the same thing. Your own sections (`.dashboard_section(..)`, `.register_widget(..)`) sit below "At a glance".
+
+<Callout type="info">
+  Upgrading an app that already curates its dashboard? It now gets this section above its own. One line, `.no_default_widgets()`, takes it back out.
+</Callout>
+
+## The widgets
+
+| Constructor | Shows | Needs | Who sees it |
+|---|---|---|---|
+| `defaults::models()` | How many models you can open, across how many plugins | always | any staff |
+| `defaults::users()` | Accounts, with the 14-day trend and the change on the 30 days before | `auth_user` | `view` on users |
+| `defaults::sessions()` | Sessions that have not expired | `session` | `view` on sessions |
+| `defaults::audit_today()` | Audit events today against yesterday, the week as a trend | an `#[umbral(audited)]` model | `view` on the audit log |
+| `defaults::signups()` | New users per day for 7, 30 or 90 days, drawn as an area | `auth_user` | `view` on users |
+| `defaults::models_by_plugin()` | How the models you can open divide between plugins | always | any staff |
+| `defaults::migrations()` | Applied against waiting migrations, "All caught up" or "2 waiting" | always | superusers |
+| `defaults::recent_signups()` | The newest accounts | `auth_user` | `view` on users |
+| `defaults::recent_changes()` | The newest audit events, each linked to its record | an audited model | `view` on the audit log |
+| `defaults::active_staff()` | Staff accounts, and how many signed in this week | `auth_user` | `view` on users |
+| `defaults::database()` | The backend and its version | always | superusers |
+| `defaults::storage_files()` | Files `umbral-storage` tracks, and how many arrived this week | `media_file` | `view` on files |
+
+Every number comes from the ORM or the model registry, never raw SQL, and every widget respects `Widget::permission`: a viewer who may not read a source does not see the widget that reads it. The audit widgets count only the tables the viewer may see into, the same rule the audit log applies. Days are UTC days.
+
+## When a source is missing, or cannot be read
+
+- A widget whose source does not exist is left out, and the widgets left on its row share it, so three cards are a third of the row each and a list alone takes the whole row. If you **named** a widget whose source is missing, a warning at boot says so, so a typo does not pass quietly.
+- The row is shared among the widgets that **exist**, decided once at boot, not among the ones a given viewer may see: a staff user who may not read sessions sees the other three cards of that row at their ordinary width, with room to spare.
+- A source that exists but fails when read shows a muted dash and "Could not be read", with the cause in the server log. It is never drawn as a quiet zero.
+- A session store that keeps nothing to count (the cookie store) shows "This session store cannot be counted" instead of zero. A custom store opts in by implementing `SessionStore::active_count`.
+
+## Use one in your own section
+
+`DefaultWidget` is a [`Widget`](./widgets) plus the source it needs. Turn it into a plain widget to register it yourself, at the size you want:
+
+```rust
+AdminPlugin::default()
+    .no_default_widgets()
+    .dashboard_section(
+        WidgetSection::new("Team")
+            .widget(defaults::active_staff().into_widget().with_span(6, 1))
+            .widget(defaults::recent_changes().into_widget()),
+    )
+```
+
+`defaults::signups().with_span(8, 2)` on the `DefaultWidget` itself keeps it in the section and stops the dashboard sharing out its row, so every widget on that row keeps the size it was declared with.
+
+## See also
+
+- [Dashboard widgets](./widgets): the payloads these are built from, and how to write your own.
+- The design is in `plugins/umbral-admin/src/defaults.rs` and the admin's SPA design, `docs/superpowers/specs/2026-12-23-admin-spa-design.md`.

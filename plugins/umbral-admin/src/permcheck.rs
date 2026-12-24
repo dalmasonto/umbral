@@ -51,7 +51,7 @@ impl Action {
 /// Compute the codename string the permissions plugin keys against —
 /// `"<plugin>.<verb>_<table>"`. Lives here so every place that checks a
 /// model permission agrees on the exact key.
-fn codename(plugin: &str, table: &str, action: Action) -> String {
+pub(crate) fn codename(plugin: &str, table: &str, action: Action) -> String {
     format!("{plugin}.{verb}_{table}", verb = action.codename_verb())
 }
 
@@ -204,6 +204,26 @@ pub(crate) fn can_read_audit_log(codenames: Option<&std::collections::HashSet<St
         umbral::orm::audit::AUDIT_TABLE,
     )
     .can_view
+}
+
+/// The tables the viewer may `view`, from a [`viewer_codenames`] set already in
+/// memory. `None` means every table (no permissions plugin, or a superuser), the
+/// same convention `viewer_codenames` and [`AdminPerms::for_viewer`] use.
+///
+/// The one definition of "which models may this viewer see into". The audit
+/// endpoint scopes its rows by it, and so do the dashboard's audit widgets, so a
+/// number on the dashboard can never count an event the audit screen would
+/// refuse to list.
+pub(crate) fn viewable_tables(
+    codenames: Option<&std::collections::HashSet<String>>,
+) -> Option<std::collections::HashSet<String>> {
+    codenames.map(|held| {
+        crate::discovery::discover_models()
+            .into_iter()
+            .filter(|(owner, meta)| AdminPerms::for_viewer(Some(held), owner, &meta.table).can_view)
+            .map(|(_, meta)| meta.table)
+            .collect()
+    })
 }
 
 #[cfg(test)]

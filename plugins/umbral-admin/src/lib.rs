@@ -32,6 +32,7 @@
 #![allow(clippy::result_large_err)] // rich error enums; boxing every Result would be a wide API change
 
 pub mod config;
+pub mod defaults;
 pub mod models;
 pub mod registry;
 mod views;
@@ -66,13 +67,22 @@ pub use config::{
     Action, ActionInvocation, ActionResult, ActionScope, ActionVariant, AdminConfig, AdminContext,
     AdminModel, BadgeMap, BadgeSpec, FileOptions, InlineKind, InlineModel, ToastLevel, Tone,
 };
+pub use defaults::DefaultWidget;
 pub use registry::{AdminRegistration, AdminRegistry, App as AdminApp};
+// The states and status lines the default widgets use. Their own `use` line, not part of the
+// long `widgets` list above, so it never collides with another change to that list.
+pub use widgets::{CardState, StatusTone, WidgetStatus};
 // The two builtin dashboard widgets — `Models by Plugin` (bar)
 // and `Recent Signups` (feed). Used to be auto-prepended to the
 // catalog; now exposed as public functions so the caller can
 // register them at the position they want and resize via
 // `.with_span(cols, rows)`. See `AdminPlugin::register_widget`
 // for the wiring shape.
+//
+// Deprecated since 0.0.14 in favour of `defaults::models_by_plugin` and `defaults::recent_signups`
+// (the dashboard now shows both on its own). Re-exported until they are removed, so the `use` itself
+// must not warn.
+#[allow(deprecated)]
 pub use dashboard::{builtin_recent_users_widget, builtin_total_models_widget};
 pub use permcheck::SUPERUSER_ONLY_PERMISSION;
 pub use views::AdminView;
@@ -84,7 +94,7 @@ pub use views::AdminView;
 pub fn admin_base_path() -> String {
     branding::current().base_path
 }
-pub use urls::{admin_model_url, admin_view_url};
+pub use urls::{admin_model_url, admin_system_url, admin_view_url};
 
 /// The dashboard builder methods deprecated in 0.0.14 stay deprecated: calling one under
 /// `#![deny(deprecated)]` must not compile. The first block is the control, so a typo in the
@@ -205,6 +215,10 @@ pub struct AdminPlugin {
     /// dashboard renders these sections first; any widgets in
     /// `widget_catalog` get an implicit final "Widgets" section.
     dashboard_sections: Vec<WidgetSection>,
+    /// The default widgets (the "At a glance" section). `None`, the usual case, is the
+    /// standard set ([`defaults::all`]); `Some(list)` is exactly that list, so an empty list is
+    /// none of them. See [`AdminPlugin::default_widgets`].
+    default_widgets: Option<Vec<DefaultWidget>>,
     branding: branding::AdminBranding,
     /// Gap 107: base URL prefix for every admin route. Default
     /// `/admin`. Override with `AdminPlugin::default().at("/myadmin")`.
@@ -220,6 +234,7 @@ impl Default for AdminPlugin {
             registry: AdminRegistry::default(),
             widget_catalog: Vec::new(),
             dashboard_sections: Vec::new(),
+            default_widgets: None,
             branding: branding::AdminBranding::default(),
             base_path: "/admin".to_string(),
             custom_views: Vec::new(),
@@ -514,6 +529,41 @@ impl AdminPlugin {
         self
     }
 
+    /// Choose which default widgets the dashboard shows, instead of the standard set.
+    ///
+    /// `AdminPlugin::default()` fills an "At a glance" section with every widget in
+    /// [`defaults`]: models, users and signups, sessions, audit events, migrations, the
+    /// database and stored files. Naming the ones you want replaces that set with exactly
+    /// your list, so commenting a line out removes the widget:
+    ///
+    /// ```rust,ignore
+    /// use umbral_admin::{AdminPlugin, defaults};
+    ///
+    /// AdminPlugin::default().default_widgets([
+    ///     defaults::models(),
+    ///     defaults::users(),
+    ///     defaults::signups(),
+    ///     // defaults::sessions(),
+    ///     defaults::migrations(),
+    /// ]);
+    /// ```
+    ///
+    /// A widget whose source is missing (no audited model for the audit widgets, no
+    /// `umbral-storage` for stored files) is left out; one you listed that way gets a warning
+    /// at boot, so a typo does not pass quietly. Calling this again replaces the list.
+    /// `default_widgets([])` is [`Self::no_default_widgets`].
+    pub fn default_widgets(mut self, widgets: impl IntoIterator<Item = DefaultWidget>) -> Self {
+        self.default_widgets = Some(widgets.into_iter().collect());
+        self
+    }
+
+    /// Turn the default widgets off: no "At a glance" section. The dashboard shows only the
+    /// sections and widgets you register.
+    pub fn no_default_widgets(mut self) -> Self {
+        self.default_widgets = Some(Vec::new());
+        self
+    }
+
     /// Append a named widget section to the dashboard. Sections
     /// render in registration order, each with its own heading
     /// + (optional) subtitle + widget grid:
@@ -527,7 +577,7 @@ impl AdminPlugin {
     ///           .widget(shop_orders_widget()))
     ///   .dashboard_section(
     ///       WidgetSection::new("Engagement")
-    ///           .widget(umbral_admin::builtin_recent_users_widget()))
+    ///           .widget(shop_new_customers_widget()))
     /// ```
     ///
     /// Widgets registered via the legacy `register_widget(...)`
@@ -747,6 +797,14 @@ impl Plugin for AdminPlugin {
         // mixed-mode apps see explicit sections first and a
         // catch-all at the bottom.
         let mut sections: Vec<WidgetSection> = self.dashboard_sections.clone();
+        // The default widgets lead: an overview on top, the developer's own sections below.
+        // `assemble` leaves out the ones whose source this app does not have, and returns
+        // `None` when nothing is left, so there is never an empty heading.
+        let explicit = self.default_widgets.is_some();
+        let wanted = self.default_widgets.clone().unwrap_or_else(defaults::all);
+        if let Some(section) = defaults::assemble(wanted, explicit) {
+            sections.insert(0, section);
+        }
         if !self.widget_catalog.is_empty() {
             sections
                 .push(WidgetSection::new("Widgets").widgets(self.widget_catalog.iter().cloned()));

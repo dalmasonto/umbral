@@ -1,0 +1,24 @@
+{
+  "body": {
+    "exportable": true,
+    "filters": [],
+    "key": "radial_error",
+    "kind": "radial",
+    "payload": {
+      "kind": "radial",
+      "status": {
+        "text": "Could not be read",
+        "tone": "error"
+      },
+      "tracks": [
+        {
+          "label": "Could not be read",
+          "value": 0.0
+        }
+      ]
+    },
+    "title": "radial_error"
+  },
+  "request": "GET /admin/api/dashboard/widgets/radial_error/data",
+  "status": 200
+}
