@@ -166,14 +166,35 @@ async fn the_table_is_visible_and_says_it_can_be_neither_changed_nor_deleted() {
         "{}",
         record.raw
     );
-    for action in record.body["row_actions"].as_array().into_iter().flatten() {
-        let key = action["key"].as_str().unwrap_or_default();
-        assert!(
-            !matches!(key, "edit" | "delete"),
-            "no edit or delete is offered on a read-only table: {record:?}",
-            record = record.raw
-        );
-    }
+    // What a row offers is named in plain keys: it can be opened, and that is all.
+    assert_eq!(
+        record.body["row_actions"],
+        json!(["view"]),
+        "{}",
+        record.raw
+    );
+    let list = get("/admin/api/models/media_file").await;
+    assert_eq!(
+        list.body["row_actions"][f.owned.to_string()],
+        json!(["view"]),
+        "{}",
+        list.raw
+    );
+    // And the table offers no bulk delete in its action catalog.
+    let offered: Vec<&str> = schema.body["actions"]
+        .as_array()
+        .expect("actions")
+        .iter()
+        .filter_map(|a| a["key"].as_str())
+        .collect();
+    assert!(
+        offered.contains(&"view"),
+        "the catalog was read: {offered:?}"
+    );
+    assert!(
+        !offered.contains(&"delete") && !offered.contains(&"edit"),
+        "no edit or delete is offered on a read-only table: {offered:?}"
+    );
 }
 
 #[tokio::test]

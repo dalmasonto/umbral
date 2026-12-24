@@ -104,6 +104,9 @@ pub const RESERVED_PLUGIN_COMMAND_NAMES: &[&str] = &[
     "createsuperuser",
     "gen-client",
     "migrate_schemas",
+    "prune-media",
+    "prune-tokens",
+    "resetforeignpasswords",
     "startauthentication",
     "startpagination",
     "startpermission",
@@ -3002,14 +3005,21 @@ mod tests {
     fn startcommand_rejects_a_builtin_plugin_command_name() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let root = project(&tmp);
-        assert!(matches!(
-            scaffold_command("createsuperuser", &CommandTarget::Root, &root),
-            Err(ScaffoldError::ReservedCommandName(_))
-        ));
-        assert!(matches!(
-            scaffold_command("tasks-worker", &CommandTarget::Root, &root),
-            Err(ScaffoldError::ReservedCommandName(_))
-        ));
+        for taken in [
+            "createsuperuser",
+            "tasks-worker",
+            "prune-media",
+            "prune-tokens",
+            "resetforeignpasswords",
+        ] {
+            assert!(
+                matches!(
+                    scaffold_command(taken, &CommandTarget::Root, &root),
+                    Err(ScaffoldError::ReservedCommandName(_))
+                ),
+                "`{taken}` ships with a built-in plugin and must be rejected"
+            );
+        }
     }
 
     /// The reserved set is derived from the clap parser, so a subcommand

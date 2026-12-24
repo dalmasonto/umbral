@@ -481,3 +481,29 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - Test: a schema test that the column carries the target model, a list and sheet test of the link and of the no-permission fallback, a NULL owner, and a no-churn test for the attribute.
 
     *(src: Builder #19011, Designer #19012; post-0.0.14)*
+
+130. [x] **[MEDIUM] umbral-storage — an app upgrading from 0.0.13 has `media_file` rows for files that are gone, and since the Media files table became read-only the admin cannot remove them** — archived in `planning/archive/gaps8-done.md` (2026-12-24)
+
+131. [ ] **[LOW] umbral-cli (scaffold) — `RESERVED_PLUGIN_COMMAND_NAMES` is a hand-kept list of the built-in plugins' commands, it had already lost two when `prune-media` was added, and nothing fails when a plugin gains a command and the list is not updated**
+    - Where: `crates/umbral-cli/src/scaffold.rs` (`RESERVED_PLUGIN_COMMAND_NAMES`, whose doc says "Adding a command to a built-in plugin? Add its name here"); the commands themselves are contributed by each built-in plugin's `Plugin::commands()` (`umbral-auth`, `umbral-sessions`, `umbral-tasks`, `umbral-storage`, `umbral-rest`, `umbral-tenants`).
+    - Why: `startcommand <name>` refuses a name on the list because dispatch tries plugin commands before the built-in parser, so a user command named like a plugin's would quietly take it over. The list cannot be read off a parser (those commands exist only on a built `App`), so it is typed by hand, and a hand list drifts: `prune-tokens` (gaps6 #26) and `resetforeignpasswords` were not on it until the commit that added them beside `prune-media`.
+    - Close when: a test builds an `App` with every built-in plugin, collects the names their `commands()` return, and asserts each is reserved, so a new command fails the build until it is listed; and the reverse (a reserved name no plugin contributes fails it), so the list cannot keep a name that is gone.
+    - Test: that test, with one mutation that removes a name from the list and one that adds a command to a plugin without listing it.
+
+    *(src: Codex, found while adding `prune-media`, 2026-12-24)*
+
+132. [ ] **[LOW] umbral-admin (UI) — the single-page admin is mounted at the admin base now, but its source, tests and dev tooling still say `/admin/app`, so 42 files name a path that no longer exists**
+    - Where: `plugins/umbral-admin/ui/src/__tests__/harness.tsx` (`PAGE.appBase` is `"/staff/app"`) and the 41 other files under `ui/src` that put `/staff/app/...` in a URL, an `entries: [...]` or an `href` expectation; the comment in `ui/src/main.tsx` ("`appBase` is where this app is mounted (`/admin/app`; ...)") and the `appBase` field's docs in `ui/src/lib/bootstrap.ts`; `ui/vite.config.ts` (the dev server still proxies `${adminBase}/login` to the Rust app, though login is a client route); `ui/scripts/csp-check.mjs` (30 screens whose paths start `/admin/app/`, and a mock that serves the bundle under `BASE/app/`).
+    - Why: the server injects `appBase == adminBase` since the admin flip (`/admin/app` and `/admin/new` answer 308), and the SPA's router is mounted at the admin base. Nothing fails, because the test harness chooses its own base and `check:csp` serves its own mock, so the suite proves the router works at `/staff/app`, a place the real server no longer mounts it. A new contributor reads a path that is gone, and the first test written against the real address finds the harness disagrees with it.
+    - Close when: the harness's `appBase` is its `adminBase` and every test URL follows (one mechanical commit, with a dist if any non-test source changes); the comments and the `appBase` docs say what the server injects; the dev proxy forwards only what the Rust app owns (`/api`, `/logout`, `/static`) and `/login` is served by the SPA in `npm run dev`; `csp-check.mjs` visits `<base>/...` and its mock serves the bundle there; the UI suite and `check:csp` pass and a grep for `/admin/app` and `/staff/app` under `ui/` finds only the redirect's own test.
+    - Test: the existing suite is the test; add one that the bootstrap's `appBase` equals its `adminBase` in the harness, so the two cannot drift again.
+
+    *(src: Atlas's review of the admin flip, via Builder #18890; Antigravity; post-0.0.14)*
+
+133. [ ] **[LOW] umbral-admin (UI) — the browser tab does not name the record while it is open in the sheet: `?record=1` over the Products list still says "Products · Shop"**
+    - Where: `plugins/umbral-admin/ui/src/app/document-title.ts` (`useTabTitle` is the one place `document.title` is written) and `app/app-shell.tsx` (which sets it from the route); the sheet's record is in the URL as `?record=<id>` (`features/records/record-sheet.tsx`, `lib/links.ts` `parseSheetState`), and its name is known to `RecordSurface` once the record loads (`features/records/record-surface.tsx`, `doc.label`).
+    - Why: the tab (and the history entry and a bookmark) is the one thing a person sees when the sheet is not on screen, and a sheet is where most record work happens. With the record page (`/models/<table>/<id>`) the title names the record; with the sheet, the same record reads as its list. Designer's pass (2026-12-24) found it; not ruled for 0.0.14.
+    - Close when: while a record is open in the sheet the tab reads the record's name first ("Acme Corp · Brands · Shop"), is the list's title again the moment the sheet closes, and says "New brand" for `mode=create`; the title is still written in exactly one place; no flash of the list's title while the record is still loading (it keeps the list's title until the name is known).
+    - Test: a `check:csp` screen that reads `document.title` in a real browser with `?record=1` open (`TAB_TITLE` exists for this), and a vitest for open, close, create and a record that fails to load.
+
+    *(src: Designer's pass #18930 era; Antigravity; post-0.0.14)*
