@@ -476,9 +476,10 @@ async fn create_reports_a_duplicate_on_the_offending_field_not_as_a_500() {
     let second = create(json!({ "title": "dup-title", "views": 2, "published": false })).await;
 
     assert_error(&second, 422, "validation_failed");
-    assert!(
-        second.body["error"]["fields"]["title"][0].is_string(),
-        "the duplicate is attributed to `title`: {}",
+    assert_eq!(
+        second.body["error"]["fields"]["title"],
+        json!(["Another record already has this value."]),
+        "the duplicate is attributed to `title`, in words that name no column and quote no value: {}",
         second.raw
     );
     assert_eq!(count_where_title("dup-title").await, 1);
@@ -670,8 +671,9 @@ async fn patch_names_a_missing_record_and_a_duplicate() {
     let b = seed_post("patch-dup-b", 1, None).await;
     let dup = patch(b, json!({ "title": "patch-dup-a" })).await;
     assert_error(&dup, 422, "validation_failed");
-    assert!(
-        dup.body["error"]["fields"]["title"][0].is_string(),
+    assert_eq!(
+        dup.body["error"]["fields"]["title"],
+        json!(["Another record already has this value."]),
         "{}",
         dup.raw
     );

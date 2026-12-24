@@ -1187,10 +1187,7 @@ fn write_failure(e: AdminError) -> ApiError {
             let message = err.to_string();
             if let Some(column) = parse_unique_violation_column(&message) {
                 let mut fields = BTreeMap::new();
-                fields.insert(
-                    column.clone(),
-                    vec![format!("A record with this `{column}` already exists.")],
-                );
+                fields.insert(column, vec![crate::util::UNIQUE_VALUE.to_string()]);
                 return ApiError::Validation {
                     fields,
                     non_field: Vec::new(),
@@ -1199,9 +1196,7 @@ fn write_failure(e: AdminError) -> ApiError {
             if is_unique_violation(&message) {
                 return ApiError::Validation {
                     fields: BTreeMap::new(),
-                    non_field: vec![
-                        "A record with one of these values already exists.".to_string(),
-                    ],
+                    non_field: vec![crate::util::UNIQUE_ONE_OF.to_string()],
                 };
             }
             tracing::error!(error = %err, "umbral-admin: api record: database error on write");
