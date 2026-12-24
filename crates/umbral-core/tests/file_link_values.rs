@@ -17,6 +17,7 @@
 //!
 //! Dedicated binary: `set_storage` writes a process-wide OnceLock.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -24,7 +25,7 @@ use serde_json::{Map, Value, json};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use umbral::migrate::ModelMeta;
 use umbral::orm::write::WriteError;
-use umbral::orm::{DynQuerySet, FileField, ImageField};
+use umbral::orm::{DynError, DynQuerySet, FileField, ImageField};
 use umbral::plugin::Plugin;
 use umbral::storage::{Storage, StorageError, StoredFile, set_storage};
 
@@ -529,5 +530,73 @@ async fn gaps8_116_a_row_read_back_as_json_deserializes_into_its_own_model() {
     assert_eq!(
         model.attachment.as_ref().map(FileField::key),
         Some("/static/x.png")
+    );
+}
+
+fn form(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+fn write_error(err: DynError) -> WriteError {
+    match err {
+        DynError::Write(w) => w,
+        other => panic!("expected a validation refusal, got {other}"),
+    }
+}
+
+/// A form write meets the JSON write's rules (gaps8 #115), and that includes the file
+/// columns: a link for a column that takes none is refused, a link it already holds,
+/// sent back with the rest of the form, is not a new link. Both the pool path and the
+/// transaction path, because a plugin may write either.
+#[tokio::test]
+async fn a_form_update_judges_a_link_for_a_no_link_column_like_a_json_update() {
+    boot().await;
+    let meta = ModelMeta::for_::<LinkDoc>();
+    let held = "https://example.com/form-cover.png";
+    let id = doc_holding_a_cover_link("form holds a link", held).await;
+    let which = || DynQuerySet::for_meta(&meta).filter_eq_string("id", &id.to_string());
+
+    // Pool: the stored link sent back with another field is accepted.
+    which()
+        .update_form(&form(&[("name", "renamed by form"), ("cover", held)]), &[])
+        .await
+        .expect("the stored link, sent back unchanged, is accepted");
+    let back = read(id).await;
+    assert_eq!(back.name, "renamed by form");
+    assert_eq!(back.cover.expect("cover").key(), held);
+
+    // Pool: a different link is a new link.
+    let refused = which()
+        .update_form(&form(&[("cover", "https://example.com/other.png")]), &[])
+        .await
+        .map_err(write_error);
+    expect_refusal(refused, "cover", SENTENCE_NO_LINKS);
+
+    // Transaction: the same two answers.
+    let mut tx = umbral::db::begin().await.expect("begin");
+    which()
+        .update_form_in_tx(&mut tx, &form(&[("name", "renamed in tx"), ("cover", held)]), &[])
+        .await
+        .expect("the stored link, sent back unchanged, is accepted in a transaction");
+    let refused = which()
+        .update_form_in_tx(
+            &mut tx,
+            &form(&[("cover", "https://example.com/other.png")]),
+            &[],
+        )
+        .await
+        .map_err(write_error);
+    expect_refusal(refused, "cover", SENTENCE_NO_LINKS);
+    tx.commit().await.expect("commit");
+
+    let after = read(id).await;
+    assert_eq!(after.name, "renamed in tx");
+    assert_eq!(
+        after.cover.expect("cover").key(),
+        held,
+        "neither refused write changed the link"
     );
 }

@@ -2055,14 +2055,14 @@ impl<'a> DynQuerySet<'a> {
         &self,
         checked: &serde_json::Map<String, serde_json::Value>,
         write: FormWrite,
-        tx: Option<&mut crate::db::Transaction>,
+        mut tx: Option<&mut crate::db::Transaction>,
         coercion: Vec<WriteError>,
     ) -> Result<(), DynError> {
         use crate::orm::validation as v;
         let mut structural = if self.trusted {
             Vec::new()
         } else {
-            match (write, tx) {
+            match (write, tx.as_deref_mut()) {
                 (FormWrite::Create, Some(tx)) => {
                     v::validate_on_create_in_tx(self.meta, checked, tx).await
                 }
@@ -2081,6 +2081,24 @@ impl<'a> DynQuerySet<'a> {
         });
         let mut value_errors = v::validate_numeric_bounds(self.meta, checked);
         value_errors.extend(v::validate_text_format(self.meta, checked));
+        // The link rules, as `update_json` runs them: a create gets them from
+        // `validate_on_create`, but `validate_on_update` has no rows to compare with, so
+        // an update judges a link for a column that takes none against what the rows hold
+        // now (the link a client sends back unchanged is not a new one), reading them
+        // only when the form carries such a link.
+        if matches!(write, FormWrite::Update) {
+            let stored = if v::links_need_stored_rows(self.meta, checked) {
+                Some(match tx.as_deref_mut() {
+                    Some(tx) => {
+                        audit_snapshot_in_tx(self.meta, &self.live_where_clauses(), tx).await?
+                    }
+                    None => audit_snapshot(self.meta, &self.live_where_clauses()).await?,
+                })
+            } else {
+                None
+            };
+            value_errors.extend(v::validate_file_links(self.meta, checked, stored.as_deref()));
+        }
         // As on the JSON path: a field the checks above already named keeps
         // their message; a value that only fails to parse reports that.
         let named = errored_field_names(&structural, &value_errors);
