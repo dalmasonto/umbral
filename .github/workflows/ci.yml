@@ -33,6 +33,13 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Workspace tests
         run: cargo test --workspace
+      # gaps8 #126: umbral-storage's S3 backend and image processing are opt-in
+      # features, so the workspace steps above never compile them. The S3
+      # backend holds the key-containment check (gaps8 #124); lint and test it.
+      - name: umbral-storage with every feature (s3, images)
+        run: |
+          cargo clippy -p umbral-storage --all-features --all-targets -- -D warnings
+          cargo test -p umbral-storage --all-features
       - name: Slim umbral-tasks build (--no-default-features)
         run: cargo check -p umbral-tasks --no-default-features
       - name: Slim umbral-rls build (--no-default-features)
