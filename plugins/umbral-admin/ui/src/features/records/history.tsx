@@ -14,11 +14,12 @@ const RESTRICTED = "You do not have permission to view this record.";
 /** The History endpoint takes 1 to 100 a page. */
 const HISTORY_PAGE_SIZES = [10, 25, 50, 100];
 
+/** The time of an entry on one line, as wide as it needs: a fixed 144px broke "Dec 24, 2026, 12:09 PM" before the "PM". The width is a floor, so short times still line up. */
 function When({ at }: { at: string }) {
   const when = parseTemporal(at, "datetime");
-  if (!when) return <span className="w-36 shrink-0 text-muted-foreground">{at}</span>;
+  if (!when) return <span className="min-w-36 shrink-0 whitespace-nowrap text-muted-foreground">{at}</span>;
   return (
-    <time dateTime={when.toISOString()} title={`${formatDate(when, "datetime")} · ${formatRelative(when, new Date())}`} className="w-36 shrink-0 tabular-nums text-muted-foreground">
+    <time dateTime={when.toISOString()} title={`${formatDate(when, "datetime")} · ${formatRelative(when, new Date())}`} className="min-w-36 shrink-0 whitespace-nowrap tabular-nums text-muted-foreground">
       {formatDate(when, "datetime")}
     </time>
   );
