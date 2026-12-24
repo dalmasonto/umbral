@@ -9,7 +9,7 @@ import { MD_UP, useMediaQuery } from "@/lib/use-media-query";
 import { cn } from "@/lib/utils";
 import { isSelected, type Selection } from "@/features/models/selection";
 import { useScrollEdges } from "@/features/models/use-scroll-edges";
-import type { Density } from "@/features/models/table-prefs";
+import type { Density } from "@/lib/api-types";
 
 export type SortState = { key: string | null; order: "asc" | "desc" };
 export type Row = Record<string, unknown>;

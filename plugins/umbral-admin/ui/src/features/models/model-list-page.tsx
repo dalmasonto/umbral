@@ -7,6 +7,7 @@ import { EmptyState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useNav } from "@/app/nav";
+import { usePrefsUpdate } from "@/app/prefs";
 import { useBootstrapData } from "@/app/session";
 import { TextLink } from "@/components/entity-link";
 import { auditForModel } from "@/features/audit/audit-params";
@@ -30,7 +31,6 @@ import { isApiError } from "@/lib/api";
 import { Pager } from "@/features/models/pager";
 import { EMPTY_SELECTION, bulkTarget, selectAllMatching, selectionCount, togglePage, toggleRow, type Selection } from "@/features/models/selection";
 import { SelectionBanner } from "@/features/models/selection-banner";
-import { readTablePrefs, writeTablePrefs, type TablePrefs } from "@/features/models/table-prefs";
 
 export function ModelListPage() {
   const { table = "" } = useParams();
@@ -63,11 +63,10 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
     setSelection(EMPTY_SELECTION);
   }
 
-  const [prefs, setPrefs] = useState<TablePrefs>(() => readTablePrefs(window.localStorage, table));
-  const updatePrefs = (next: TablePrefs) => {
-    setPrefs(next);
-    writeTablePrefs(window.localStorage, table, next);
-  };
+  // The columns hidden on this list and how tall its rows are are the account's (`prefs`), so they follow the person to every device.
+  const account = useBootstrapData().prefs;
+  const updatePrefs = usePrefsUpdate();
+  const prefs = { hidden: account.hidden_columns[table] ?? [], density: account.density };
 
   const fields = useMemo(() => new Map(schema.fields.map((field) => [field.name, field])), [schema]);
   const facets = list.data?.facets ?? [];
@@ -267,8 +266,9 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
           density={prefs.density}
           onSearch={(value) => changeList({ search: value }, { replace: true })}
           onFilters={(filters) => changeList({ filters })}
-          onHiddenChange={(hidden) => updatePrefs({ ...prefs, hidden })}
-          onDensityChange={(density) => updatePrefs({ ...prefs, density })}
+          // A name the list no longer has (a renamed column) is dropped from what is saved: the server refuses a column that does not exist, and the whole change with it.
+          onHiddenChange={(hidden) => updatePrefs({ hidden_columns: { [table]: hidden.filter((name) => (list.data?.columns ?? []).some((column) => column.key === name)) } })}
+          onDensityChange={(density) => updatePrefs({ density })}
         />
 
         {refusals.length > 0 ? (

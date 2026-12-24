@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { Facet, ListColumn, SchemaField } from "@/lib/api-types";
 import type { ListParams } from "@/features/models/list-params";
-import type { Density } from "@/features/models/table-prefs";
+import type { Density } from "@/lib/api-types";
 import { RelationFilter, RelationNames } from "@/features/models/relation-filter";
 import { useDebounced } from "@/lib/use-debounced";
 import { cn } from "@/lib/utils";

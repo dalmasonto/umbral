@@ -8,7 +8,7 @@ import { RouterProvider, createMemoryRouter } from "react-router";
 import { AppProviders, createServices } from "@/app/services";
 import { routes } from "@/app/routes";
 import type { Bootstrap } from "@/lib/bootstrap";
-import type { BootstrapPayload, FieldKind, ListResponse, ModelPerms, ModelSchema, NavPayload, RecordDoc, SchemaField } from "@/lib/api-types";
+import type { BootstrapPayload, FieldKind, ListResponse, ModelPerms, ModelSchema, NavPayload, Prefs, RecordDoc, SchemaField } from "@/lib/api-types";
 
 /** A deployment whose admin is mounted at `/staff`, so nothing can pass by hard-coding `/admin`. */
 export const PAGE: Bootstrap = { adminBase: "/staff", appBase: "/staff/app", apiBase: "/staff/api" };
@@ -59,7 +59,7 @@ export function bootstrapPayload(overrides: Partial<BootstrapPayload> = {}): Boo
     perms: { enforced: false, all: true, codenames: [] },
     capabilities: { audit_log: false, system: false },
     csrf: { token: "session-token", header: "X-CSRF-Token" },
-    prefs: { theme: "system", density: "comfortable", sidebar_collapsed: false, hidden_columns: {} },
+    prefs: { theme: "system", density: "compact", sidebar_collapsed: false, hidden_columns: {} },
     branding: { site_title: "umbral admin", site_description: "", brand_color: "", version_label: "umbral v0.0.14" },
     ...overrides,
   };
@@ -108,16 +108,62 @@ export function navPayload(overrides: Partial<NavPayload> = {}): NavPayload {
 }
 
 /**
+ * The account's preferences, kept the way the server keeps them: the bootstrap shows what is stored and `PATCH /prefs` changes it (a named
+ * table's hidden columns are replaced, everything else is left alone), so a test can change one, load the page again and read it back. `patches`
+ * is every body the client sent; `refuse` answers instead of saving (a test of a refused or failed save), and a refused change is not stored.
+ */
+export function accountPrefs(initial: Partial<Prefs> = {}) {
+  const state = { prefs: { ...bootstrapPayload().prefs, ...initial } as Prefs, patches: [] as Array<Record<string, unknown>>, refuse: undefined as (() => Response) | undefined, gate: null as Promise<void> | null };
+  const handlers: Record<string, Handler> = {
+    "PATCH /staff/api/prefs": async (request) => {
+      const change = (await request.json()) as Record<string, unknown> & { hidden_columns?: Record<string, string[]> };
+      state.patches.push(change);
+      if (state.gate) await state.gate;
+      if (state.refuse) return state.refuse();
+      const { hidden_columns, ...rest } = change;
+      state.prefs = { ...state.prefs, ...rest, hidden_columns: { ...state.prefs.hidden_columns, ...hidden_columns } };
+      return json(200, state.prefs);
+    },
+  };
+  return {
+    handlers,
+    get prefs() {
+      return state.prefs;
+    },
+    set prefs(next: Prefs) {
+      state.prefs = next;
+    },
+    patches: state.patches,
+    refuseWith(answer: (() => Response) | undefined) {
+      state.refuse = answer;
+    },
+    /** From now on `PATCH /prefs` does not answer until the returned function is called (a test of what shows while a save is out). */
+    hold() {
+      let release!: () => void;
+      state.gate = new Promise<void>((resolve) => (release = resolve));
+      return () => {
+        state.gate = null;
+        release();
+      };
+    },
+  };
+}
+
+/**
  * A signed-in server: bootstrap and nav answer, and so does the record search (it finds nothing: the palette asks for any
- * query of two characters, so a test about models and pages is not about records), plus whatever the test adds.
+ * query of two characters, so a test about models and pages is not about records), and the account keeps its preferences
+ * (`api.account`), plus whatever the test adds.
  */
 export function signedInServer(extra: Record<string, Handler> = {}, nav: NavPayload = navPayload()) {
-  return mockApi({
-    "GET /staff/api/bootstrap": () => json(200, bootstrapPayload()),
+  const account = accountPrefs();
+  const api = mockApi({
+    "GET /staff/api/bootstrap": () => json(200, bootstrapPayload({ prefs: account.prefs })),
     "GET /staff/api/nav": () => json(200, nav),
     "GET /staff/api/search": () => json(200, { results: [], truncated: false }),
+    ...account.handlers,
     ...extra,
   });
+  return Object.assign(api, { account });
 }
 
 export function schemaField(name: string, type: string, kind: FieldKind, extra: Partial<SchemaField> = {}): SchemaField {
