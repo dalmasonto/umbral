@@ -507,3 +507,11 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - Test: a `check:csp` screen that reads `document.title` in a real browser with `?record=1` open (`TAB_TITLE` exists for this), and a vitest for open, close, create and a record that fails to load.
 
     *(src: Designer's pass #18930 era; Antigravity; post-0.0.14)*
+
+134. [ ] **[LOW] umbral-admin (UI) — an empty list says "<Model> you create will be listed here." to a person who cannot create one, and on Media files, which nobody creates in the admin**
+    - Where: `plugins/umbral-admin/ui/src/features/models/model-list-page.tsx:194` (the general empty state's `description`).
+    - Why: the sentence assumes the viewer may add. On Media files, read-only since MF3, nobody can, and a person with only view permission on any model reads "Brands you create will be listed here." for a button they do not have. Designer's pass after `prune-media` (2026-12-24, ES1) found it; not ruled for 0.0.14.
+    - Close when: the empty state says "<Model> you create will be listed here." only when the viewer may add and the model allows adding; otherwise "They will be listed here as they are added."; the title line is unchanged.
+    - Test: a vitest for the empty list with and without add permission, and for a read-only model such as Media files.
+
+    *(src: Designer #19051 ES1; post-0.0.14)*
