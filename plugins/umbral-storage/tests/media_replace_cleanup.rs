@@ -77,6 +77,15 @@ async fn store_blob(filename: &str, bytes: &[u8]) -> String {
         .key
 }
 
+/// How many `media_file` ledger rows name `key` (gaps8 #128).
+async fn ledger_rows(key: &str) -> i64 {
+    umbral_storage::MediaFile::objects()
+        .filter(umbral_storage::media_file::KEY.eq(key))
+        .count()
+        .await
+        .expect("count ledger rows")
+}
+
 async fn blob_exists(key: &str) -> bool {
     match umbral::storage::storage().retrieve(key).await {
         Ok(_) => true,
@@ -118,6 +127,14 @@ async fn replacing_file_deletes_old_blob_keeps_new() {
         blob_exists(&key_b).await,
         "new blob B should remain after replace"
     );
+    // The ledger agrees with storage: the replaced file's row goes with its blob, the
+    // new file's row stays.
+    assert_eq!(
+        ledger_rows(&key_a).await,
+        0,
+        "the replaced file must not stay in the ledger as ready"
+    );
+    assert_eq!(ledger_rows(&key_b).await, 1, "the new file keeps its row");
 }
 
 #[tokio::test]
@@ -145,6 +162,11 @@ async fn same_key_update_deletes_nothing() {
     assert!(
         blob_exists(&key).await,
         "same-key update must NOT delete the blob"
+    );
+    assert_eq!(
+        ledger_rows(&key).await,
+        1,
+        "a same-key update keeps the ledger row"
     );
 }
 

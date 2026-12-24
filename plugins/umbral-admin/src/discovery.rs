@@ -51,6 +51,28 @@ pub(crate) fn is_trail_table(table: &str) -> bool {
 pub(crate) const OWN_STATE_TABLES: [&str; 1] =
     [<crate::models::AdminUserPref as umbral::orm::Model>::TABLE];
 
+/// The framework's own records of what it stores: tables the admin SHOWS and does not let anyone
+/// change or delete.
+///
+/// `media_file` is the ledger of every file the storage plugin holds: its key, the filename the
+/// client sent, its size, its status and the user who uploaded it. A row is how the file access
+/// gate learns who owns a file, and the file and its row go together (deleting the record that
+/// holds a file removes both), so a row edited or deleted by hand breaks the tie between the two:
+/// a `key` or an `owner` changed in the admin publishes or hides a file, a deleted row leaves the
+/// blob behind. Staff read it (to see what is stored, and who put it there); nothing writes it
+/// but the storage plugin. The same shape as `#[umbral(admin_create = false)]`, which already
+/// stops a row being made here; this stops it being changed or removed. A permission cannot do it,
+/// because a superuser holds every one.
+///
+/// Named by table, as the admin names every table it cannot depend on a plugin for
+/// (`find_model("media_file")` in the upload cleanup does the same).
+pub(crate) const READ_ONLY_TABLES: [&str; 1] = ["media_file"];
+
+/// Whether `table` is one of the [`READ_ONLY_TABLES`].
+pub(crate) fn is_read_only_table(table: &str) -> bool {
+    READ_ONLY_TABLES.contains(&table)
+}
+
 /// Whether `table` is one of the [`OWN_STATE_TABLES`].
 pub(crate) fn is_own_state_table(table: &str) -> bool {
     OWN_STATE_TABLES.contains(&table)

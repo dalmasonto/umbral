@@ -109,9 +109,10 @@ pub(crate) async fn run(
         // set. `view` and `edit` are navigation: not runnable, so not found.
         None if key == "delete" => {
             if !cx.perms.can_delete {
-                return Err(ApiError::Forbidden(
-                    "You do not have permission to delete from this model.",
-                ));
+                return Err(ApiError::Forbidden(model::refusal(
+                    &cx.meta,
+                    &[Perm::Delete],
+                )));
             }
             Target::Delete
         }

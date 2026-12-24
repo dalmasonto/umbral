@@ -25,6 +25,16 @@ struct SoftCleanupDoc {
     pub deleted_at: Option<DateTime<Utc>>,
 }
 
+/// How many `media_file` ledger rows name `key`. An upload through the tracked storage writes
+/// one; deleting the record that held the file must not leave it behind (gaps8 #128).
+async fn ledger_rows(key: &str) -> i64 {
+    umbral_storage::MediaFile::objects()
+        .filter(umbral_storage::media_file::KEY.eq(key))
+        .count()
+        .await
+        .expect("count ledger rows")
+}
+
 #[tokio::test]
 async fn cascade_delete_auto_soft_tx_and_variants() {
     let media_dir = tempfile::tempdir().unwrap();
@@ -66,6 +76,11 @@ async fn cascade_delete_auto_soft_tx_and_variants() {
     std::fs::write(&thumb1_path, b"thumb-bytes").unwrap();
     assert!(storage.exists(&stored1.key).await.unwrap());
     assert!(storage.exists(&thumb1_key).await.unwrap());
+    assert_eq!(
+        ledger_rows(&stored1.key).await,
+        1,
+        "an upload through the tracked storage is in the ledger"
+    );
 
     let doc1 = AutoCleanupDoc::objects()
         .save(AutoCleanupDoc {
@@ -87,6 +102,11 @@ async fn cascade_delete_auto_soft_tx_and_variants() {
     assert!(
         !storage.exists(&thumb1_key).await.unwrap(),
         "hard delete_instance must also remove thumbnail variant"
+    );
+    assert_eq!(
+        ledger_rows(&stored1.key).await,
+        0,
+        "and its media_file row: the ledger must not say a deleted file is ready"
     );
 
     // 2. Zero-config auto-cleanup on bulk `QuerySet::delete()`.
@@ -112,6 +132,11 @@ async fn cascade_delete_auto_soft_tx_and_variants() {
         !storage.exists(&stored2.key).await.unwrap(),
         "bulk QuerySet::delete() must remove attached blob automatically"
     );
+    assert_eq!(
+        ledger_rows(&stored2.key).await,
+        0,
+        "bulk QuerySet::delete() must remove the media_file row too"
+    );
 
     // 3. Soft-delete keeps blobs intact (both delete_instance and QuerySet::delete),
     //    while hard-delete / purge deletes the blob.
@@ -135,6 +160,11 @@ async fn cascade_delete_auto_soft_tx_and_variants() {
     assert!(
         storage.exists(&stored3.key).await.unwrap(),
         "soft delete_instance must NOT delete attached blob"
+    );
+    assert_eq!(
+        ledger_rows(&stored3.key).await,
+        1,
+        "a soft delete keeps the file, so it keeps its ledger row"
     );
 
     let stored4 = storage
@@ -176,6 +206,13 @@ async fn cascade_delete_auto_soft_tx_and_variants() {
         !storage.exists(&stored4.key).await.unwrap(),
         "hard_delete purge must delete second blob"
     );
+    for key in [&stored3.key, &stored4.key] {
+        assert_eq!(
+            ledger_rows(key).await,
+            0,
+            "a purge removes the ledger row with the blob"
+        );
+    }
 
     // 4. Rolled-back transaction delete MUST leave the blob intact;
     //    committed transaction delete MUST remove it.
@@ -210,6 +247,11 @@ async fn cascade_delete_auto_soft_tx_and_variants() {
         storage.exists(&stored5.key).await.unwrap(),
         "rolled-back transaction delete MUST NOT wipe live blob"
     );
+    assert_eq!(
+        ledger_rows(&stored5.key).await,
+        1,
+        "a rolled-back delete keeps the ledger row"
+    );
 
     let committed: Result<(), sqlx::Error> = umbral::transaction(move |tx| {
         Box::pin(async move {
@@ -227,5 +269,42 @@ async fn cascade_delete_auto_soft_tx_and_variants() {
     assert!(
         !storage.exists(&stored5.key).await.unwrap(),
         "committed transaction delete MUST remove attached blob"
+    );
+    assert_eq!(
+        ledger_rows(&stored5.key).await,
+        0,
+        "a committed delete removes the ledger row"
+    );
+
+    // 5. The admin deletes a record through the dynamic path, not the typed one. It runs the same
+    //    cleanup, so a file deleted from the admin leaves no ledger row either (gaps8 #128).
+    let stored6 = storage
+        .store("admin.txt", "text/plain", b"admin-delete")
+        .await
+        .unwrap();
+    let doc6 = AutoCleanupDoc::objects()
+        .save(AutoCleanupDoc {
+            id: 0,
+            title: "admin-doc".into(),
+            attachment: FileField::from(stored6.key.clone()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(ledger_rows(&stored6.key).await, 1);
+    let meta = umbral::migrate::ModelMeta::for_::<AutoCleanupDoc>();
+    let removed = umbral::orm::DynQuerySet::for_meta(&meta)
+        .filter_eq_string("id", &doc6.id.to_string())
+        .delete()
+        .await
+        .unwrap();
+    assert_eq!(removed, 1);
+    assert!(
+        !storage.exists(&stored6.key).await.unwrap(),
+        "a dynamic delete removes the blob"
+    );
+    assert_eq!(
+        ledger_rows(&stored6.key).await,
+        0,
+        "and the ledger row, as the field's own Remove does"
     );
 }

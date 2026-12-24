@@ -228,3 +228,62 @@ async fn a_replaced_file_goes_with_its_media_file_row() {
     assert_eq!(rows, 0, "and so is its tracking row");
     assert_eq!(owner_of(new_key).await, Some(f.staff_id.to_string()));
 }
+
+/// How many `media_file` rows name `key`.
+async fn ledger_rows(key: &str) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM media_file WHERE key = ?")
+        .bind(key)
+        .fetch_one(&umbral::db::pool())
+        .await
+        .expect("count")
+}
+
+/// A file deleted WITH its record and a file taken OFF its field end in the same state: no blob
+/// on disk and no `media_file` row (gaps8 #128). Deleting the record used to remove the blob and
+/// keep the row, so the Media files table listed a file that was gone, still "ready".
+#[tokio::test]
+async fn a_file_deleted_with_its_record_leaves_no_media_file_row_just_as_a_removed_one_does() {
+    let f = boot().await;
+
+    // Deleted with its record.
+    let (gone_id, gone_key, _) = upload_avatar("deleted-whole", "deleted-whole.png").await;
+    assert!(f.media_dir.join(&gone_key).exists());
+    assert_eq!(ledger_rows(&gone_key).await, 1, "the upload is tracked");
+    let deleted = f
+        .staff
+        .send(
+            &f.router,
+            Method::DELETE,
+            &format!("/admin/api/models/ownprofile/{gone_id}"),
+            None,
+        )
+        .await;
+    assert!(
+        deleted.status.is_success(),
+        "delete: {} {}",
+        deleted.status,
+        deleted.raw
+    );
+    assert!(!f.media_dir.join(&gone_key).exists(), "the file is gone");
+    assert_eq!(
+        ledger_rows(&gone_key).await,
+        0,
+        "and so is its row: the table must not call a deleted file ready"
+    );
+
+    // Taken off its field.
+    let (kept_id, kept_key, _) = upload_avatar("removed-field", "removed-field.png").await;
+    assert_eq!(ledger_rows(&kept_key).await, 1);
+    let removed = f
+        .staff
+        .send(
+            &f.router,
+            Method::PATCH,
+            &format!("/admin/api/models/ownprofile/{kept_id}"),
+            Some(json!({ "avatar": null })),
+        )
+        .await;
+    assert_eq!(removed.status.as_u16(), 200, "body: {}", removed.raw);
+    assert!(!f.media_dir.join(&kept_key).exists(), "the file is gone");
+    assert_eq!(ledger_rows(&kept_key).await, 0, "and so is its row");
+}

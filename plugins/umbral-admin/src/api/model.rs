@@ -69,18 +69,7 @@ pub(crate) async fn resolve_any(
         Action::Delete => perms.can_delete,
     });
     if !allowed {
-        // gaps8 #91: when the MODEL refuses a create, say so. "You do not have
-        // permission" would be a lie to the superuser who holds every permission.
-        if matches!(need, [Action::Add]) && !meta.admin_create {
-            return Err(ApiError::Forbidden(crate::rows::NOT_CREATABLE));
-        }
-        return Err(ApiError::Forbidden(match need {
-            [Action::View] => "You do not have permission to view this model.",
-            [Action::Add] => "You do not have permission to add to this model.",
-            [Action::Change] => "You do not have permission to change this model.",
-            [Action::Delete] => "You do not have permission to delete from this model.",
-            _ => "You do not have permission to use this model.",
-        }));
+        return Err(ApiError::Forbidden(refusal(&meta, need)));
     }
     Ok(ModelCx {
         user,
@@ -89,6 +78,31 @@ pub(crate) async fn resolve_any(
         perms,
         codenames,
     })
+}
+
+/// The sentence for a refused `need` on `meta`: the model's own reason when it has one, else the
+/// plain "you do not have permission". One place, so the route that deletes a selection says what
+/// the route that deletes one record says.
+///
+/// - gaps8 #91: when the MODEL refuses a create, say so. "You do not have permission" would be a
+///   lie to the superuser who holds every permission.
+/// - Likewise for a table the framework keeps a record in: say what it is.
+pub(crate) fn refusal(meta: &ModelMeta, need: &[Action]) -> &'static str {
+    if matches!(need, [Action::Add]) && !meta.admin_create {
+        return crate::rows::NOT_CREATABLE;
+    }
+    if matches!(need, [Action::Add] | [Action::Change] | [Action::Delete])
+        && crate::discovery::is_read_only_table(&meta.table)
+    {
+        return crate::rows::READ_ONLY_TABLE;
+    }
+    match need {
+        [Action::View] => "You do not have permission to view this model.",
+        [Action::Add] => "You do not have permission to add to this model.",
+        [Action::Change] => "You do not have permission to change this model.",
+        [Action::Delete] => "You do not have permission to delete from this model.",
+        _ => "You do not have permission to use this model.",
+    }
 }
 
 /// The columns the changelist shows, in order: the `AdminModel`'s

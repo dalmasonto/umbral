@@ -330,6 +330,11 @@ fn allow_privileged_if<'a>(
 pub(crate) const NOT_CREATABLE: &str =
     "Records of this model are created by the framework, not through the admin.";
 
+/// The refusal for a change or a delete of a read-only table
+/// ([`crate::discovery::READ_ONLY_TABLES`]). One sentence, said by the places that refuse.
+pub(crate) const READ_ONLY_TABLE: &str =
+    "This is the framework's own record of what it stores. It can be read here, not changed.";
+
 /// Whether an admin write CREATES a record or CHANGES an existing one.
 ///
 /// `#[umbral(noedit)]` is a value supplied once and not changed afterwards (an
