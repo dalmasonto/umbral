@@ -582,7 +582,9 @@ async fn a_value_written_before_the_rule_is_read_as_invalid_in_the_record_and_th
 async fn a_record_holding_a_legacy_value_saves_replaces_and_clears_it_without_touching_storage() {
     let legacy = "uploads\\held-by-mistake.pdf";
     // The backend holds an object under exactly that name: if the admin ever handed the
-    // legacy value to storage as a key, the replace below would delete it.
+    // legacy value to storage as a key, the replace below would delete it. The backend is
+    // installed by `boot`, so boot first.
+    boot().await;
     storage()
         .files
         .lock()
