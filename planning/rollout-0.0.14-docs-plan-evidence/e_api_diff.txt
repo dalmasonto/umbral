@@ -1,0 +1,419 @@
++pub fn is_rust_keyword(name: &str) -> bool {
++pub fn pascal_case_ident(input: &str) -> String {
++pub fn sanitize_pascal_ident(name: &str) -> String {
++pub fn register_workspace_member(cargo_toml_path: &Path, name: &str) -> io::Result<bool> {
++    pub fn router(&self) -> Router {
++pub mod request_memo {
++    pub fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
++    pub fn is_active() -> bool {
++    pub async fn scope<F: std::future::Future>(fut: F) -> F::Output {
++    pub async fn middleware(
++    pub fn get_session_identity(headers: &HeaderMap) -> Option<Option<Identity>> {
++    pub fn set_session_identity(headers: &HeaderMap, identity: Option<Identity>) {
++    pub fn get_bearer_identity(headers: &HeaderMap) -> Option<Option<Identity>> {
++    pub fn set_bearer_identity(headers: &HeaderMap, identity: Option<Identity>) {
++    pub fn clear() {
+-pub use umbral_casing::{pascal_case_from_ident, to_snake_case};
++pub use umbral_casing::{pascal_case_from_ident, pascal_case_from_table, to_snake_case};
++pub async fn apply_session_vars_local(
++pub async fn begin_pg_with_session_vars(
+-pub async fn transaction<F, T, E>(f: F) -> Result<T, E>
++pub async fn transaction<F, T, E>(f: F) -> Result<T, E>
++pub mod timeout;
++pub fn random_token_hex(num_bytes: usize) -> String {
++pub enum SyncBefore {
++pub enum SyncAfter {
++pub fn plugin_order_opt() -> Option<Vec<String>> {
++    pub audit_scope_field: Option<String>,
++    pub audit_skip_fields: Vec<String>,
++    pub audit_redact_fields: Vec<String>,
++    pub choice_badges: Vec<(String, Vec<String>, Vec<String>)>,
++    pub allow_destructive: bool,
++    pub preapproved: bool,
++pub const ALLOW_DESTRUCTIVE_ENV: &str = "UMBRAL_ALLOW_DESTRUCTIVE_MIGRATIONS";
++pub fn classify_file_safety(path: &Path) -> Result<Vec<ClassifiedOp>, MigrateError> {
++pub fn validate_migration_fk_order(file: &MigrationFile, path: &Path) -> Result<(), MigrateError> {
++    pub fn count_where<T>(pred: crate::orm::Predicate<T>) -> Self {
++pub fn set_audit_scope_session_var(var_name: Option<impl Into<String>>) {
++pub fn audit_scope_session_var() -> Option<String> {
++pub async fn with_audit_scope<F: Future>(scope: impl Into<String>, fut: F) -> F::Output {
++pub fn current_audit_scope() -> Option<String> {
++pub async fn with_audit_source<F: Future>(source: impl Into<String>, fut: F) -> F::Output {
++pub fn current_audit_source() -> Option<String> {
++pub const ERASED_CHANGES_JSON: &str = "{\"_erased\":true}";
++pub async fn erase_record_values(table_name: &str, row_pk: &str) -> Result<u64, sqlx::Error> {
++pub async fn erase_record_values_in_tx(
++pub trait RelatedTarget<Owner, Target> {
+-    pub fn to<Target: crate::orm::Model>(&self, leaf: Predicate<Target>) -> Predicate<T> {
++    pub fn to<Target: crate::orm::Model, R: RelatedTarget<T, Target>>(&self, leaf: R) -> R::Output {
+-    pub fn to<Target: crate::orm::Model>(&self, leaf: Predicate<Target>) -> Predicate<T> {
++    pub fn to<Target: crate::orm::Model, R: RelatedTarget<T, Target>>(&self, leaf: R) -> R::Output {
++pub struct DirectJsonPage {
++    pub results_json: Vec<u8>,
++    pub row_count: usize,
++    pub window_total: Option<i64>,
++    pub last_pk: Option<String>,
++    pub truncated: bool,
++    pub fn only_cols(mut self, cols: &[&str]) -> Self {
++    pub fn exclude_cols(mut self, cols: &[&str]) -> Self {
++    pub fn annotate_expr(mut self, alias: impl Into<String>, expr: sea_query::SimpleExpr) -> Self {
++    pub fn order_nulls_last(mut self) -> Self {
++    pub async fn update_server_column(self, col: &str, value: &str) -> Result<u64, DynError> {
++    pub async fn fetch_as_json_bytes(
++    pub fn qualified(table: impl Into<String>, col: impl Into<String>) -> FExpr {
++    pub fn outer(table_dot_col: impl Into<String>) -> FExpr {
++    pub fn subquery(sub: Subquery) -> FExpr {
++    pub fn coalesce(self, fallback: impl Into<sea_query::Value>) -> FExpr {
++pub use queryset::{
++pub fn __hydrate_failed(model: &str, field: &str, err: &serde_json::Error) {
++pub use queryset::hydration::{
++pub type LookupSpec = HashMap<String, Vec<String>>;
++pub enum LookupScope {
++pub fn has_object_relations(meta: &ModelMeta, body: &Map<String, Value>) -> bool {
++pub struct LookupGate {
++    pub fn new(lookups: LookupSpec) -> Self {
++pub async fn write_nested_tree_with_lookups(
++pub async fn write_nested_tree_gated_with_budget<G: NestedWriteGate>(
++pub async fn update_nested_tree_with_lookups(
++pub static TYPED_PREFETCHES: std::sync::atomic::AtomicUsize =
++pub fn __typed_prefetch_count() -> usize {
++pub async fn __fetch_typed_by_pk<T>(ids: &[JsonValue], pool: &DbPool) -> Result<Vec<T>, sqlx::Error>
++pub async fn __bench_fetch_related_as_json<T: Model>(
++pub async fn __bench_fetch_raw<T: Model>(
++pub fn __bench_decode_row_json<T: Model>(
+-    pub async fn fetch(mut self) -> Result<Vec<T>, sqlx::Error>
++    pub fn fetch(self) -> impl std::future::Future<Output = Result<Vec<T>, sqlx::Error>>
++    pub fn join_model<J: Model>(
++    pub async fn group_count_by<K>(self, group_col: &str) -> Result<Vec<(K, i64)>, sqlx::Error>
++    pub async fn group_count_where_by<K>(
++    pub async fn update_values_and_emit(
++    pub fn join_model<J: Model>(
++    pub async fn group_count_by<K>(&self, group_col: &str) -> Result<Vec<(K, i64)>, sqlx::Error>
++    pub async fn group_count_where_by<K>(
+-    pub async fn fetch(&self) -> Result<Vec<T>, sqlx::Error>
++    pub fn fetch(&self) -> impl std::future::Future<Output = Result<Vec<T>, sqlx::Error>>
+-    pub async fn upsert(&self, instance: T) -> Result<T, crate::orm::write::WriteError>
++    pub async fn upsert(&self, mut instance: T) -> Result<T, crate::orm::write::WriteError>
+-    pub async fn save(&self, instance: T) -> Result<T, crate::orm::write::SaveError>
++    pub async fn save(&self, mut instance: T) -> Result<T, crate::orm::write::SaveError>
++pub const DEFAULT_UNBOUNDED_FETCH_WARN_THRESHOLD: usize = 1000;
++pub fn unbounded_fetch_warn_threshold() -> usize {
++pub fn set_unbounded_fetch_warn_threshold(threshold: usize) {
++    pub async fn update_values_and_emit(
++pub async fn validate_on_typed_create_in_tx(
++pub fn validate_text_lengths(meta: &ModelMeta, body: &Map<String, Value>) -> Vec<WriteError> {
++pub fn validate_file_field_json(
++    pub fn from_env_with_secrets<I, K, V>(secrets: I) -> Result<Self, Box<figment::Error>>
++pub async fn emit_post_delete_soft<M>(instance: &M)
++pub async fn emit_post_delete_soft_by_table(table: &str, instance: serde_json::Value) {
++pub struct RouteTimeoutLayer {
++pub fn route_timeout(timeout: Option<Duration>) -> RouteTimeoutLayer {
++pub struct RouteTimeoutService<S> {
++pub trait RouterTimeoutExt {
++pub trait MethodRouterTimeoutExt {
++pub fn typescript_for_with_optional(
++pub use crate::timeout::{
+-                pub const #const_ident: ::umbral::orm::column::StrCol<super::#struct_name> =
++                pub const #const_ident: #col_ty<super::#struct_name> =
+-                pub const #const_ident: ::umbral::orm::column::StrCol<Self> =
++                pub const #const_ident: #col_ty<Self> =
+-pub async fn boot<F>(configure: F)
++pub fn booted() -> bool {
++pub fn booted_router() -> Option<Router> {
++pub async fn boot_app<F>(configure: F) -> &'static umbral::App
++pub async fn boot<F>(configure: F)
++pub use umbral_core::random_token_hex;
++    pub use umbral_core::orm::__hydrate_failed;
++    pub use umbral_core::orm::audit;
++    pub user_avatar_field: Option<(String, String)>,
++    pub fn new(site_title: impl Into<String>) -> Self {
++    pub fn user_avatar_field(
++pub fn avatar_monogram(display: &str) -> String {
++pub fn avatar_tint_class(seed: &str) -> &'static str {
++pub fn sanitize_avatar_url(raw: &str) -> Option<String> {
++pub async fn resolve_user_avatars(user_ids: &[String]) -> HashMap<String, String> {
++pub async fn resolve_operator_avatar(user_id: &str, display_name: &str) -> serde_json::Value {
++pub enum Tone {
++    pub fn parse(raw: &str) -> Option<Self> {
++    pub fn as_str(self) -> &'static str {
++    pub fn css_classes(self) -> &'static str {
++pub struct BadgeSpec {
++    pub label: String,
++    pub tone: Tone,
++    pub icon: Option<String>,
++pub struct BadgeMap {
++    pub fn new() -> Self {
++    pub fn bool() -> Self {
++    pub fn when(
++    pub fn when_true(self, label: impl Into<String>, tone: Tone, icon: &str) -> Self {
++    pub fn when_false(self, label: impl Into<String>, tone: Tone, icon: &str) -> Self {
++    pub fn resolve(&self, raw_value: &str) -> Option<&BadgeSpec> {
++    pub fn entries(&self) -> &std::collections::HashMap<String, BadgeSpec> {
++    pub fn field_badge(mut self, field: impl Into<String>, map: BadgeMap) -> Self {
++    pub fn get_field_badges(&self) -> &std::collections::HashMap<String, BadgeMap> {
++pub use branding::{
++pub use permcheck::SUPERUSER_ONLY_PERMISSION;
++pub fn admin_base_path() -> String {
++    pub fn register_widgets(mut self, widgets: impl IntoIterator<Item = Widget>) -> Self {
++    pub fn branding(mut self, branding: AdminBranding) -> Self {
++    pub fn user_avatar_field(
++pub const SUPERUSER_ONLY_PERMISSION: &str = "umbral.superuser_only";
++    pub fn superuser_only(mut self) -> Self {
++    pub async fn call(&self, user: AuthUser, params: WidgetParams) -> WidgetPayload {
++    pub fn superuser_only(mut self) -> Self {
++pub const DEFAULT_EXCLUDE_PREFIXES: &[&str] = &[
++    pub fn resolved_exclude_prefixes(&self) -> Vec<String> {
++pub fn client_ip(headers: &HeaderMap) -> String {
++pub fn set_revoke_on_password_change(enabled: bool) {
++pub fn revoke_on_password_change_enabled() -> bool {
++pub async fn change_password_keeping(
++pub mod user_cache;
++pub use auth_routes::client_ip;
+-pub use token::{AuthToken, PlaintextToken, TOKEN_PREFIX, digest_token};
++pub use token::{
++pub use user_cache::{CachedUserProjection, UserIdentityCacheConfig};
++pub const DEFAULT_USERNAME_PATTERN: &str = r"^[A-Za-z0-9_.-]{2,40}$";
++pub fn set_username_pattern(pattern: &str) -> Result<(), regex::Error> {
++pub fn validate_username(username: &str) -> Result<(), String> {
++pub fn validate_email(email: &str) -> Result<(), String> {
++    pub fn with_user_identity_cache(mut self) -> Self {
++    pub fn user_identity_cache(mut self, config: UserIdentityCacheConfig) -> Self {
++    pub fn token_ttl(mut self, ttl: Option<chrono::Duration>) -> Self {
++    pub fn token_lifetime(
++    pub fn revoke_other_sessions_on_password_change(mut self, enabled: bool) -> Self {
++    pub fn password_attempt_throttle(mut self, max: usize, window: std::time::Duration) -> Self {
++    pub fn username_pattern(mut self, pattern: impl Into<String>) -> Self {
++pub async fn resolve_session_identity<U>(headers: &HeaderMap) -> Option<Identity>
++    pub password_attempt_max: usize,
++    pub password_attempt_window: Duration,
++pub fn login_throttle_check_decision(ip: &str, username: &str) -> umbral::ratelimit::RateDecision {
++pub mod password_attempts {
++    pub fn configure(max: usize, window: Duration, enabled: bool) {
++    pub fn allowed(user_id: &str) -> bool {
++    pub fn allowed_at(user_id: &str, now: Instant) -> bool {
++    pub fn fail(user_id: &str) {
++    pub fn fail_at(user_id: &str, now: Instant) {
++    pub fn clear(user_id: &str) {
++    pub expires_at: Option<DateTime<Utc>>,
++pub const DEFAULT_TOKEN_TTL_DAYS: i64 = 30;
++pub fn set_token_idle_timeout(idle: Option<chrono::Duration>) {
++pub fn configured_token_idle_timeout() -> Option<chrono::Duration> {
++pub fn configured_token_ttl() -> Option<chrono::Duration> {
++    pub async fn create_for_with_ttl(
++    pub async fn prune_expired_for_user(user_id: i64) -> Result<u64, crate::AuthError> {
++    pub async fn prune_expired() -> Result<u64, crate::AuthError> {
++    pub async fn revoke_other_for_user(
++    pub fn is_expired_at(&self, now: DateTime<Utc>, idle: Option<chrono::Duration>) -> bool {
++pub struct UserIdentityCacheConfig {
++    pub ttl: Duration,
++    pub max_entries: usize,
++pub struct CachedUserProjection {
++    pub id: String,
++    pub is_active: bool,
++    pub is_staff: bool,
++    pub is_superuser: bool,
++pub fn install(config: UserIdentityCacheConfig, table: &'static str) {
++pub fn disable() {
++pub fn is_enabled() -> bool {
++pub fn cached_len() -> usize {
++pub fn subscribe_table(table: &'static str) {
++pub fn get(table: &'static str, user_id: &str) -> Option<CachedUserProjection> {
++pub fn insert(table: &'static str, projection: CachedUserProjection) {
++pub fn evict(table: &'static str, user_id: &str) {
+-pub use schema::{AccessFn, Exposed};
++pub use schema::{AccessFn, Exposed, NestedConfig};
++pub use schema::QUERY_PARSE_CACHE_HITS;
++pub fn build_schema_with_nested_for_tests(
++    pub fn nested(
++    pub fn nested_one(
++    pub fn lookup_by(mut self, table: impl Into<String>, columns: &[&str]) -> Self {
++    pub async fn load_many_by_pk(
+-pub async fn fetch_list(
++pub async fn fetch_list_projected(
++pub struct NestedConfig {
++    pub nested: umbral::orm::nested::NestedSpec,
++    pub nested_singles: HashSet<(String, String)>,
++    pub lookups: umbral::orm::nested::LookupSpec,
++    pub fn has_nested_or_lookup(&self) -> bool {
++    pub fn is_single_nested(
++pub fn build_with_config(
++pub static QUERY_PARSE_CACHE_HITS: std::sync::atomic::AtomicUsize =
++pub mod widgets;
++pub use widgets::{
++    pub fn is_excluded(&self, path: &str) -> bool {
++pub const VIEW_REQUESTLOG_PERMISSION: &str = "logs.view_requestlog";
++pub const SLOW_REQUEST_THRESHOLD_MS: i64 = 200;
++    pub total_24h: usize,
++    pub count_4xx_24h: usize,
++    pub count_5xx_24h: usize,
++    pub p50_ms_24h: Option<i64>,
++    pub rate_2xx_24h: Option<f64>,
++    pub rate_2xx_prev: Option<f64>,
++    pub rate_4xx_24h: Option<f64>,
++    pub count_4xx_prev: usize,
++    pub count_5xx_prev: usize,
++    pub top_4xx_path: Option<(String, usize)>,
++    pub top_5xx_path: Option<(String, usize)>,
++    pub hourly_labels: Vec<String>,
++    pub hourly_2xx: Vec<f64>,
++    pub hourly_4xx: Vec<f64>,
++    pub hourly_5xx: Vec<f64>,
++    pub hourly_slow: Vec<f64>,
++    pub hourly_2xx_rate: Vec<f64>,
++pub fn logs_2xx_rate() -> Widget {
++pub fn logs_4xx_summary() -> Widget {
++pub fn logs_5xx_spikes() -> Widget {
++pub fn logs_status_distribution() -> Widget {
++pub fn admin_widgets() -> Vec<Widget> {
++    pub fn allow_auto_create(mut self, allow: bool) -> Self {
++pub async fn resolve_user_with_policy(
++pub const DEFAULT_TICKET_TTL: std::time::Duration = std::time::Duration::from_secs(60);
++    pub fn start_with_prefix(url: String, prefix: Option<String>, registry: Arc<Registry>) -> Self {
++    pub fn tickets_enabled() -> bool {
++    pub fn mint_ticket(user_id: impl Into<String>) -> Option<(String, u64)> {
++    pub fn consume_ticket(ticket: &str) -> Option<String> {
++    pub fn to_identity(user_id: impl Into<String>) -> Target {
++    pub fn to_identities<I, S>(user_ids: I) -> IdentityTargets
++pub struct IdentityTargets {
++    pub async fn send<T: Serialize>(self, event: &str, data: &T) {
++    pub fn redis_channel_prefix(mut self, prefix: impl Into<String>) -> Self {
++    pub fn tickets(mut self) -> Self {
++    pub fn tickets_with_ttl(mut self, ttl: std::time::Duration) -> Self {
++pub struct RestError {
++    pub status: StatusCode,
++    pub code: &'static str,
++    pub message: String,
++    pub field_errors: BTreeMap<String, Vec<String>>,
++    pub non_field_errors: Vec<String>,
++    pub retry_after: Option<u64>,
++    pub allow: Option<String>,
++pub type ErrorRenderer = Arc<dyn Fn(RestError) -> Response + Send + Sync + 'static>;
++pub fn typed_restrict_expr(
++    pub fn error_renderer<F>(mut self, f: F) -> Self
++pub fn is_write_denied(table: &str, field: &str) -> bool {
++pub enum ApiError {
++pub async fn nested_create(
++pub async fn nested_create_model<M: umbral::orm::Model>(
++pub async fn nested_create_in_tx(
++pub async fn nested_bulk_create(
++pub async fn nested_bulk_create_model<M: umbral::orm::Model>(
++pub async fn nested_update(
++pub async fn nested_update_model<M: umbral::orm::Model>(
++pub async fn nested_update_in_tx(
++pub struct CursorPagination {
++    pub default_limit: u64,
++    pub max_limit: u64,
++    pub fn new(default_limit: u64) -> Self {
++    pub fn with_max_limit(mut self, max: u64) -> Self {
++pub enum AggregateOp {
++pub struct Annotation {
++    pub fn sum(
++    pub fn count(child_table: impl Into<String>, fk_column: impl Into<String>) -> Self {
++    pub fn avg(
++    pub fn min(
++    pub fn max(
++    pub fn coalesce_zero(mut self, enabled: bool) -> Self {
++    pub fn filter(mut self, cond: sea_query::Condition) -> Self {
++    pub fn filter_fn<F>(mut self, f: F) -> Self
++    pub fn hydrate_page<F, Fut>(mut self, f: F) -> Self
++    pub fn annotate(mut self, alias: impl Into<String>, annotation: Annotation) -> Self {
++    pub fn custom_filter<F>(mut self, param_name: impl Into<String>, f: F) -> Self
++    pub fn lookup_by(mut self, cols: &[&str]) -> Self {
++pub const ADMIN_VIEW_PATH: &str = "security/rls";
++pub fn admin_rls_url() -> String {
++pub fn admin_widget() -> Widget {
++pub fn admin_card_widget() -> Widget {
++pub fn admin_view() -> AdminView {
++pub mod status;
++pub use status::{
++pub mod admin;
++pub use admin::{ADMIN_VIEW_PATH, admin_card_widget, admin_rls_url, admin_view, admin_widget};
++pub enum RlsBackendState {
++    pub fn label(self) -> &'static str {
++pub struct RlsSnapshot {
++    pub backend: RlsBackendState,
++    pub tables: Vec<String>,
++    pub policies: Vec<Policy>,
++    pub tenants_warning: bool,
++pub fn current_snapshot() -> Option<RlsSnapshot> {
++pub struct LivePgTable {
++    pub table: String,
++    pub enabled: bool,
++    pub forced: bool,
++pub struct LivePgPolicy {
++    pub table: String,
++    pub name: String,
++    pub cmd: String,
++    pub qual: Option<String>,
++    pub with_check: Option<String>,
++pub struct TableRlsStatus {
++    pub table: String,
++    pub declared_enabled: bool,
++    pub live_enabled: Option<bool>,
++    pub live_forced: Option<bool>,
++    pub declared_policy_count: usize,
++    pub live_policy_count: Option<usize>,
++pub enum PolicySyncStatus {
++    pub fn label(self) -> &'static str {
++pub struct PolicyStatusRow {
++    pub table: String,
++    pub name: String,
++    pub action: String,
++    pub using_expr: Option<String>,
++    pub with_check_expr: Option<String>,
++    pub live_using_expr: Option<String>,
++    pub live_with_check_expr: Option<String>,
++    pub status: PolicySyncStatus,
++pub enum HealthCheckSeverity {
++    pub fn label(self) -> &'static str {
++pub struct RlsHealthFinding {
++    pub severity: HealthCheckSeverity,
++    pub code: &'static str,
++    pub target: String,
++    pub message: String,
++pub struct RlsStatusReport {
++    pub backend: RlsBackendState,
++    pub tables: Vec<TableRlsStatus>,
++    pub policies: Vec<PolicyStatusRow>,
++    pub findings: Vec<RlsHealthFinding>,
++    pub guc_names: Vec<String>,
++    pub tenants_warning: bool,
++    pub fn declared_table_count(&self) -> usize {
++    pub fn forced_table_count(&self) -> usize {
++    pub fn declared_policy_count(&self) -> usize {
++    pub fn live_policy_count(&self) -> Option<usize> {
++    pub fn drift_count(&self) -> usize {
++    pub fn has_warnings(&self) -> bool {
++pub fn extract_guc_names(policies: &[Policy]) -> Vec<String> {
++pub fn reconcile_status(
++pub async fn rls_status() -> RlsStatusReport {
++pub async fn inspect_postgres(snap: &RlsSnapshot, pg_pool: &sqlx::PgPool) -> RlsStatusReport {
++    pub csrf_exempt_bearer: bool,
++    pub fn csrf_exempt_bearer(mut self, exempt: bool) -> Self {
+-pub use store::{DbStore, SessionRecord, SessionStore, active_store, install_store};
++pub use store::{
++pub async fn revoke_user_sessions_except(
++pub struct SessionCacheConfig {
++    pub ttl: std::time::Duration,
++    pub max_entries: usize,
++pub struct CachedDbStore {
++    pub fn new(config: SessionCacheConfig) -> Self {
++    pub fn len(&self) -> usize {
++    pub fn is_empty(&self) -> bool {
++    pub fn without_auto_cleanup(mut self) -> Self {
++    pub fn cleanup_variants(mut self, variants: &[&str]) -> Self {
++    pub timeout_ms: Option<i64>,
++    pub backoff_base_ms: Option<i64>,
++    pub backoff_max_ms: Option<i64>,
++    pub fn periodic_with_priority<P: Serialize>(
++    pub backoff_base: Option<Duration>,
++    pub backoff_max: Option<Duration>,
++    pub concurrency: usize,
++    pub parallelize: bool,
+-pub async fn run_worker(mut opts: WorkerOptions) {
++pub async fn run_worker(opts: WorkerOptions) {
++    pub priority: Option<i32>,
++    pub priority: Option<i32>,
+-pub async fn run_beat(mut opts: BeatOptions) {
++pub async fn run_beat(opts: BeatOptions) {
++    pub async fn ensure_tenant_database(

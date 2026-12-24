@@ -13,11 +13,14 @@ function Panel({
   title,
   children,
   role,
+  heading = false,
 }: {
   icon: string;
   title: string;
   children?: ReactNode;
   role?: "alert" | "status";
+  /** The panel is the whole screen, so its title is the page's `h1`; inside a screen's body it is only a line of text. */
+  heading?: boolean;
 }) {
   return (
     <div role={role} className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border px-6 py-14 text-center">
@@ -25,7 +28,7 @@ function Panel({
         <Icon name={icon} className="size-5" />
       </span>
       <div className="space-y-1">
-        <p className="text-sm font-medium text-foreground">{title}</p>
+        {heading ? <h1 className="text-sm font-medium text-foreground">{title}</h1> : <p className="text-sm font-medium text-foreground">{title}</p>}
         {children}
       </div>
     </div>
@@ -72,9 +75,9 @@ export function ForbiddenState({ message }: { message?: string }) {
   );
 }
 
-export function NotFoundState({ message }: { message?: string }) {
+export function NotFoundState({ message, heading = false }: { message?: string; heading?: boolean }) {
   return (
-    <Panel icon="circle-help" title="Not found" role="alert">
+    <Panel icon="circle-help" title="Not found" role="alert" heading={heading}>
       <p className="max-w-sm text-sm text-muted-foreground">
         {message || "This does not exist, or it was removed."}
       </p>

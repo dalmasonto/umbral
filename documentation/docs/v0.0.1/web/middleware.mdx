@@ -42,12 +42,39 @@ impl Middleware for RequireApiKey {
 
 Both hooks have a default pass-through, so implement only the one you need. `#[umbral::async_trait]` is re-exported from the facade, so no direct `async-trait` dependency is required.
 
+## A cheaper path when the hook never awaits
+
+`before_request` and `after_response` are `async`, which costs one heap-allocated future per call even when the body never awaits. A middleware that only reads headers, sets a header or checks a path can override the **synchronous** pair instead, and the stack runs it directly with no allocation:
+
+```rust
+use umbral::middleware::{Middleware, SyncAfter, SyncBefore};
+
+struct Trace;
+
+#[umbral::async_trait]
+impl Middleware for Trace {
+    fn before_request_sync(&self, req: Request) -> SyncBefore {
+        if req.uri().path() == "/blocked" {
+            return SyncBefore::ShortCircuit((StatusCode::FORBIDDEN, "blocked").into_response());
+        }
+        SyncBefore::Continue(req)
+    }
+
+    fn after_response_sync(&self, mut res: Response) -> SyncAfter {
+        res.headers_mut().append("x-mw-trace", "trace".parse().unwrap());
+        SyncAfter::Handled(res)
+    }
+}
+```
+
+`Continue(req)` passes the request on, `ShortCircuit(resp)` answers immediately (the handler and the inner middleware are skipped), and `Handled(resp)` finishes the response. The default for both hooks is `RunAsync`, which falls back to the `async` hook, so a middleware that does not override them behaves exactly as before and a middleware may implement both forms. Use the sync form only when the work truly never awaits; anything that touches the database or the network stays on the async hooks.
+
 ## Registering it
 
 Two ways, and they share one ordered stack:
 
 <Tabs>
-<Tab title="App-level">
+<Tab label="App-level">
 ```rust
 App::builder()
     .middleware(RequireApiKey)
@@ -55,7 +82,7 @@ App::builder()
     .build()?;
 ```
 </Tab>
-<Tab title="From a plugin">
+<Tab label="From a plugin">
 ```rust
 impl Plugin for MyPlugin {
     fn name(&self) -> &'static str { "myplugin" }

@@ -307,7 +307,7 @@ The **same** `S3Storage` backs both instances - pass it to `.media_s3(...)` for 
 The `UMBRAL_S3_*` env vars target **any** S3-compatible provider. Set the bucket + region for AWS; add an endpoint (and usually path-style) for everyone else. Credentials come from explicit `UMBRAL_S3_ACCESS_KEY` / `UMBRAL_S3_SECRET_KEY` when both are set, otherwise the AWS chain.
 
 <Tabs>
-<Tab title="AWS S3">
+<Tab label="AWS S3">
 ```bash
 export UMBRAL_S3_BUCKET=my-bucket
 export UMBRAL_S3_REGION=us-east-1
@@ -315,7 +315,7 @@ export UMBRAL_S3_ACCESS_KEY=…  UMBRAL_S3_SECRET_KEY=…
 # No endpoint, no path-style - virtual-hosted addressing is the AWS default.
 ```
 </Tab>
-<Tab title="MinIO">
+<Tab label="MinIO">
 ```bash
 export UMBRAL_S3_BUCKET=my-bucket
 export UMBRAL_S3_ENDPOINT=https://minio.example.com
@@ -324,7 +324,7 @@ export UMBRAL_S3_PATH_STYLE=true        # MinIO needs path-style addressing
 export UMBRAL_S3_ACCESS_KEY=…  UMBRAL_S3_SECRET_KEY=…
 ```
 </Tab>
-<Tab title="Cloudflare R2">
+<Tab label="Cloudflare R2">
 ```bash
 export UMBRAL_S3_BUCKET=my-bucket
 export UMBRAL_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
@@ -332,7 +332,7 @@ export UMBRAL_S3_REGION=auto
 export UMBRAL_S3_ACCESS_KEY=…  UMBRAL_S3_SECRET_KEY=…
 ```
 </Tab>
-<Tab title="Backblaze B2">
+<Tab label="Backblaze B2">
 ```bash
 export UMBRAL_S3_BUCKET=my-bucket
 export UMBRAL_S3_ENDPOINT=https://s3.<region>.backblazeb2.com
@@ -340,7 +340,7 @@ export UMBRAL_S3_REGION=<region>        # e.g. us-west-004
 export UMBRAL_S3_ACCESS_KEY=…  UMBRAL_S3_SECRET_KEY=…
 ```
 </Tab>
-<Tab title="DigitalOcean Spaces">
+<Tab label="DigitalOcean Spaces">
 ```bash
 export UMBRAL_S3_BUCKET=my-space
 export UMBRAL_S3_ENDPOINT=https://<region>.digitaloceanspaces.com
@@ -553,7 +553,7 @@ Every upload is one row:
 
 The model is registered through `Plugin::models()`, so the migration engine creates the table on the next `migrate` and the admin lists it under the **storage** sidebar group automatically. Every column is `#[umbral(noedit)]` - the admin shows the row read-only because mutating it from the UI would diverge from what's on disk. The `owner` column is PK-agnostic (a `String`) so it holds an `i64`, `Uuid`, or string primary key equally; `set_media_owner(key, owner)` writes it and returns `false` if no row tracks that key.
 
-To delete a file, write a small handler that removes the row with `MediaFile::objects().filter(media_file::ID.eq(id)).delete().await?` and then `Storage::delete(key)` (or `tokio::fs::remove_file(...)`). For automatic blob cleanup when a *model* row is deleted, opt that model into [file-lifecycle cleanup](#file-lifecycle--orphan-cleanup) below.
+To delete a file, write a small handler that removes the row with `MediaFile::objects().filter(media_file::ID.eq(id)).delete().await?` and then `Storage::delete(key)` (or `tokio::fs::remove_file(...)`). Blobs behind a *model's* `FileField` / `ImageField` columns are removed automatically when its row is deleted; see [file-lifecycle cleanup](#file-lifecycle--orphan-cleanup) below.
 
 ## Serving from templates
 
@@ -584,29 +584,39 @@ The plugin sets `X-Content-Type-Options: nosniff` on every media response so the
 
 ## File lifecycle / orphan cleanup
 
-A `FileField` / `ImageField` column stores only the storage *key*; the bytes live in the backend. Delete the row and, without help, the blob is orphaned - the backend keeps accumulating files no row points at. The media side cleans them up automatically: **when a row is deleted, the blobs behind its file fields are deleted too.**
-
-Cleanup is **opt-in per model**. Register it on the plugin builder:
+A `FileField` / `ImageField` column stores only the storage *key*; the bytes live in the backend. Delete the row and, without help, the blob is orphaned - the backend keeps accumulating files no row points at. The media side cleans them up for you: **when a row is hard-deleted, the blobs behind its file fields are deleted too, after the delete has committed.** This is on by default for every registered model that has a `FileField` / `ImageField` column. There is nothing to register:
 
 ```rust
-use umbral_signals::SignalsPlugin;
-use umbral_storage::StoragePlugin;
-
 App::builder()
-    // The cleanup hook is a `pre_delete` signal handler, so the
-    // signals registry must be in play. (The ORM fires the signal
-    // regardless of plugin order; the marker just documents the dep.)
-    .plugin(SignalsPlugin)
-    .plugin(
-        StoragePlugin::new()
-            .media("/media", "./media")
-            // Auto-detect every FileField / ImageField column on Post:
-            .cleanup_on_delete::<Post>(),
-    )
+    .model::<Post>() // Post has `banner: FileField`
+    .plugin(StoragePlugin::new().media("/media", "./media"))
     .build()?;
+// Deleting a Post row now deletes its banner blob.
 ```
 
-`cleanup_on_delete::<M>()` reads `M`'s metadata and watches every column declared as a `FileField` / `ImageField`. If you overrode the form widget on a file column (so auto-detection can't recognise it), name the columns explicitly instead:
+<Callout type="warning" title="Upgrading from 0.0.13">
+Cleanup used to be opt-in per model (`cleanup_on_delete::<M>()`). It is now automatic, so an app that relied on blobs surviving a row delete will start losing them. Opt out with `.without_auto_cleanup()`. Cleanup also assumes one stored key belongs to one row: there is no reference counting, so if two rows hold the same key, deleting either one deletes the blob for both.
+</Callout>
+
+Semantics:
+
+- **After commit.** Cleanup runs from the `post_delete` signal, so a delete inside a transaction that rolls back removes nothing, and a committed one removes the blobs.
+- **Hard deletes only.** A soft delete keeps the file, so `.restore()` still has it. Purging with `.with_deleted().hard_delete().delete()` removes it. Both `delete_instance(&row)` and the filter-chain `QuerySet::delete()` clean up.
+- **Best-effort, never fails the delete.** A storage delete error - including a blob that's already gone - is logged with `tracing::warn!` and swallowed. The row delete always succeeds; cleanup failure never propagates.
+- **Empty file fields are a no-op.** A row whose `FileField` key is empty has nothing to clean and deletes normally.
+- **Thumbnails go too.** Variants generated by `images::thumbnails(...)` are removed with the original. For other derived variants, name their suffixes with `.cleanup_variants(&["card"])`; the variant of `photo.png` is `photo__card.png`.
+
+To turn automatic discovery off, call `.without_auto_cleanup()`. Models you register explicitly are still cleaned up:
+
+```rust
+StoragePlugin::new()
+    .media("/media", "./media")
+    .without_auto_cleanup()
+    // Auto-detect every FileField / ImageField column on Post:
+    .cleanup_on_delete::<Post>()
+```
+
+If you overrode the form widget on a file column (so auto-detection can't recognise it), name the columns explicitly:
 
 ```rust
 StoragePlugin::new()
@@ -614,15 +624,9 @@ StoragePlugin::new()
     .cleanup_files::<Profile>(&["avatar", "cover"])
 ```
 
-Semantics:
+### Replace cleanup
 
-- **Best-effort, never fails the delete.** A storage delete error - including a blob that's already gone - is logged with `tracing::warn!` and swallowed. The row delete always succeeds; cleanup failure never propagates.
-- **Per-row deletes only.** `M::objects().delete_instance(&row)` fires the `pre_delete` signal the hook listens on. Bulk `QuerySet::delete()` (the filter-chain DELETE) fires only a bulk-PK signal, so it does **not** trigger cleanup - bulk deletes skip per-row hooks by design. Loop with `delete_instance` when cleanup matters.
-- **Empty file fields are a no-op.** A row whose `FileField` key is empty has nothing to clean and deletes normally.
-
-### Replace cleanup (gaps2 #92)
-
-Opting a model into `cleanup_on_delete` / `cleanup_files` **also** removes the old blob when a file field is changed to a new key. Save a row whose `FileField` moves from key `A` to key `B` via `M::objects().save(row)` and blob `A` is deleted, so an in-place file replace no longer leaks an orphan:
+The same registration also removes the old blob when a file field is changed to a new key. Save a row whose `FileField` moves from key `A` to key `B` via `M::objects().save(row)` and blob `A` is deleted, so an in-place file replace no longer leaks an orphan:
 
 ```rust
 let mut post = Post::objects().get(post::ID.eq(id)).await?;
@@ -630,10 +634,10 @@ post.banner = FileField::from(new_key);   // was old_key
 Post::objects().save(post).await?;        // old_key's blob is deleted
 ```
 
-This rides the `post_update:<table>` signal the ORM fires on UPDATE (carrying both the previous and new row). The old-row read it needs is only performed when a subscriber exists, so it costs nothing for models that didn't opt in. Rules:
+This rides the `post_update:<table>` signal the ORM fires on UPDATE (carrying both the previous and new row). The old-row read it needs is only performed when a subscriber exists. Rules:
 
 - **Only the changed key is removed.** Saving with the **same** key deletes nothing (the file wasn't replaced). A non-file-column update deletes nothing. An INSERT (`create`) deletes nothing.
-- **Per-row updates only.** `M::objects().save(row)` fires `post_update`; the filter-chain bulk `QuerySet::update_values()` fires only a bulk-PK signal, so it does **not** trigger replace-cleanup - same per-row-hook limitation as delete cleanup above.
+- **Per-row updates only.** `M::objects().save(row)` fires `post_update`; the filter-chain bulk `QuerySet::update_values()` fires only a bulk-PK signal, so it does **not** trigger replace-cleanup.
 
 ## Media configuration knobs
 
@@ -645,8 +649,10 @@ This rides the `post_update:<table>` signal the ORM fires on UPDATE (carrying bo
 | `.public_base(base)`            | -       | Absolute public base so resolved URLs are fully-qualified (filesystem backend).   |
 | `.max_size(bytes)`              | 25 MiB (`DEFAULT_MAX_UPLOAD_SIZE`) | Hard cap on upload size, returned as `MediaError::TooLarge` when exceeded. `save` checks the buffered length; `save_stream` enforces it **mid-stream** (no full buffering, no trusting `Content-Length`). |
 | `.max_size_unlimited()`         | off     | Removes the cap entirely. Only for trusted/authenticated upload paths (or when an upstream proxy enforces its own body limit) - an uncapped media side is a disk-exhaustion DoS surface. |
-| `.cleanup_on_delete::<M>()`     | off     | Delete a row's `FileField`/`ImageField` blobs when the row is deleted (auto-detected columns). |
-| `.cleanup_files::<M>(&[...])`   | off     | Same, naming the file columns explicitly (for widget-overridden columns).         |
+| `.without_auto_cleanup()`       | off (cleanup is automatic) | Stop auto-discovering models with file columns. Explicit `cleanup_on_delete` / `cleanup_files` registrations still apply. |
+| `.cleanup_on_delete::<M>()`     | automatic | Register one model's `FileField`/`ImageField` blobs (auto-detected columns) for delete and replace cleanup. Only needed with `.without_auto_cleanup()`. |
+| `.cleanup_files::<M>(&[...])`   | automatic | Same, naming the file columns explicitly (for widget-overridden columns).         |
+| `.cleanup_variants(&[...])`     | thumbnails only | Extra derived-variant suffixes (for example `"card"`) to delete with the original. Thumbnails from `images::thumbnails(...)` are included automatically. |
 | `.media_access(callback)`       | off (public) | Gate the media GET route: the async callback receives the request headers + the requested key and returns `true` to serve or `false` for a 403. Off by default (every file public). |
 | `.media_access_identity(callback)` | off (public) | Same, but the callback receives the resolved `Option<Identity>` instead of raw headers — the ergonomic auth check. |
 | `.media_access_owner()`         | off (public) | Owner-only: serve a file only to the user whose PK string matches its recorded `owner`. Stamp owners with `set_media_owner`. |

@@ -162,6 +162,15 @@ impl S3Storage {
         format!("{prefix}{}", rel_path.trim_start_matches('/'))
     }
 
+    /// The object key for `key`, once `key` passes the shared key rule
+    /// ([`umbral::storage::check_key`]). Every operation goes through it: the
+    /// request URL is normalised, so a `..` segment would otherwise leave the
+    /// configured prefix, or the bucket under path-style addressing.
+    fn checked_object_key(&self, key: &str) -> Result<String, StorageError> {
+        umbral::storage::check_key(key)?;
+        Ok(Self::object_key(&self.prefix, key))
+    }
+
     /// Upload `bytes` under the EXACT logical `key`, recording
     /// `content_type`. Runs the blocking `rust-s3` call off-runtime.
     async fn put_object(
@@ -170,7 +179,7 @@ impl S3Storage {
         content_type: &str,
         bytes: Vec<u8>,
     ) -> Result<(), StorageError> {
-        let object_key = Self::object_key(&self.prefix, key);
+        let object_key = self.checked_object_key(key)?;
         let bucket = self.bucket.clone();
         let content_type = content_type.to_string();
         tokio::task::spawn_blocking(move || {
@@ -400,7 +409,10 @@ impl Storage for S3Storage {
     }
 
     async fn retrieve(&self, key: &str) -> Result<Vec<u8>, StorageError> {
-        let object_key = Self::object_key(&self.prefix, key);
+        // A key outside the rule names nothing this backend stores.
+        let Ok(object_key) = self.checked_object_key(key) else {
+            return Err(StorageError::NotFound);
+        };
         let bucket = self.bucket.clone();
         let object_key2 = object_key.clone();
         let resp = tokio::task::spawn_blocking(move || bucket.get_object_blocking(&object_key2))
@@ -452,7 +464,10 @@ impl Storage for S3Storage {
     }
 
     async fn exists(&self, key: &str) -> Result<bool, StorageError> {
-        let object_key = Self::object_key(&self.prefix, key);
+        // A key outside the rule names nothing this backend stores.
+        let Ok(object_key) = self.checked_object_key(key) else {
+            return Ok(false);
+        };
         let bucket = self.bucket.clone();
         let object_key2 = object_key.clone();
         let resp = tokio::task::spawn_blocking(move || bucket.head_object_blocking(&object_key2))
@@ -474,7 +489,10 @@ impl Storage for S3Storage {
     }
 
     async fn delete(&self, key: &str) -> Result<(), StorageError> {
-        let object_key = Self::object_key(&self.prefix, key);
+        // A key outside the rule names nothing this backend stores.
+        let Ok(object_key) = self.checked_object_key(key) else {
+            return Err(StorageError::NotFound);
+        };
         let bucket = self.bucket.clone();
         let object_key2 = object_key.clone();
         let resp = tokio::task::spawn_blocking(move || bucket.delete_object_blocking(&object_key2))
@@ -506,6 +524,13 @@ impl Storage for S3Storage {
             Some(base) => format!("{base}/{object_key}"),
             None => object_key.clone(),
         };
+        // Never sign a key outside the rule: a presigned `../x` is a working,
+        // signed link to an object outside the prefix. The unsigned form opens
+        // nothing on a private bucket.
+        if let Err(e) = umbral::storage::check_key(key) {
+            tracing::warn!(key = %object_key, "umbral-storage: not signing a URL for a refused key: {e}");
+            return public();
+        }
         match self.presign_ttl {
             // `url()` is sync but is reached from inside async request handlers
             // (a FileField / template / admin resolving a presigned URL). The
@@ -553,7 +578,7 @@ impl Storage for S3Storage {
 /// [`Storage::url`] contract without wedging the runtime (gaps4 #59).
 ///
 /// On a **multi-thread** runtime (the production server) use `block_in_place`
-/// + the current `Handle::block_on`, so the presign runs WITH the tokio
+/// with the current `Handle::block_on`, so the presign runs WITH the tokio
 /// reactor — its `credentials_refresh().await` (a `tokio::sync::RwLock`, plus
 /// possible provider I/O) can actually make progress — and sibling tasks are
 /// relocated off this worker while it blocks. On a **current-thread** runtime
@@ -579,6 +604,78 @@ fn presign_blocking(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A backend with static keys and an endpoint nothing listens on: a
+    /// request that reaches the network fails as a `Backend` error, so a
+    /// refusal that comes back as `NotFound` / `false` was decided before any
+    /// request was made. Path-style, the addressing under which `..` could
+    /// also leave the bucket.
+    fn offline(presign_ttl: Option<u32>) -> S3Storage {
+        let region = Region::Custom {
+            region: "us-east-1".into(),
+            endpoint: "http://127.0.0.1:1".into(),
+        };
+        let creds =
+            Credentials::new(Some("AKIDEXAMPLE"), Some("secret"), None, None, None).unwrap();
+        let mut bucket = Bucket::new("tenant-bucket", region, creds).unwrap();
+        bucket.set_path_style();
+        S3Storage {
+            bucket: Arc::from(bucket),
+            prefix: "tenant-a/".into(),
+            public_base: None,
+            presign_ttl,
+        }
+    }
+
+    const ESCAPING: &[&str] = &[
+        "../tenant-b/secret.txt",
+        "../../other-bucket/secret.txt",
+        "a/../../tenant-b/x",
+        "/tenant-b/x",
+        "a\\..\\b",
+        "bad\u{0}name",
+        "",
+    ];
+
+    #[tokio::test]
+    async fn a_key_that_leaves_the_prefix_is_refused_before_any_request() {
+        let s3 = offline(None);
+        for key in ESCAPING {
+            assert!(
+                matches!(s3.retrieve(key).await, Err(StorageError::NotFound)),
+                "retrieve {key:?}"
+            );
+            assert!(matches!(s3.exists(key).await, Ok(false)), "exists {key:?}");
+            assert!(
+                matches!(s3.delete(key).await, Err(StorageError::NotFound)),
+                "delete {key:?}"
+            );
+            match s3.put(key, "text/plain", b"x").await {
+                Err(StorageError::Backend(msg)) => {
+                    assert!(
+                        !msg.contains("put_object"),
+                        "{key:?} reached the network: {msg}"
+                    )
+                }
+                other => panic!("put {key:?} was not refused: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_key_is_never_given_a_signed_url() {
+        let s3 = offline(Some(300));
+        assert!(
+            s3.url("ok/photo.jpg").contains("X-Amz-Signature"),
+            "a plain key is still signed"
+        );
+        for key in ESCAPING {
+            assert!(
+                !s3.url(key).contains("X-Amz-Signature"),
+                "{key:?} was signed"
+            );
+        }
+    }
 
     #[test]
     fn object_key_joins_prefix_and_path() {

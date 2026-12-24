@@ -17,6 +17,6 @@ export interface RouteHandle {
   crumbLink?: boolean;
   /** Crumbs that come before this route's own (a model's plugin), decided from the nav and what the viewer may open. */
   ancestors?: (match: UIMatch, nav: NavPayload | undefined, capabilities: Capabilities) => Ancestor[];
-  /** The trail starts here, not at the Dashboard: a model's trail is "Plugin > Model", as the design draws it. */
+  /** The trail starts here, not at the Dashboard: a model's trail is "Plugin > Model", as the design draws it, and the Dashboard's own is the word alone (an icon for the place you are in would name it twice). */
   startsTrail?: boolean;
 }

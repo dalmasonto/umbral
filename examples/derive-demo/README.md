@@ -4,18 +4,7 @@ Demonstrates `#[derive(Model)]` against a user-defined struct, served over HTTP.
 
 ## Setup (once)
 
-The demo defaults to a local Postgres at
-`postgres://umbral_dev:umbral_dev@localhost/umbral_dev`. Run the one-time
-setup script (creates the role + database):
-
-```bash
-bash scripts/create_db.sh
-```
-
-You can override the DB URL with `UMBRAL_DATABASE_URL` — point it at
-your own Postgres or set
-`UMBRAL_DATABASE_URL=sqlite://demo.db?mode=rwc` to run against SQLite
-instead.
+The demo defaults to a local Postgres at `postgres://umbral_dev:umbral_dev@localhost/umbral_dev`, so create a role and a database that match that URL before the first run. Or point `UMBRAL_DATABASE_URL` at your own Postgres, or set `UMBRAL_DATABASE_URL=sqlite://demo.db?mode=rwc` to run against SQLite instead.
 
 ## Run it
 
@@ -24,27 +13,19 @@ cd examples/derive-demo
 cargo run
 ```
 
-In another shell:
+A bare `cargo run` starts the server on `127.0.0.1:8000` by default (override with `--addr` or `UMBRAL_BIND_ADDR`). In another shell:
 
 ```bash
-curl http://127.0.0.1:3001/
-curl http://127.0.0.1:3001/articles
+curl http://127.0.0.1:8000/api/articles
 ```
 
-The first call returns `umbral-derive-demo`. The second returns a JSON array of two seeded `Article` rows ordered by `id`:
-
-```json
-[
-  {"id":1,"title":"Deriving Model","body":"this row came back through Article::objects().fetch()","published_at":"2026-05-30T12:00:00Z"},
-  {"id":2,"title":"User-defined struct","body":"no hand-written impl Model anywhere in this file","published_at":null}
-]
-```
+`/` renders the home page, `/articles` the article list and `/articles/{id}` one article, all as HTML from the templates in `templates/`. `/api/articles` returns the same articles as a JSON array ordered by `id`, and the REST plugin's auto-CRUD lives at `/api/article/`. The seed loop inserts two `Article` rows if they are missing.
 
 The handler is the ergonomic the framework promises: `Article::objects().order_by(article::ID.asc()).fetch().await` with no pool parameter, no `.on(&pool)`, no `State<DbPool>` extractor. The Manager picks up the ambient pool installed by `App::build()`.
 
 ## What it demonstrates
 
-Every umbral symbol in `src/main.rs` comes through the facade — no `umbral_core::` or `umbral_macros::` anywhere. The whole point is that a downstream user gets the full M3 surface from a single `use umbral::prelude::*;`:
+Every umbral symbol in `src/main.rs` comes through the facade — no `umbral_core::` or `umbral_macros::` anywhere. The whole point is that a downstream user gets the derive's whole surface from a single `use umbral::prelude::*;`:
 
 - `#[derive(Model)]` — re-exported as `umbral::orm::Model` (the macro), sharing its name with the `Model` trait through Rust's separate type and macro namespaces. The prelude pulls in both at once.
 - The auto-generated `TABLE` constant. The struct is `Article`, so the table defaults to `"article"` (snake_case of the struct name).
@@ -74,10 +55,8 @@ The JSON view at `/api/articles` is still there — same QuerySet, just a differ
 
 ## Compare with examples/hello/
 
-`examples/hello/` is the M0 floor: settings, default pool, two hand-written routes, no models. It doesn't use the ORM at all.
-
-`examples/derive-demo/` adds the M3 derive on top of an M0 base: same `App::builder()` shape, same facade-only imports, plus a user-defined `Article` struct with `#[derive(Model)]`. Hello uses the built-in `Post` fixture model from `umbral::orm` only by way of comparison; this example proves the derive works on a struct the user defines, which is the realistic downstream case.
+`examples/hello/` is a minimal benchmark app: one model and four endpoints on the core and the ORM, with no plugins. `examples/derive-demo/` is the fuller consumer: the same `App::builder()` shape and facade-only imports, plus a user-defined `Article` struct with `#[derive(Model)]`, templates, REST, OpenAPI, the playground, auth, sessions, the admin and permissions. It proves the derive works on a struct the user defines, which is the realistic downstream case.
 
 ## Workspace note
 
-`examples/derive-demo/` is its own Cargo project with its own `Cargo.lock`. Like `examples/hello/`, it is intentionally not a member of the umbral workspace under `crates/Cargo.toml`. That's what makes it a real downstream-consumer smoke test: a missing facade re-export or a regressed derive breaks here, not silently inside the workspace.
+`examples/derive-demo/` is its own Cargo project with its own `Cargo.lock`. Like `examples/hello/`, it is intentionally not a member of the umbral workspace (its root `Cargo.toml` is a virtual manifest that excludes `examples/`). That's what makes it a real downstream-consumer smoke test: a missing facade re-export or a regressed derive breaks here, not silently inside the workspace.
