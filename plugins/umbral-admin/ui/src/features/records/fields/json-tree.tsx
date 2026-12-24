@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { toast } from "sonner";
+import { copyText } from "@/lib/clipboard";
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/ui/button";
 import { summarize } from "@/features/records/fields/json-tools";
@@ -73,15 +73,7 @@ function Node({ name, value, path, depth, open, toggle }: NodeProps) {
   );
 }
 
-async function copy(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast.success("Copied to the clipboard.");
-  } catch (error) {
-    console.warn("umbral admin: could not copy to the clipboard", error);
-    toast.error("Could not copy. Select the text and copy it yourself.");
-  }
-}
+const copy = copyText;
 
 /**
  * JSON as a collapsible tree: the whole value, not a truncated preview. The root's children are open and nested

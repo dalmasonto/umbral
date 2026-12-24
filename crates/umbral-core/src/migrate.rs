@@ -6140,11 +6140,196 @@ pub fn render_operation_for(op: &Operation, backend_name: &str) -> Vec<String> {
     match backend_name {
         "sqlite" => render_operation_sqlite(op),
         "postgres" => render_operation_postgres(op),
-        other => panic!(
-            "umbral::migrate: no DDL renderer for backend `{other}`; \
-             Phase 2 ships sqlite and postgres only"
-        ),
+        other => no_ddl_renderer(other),
     }
+}
+
+/// The panic for a backend name no renderer exists for, shared by every function here that
+/// takes one (see [`render_operation_for`]).
+fn no_ddl_renderer(backend_name: &str) -> ! {
+    panic!(
+        "umbral::migrate: no DDL renderer for backend `{backend_name}`; \
+         Phase 2 ships sqlite and postgres only"
+    )
+}
+
+/// Whether `backend_name` can hold `col` at all: its declared `#[umbral(backend = ...)]` list
+/// names the backend (or is empty) and, on SQLite, its type is not one of the Postgres-only ones
+/// (`Decimal`, `Array`, PostGIS, ...). The same rule the boot-time `field.backend` check applies,
+/// so a screen that renders a model's DDL for a backend the app does not run asks this before
+/// [`render_column_sql`], which panics on a column the backend has no type for.
+pub fn column_supported_on(col: &Column, backend_name: &str) -> bool {
+    if !col.supported_backends.is_empty()
+        && !col.supported_backends.iter().any(|b| b == backend_name)
+    {
+        return false;
+    }
+    !(backend_name == "sqlite" && crate::check::is_postgres_only(col.ty))
+}
+
+/// One column definition written the way `backend_name` writes it inside `CREATE TABLE`.
+///
+/// The only place the column writer of sea-query is called, so a change to that call (it takes
+/// a `&mut dyn SqlWriter` in 0.32 and a `&mut impl SqlWriter` in 1.0; a `String` is both) is a
+/// change to this one function. [`render_operation_for`] reaches the same writer through
+/// `Table::create().col(..).build(..)`, which calls it once per column, in order.
+fn column_def_sql(def: &sea_query::ColumnDef, backend_name: &str) -> String {
+    use sea_query::{PostgresQueryBuilder, SqliteQueryBuilder, TableBuilder};
+
+    let mut out = String::new();
+    match backend_name {
+        "sqlite" => SqliteQueryBuilder.prepare_column_def(def, &mut out),
+        "postgres" => PostgresQueryBuilder.prepare_column_def(def, &mut out),
+        other => no_ddl_renderer(other),
+    }
+    out
+}
+
+/// The definition of `col` as `backend_name` writes it inside `CREATE TABLE`: the quoted name,
+/// the type and every constraint the engine puts on the column, with no trailing comma
+/// (`"tier" text NOT NULL DEFAULT 'free'`, a foreign key's inline `REFERENCES ...` included).
+///
+/// This is the engine's own column renderer, the one a migration runs, so what a screen shows
+/// for a column cannot differ from what `migrate` creates. [`render_create_table_parts_for`]
+/// joins these back into the whole statement.
+///
+/// Panics on a backend name other than `"sqlite"` or `"postgres"`, like [`render_operation_for`],
+/// and on a column the backend has no type for: ask [`column_supported_on`] first.
+pub fn render_column_sql(col: &Column, backend_name: &str) -> String {
+    let def = match backend_name {
+        "sqlite" => build_column_def_sqlite(col),
+        "postgres" => build_column_def_postgres(col),
+        other => no_ddl_renderer(other),
+    };
+    column_def_sql(&def, backend_name)
+}
+
+/// Where a column's type ends in its rendered definition: the first constraint keyword the
+/// engine writes after it. A type never contains one (`numeric(10,2)`, `timestamp with time
+/// zone`, `character varying(255)`), and the list is closed because the builders above only
+/// ever add these.
+const COLUMN_CONSTRAINT_KEYWORDS: [&str; 11] = [
+    " NOT NULL",
+    " NULL",
+    " PRIMARY KEY",
+    " UNIQUE",
+    " DEFAULT",
+    " CHECK",
+    " REFERENCES",
+    " COLLATE",
+    " GENERATED",
+    " AUTOINCREMENT",
+    " USING",
+];
+
+/// The SQL type of `col` as `backend_name` writes it: the part of [`render_column_sql`] between
+/// the name and the first constraint (`bigserial`, `numeric(10,2)`, `text`).
+///
+/// A serial primary key is `bigserial` here, not `bigint`, because that is the type the table is
+/// created with.
+pub fn render_column_type_sql(col: &Column, backend_name: &str) -> String {
+    let sql = render_column_sql(col, backend_name);
+    let quoted = format!("\"{}\"", col.name.replace('"', "\"\""));
+    let rest = sql.strip_prefix(&quoted).unwrap_or(&sql).trim_start();
+    let end = COLUMN_CONSTRAINT_KEYWORDS
+        .iter()
+        .filter_map(|keyword| rest.find(keyword))
+        .min()
+        .unwrap_or(rest.len());
+    rest[..end].to_string()
+}
+
+/// One table's `CREATE TABLE` as the engine renders it, split along its column definitions.
+///
+/// `before`, then `header`, then every entry of `columns` joined with `", "`, then `footer`,
+/// then `after`: put back together that way they are exactly what [`render_operation_for`]
+/// returns for the table's [`Operation::CreateTable`] (the statement itself is `header + " " +
+/// columns.join(", ") + " " + footer`, [`CreateTableParts::create_table`]). The parts are cut
+/// out of that rendering, not rendered a second time, so a screen that lays them out in rows
+/// shows the statement `migrate` runs and cannot drift from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateTableParts {
+    /// Statements the table needs before it exists, in order (`CREATE EXTENSION IF NOT EXISTS
+    /// citext`). Empty for most tables.
+    pub before: Vec<String>,
+    /// `CREATE TABLE "post" (`.
+    pub header: String,
+    /// One column definition per column, in the table's order, each as [`render_column_sql`]
+    /// writes it.
+    pub columns: Vec<String>,
+    /// `)`.
+    pub footer: String,
+    /// Statements that follow the table: the indexes (`unique_together` and `indexes` groups,
+    /// foreign keys, unique and indexed columns) and, on Postgres, column comments.
+    pub after: Vec<String>,
+}
+
+impl CreateTableParts {
+    /// The `CREATE TABLE` statement itself, as `render_operation_for` writes it on one line.
+    pub fn create_table(&self) -> String {
+        format!(
+            "{} {} {}",
+            self.header,
+            self.columns.join(", "),
+            self.footer
+        )
+    }
+
+    /// Every statement the table's creation runs, in order: [`before`](Self::before), the table,
+    /// [`after`](Self::after).
+    pub fn statements(&self) -> Vec<String> {
+        let mut statements = self.before.clone();
+        statements.push(self.create_table());
+        statements.extend(self.after.iter().cloned());
+        statements
+    }
+}
+
+/// Render a table's creation in parts (see [`CreateTableParts`]) for `backend_name`.
+///
+/// `None` when `op` is not an [`Operation::CreateTable`], when a column is one `backend_name`
+/// cannot hold ([`column_supported_on`]; the engine would panic on it), or when the engine's
+/// statement for it is not shaped `header + columns.join(", ") + footer`; the last is a change in
+/// how the statement is written, which the tests of this function would show first.
+pub fn render_create_table_parts_for(
+    op: &Operation,
+    backend_name: &str,
+) -> Option<CreateTableParts> {
+    let Operation::CreateTable { columns, .. } = op else {
+        return None;
+    };
+    if !columns
+        .iter()
+        .all(|col| column_supported_on(col, backend_name))
+    {
+        return None;
+    }
+    let rendered = render_operation_for(op, backend_name);
+    let table_at = rendered
+        .iter()
+        .position(|s| s.starts_with("CREATE TABLE "))?;
+    let statement = &rendered[table_at];
+
+    let column_sql: Vec<String> = columns
+        .iter()
+        .map(|col| render_column_sql(col, backend_name))
+        .collect();
+    let first = column_sql.first()?;
+    let start = statement.find(first.as_str())?;
+    let joined = column_sql.join(", ");
+    let end = start + joined.len();
+    if statement.get(start..end) != Some(joined.as_str()) {
+        return None;
+    }
+    let parts = CreateTableParts {
+        before: rendered[..table_at].to_vec(),
+        header: statement[..start].trim_end().to_string(),
+        columns: column_sql,
+        footer: statement[end..].trim_start().to_string(),
+        after: rendered[table_at + 1..].to_vec(),
+    };
+    // The cut is only trusted when putting it back gives the engine's statement.
+    (parts.create_table() == *statement).then_some(parts)
 }
 
 /// SQLite-dialect rendering for one operation.
@@ -8823,4 +9008,276 @@ pub fn models_registered_in(caller_path: &str) -> Vec<ModelMeta> {
         .filter(|r| r.module_path.split("::").next() == Some(crate_root))
         .map(|r| (r.meta)())
         .collect()
+}
+
+/// `render_create_table_parts_for` and the per-column renderers: the statement a screen lays out
+/// in rows is the statement `migrate` runs, on both backends.
+#[cfg(test)]
+mod create_table_parts_tests {
+    use super::*;
+    use crate::orm::{DecimalSpec, FkAction, SqlType};
+
+    fn col(name: &str, ty: SqlType) -> Column {
+        Column {
+            name: name.into(),
+            ty,
+            ..Column::default()
+        }
+    }
+
+    /// A table with a primary key, a unique slug, a nullable float, a boolean with a default,
+    /// a choices column, a foreign key with a delete action, a help text, a case-insensitive
+    /// column and the two composite groups: every way a column or the table adds to the
+    /// statement.
+    fn post() -> Operation {
+        Operation::CreateTable {
+            table: "post".into(),
+            columns: vec![
+                Column {
+                    primary_key: true,
+                    ..col("id", SqlType::BigInt)
+                },
+                Column {
+                    help: "The headline.".into(),
+                    ..col("title", SqlType::Text)
+                },
+                Column {
+                    unique: true,
+                    ..col("slug", SqlType::Text)
+                },
+                Column {
+                    nullable: true,
+                    ..col("price", SqlType::Double)
+                },
+                Column {
+                    default: "true".into(),
+                    ..col("active", SqlType::Boolean)
+                },
+                Column {
+                    choices: vec!["free".into(), "pro".into()],
+                    choice_labels: vec!["Free".into(), "Pro".into()],
+                    default: "free".into(),
+                    ..col("tier", SqlType::Text)
+                },
+                Column {
+                    fk_target: Some("author".into()),
+                    on_delete: FkAction::Cascade,
+                    ..col("author", SqlType::ForeignKey)
+                },
+                Column {
+                    case_insensitive: true,
+                    ..col("handle", SqlType::Text)
+                },
+                col("created", SqlType::Timestamptz),
+                Column {
+                    nullable: true,
+                    ..col("year", SqlType::Integer)
+                },
+            ],
+            unique_together: vec![vec!["slug".into(), "year".into()]],
+            indexes: vec![vec!["title".into(), "year".into()]],
+        }
+    }
+
+    /// Whitespace collapsed to single spaces, so a statement laid out over several lines
+    /// compares with the engine's one-line one.
+    fn squashed(sql: &str) -> String {
+        sql.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn the_parts_put_back_are_exactly_what_the_engine_renders() {
+        for backend in ["sqlite", "postgres"] {
+            let op = post();
+            let parts = render_create_table_parts_for(&op, backend)
+                .unwrap_or_else(|| panic!("{backend}: the statement did not split"));
+            assert_eq!(
+                parts.statements(),
+                render_operation_for(&op, backend),
+                "{backend}: before + table + after is every statement the engine runs",
+            );
+            assert_eq!(parts.header, "CREATE TABLE \"post\" (", "{backend}");
+            assert_eq!(parts.footer, ")", "{backend}");
+        }
+    }
+
+    #[test]
+    fn laid_out_one_column_to_a_line_it_is_the_engines_create_table() {
+        for backend in ["sqlite", "postgres"] {
+            let op = post();
+            let parts = render_create_table_parts_for(&op, backend).expect("splits");
+            let laid_out = format!(
+                "{}\n  {}\n{}",
+                parts.header,
+                parts.columns.join(",\n  "),
+                parts.footer
+            );
+            let real = render_operation_for(&op, backend)
+                .into_iter()
+                .find(|s| s.starts_with("CREATE TABLE "))
+                .expect("a CREATE TABLE");
+            assert_eq!(squashed(&laid_out), squashed(&real), "{backend}");
+        }
+    }
+
+    #[test]
+    fn every_column_is_the_engines_own_definition_of_it() {
+        for backend in ["sqlite", "postgres"] {
+            let Operation::CreateTable { columns, .. } = post() else {
+                unreachable!()
+            };
+            let parts = render_create_table_parts_for(&post(), backend).expect("splits");
+            assert_eq!(parts.columns.len(), columns.len(), "{backend}");
+            for (column, sql) in columns.iter().zip(&parts.columns) {
+                assert_eq!(*sql, render_column_sql(column, backend), "{backend}");
+                assert!(
+                    sql.starts_with(&format!("\"{}\" ", column.name)),
+                    "{backend}: {sql}"
+                );
+                assert!(!sql.ends_with(','), "{backend}: no trailing comma: {sql}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_table_needs_around_the_statement_is_kept_in_order() {
+        let sqlite = render_create_table_parts_for(&post(), "sqlite").expect("splits");
+        assert!(sqlite.before.is_empty(), "{:?}", sqlite.before);
+
+        // A case-insensitive text column is `citext` on Postgres, which needs its extension
+        // before the table; the composite groups and the unique and foreign-key indexes follow.
+        let postgres = render_create_table_parts_for(&post(), "postgres").expect("splits");
+        assert_eq!(
+            postgres.before,
+            vec!["CREATE EXTENSION IF NOT EXISTS citext".to_string()]
+        );
+        assert!(
+            postgres
+                .after
+                .iter()
+                .any(|s| s.contains("CREATE UNIQUE INDEX")),
+            "{:?}",
+            postgres.after
+        );
+        assert!(
+            postgres
+                .after
+                .iter()
+                .any(|s| s.starts_with("COMMENT ON COLUMN")),
+            "the help text is a column comment on Postgres: {:?}",
+            postgres.after
+        );
+    }
+
+    #[test]
+    fn only_a_create_table_has_parts() {
+        let drop = Operation::DropTable {
+            table: "post".into(),
+        };
+        assert_eq!(render_create_table_parts_for(&drop, "sqlite"), None);
+    }
+
+    #[test]
+    fn a_column_type_is_what_sits_between_its_name_and_its_constraints() {
+        // Every type the engine writes on both backends, with every constraint that follows one.
+        let types = [
+            SqlType::SmallInt,
+            SqlType::Integer,
+            SqlType::BigInt,
+            SqlType::Real,
+            SqlType::Double,
+            SqlType::Boolean,
+            SqlType::Text,
+            SqlType::Date,
+            SqlType::Time,
+            SqlType::Timestamptz,
+            SqlType::Timestamp,
+            SqlType::Uuid,
+            SqlType::Json,
+            SqlType::Decimal,
+            SqlType::DecimalN(DecimalSpec {
+                precision: 10,
+                scale: 2,
+            }),
+        ];
+        for backend in ["sqlite", "postgres"] {
+            for ty in types {
+                for pk in [false, true] {
+                    let column = Column {
+                        primary_key: pk,
+                        unique: !pk,
+                        default: String::new(),
+                        ..col("c", ty)
+                    };
+                    if !column_supported_on(&column, backend) {
+                        continue;
+                    }
+                    let sql = render_column_sql(&column, backend);
+                    let kind = render_column_type_sql(&column, backend);
+                    assert!(!kind.is_empty(), "{backend} {ty:?}: {sql}");
+                    assert!(
+                        sql.starts_with(&format!("\"c\" {kind}")),
+                        "{backend} {ty:?}: the type {kind:?} is not what follows the name in {sql}"
+                    );
+                    for keyword in COLUMN_CONSTRAINT_KEYWORDS {
+                        assert!(
+                            !kind.contains(keyword),
+                            "{backend} {ty:?}: {kind:?} swallowed a constraint of {sql}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_postgres_only_column_has_no_sqlite_rendering_and_a_postgres_one() {
+        let ledger = Operation::CreateTable {
+            table: "ledger".into(),
+            columns: vec![
+                Column {
+                    primary_key: true,
+                    ..col("id", SqlType::BigInt)
+                },
+                col(
+                    "amount",
+                    SqlType::DecimalN(DecimalSpec {
+                        precision: 10,
+                        scale: 2,
+                    }),
+                ),
+            ],
+            unique_together: Vec::new(),
+            indexes: Vec::new(),
+        };
+        let Operation::CreateTable { columns, .. } = &ledger else {
+            unreachable!()
+        };
+        assert!(column_supported_on(&columns[1], "postgres"));
+        assert!(!column_supported_on(&columns[1], "sqlite"));
+        assert_eq!(render_create_table_parts_for(&ledger, "sqlite"), None);
+        let postgres = render_create_table_parts_for(&ledger, "postgres").expect("splits");
+        assert_eq!(postgres.columns[1], "\"amount\" decimal(10, 2) NOT NULL");
+        assert_eq!(
+            render_column_type_sql(&columns[1], "postgres"),
+            "decimal(10, 2)"
+        );
+    }
+
+    #[test]
+    fn a_column_naming_other_backends_is_not_supported_on_this_one() {
+        let only_postgres = Column {
+            supported_backends: vec!["postgres".into()],
+            ..col("search", SqlType::Text)
+        };
+        assert!(column_supported_on(&only_postgres, "postgres"));
+        assert!(!column_supported_on(&only_postgres, "sqlite"));
+        assert!(column_supported_on(&col("plain", SqlType::Text), "sqlite"));
+    }
+
+    #[test]
+    #[should_panic(expected = "no DDL renderer for backend `mysql`")]
+    fn a_backend_with_no_renderer_is_refused_loudly() {
+        let _ = render_column_sql(&col("c", SqlType::Text), "mysql");
+    }
 }

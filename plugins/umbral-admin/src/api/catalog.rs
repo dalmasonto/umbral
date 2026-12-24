@@ -53,12 +53,12 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
 }
 
 /// The signed-in viewer and what they may open.
-struct Viewer {
+pub(super) struct Viewer {
     codenames: Option<HashSet<String>>,
 }
 
 impl Viewer {
-    async fn load(headers: &HeaderMap) -> Result<Self, ApiError> {
+    pub(super) async fn load(headers: &HeaderMap) -> Result<Self, ApiError> {
         let user = gate::staff(headers).await?;
         let codenames = viewer_codenames(&user).await;
         Ok(Self { codenames })
@@ -70,7 +70,7 @@ impl Viewer {
 
     /// Every model the viewer may view, with its owning plugin, ordered by
     /// plugin then table so the response is stable.
-    fn visible_models(&self) -> Vec<(String, ModelMeta)> {
+    pub(super) fn visible_models(&self) -> Vec<(String, ModelMeta)> {
         let mut models: Vec<(String, ModelMeta)> = discover_models()
             .into_iter()
             .filter(|(owner, meta)| self.may_view(owner, &meta.table))
@@ -106,7 +106,7 @@ pub(super) fn target_of(table: &str) -> &'static str {
     }
 }
 
-fn fk_action_key(action: FkAction) -> &'static str {
+pub(super) fn fk_action_key(action: FkAction) -> &'static str {
     match action {
         FkAction::NoAction => "no_action",
         FkAction::Cascade => "cascade",

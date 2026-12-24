@@ -1,10 +1,10 @@
 ---
 title: Admin Schema API
-description: Read-only JSON endpoints that describe your data model - how models relate to each other, which are database views, and the TypeScript type of one model.
+description: Read-only JSON endpoints that describe your data model - how models relate to each other, which are database views, the TypeScript type of one model, and one model drawn as its Rust struct, its CREATE TABLE statement and its TypeScript interface.
 sidebar_position: 14
 ---
 
-The Schema and Relationships screens of the admin are drawn from three endpoints under `<admin base>/api/`, next to the [Admin Data API](/docs/v0.0.1/admin/data-api). They are derived from the model registry alone: no table is read and no SQL is run. A staff user is only told about the models they may view. A model they may not view is absent from every answer, and so is any relation that points at it, so these screens cannot be used to learn what the sidebar hides. A secret or private column is never described.
+The Schema and Relationships screens of the admin are drawn from four endpoints under `<admin base>/api/`, next to the [Admin Data API](/docs/v0.0.1/admin/data-api). They are derived from the model registry alone: no table is read and no SQL is run. A staff user is only told about the models they may view. A model they may not view is absent from every answer, and so is any relation that points at it, so these screens cannot be used to learn what the sidebar hides. A secret or private column is never described.
 
 ## Relationship graph
 
@@ -51,5 +51,46 @@ The Schema and Relationships screens of the admin are drawn from three endpoints
 ```
 
 Only that model is emitted, but its foreign keys are typed against the whole registry: a key to a model with a `String` or `Uuid` primary key is `string`, not `number`. Secret and private columns are left out.
+
+## One model, drawn
+
+`GET /admin/api/schema/models/{table}` describes one model as the three texts it is: the Rust struct, the `CREATE TABLE` statement and the TypeScript interface, **one row per field**, so reading across a row is the type mapping and reading down a column is code you could copy. It is the data behind the Schema screen's "type mapping" panel. A trimmed response:
+
+```json
+{
+  "model": { "name": "Post", "label": "Posts", "table": "post", "plugin": "app", "database": "default",
+             "audited": false, "soft_delete": false, "view": false, "hidden_columns": 1 },
+  "backends": ["postgres", "sqlite"],
+  "active_backend": "postgres",
+  "open":  { "rust": ["#[derive(Model)]", "#[umbral(table = \"post\")]", "pub struct Post {"],
+             "sql": { "postgres": "CREATE TABLE \"post\" (", "sqlite": "CREATE TABLE \"post\" (" },
+             "ts": "export interface Post {" },
+  "close": { "rust": "}",
+             "sql": { "postgres": ");\nCREATE INDEX IF NOT EXISTS \"idx_post_author\" ON \"post\" (\"author\");", "sqlite": "…" },
+             "ts": "}" },
+  "fields": [
+    { "name": "author",
+      "rust": { "attrs": ["#[umbral(on_delete = \"cascade\")]"], "type": "ForeignKey<Author>",
+                "target": { "table": "author", "label": "Authors" } },
+      "sql": { "postgres": "\"author\" text NOT NULL REFERENCES \"author\"(\"slug\") …", "sqlite": "…" },
+      "sql_note": null,
+      "ts": "string",
+      "sql_type": { "postgres": "text", "sqlite": "text" },
+      "nullable": false, "key": "foreign", "default": null, "notes": [] }
+  ],
+  "constraints": [
+    { "column": "author", "kind": "foreign", "target": { "table": "author", "label": "Authors" }, "detail": "Foreign key to" }
+  ]
+}
+```
+
+Nothing here is written by hand, so the page cannot say anything the real thing does not:
+
+- **SQL** is the migration engine's own rendering, on both Postgres and SQLite whichever one your app runs (`active_backend` says which). A field's `sql` is the definition of that column as `migrate` writes it, quoted name included, with no trailing comma. `open.sql` is `CREATE TABLE "post" (`, preceded by any statement the table needs first (Postgres `CREATE EXTENSION IF NOT EXISTS citext;`), and `close.sql` is `);` followed by the statements that follow the table, one per line: the indexes (a `unique_together` group is a `CREATE UNIQUE INDEX`) and, on Postgres, column comments. Put back together as `open`, the columns joined with `,\n`, then `close`, they are exactly the statements `migrate` runs; a test asserts it against the migration that was written, on both backends.
+- A backend that cannot hold a column (SQLite has no `Decimal`) gets `null` for it and for the model's `open.sql` and `close.sql`, with the reason in `sql_note`. A many-to-many field has a Rust type and a TypeScript array but no column: its `sql` is `null` and `sql_note` names the join table. A database view has rows but no statement.
+- **TypeScript** is what [`umbral typegen`](/docs/v0.0.1/orm/typegen) writes after the field's name (`ts`), with a choices column's union written out (`"free" | "pro"`) where the file refers to an alias.
+- **Rust** is how umbral sees the model, from its metadata alone, not your source file: the type comes from the column's SQL type, its nullability and its foreign-key target, and an attribute is written only for a flag the column records. The enum behind a choices column is not in the metadata, so its type shows as the storage type with the `choices` attribute.
+
+A viewer only sees what they may open, as on the graph: a model they may not view is a `404`, the same answer as one that does not exist, and a foreign key's `target` (the link) is `null` unless they may open the model it points to. A secret or private column is never named; `hidden_columns` counts the columns left out, so a copied statement is not mistaken for the whole table.
 
 For the design behind these screens see `docs/superpowers/specs/2026-12-23-admin-spa-design.md`; for the generator itself see [typegen](/docs/v0.0.1/orm/typegen).
