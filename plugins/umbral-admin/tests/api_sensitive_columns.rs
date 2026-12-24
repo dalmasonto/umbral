@@ -103,9 +103,9 @@ async fn write(method: Method, uri: &str, body: Value) -> Reply {
 
 async fn stored(column: &str) -> String {
     boot().await;
-    sqlx::query_scalar(&format!(
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT {column} FROM sencol_account WHERE name = 'Ada'"
-    ))
+    )))
     .fetch_one(&umbral::db::pool())
     .await
     .expect("read back")

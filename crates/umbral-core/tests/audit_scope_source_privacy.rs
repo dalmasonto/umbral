@@ -61,10 +61,10 @@ async fn audit_scope_source_skip_redact_and_erasure() {
     .await;
 
     type AuditRow = (String, String, Option<String>, Option<String>, String);
-    let rows: Vec<AuditRow> = sqlx::query_as(&format!(
+    let rows: Vec<AuditRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT action, row_pk, scope, source, changes FROM {AUDIT_TABLE} \
              WHERE table_name = 'audit_member' ORDER BY id ASC"
-    ))
+    )))
     .fetch_all(&umbral::db::pool())
     .await
     .unwrap();
@@ -90,9 +90,9 @@ async fn audit_scope_source_skip_redact_and_erasure() {
     // 2. Updating ONLY a skipped field produces NO new audit row.
     member.ephemeral_token = "SKIP-TOK-BBB".into();
     member = ScopedMember::objects().save(member).await.unwrap();
-    let count_after_skip_only: i64 = sqlx::query_scalar(&format!(
+    let count_after_skip_only: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM {AUDIT_TABLE} WHERE table_name = 'audit_member'"
-    ))
+    )))
     .fetch_one(&umbral::db::pool())
     .await
     .unwrap();
@@ -107,13 +107,14 @@ async fn audit_scope_source_skip_redact_and_erasure() {
         ScopedMember::objects().save(member).await.unwrap()
     })
     .await;
-    let rows2: Vec<(String, Option<String>, Option<String>, String)> = sqlx::query_as(&format!(
-        "SELECT action, scope, source, changes FROM {AUDIT_TABLE} \
+    let rows2: Vec<(String, Option<String>, Option<String>, String)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT action, scope, source, changes FROM {AUDIT_TABLE} \
          WHERE table_name = 'audit_member' ORDER BY id ASC"
-    ))
-    .fetch_all(&umbral::db::pool())
-    .await
-    .unwrap();
+        )))
+        .fetch_all(&umbral::db::pool())
+        .await
+        .unwrap();
     assert_eq!(rows2.len(), 2);
     assert_eq!(rows2[1].0, "update");
     assert_eq!(rows2[1].1.as_deref(), Some("77"));
@@ -129,10 +130,10 @@ async fn audit_scope_source_skip_redact_and_erasure() {
         .await
         .unwrap();
     assert_eq!(erased, 2);
-    let after_erase: Vec<(String, String)> = sqlx::query_as(&format!(
+    let after_erase: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT action, changes FROM {AUDIT_TABLE} \
          WHERE table_name = 'audit_member' ORDER BY id ASC"
-    ))
+    )))
     .fetch_all(&umbral::db::pool())
     .await
     .unwrap();
@@ -186,13 +187,14 @@ async fn audit_scope_source_skip_redact_and_erasure() {
     })
     .await;
 
-    let note_rows: Vec<(Option<String>, Option<String>)> = sqlx::query_as(&format!(
-        "SELECT scope, source FROM {AUDIT_TABLE} \
+    let note_rows: Vec<(Option<String>, Option<String>)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT scope, source FROM {AUDIT_TABLE} \
          WHERE table_name = 'audit_note' ORDER BY id ASC"
-    ))
-    .fetch_all(&umbral::db::pool())
-    .await
-    .unwrap();
+        )))
+        .fetch_all(&umbral::db::pool())
+        .await
+        .unwrap();
     assert_eq!(
         note_rows,
         vec![

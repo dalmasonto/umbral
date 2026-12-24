@@ -312,16 +312,15 @@ impl Cache {
         // a stale computed value.
         let since_epoch = self.bust_log.current();
         let c = compute().await;
-        if let Some(spec) = c.store {
-            if !self.bust_log.busted_since(&spec.tags, since_epoch).await {
-                if let Ok(bytes) = serde_json::to_vec(&c.value) {
-                    self.backend
-                        .set_tagged(key, bytes, spec.ttl, &spec.tags)
-                        .await;
-                    if self.bust_log.busted_since(&spec.tags, since_epoch).await {
-                        self.backend.delete(key).await;
-                    }
-                }
+        if let Some(spec) = c.store
+            && !self.bust_log.busted_since(&spec.tags, since_epoch).await
+            && let Ok(bytes) = serde_json::to_vec(&c.value)
+        {
+            self.backend
+                .set_tagged(key, bytes, spec.ttl, &spec.tags)
+                .await;
+            if self.bust_log.busted_since(&spec.tags, since_epoch).await {
+                self.backend.delete(key).await;
             }
         }
         c.value
@@ -446,11 +445,11 @@ impl CacheBackend for MemoryBackend {
     async fn get(&self, key: &str) -> Option<Vec<u8>> {
         let mut st = self.inner.lock().await;
         if let Some(entry) = st.values.get(key) {
-            if let Some(exp) = entry.expires_at {
-                if Utc::now() >= exp {
-                    st.values.remove(key);
-                    return None;
-                }
+            if let Some(exp) = entry.expires_at
+                && Utc::now() >= exp
+            {
+                st.values.remove(key);
+                return None;
             }
             return Some(entry.value.clone());
         }
@@ -628,10 +627,10 @@ impl CacheBackend for SqliteBackend {
             }
         };
         let (value, expires_at) = row?;
-        if let Some(exp) = expires_at {
-            if Utc::now() >= exp {
-                return None;
-            }
+        if let Some(exp) = expires_at
+            && Utc::now() >= exp
+        {
+            return None;
         }
         Some(value)
     }

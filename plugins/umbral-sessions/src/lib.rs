@@ -1523,16 +1523,16 @@ pub async fn session_layer(
     // what lets a stateless store work without touching the integration
     // points (fresh guard, login rotation, sliding expiry) at all.
     let mut cookie_value: Option<String> = None;
-    if rs.is_dirty() {
-        if let Some(rec) = rs.record() {
-            match store.save(rs.token(), rec).await {
-                Ok(value) => cookie_value = Some(value),
-                // gaps7 #23 / SESS-2: fail loudly instead of returning 200
-                // with a cookie pointing at a session that never persisted.
-                Err(e) => {
-                    tracing::error!("session_layer: store.save failed: {e}");
-                    return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
-                }
+    if rs.is_dirty()
+        && let Some(rec) = rs.record()
+    {
+        match store.save(rs.token(), rec).await {
+            Ok(value) => cookie_value = Some(value),
+            // gaps7 #23 / SESS-2: fail loudly instead of returning 200
+            // with a cookie pointing at a session that never persisted.
+            Err(e) => {
+                tracing::error!("session_layer: store.save failed: {e}");
+                return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
             }
         }
     }

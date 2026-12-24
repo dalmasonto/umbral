@@ -110,11 +110,11 @@ fn test_lock() -> &'static TokioMutex<()> {
 async fn reset() {
     boot().await;
     let pool = umbral::db::pool();
-    sqlx::query(&format!("DELETE FROM {JUNCTION}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {JUNCTION}")))
         .execute(&pool)
         .await
         .expect("clear junction");
-    sqlx::query(&format!("DELETE FROM {BOOK_TABLE}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {BOOK_TABLE}")))
         .execute(&pool)
         .await
         .expect("clear books");

@@ -199,18 +199,18 @@ async fn migrated_dir() -> &'static Path {
             // the schema change, leaving the registry's view of the
             // model set untouched.
             let pool = umbral::db::pool();
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "CREATE TABLE {M5_1_ALTER_TABLE} (\
                     id INTEGER PRIMARY KEY,\
                     note TEXT NOT NULL\
                  )"
-            ))
+            )))
             .execute(&pool)
             .await
             .expect("seed the M5.1 AlterColumn demo table");
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "INSERT INTO {M5_1_ALTER_TABLE} (id, note) VALUES (1, 'hello')"
-            ))
+            )))
             .execute(&pool)
             .await
             .expect("seed a row in the M5.1 AlterColumn demo table");
@@ -1429,11 +1429,12 @@ async fn run_in_applies_an_alter_column_nullable_flip() {
     let pool = pool();
 
     // The `note` column is nullable in the rebuilt table.
-    let columns: Vec<(i64, String, String, i64, Option<String>, i64)> =
-        sqlx::query_as(&format!("PRAGMA table_info({M5_1_ALTER_TABLE})"))
-            .fetch_all(&pool)
-            .await
-            .expect("PRAGMA table_info should succeed against the rebuilt table");
+    let columns: Vec<(i64, String, String, i64, Option<String>, i64)> = sqlx::query_as(
+        sqlx::AssertSqlSafe(format!("PRAGMA table_info({M5_1_ALTER_TABLE})")),
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("PRAGMA table_info should succeed against the rebuilt table");
     let note = columns
         .iter()
         .find(|c| c.1 == "note")
@@ -1444,9 +1445,9 @@ async fn run_in_applies_an_alter_column_nullable_flip() {
     );
 
     // Row data survived the dance.
-    let rows: Vec<(i64, Option<String>)> = sqlx::query_as(&format!(
+    let rows: Vec<(i64, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT id, note FROM {M5_1_ALTER_TABLE} ORDER BY id"
-    ))
+    )))
     .fetch_all(&pool)
     .await
     .expect("SELECT from rebuilt table");

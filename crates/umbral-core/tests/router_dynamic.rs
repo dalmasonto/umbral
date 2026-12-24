@@ -26,7 +26,10 @@ async fn make_pool(table: &str) -> sqlx::SqlitePool {
     let pool = db::connect_sqlite("sqlite::memory:").await.unwrap();
     let ddl =
         format!("CREATE TABLE {table} (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)");
-    sqlx::query(&ddl).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(ddl.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     pool
 }
 

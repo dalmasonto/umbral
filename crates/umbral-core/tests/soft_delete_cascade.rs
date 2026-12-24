@@ -113,9 +113,9 @@ async fn seed(club_name: &str) -> i64 {
 /// Live rows of a table, queried DIRECTLY — the orphans were only visible here.
 async fn live(table: &str) -> i64 {
     let pool = umbral::db::pool();
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM {table} WHERE deleted_at IS NULL"
-    ))
+    )))
     .fetch_one(&pool)
     .await
     .expect("count");

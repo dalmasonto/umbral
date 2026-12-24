@@ -882,12 +882,11 @@ fn sqlx_rename(attrs: &[syn::Attribute]) -> Option<String> {
         }
         let mut renamed = None;
         let _ = attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("rename") {
-                if let Ok(value) = meta.value() {
-                    if let Ok(lit) = value.parse::<syn::LitStr>() {
-                        renamed = Some(lit.value());
-                    }
-                }
+            if meta.path.is_ident("rename")
+                && let Ok(value) = meta.value()
+                && let Ok(lit) = value.parse::<syn::LitStr>()
+            {
+                renamed = Some(lit.value());
             }
             Ok(())
         });
@@ -5305,10 +5304,10 @@ fn is_wide_or_unsigned_int(ty: &Type) -> bool {
 /// carries no generic arguments. Used for plain types like `i64`,
 /// `String`, `Uuid`, `NaiveDate`.
 fn type_is_ident(ty: &Type, name: &str) -> bool {
-    if let Type::Path(TypePath { qself: None, path }) = ty {
-        if let Some(last) = path.segments.last() {
-            return last.ident == name && matches!(last.arguments, PathArguments::None);
-        }
+    if let Type::Path(TypePath { qself: None, path }) = ty
+        && let Some(last) = path.segments.last()
+    {
+        return last.ident == name && matches!(last.arguments, PathArguments::None);
     }
     false
 }
@@ -5331,10 +5330,10 @@ fn is_masked_field(ty: &Type) -> bool {
 }
 
 fn type_leaf_is(ty: &Type, name: &str) -> bool {
-    if let Type::Path(TypePath { qself: None, path }) = ty {
-        if let Some(last) = path.segments.last() {
-            return last.ident == name;
-        }
+    if let Type::Path(TypePath { qself: None, path }) = ty
+        && let Some(last) = path.segments.last()
+    {
+        return last.ident == name;
     }
     false
 }
@@ -7129,7 +7128,7 @@ fn expand_choices(input: DeriveInput) -> syn::Result<TokenStream2> {
         impl<'q> ::umbral::_sqlx::Encode<'q, ::umbral::_sqlx::Sqlite> for #enum_name {
             fn encode_by_ref(
                 &self,
-                buf: &mut <::umbral::_sqlx::Sqlite as ::umbral::_sqlx::Database>::ArgumentBuffer<'q>,
+                buf: &mut <::umbral::_sqlx::Sqlite as ::umbral::_sqlx::Database>::ArgumentBuffer,
             ) -> ::core::result::Result<
                 ::umbral::_sqlx::encode::IsNull,
                 ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Send + ::core::marker::Sync>,
@@ -7143,7 +7142,7 @@ fn expand_choices(input: DeriveInput) -> syn::Result<TokenStream2> {
         impl<'q> ::umbral::_sqlx::Encode<'q, ::umbral::_sqlx::Postgres> for #enum_name {
             fn encode_by_ref(
                 &self,
-                buf: &mut <::umbral::_sqlx::Postgres as ::umbral::_sqlx::Database>::ArgumentBuffer<'q>,
+                buf: &mut <::umbral::_sqlx::Postgres as ::umbral::_sqlx::Database>::ArgumentBuffer,
             ) -> ::core::result::Result<
                 ::umbral::_sqlx::encode::IsNull,
                 ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Send + ::core::marker::Sync>,
@@ -7548,14 +7547,13 @@ fn dto_docs(attrs: &[syn::Attribute]) -> Vec<String> {
         if !attr.path().is_ident("doc") {
             continue;
         }
-        if let syn::Meta::NameValue(nv) = &attr.meta {
-            if let syn::Expr::Lit(syn::ExprLit {
+        if let syn::Meta::NameValue(nv) = &attr.meta
+            && let syn::Expr::Lit(syn::ExprLit {
                 lit: syn::Lit::Str(s),
                 ..
             }) = &nv.value
-            {
-                lines.push(s.value().trim().to_string());
-            }
+        {
+            lines.push(s.value().trim().to_string());
         }
     }
     lines
@@ -7575,10 +7573,10 @@ fn dto_rename_all(attrs: &[syn::Attribute]) -> syn::Result<Option<String>> {
         }
         let _ = attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("rename_all") {
-                if let Ok(v) = meta.value() {
-                    if let Ok(lit) = v.parse::<syn::LitStr>() {
-                        found = Some((lit.value(), attr.span()));
-                    }
+                if let Ok(v) = meta.value()
+                    && let Ok(lit) = v.parse::<syn::LitStr>()
+                {
+                    found = Some((lit.value(), attr.span()));
                 }
             } else if let Ok(v) = meta.value() {
                 let _ = v.parse::<syn::Lit>();
@@ -7631,10 +7629,10 @@ fn dto_field_serde(attrs: &[syn::Attribute]) -> Result<(Option<String>, bool), s
                     "#[derive(Dto)] cannot yet inline a #[serde(flatten)] field into TypeScript",
                 ));
             } else if meta.path.is_ident("rename") {
-                if let Ok(v) = meta.value() {
-                    if let Ok(lit) = v.parse::<syn::LitStr>() {
-                        rename = Some(lit.value());
-                    }
+                if let Ok(v) = meta.value()
+                    && let Ok(lit) = v.parse::<syn::LitStr>()
+                {
+                    rename = Some(lit.value());
                 }
             } else if meta.path.is_ident("skip") || meta.path.is_ident("skip_serializing") {
                 skip = true;

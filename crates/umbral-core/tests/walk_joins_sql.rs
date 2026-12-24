@@ -156,10 +156,11 @@ async fn walk_joins_emits_inner_join_for_forward_fk_chain() {
 
     // Round-trip: execute the exact statement `walk_joins` built and read
     // the real leaf rows back.
-    let rows: Vec<Company> = sqlx::query_as::<sqlx::Sqlite, Company>(&sql)
-        .fetch_all(&pool)
-        .await
-        .expect("execute the 2-hop chain");
+    let rows: Vec<Company> =
+        sqlx::query_as::<sqlx::Sqlite, Company>(sqlx::AssertSqlSafe(sql.as_str()))
+            .fetch_all(&pool)
+            .await
+            .expect("execute the 2-hop chain");
     assert_eq!(
         rows.len(),
         3,
@@ -184,7 +185,7 @@ async fn single_hop_stays_lightweight() {
         "single hop must stay lightweight: {sql}"
     );
 
-    let rows: Vec<User> = sqlx::query_as::<sqlx::Sqlite, User>(&sql)
+    let rows: Vec<User> = sqlx::query_as::<sqlx::Sqlite, User>(sqlx::AssertSqlSafe(sql.as_str()))
         .fetch_all(&pool)
         .await
         .expect("execute the single-hop path");
@@ -225,10 +226,11 @@ async fn table_root_path_enumerates_every_root_row() {
         "a TableRoot-based path enumerates every root row, not one: {sql}"
     );
 
-    let rows: Vec<Company> = sqlx::query_as::<sqlx::Sqlite, Company>(&sql)
-        .fetch_all(&pool)
-        .await
-        .expect("execute the TableRoot-based path");
+    let rows: Vec<Company> =
+        sqlx::query_as::<sqlx::Sqlite, Company>(sqlx::AssertSqlSafe(sql.as_str()))
+            .fetch_all(&pool)
+            .await
+            .expect("execute the TableRoot-based path");
     assert_eq!(
         rows.len(),
         3,

@@ -341,11 +341,13 @@ async fn boot_and_seed(n: i64) {
             ("reaction", "comment"),
             ("comment", "id"),
         ] {
-            sqlx::query(&format!("DELETE FROM {table} WHERE {col} > ?"))
-                .bind(n)
-                .execute(&mut *tx)
-                .await
-                .unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DELETE FROM {table} WHERE {col} > ?"
+            )))
+            .bind(n)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         }
     } else {
         // Top up to `n`.

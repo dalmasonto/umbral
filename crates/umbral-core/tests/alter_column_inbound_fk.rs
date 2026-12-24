@@ -126,7 +126,7 @@ async fn alter_column_on_table_with_inbound_fk_applies() {
     {
         let mut tx = conn.begin().await.expect("begin");
         for sql in &stmts {
-            sqlx::query(sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .execute(&mut *tx)
                 .await
                 .unwrap_or_else(|e| panic!("statement failed ({e}): {sql}"));

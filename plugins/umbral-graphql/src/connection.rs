@@ -110,7 +110,7 @@ fn keyset(
     pk: &str,
     cur: &Cursor,
 ) -> async_graphql::Result<sea_query::Condition> {
-    use sea_query::{Alias, Expr};
+    use sea_query::{Alias, Expr, ExprTrait};
     let cmp = if cur.d { Cmp::Lt } else { Cmp::Gt };
 
     let after_pk = typed_cmp_condition(meta, pk, &cur.p, cmp)
@@ -266,13 +266,13 @@ pub(crate) fn query_field(e: &Exposed) -> Field {
                 let (sort, desc) = match &cursor {
                     Some(c) => {
                         let asked = ctx.args.get("orderBy").and_then(|v| v.string().ok());
-                        if let Some(a) = asked {
-                            if a != c.c {
-                                return Err(async_graphql::Error::new(
-                                    "this cursor was issued for a different `orderBy` — a cursor \
+                        if let Some(a) = asked
+                            && a != c.c
+                        {
+                            return Err(async_graphql::Error::new(
+                                "this cursor was issued for a different `orderBy` — a cursor \
                                      is a position in ONE ordering, and means nothing in another",
-                                ));
-                            }
+                            ));
                         }
                         (c.c.clone(), c.d)
                     }

@@ -138,10 +138,12 @@ async fn typed_relation_reads_return_xml_ltree_and_bit_values_on_postgres() {
         "umbral_f45_label",
         "umbral_f45_author",
     ] {
-        sqlx::query(&format!("DROP TABLE IF EXISTS {table} CASCADE"))
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP TABLE IF EXISTS {table} CASCADE"
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
     }
 
     let mut settings = umbral::Settings::from_env().expect("settings");

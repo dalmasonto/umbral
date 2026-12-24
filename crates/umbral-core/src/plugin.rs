@@ -117,7 +117,7 @@ where
             //   work while simultaneously needing it to drive the
             //   reactor. The only safe path is to escape to a new OS
             //   thread. We use `std::thread::scope` (stable since
-            //   Rust 1.63, our MSRV is 1.85) so non-`'static`
+            //   Rust 1.63, our MSRV is 1.94) so non-`'static`
             //   borrows from the call frame can cross the thread
             //   boundary safely — the scope join guarantees the
             //   spawned thread exits before the frame does.

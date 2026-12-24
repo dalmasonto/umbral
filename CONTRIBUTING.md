@@ -35,7 +35,7 @@ umbral_website/ # the project's own marketing/community site (an umbral app)
 
 ## Getting set up
 
-You need a recent stable Rust (the workspace pins `rust-version = "1.85"`, edition 2024). Postgres is the first-class backend; SQLite is used for tests.
+You need a recent stable Rust (the workspace pins `rust-version = "1.94"`, edition 2024). Postgres is the first-class backend; SQLite is used for tests.
 
 ```bash
 cargo build                      # build all workspace crates

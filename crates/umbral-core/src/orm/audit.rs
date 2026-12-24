@@ -29,6 +29,7 @@
 //! keeps no pre-image. So an audited update/delete reads the affected rows first
 //! — one extra SELECT. Models without `#[umbral(audited)]` pay nothing.
 
+use sea_query::ExprTrait;
 use std::future::Future;
 use std::sync::{Mutex, OnceLock};
 
@@ -753,7 +754,7 @@ pub const ERASED_CHANGES_JSON: &str = "{\"_erased\":true}";
 /// `scope`, `source`, `at`). Returns the number of audit rows scrubbed.
 pub async fn erase_record_values(table_name: &str, row_pk: &str) -> Result<u64, sqlx::Error> {
     use sea_query::{Alias, Expr, PostgresQueryBuilder, Query, SqliteQueryBuilder};
-    use sea_query_binder::SqlxBinder;
+    use sea_query_sqlx::SqlxBinder;
 
     let mut stmt = Query::update();
     stmt.table(crate::db::router::schema_qualified_table(AUDIT_TABLE))
@@ -764,14 +765,14 @@ pub async fn erase_record_values(table_name: &str, row_pk: &str) -> Result<u64, 
     let res = match crate::db::pool_dispatched() {
         crate::db::DbPool::Sqlite(pool) => {
             let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-            sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
+            sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                 .execute(pool)
                 .await?
                 .rows_affected()
         }
         crate::db::DbPool::Postgres(pool) => {
             let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-            sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
+            sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), values)
                 .execute(pool)
                 .await?
                 .rows_affected()
@@ -788,7 +789,7 @@ pub async fn erase_record_values_in_tx(
     tx: &mut crate::db::Transaction,
 ) -> Result<u64, sqlx::Error> {
     use sea_query::{Alias, Expr, PostgresQueryBuilder, Query, SqliteQueryBuilder};
-    use sea_query_binder::SqlxBinder;
+    use sea_query_sqlx::SqlxBinder;
 
     let mut stmt = Query::update();
     stmt.table(crate::db::router::schema_qualified_table(AUDIT_TABLE))
@@ -798,16 +799,20 @@ pub async fn erase_record_values_in_tx(
 
     if let Some(inner) = tx.as_sqlite_mut() {
         let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-        Ok(sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
-            .execute(&mut **inner)
-            .await?
-            .rows_affected())
+        Ok(
+            sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
+                .execute(&mut **inner)
+                .await?
+                .rows_affected(),
+        )
     } else if let Some(inner) = tx.as_pg_mut() {
         let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-        Ok(sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
-            .execute(&mut **inner)
-            .await?
-            .rows_affected())
+        Ok(
+            sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), values)
+                .execute(&mut **inner)
+                .await?
+                .rows_affected(),
+        )
     } else {
         Ok(0)
     }

@@ -45,8 +45,10 @@
 
 use std::collections::HashSet;
 
-use sea_query::{Alias, Expr, PostgresQueryBuilder, Query, SelectStatement, SqliteQueryBuilder};
-use sea_query_binder::SqlxBinder;
+use sea_query::{
+    Alias, Expr, ExprTrait, PostgresQueryBuilder, Query, SelectStatement, SqliteQueryBuilder,
+};
+use sea_query_sqlx::SqlxBinder;
 
 use crate::db::router::schema_qualified_table;
 
@@ -114,14 +116,14 @@ async fn exec(
     match conn {
         CascadeConn::Sqlite(c) => {
             let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-            Ok(sqlx::query_with(&sql, values)
+            Ok(sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
                 .execute(&mut **c)
                 .await?
                 .rows_affected())
         }
         CascadeConn::Pg(c) => {
             let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-            Ok(sqlx::query_with(&sql, values)
+            Ok(sqlx::query_with(sqlx::AssertSqlSafe(sql), values)
                 .execute(&mut **c)
                 .await?
                 .rows_affected())
@@ -187,7 +189,7 @@ async fn cascade_delete_level(
         stmt.table(schema_qualified_table(&child.table))
             .value(
                 Alias::new("deleted_at"),
-                sea_query::Value::ChronoDateTimeUtc(Some(Box::new(at))),
+                sea_query::Value::ChronoDateTimeUtc(Some(at)),
             )
             .and_where(Expr::col(Alias::new("deleted_at")).is_null())
             .and_where(Expr::col(Alias::new(fk.as_str())).in_subquery(parent_sel.clone()));
@@ -320,7 +322,9 @@ pub(crate) async fn deleted_at_values(
     match conn {
         CascadeConn::Sqlite(c) => {
             let (sql, values) = sel.build_sqlx(SqliteQueryBuilder);
-            let rows = sqlx::query_with(&sql, values).fetch_all(&mut **c).await?;
+            let rows = sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), values)
+                .fetch_all(&mut **c)
+                .await?;
             Ok(rows
                 .iter()
                 .filter_map(|r| r.try_get::<chrono::DateTime<chrono::Utc>, _>(0).ok())
@@ -328,7 +332,9 @@ pub(crate) async fn deleted_at_values(
         }
         CascadeConn::Pg(c) => {
             let (sql, values) = sel.build_sqlx(PostgresQueryBuilder);
-            let rows = sqlx::query_with(&sql, values).fetch_all(&mut **c).await?;
+            let rows = sqlx::query_with(sqlx::AssertSqlSafe(sql), values)
+                .fetch_all(&mut **c)
+                .await?;
             Ok(rows
                 .iter()
                 .filter_map(|r| r.try_get::<chrono::DateTime<chrono::Utc>, _>(0).ok())

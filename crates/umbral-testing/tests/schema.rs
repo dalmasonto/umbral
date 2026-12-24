@@ -57,13 +57,11 @@ async fn the_table_has_exactly_the_columns_the_model_declares() {
     let pool = umbral::db::pool();
 
     for meta in umbral::migrate::registered_models() {
-        let cols: Vec<String> = sqlx::query_scalar(&format!(
-            "SELECT name FROM pragma_table_info('{}')",
-            meta.table
-        ))
-        .fetch_all(&pool)
-        .await
-        .unwrap_or_else(|e| panic!("table `{}` should exist: {e}", meta.table));
+        let cols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
+            .bind(meta.table.as_str())
+            .fetch_all(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("table `{}` should exist: {e}", meta.table));
 
         assert!(
             !cols.is_empty(),

@@ -76,7 +76,7 @@ async fn materialized_view_is_stale_until_refreshed() {
     let ops = diff(&Snapshot::default(), &Snapshot { models }).expect("diff");
     for op in &ops {
         for stmt in render_operation_for(op, "postgres") {
-            sqlx::query(&stmt)
+            sqlx::query(sqlx::AssertSqlSafe(stmt.as_str()))
                 .execute(&pool)
                 .await
                 .unwrap_or_else(|e| panic!("applying `{stmt}` failed: {e}"));

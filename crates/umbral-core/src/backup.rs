@@ -305,10 +305,11 @@ fn topo_order_by_fk(items: Vec<ResolvedTable<'_>>) -> Vec<ResolvedTable<'_>> {
     for (m, _) in &items {
         let mut d = std::collections::HashSet::new();
         for col in &m.fields {
-            if let Some(target) = &col.fk_target {
-                if target != &m.table && present.contains(target) {
-                    d.insert(target.clone());
-                }
+            if let Some(target) = &col.fk_target
+                && target != &m.table
+                && present.contains(target)
+            {
+                d.insert(target.clone());
             }
         }
         deps.insert(m.table.clone(), d);
@@ -428,7 +429,7 @@ async fn reset_pg_sequence(
         pk = quoted_ident(&pk.name),
         tbl = quoted_ident(&meta.table),
     );
-    sqlx::query(&reset_sql)
+    sqlx::query(sqlx::AssertSqlSafe(reset_sql))
         .bind(&seq)
         .fetch_one(&mut **tx)
         .await?;
@@ -472,7 +473,9 @@ async fn dump_one_sqlite(
         column_list(model),
         quoted_ident(&model.table)
     );
-    let rows = sqlx::query(&sql).fetch_all(pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .fetch_all(pool)
+        .await?;
 
     let mut out: Vec<Map<String, Value>> = Vec::with_capacity(rows.len());
     for row in rows {
@@ -515,7 +518,7 @@ async fn insert_rows_sqlite(
                 });
             }
         }
-        let mut q = sqlx::query(&sql);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         for col in &model.fields {
             let val = row.get(&col.name).cloned().unwrap_or(Value::Null);
             q = bind_value(q, &model.table, col, val)?;
@@ -535,7 +538,9 @@ async fn dump_one_postgres(
         column_list_pg_select(model),
         quoted_ident(&model.table)
     );
-    let rows = sqlx::query(&sql).fetch_all(pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .fetch_all(pool)
+        .await?;
 
     let mut out: Vec<Map<String, Value>> = Vec::with_capacity(rows.len());
     for row in rows {
@@ -576,7 +581,7 @@ async fn insert_rows_postgres(
                 });
             }
         }
-        let mut q = sqlx::query(&sql);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         for col in &model.fields {
             let val = row.get(&col.name).cloned().unwrap_or(Value::Null);
             q = bind_value_pg(q, &model.table, col, val)?;
@@ -1123,7 +1128,7 @@ fn bind_value<'q>(
     })
 }
 
-type SqliteQuery<'q> = sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>;
+type SqliteQuery<'q> = sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments>;
 type PgQuery<'q> = sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>;
 
 fn bind_value_pg<'q>(

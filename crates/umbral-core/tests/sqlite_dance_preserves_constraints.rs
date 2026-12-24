@@ -153,7 +153,7 @@ async fn alter_column_dance_preserves_unique_together_and_indexes() {
         let mut tx = conn.begin().await.expect("begin");
         for op in &ops {
             for sql in render_operation_for(op, "sqlite") {
-                sqlx::query(&sql)
+                sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .execute(&mut *tx)
                     .await
                     .unwrap_or_else(|e| panic!("statement failed ({e}): {sql}"));

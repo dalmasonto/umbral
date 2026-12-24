@@ -266,7 +266,7 @@ where
 impl<'q, E: ChoiceField> Encode<'q, Sqlite> for MultiChoice<E> {
     fn encode_by_ref(
         &self,
-        buf: &mut <Sqlite as Database>::ArgumentBuffer<'q>,
+        buf: &mut <Sqlite as Database>::ArgumentBuffer,
     ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
         let csv = self.to_csv();
         <String as Encode<'q, Sqlite>>::encode(csv, buf)
@@ -289,7 +289,7 @@ impl<'r, E: ChoiceField> Decode<'r, Sqlite> for MultiChoice<E> {
 impl<'q, E: ChoiceField> Encode<'q, Postgres> for MultiChoice<E> {
     fn encode_by_ref(
         &self,
-        buf: &mut <Postgres as Database>::ArgumentBuffer<'q>,
+        buf: &mut <Postgres as Database>::ArgumentBuffer,
     ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
         let csv = self.to_csv();
         <String as Encode<'q, Postgres>>::encode(csv, buf)

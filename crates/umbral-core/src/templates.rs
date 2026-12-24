@@ -368,12 +368,12 @@ fn register_img_filter(env: &mut Environment<'static>) {
                 out.push_str(&h.to_string());
                 out.push('"');
             }
-            if let Some(c) = class {
-                if !c.is_empty() {
-                    out.push_str(" class=\"");
-                    html_escape_into(&mut out, &c);
-                    out.push('"');
-                }
+            if let Some(c) = class
+                && !c.is_empty()
+            {
+                out.push_str(" class=\"");
+                html_escape_into(&mut out, &c);
+                out.push('"');
             }
             out.push('>');
             Ok(minijinja::Value::from_safe_string(out))
@@ -634,7 +634,7 @@ fn group_thousands(amount: f64) -> String {
     let mut grouped = String::new();
     let digits: Vec<char> = int_part.chars().collect();
     for (i, ch) in digits.iter().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             grouped.push(',');
         }
         grouped.push(*ch);
@@ -1098,13 +1098,13 @@ pub fn render<C: Serialize>(name: &str, ctx: &C) -> Result<String, TemplateError
     // stat checks because the per-render rebuild is dependency-free
     // and the staleness window is zero (a save followed instantly
     // by a reload always sees the new content).
-    if dev_mode_active() {
-        if let Some(dirs) = WATCHED_DIRS.get() {
-            // Rebuild fresh; ignore collisions log here (init already
-            // logged them once; we don't spam every render).
-            let (env, _collisions) = build_env(dirs)?;
-            return render_with(&env, name, ctx);
-        }
+    if dev_mode_active()
+        && let Some(dirs) = WATCHED_DIRS.get()
+    {
+        // Rebuild fresh; ignore collisions log here (init already
+        // logged them once; we don't spam every render).
+        let (env, _collisions) = build_env(dirs)?;
+        return render_with(&env, name, ctx);
     }
 
     let env = ENGINE.get().ok_or(TemplateError::NotInitialised)?;

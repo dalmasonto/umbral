@@ -118,12 +118,12 @@ async fn alter_column_on_hub_table_with_inbound_fks_and_data_applies() {
     .await
     .expect("create fixture");
     for child in ["attendance", "goal", "payment"] {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE TABLE {child} (\
                 id INTEGER PRIMARY KEY,\
                 fixture_id INTEGER NOT NULL REFERENCES fixture(id)\
              )"
-        ))
+        )))
         .execute(&pool)
         .await
         .unwrap_or_else(|e| panic!("create {child}: {e}"));
@@ -134,9 +134,9 @@ async fn alter_column_on_hub_table_with_inbound_fks_and_data_applies() {
         .await
         .expect("seed fixture");
     for child in ["attendance", "goal", "payment"] {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO {child} (id, fixture_id) VALUES (1, 1)"
-        ))
+        )))
         .execute(&pool)
         .await
         .unwrap_or_else(|e| panic!("seed {child}: {e}"));
@@ -219,9 +219,9 @@ async fn alter_column_on_hub_table_with_inbound_fks_and_data_applies() {
     assert_eq!(opponent, "Rivals FC");
     assert_eq!(status, "scheduled");
     for child in ["attendance", "goal", "payment"] {
-        let n: i64 = sqlx::query_scalar(&format!(
+        let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT COUNT(*) FROM {child} WHERE fixture_id = 1"
-        ))
+        )))
         .fetch_one(&pool)
         .await
         .unwrap_or_else(|e| panic!("count {child}: {e}"));

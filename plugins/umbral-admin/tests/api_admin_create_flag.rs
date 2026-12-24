@@ -132,11 +132,13 @@ async fn send(method: Method, uri: &str, body: Option<Value>) -> Reply {
 /// never on the table's total.
 async fn count_where(table: &str, column: &str, value: &str) -> i64 {
     boot().await;
-    sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table} WHERE {column} = ?"))
-        .bind(value)
-        .fetch_one(&umbral::db::pool())
-        .await
-        .expect("count")
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM {table} WHERE {column} = ?"
+    )))
+    .bind(value)
+    .fetch_one(&umbral::db::pool())
+    .await
+    .expect("count")
 }
 
 fn assert_refused_by_the_model(r: &Reply) {

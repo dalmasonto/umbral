@@ -13,8 +13,8 @@
 //! time, and that the transaction stays alive for the duration of
 //! each terminal call.
 
-use sea_query::{Expr, Func, PostgresQueryBuilder, SqliteQueryBuilder};
-use sea_query_binder::SqlxBinder;
+use sea_query::{Expr, ExprTrait, Func, PostgresQueryBuilder, SqliteQueryBuilder};
+use sea_query_sqlx::SqlxBinder;
 
 use crate::orm::{HydrateRelated, Model};
 
@@ -91,14 +91,14 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             "sqlite" => {
                 let tx = self.tx.as_sqlite_mut().unwrap();
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
-                sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
+                sqlx::query_as_with::<sqlx::Sqlite, T, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                     .fetch_all(&mut **tx)
                     .await?
             }
             _ => {
                 let tx = self.tx.as_pg_mut().unwrap();
                 let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
+                sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), values)
                     .fetch_all(&mut **tx)
                     .await?
             }
@@ -127,14 +127,14 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             "sqlite" => {
                 let tx = self.tx.as_sqlite_mut().unwrap();
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
-                sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
+                sqlx::query_as_with::<sqlx::Sqlite, T, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                     .fetch_optional(&mut **tx)
                     .await?
             }
             _ => {
                 let tx = self.tx.as_pg_mut().unwrap();
                 let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
+                sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), values)
                     .fetch_optional(&mut **tx)
                     .await?
             }
@@ -161,17 +161,23 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             "sqlite" => {
                 let tx = self.tx.as_sqlite_mut().unwrap();
                 let (sql, values) = rebuilt.build_sqlx(SqliteQueryBuilder);
-                let (n,): (i64,) = sqlx::query_as_with::<sqlx::Sqlite, (i64,), _>(&sql, values)
-                    .fetch_one(&mut **tx)
-                    .await?;
+                let (n,): (i64,) = sqlx::query_as_with::<sqlx::Sqlite, (i64,), _>(
+                    sqlx::AssertSqlSafe(sql.as_str()),
+                    values,
+                )
+                .fetch_one(&mut **tx)
+                .await?;
                 Ok(n)
             }
             _ => {
                 let tx = self.tx.as_pg_mut().unwrap();
                 let (sql, values) = rebuilt.build_sqlx(PostgresQueryBuilder);
-                let (n,): (i64,) = sqlx::query_as_with::<sqlx::Postgres, (i64,), _>(&sql, values)
-                    .fetch_one(&mut **tx)
-                    .await?;
+                let (n,): (i64,) = sqlx::query_as_with::<sqlx::Postgres, (i64,), _>(
+                    sqlx::AssertSqlSafe(sql.as_str()),
+                    values,
+                )
+                .fetch_one(&mut **tx)
+                .await?;
                 Ok(n)
             }
         }
@@ -191,14 +197,14 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             "sqlite" => {
                 let tx = self.tx.as_sqlite_mut().unwrap();
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
-                sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
+                sqlx::query_as_with::<sqlx::Sqlite, T, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                     .fetch_optional(&mut **tx)
                     .await?
             }
             _ => {
                 let tx = self.tx.as_pg_mut().unwrap();
                 let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
+                sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), values)
                     .fetch_optional(&mut **tx)
                     .await?
             }
@@ -221,7 +227,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             "sqlite" => {
                 let tx = self.tx.as_sqlite_mut().unwrap();
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
-                sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
+                sqlx::query_as_with::<sqlx::Sqlite, T, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                     .fetch_all(&mut **tx)
                     .await
                     .map_err(GetError::Sqlx)?
@@ -229,7 +235,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             _ => {
                 let tx = self.tx.as_pg_mut().unwrap();
                 let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
+                sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), values)
                     .fetch_all(&mut **tx)
                     .await
                     .map_err(GetError::Sqlx)?
@@ -374,55 +380,58 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         } else if let Some(field) = pk {
             stmt.returning_col(sea_query::Alias::new(field.name));
         }
-        let (ids, full_rows): (Vec<serde_json::Value>, Vec<serde_json::Value>) =
-            match self.tx.backend_name() {
-                "sqlite" => {
-                    let tx = self.tx.as_sqlite_mut().unwrap();
-                    let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-                    let rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
+        let (ids, full_rows): (Vec<serde_json::Value>, Vec<serde_json::Value>) = match self
+            .tx
+            .backend_name()
+        {
+            "sqlite" => {
+                let tx = self.tx.as_sqlite_mut().unwrap();
+                let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
+                let rows =
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                         .fetch_all(&mut **tx)
                         .await?;
-                    if has_sub {
-                        let full: Vec<serde_json::Value> = rows
+                if has_sub {
+                    let full: Vec<serde_json::Value> = rows
+                        .iter()
+                        .map(super::backend_sqlite::row_to_json)
+                        .collect();
+                    let ids = pk_ids_from_full_rows(&full, pk);
+                    (ids, full)
+                } else {
+                    let ids = match pk {
+                        Some(field) => rows
                             .iter()
-                            .map(super::backend_sqlite::row_to_json)
-                            .collect();
-                        let ids = pk_ids_from_full_rows(&full, pk);
-                        (ids, full)
-                    } else {
-                        let ids = match pk {
-                            Some(field) => rows
-                                .iter()
-                                .map(|r| super::backend_sqlite::pk_to_json(r, field.name, field.ty))
-                                .collect::<Result<_, _>>()?,
-                            None => Vec::new(),
-                        };
-                        (ids, Vec::new())
-                    }
+                            .map(|r| super::backend_sqlite::pk_to_json(r, field.name, field.ty))
+                            .collect::<Result<_, _>>()?,
+                        None => Vec::new(),
+                    };
+                    (ids, Vec::new())
                 }
-                _ => {
-                    let tx = self.tx.as_pg_mut().unwrap();
-                    let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-                    let rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
-                        .fetch_all(&mut **tx)
-                        .await?;
-                    if has_sub {
-                        let full: Vec<serde_json::Value> =
-                            rows.iter().map(super::backend_pg::row_to_json).collect();
-                        let ids = pk_ids_from_full_rows(&full, pk);
-                        (ids, full)
-                    } else {
-                        let ids = match pk {
-                            Some(field) => rows
-                                .iter()
-                                .map(|r| super::backend_pg::pk_to_json(r, field.name, field.ty))
-                                .collect::<Result<_, _>>()?,
-                            None => Vec::new(),
-                        };
-                        (ids, Vec::new())
-                    }
+            }
+            _ => {
+                let tx = self.tx.as_pg_mut().unwrap();
+                let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
+                let rows = sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), values)
+                    .fetch_all(&mut **tx)
+                    .await?;
+                if has_sub {
+                    let full: Vec<serde_json::Value> =
+                        rows.iter().map(super::backend_pg::row_to_json).collect();
+                    let ids = pk_ids_from_full_rows(&full, pk);
+                    (ids, full)
+                } else {
+                    let ids = match pk {
+                        Some(field) => rows
+                            .iter()
+                            .map(|r| super::backend_pg::pk_to_json(r, field.name, field.ty))
+                            .collect::<Result<_, _>>()?,
+                        None => Vec::new(),
+                    };
+                    (ids, Vec::new())
                 }
-            };
+            }
+        };
         let count = ids.len() as u64;
         // gaps6 #16: record the DELETE in the audit trail (needs `&ids`; the
         // bulk-signal buffering below moves `ids`). Runs through the tx, so it
@@ -504,7 +513,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         stmt.table(table);
         stmt.value(
             Alias::new("deleted_at"),
-            Value::ChronoDateTimeUtc(Some(Box::new(now))),
+            Value::ChronoDateTimeUtc(Some(now)),
         );
         for p in &self.qs.predicates {
             stmt.and_where(p.cond_for(backend));
@@ -521,9 +530,10 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             "sqlite" => {
                 let tx = self.tx.as_sqlite_mut().unwrap();
                 let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-                let rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
-                    .fetch_all(&mut **tx)
-                    .await?;
+                let rows =
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
+                        .fetch_all(&mut **tx)
+                        .await?;
                 match pk {
                     Some(field) => rows
                         .iter()
@@ -535,7 +545,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             _ => {
                 let tx = self.tx.as_pg_mut().unwrap();
                 let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-                let rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
+                let rows = sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), values)
                     .fetch_all(&mut **tx)
                     .await?;
                 match pk {
@@ -586,13 +596,14 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             "sqlite" => {
                 let tx = self.tx.as_sqlite_mut().unwrap();
                 let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-                let rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
-                    .fetch_all(&mut **tx)
-                    .await
-                    .map_err(|e| {
-                        crate::orm::validation::classify_sql_error(&e, &input_values)
-                            .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e))
-                    })?;
+                let rows =
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
+                        .fetch_all(&mut **tx)
+                        .await
+                        .map_err(|e| {
+                            crate::orm::validation::classify_sql_error(&e, &input_values)
+                                .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e))
+                        })?;
                 match pk {
                     Some(field) => rows
                         .iter()
@@ -604,7 +615,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             _ => {
                 let tx = self.tx.as_pg_mut().unwrap();
                 let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-                let rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
+                let rows = sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), values)
                     .fetch_all(&mut **tx)
                     .await
                     .map_err(|e| {
@@ -673,7 +684,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             "sqlite" => {
                 let tx = self.tx.as_sqlite_mut().unwrap();
                 let (sql, vals) = stmt.build_sqlx(SqliteQueryBuilder);
-                sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, vals)
+                sqlx::query_as_with::<sqlx::Sqlite, T, _>(sqlx::AssertSqlSafe(sql.as_str()), vals)
                     .fetch_all(&mut **tx)
                     .await
                     .map_err(|e| {
@@ -684,7 +695,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             _ => {
                 let tx = self.tx.as_pg_mut().unwrap();
                 let (sql, vals) = stmt.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, vals)
+                sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), vals)
                     .fetch_all(&mut **tx)
                     .await
                     .map_err(|e| {
@@ -769,7 +780,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
                 // a transaction surfaces as an opaque `Sqlx(_)`, so callers that
                 // branch on `WriteError::UniqueViolation` (e.g. the OAuth
                 // username-retry loop) can't tell a collision from a real error.
-                sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
+                sqlx::query_as_with::<sqlx::Sqlite, T, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                     .fetch_one(&mut **tx)
                     .await
                     .map_err(|e| {
@@ -780,7 +791,7 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
             _ => {
                 let tx = self.tx.as_pg_mut().unwrap();
                 let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
+                sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), values)
                     .fetch_one(&mut **tx)
                     .await
                     .map_err(|e| {
@@ -794,19 +805,19 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
         // transaction (rolls back with it). Mirrors the non-tx create's
         // serialized-row after-image — before is None.
         let meta = crate::migrate::ModelMeta::for_::<T>();
-        if meta.audited {
-            if let Ok(serde_json::Value::Object(after)) = serde_json::to_value(&row) {
-                let pk = crate::orm::audit::pk_of(&meta, &after);
-                crate::orm::audit::record_in_tx(
-                    &meta,
-                    &pk,
-                    crate::orm::audit::CREATE,
-                    None,
-                    Some(&after),
-                    self.tx,
-                )
-                .await;
-            }
+        if meta.audited
+            && let Ok(serde_json::Value::Object(after)) = serde_json::to_value(&row)
+        {
+            let pk = crate::orm::audit::pk_of(&meta, &after);
+            crate::orm::audit::record_in_tx(
+                &meta,
+                &pk,
+                crate::orm::audit::CREATE,
+                None,
+                Some(&after),
+                self.tx,
+            )
+            .await;
         }
         if let Some(payload) = crate::signals::serialize_for_signal(&row, "post_save") {
             let table = T::TABLE;

@@ -177,7 +177,12 @@ pub fn typed_restrict_expr(
     if let Some(meta_col) = meta.and_then(|m| m.fields.iter().find(|c| c.name == col)) {
         umbral::orm::typed_eq_expr(meta_col, value)
     } else {
-        Some(sea_query::Expr::col(sea_query::Alias::new(col)).eq(value.to_string()))
+        // Qualified call, not `.eq(..)` with `ExprTrait` imported: this file is full of
+        // `.min(..)` / `.max(..)` on integers, which an `ExprTrait` import makes ambiguous.
+        Some(sea_query::ExprTrait::eq(
+            sea_query::Expr::col(sea_query::Alias::new(col)),
+            value.to_string(),
+        ))
     }
 }
 
@@ -881,13 +886,13 @@ impl RestPlugin {
                 let cond = match typed_restrict_in_values(col_ty, values) {
                     TypedScopeValues::Deny => return ObjectScopeOutcome::DenyAll,
                     TypedScopeValues::Ints(ints) => {
-                        sea_query::Condition::all().add(expr.is_in(ints))
+                        sea_query::Condition::all().add(sea_query::ExprTrait::is_in(expr, ints))
                     }
                     TypedScopeValues::Uuids(uuids) => {
-                        sea_query::Condition::all().add(expr.is_in(uuids))
+                        sea_query::Condition::all().add(sea_query::ExprTrait::is_in(expr, uuids))
                     }
                     TypedScopeValues::Strings(vals) => {
-                        sea_query::Condition::all().add(expr.is_in(vals))
+                        sea_query::Condition::all().add(sea_query::ExprTrait::is_in(expr, vals))
                     }
                 };
                 ObjectScopeOutcome::Filter(cond)
@@ -2006,11 +2011,11 @@ impl RestPlugin {
             row.remove(&f);
         }
         for (t, f, func) in &self.transforms {
-            if t == table {
-                if let Some(v) = row.get(f) {
-                    let new_v = func(v);
-                    row.insert(f.clone(), new_v);
-                }
+            if t == table
+                && let Some(v) = row.get(f)
+            {
+                let new_v = func(v);
+                row.insert(f.clone(), new_v);
             }
         }
         for (t, name, func) in &self.computed {
@@ -2253,10 +2258,9 @@ impl RestPlugin {
             .iter()
             .find(|m| m.table == table)
             .and_then(|m| m.fields.iter().find(|c| c.name == field))
+            && umbral::orm::is_secret_column(col)
         {
-            if umbral::orm::is_secret_column(col) {
-                return true;
-            }
+            return true;
         }
         // The explicit hide list — but NOT `private`, which is read-only policy.
         self.hidden.iter().any(|(t, f)| t == table && f == field)
@@ -2594,19 +2598,19 @@ fn validate_schema_node(path: &str, schema: &Value, instance: &Value, errors: &m
     let Some(schema) = schema.as_object() else {
         return;
     };
-    if let Some(ty) = schema.get("type").and_then(|v| v.as_str()) {
-        if !json_type_matches(ty, instance) {
-            errors.push(format!("{}: expected type `{ty}`", schema_label(path)));
-            return; // type mismatch — deeper checks are moot
-        }
+    if let Some(ty) = schema.get("type").and_then(|v| v.as_str())
+        && !json_type_matches(ty, instance)
+    {
+        errors.push(format!("{}: expected type `{ty}`", schema_label(path)));
+        return; // type mismatch — deeper checks are moot
     }
-    if let Some(Value::Array(allowed)) = schema.get("enum") {
-        if !allowed.iter().any(|a| a == instance) {
-            errors.push(format!(
-                "{}: value is not one of the allowed options",
-                schema_label(path)
-            ));
-        }
+    if let Some(Value::Array(allowed)) = schema.get("enum")
+        && !allowed.iter().any(|a| a == instance)
+    {
+        errors.push(format!(
+            "{}: value is not one of the allowed options",
+            schema_label(path)
+        ));
     }
     if let Some(obj) = instance.as_object() {
         if let Some(Value::Array(required)) = schema.get("required") {
@@ -4255,22 +4259,22 @@ async fn list_impl(
     // searchable column. Default-on, opt-out via
     // `ResourceConfig::disable_search()`. When restricted via
     // `search_fields`, only the named subset participates.
-    if compiled.search_on {
-        if let Some(term) = params.get("search") {
-            // gaps4 #95: the ResourceConfig's explicit search_fields win; else
-            // inherit the model's own declared SEARCH_FIELDS
-            // (`#[umbral(search)]`), so `?search=` restricts to the model's
-            // intended columns with no per-ResourceConfig setup. A hidden
-            // column named there is dropped by `parse_search` (it only sees
-            // `queryable_fields`), so this can't widen the extraction surface.
-            let restrict: Option<&[String]> = match cfg.search_fields.get(&table) {
-                Some(v) => Some(v.as_slice()),
-                None if !model.search_fields.is_empty() => Some(model.search_fields.as_slice()),
-                None => None,
-            };
-            if let Some(search_cond) = parse_search(term, queryable_fields, restrict) {
-                filter = filter.and(search_cond);
-            }
+    if compiled.search_on
+        && let Some(term) = params.get("search")
+    {
+        // gaps4 #95: the ResourceConfig's explicit search_fields win; else
+        // inherit the model's own declared SEARCH_FIELDS
+        // (`#[umbral(search)]`), so `?search=` restricts to the model's
+        // intended columns with no per-ResourceConfig setup. A hidden
+        // column named there is dropped by `parse_search` (it only sees
+        // `queryable_fields`), so this can't widen the extraction surface.
+        let restrict: Option<&[String]> = match cfg.search_fields.get(&table) {
+            Some(v) => Some(v.as_slice()),
+            None if !model.search_fields.is_empty() => Some(model.search_fields.as_slice()),
+            None => None,
+        };
+        if let Some(search_cond) = parse_search(term, queryable_fields, restrict) {
+            filter = filter.and(search_cond);
         }
     }
 
@@ -4294,7 +4298,10 @@ async fn list_impl(
         ObjectScopeOutcome::Unconstrained => {}
         ObjectScopeOutcome::Filter(cond) => filter = filter.and(cond),
         ObjectScopeOutcome::DenyAll => {
-            filter = filter.and(sea_query::Condition::all().add(sea_query::Expr::val(1).eq(0)));
+            filter = filter.and(
+                sea_query::Condition::all()
+                    .add(sea_query::ExprTrait::eq(sea_query::Expr::val(1), 0)),
+            );
         }
     }
 
@@ -4694,10 +4701,8 @@ async fn list_impl(
         rows.len() as i64
     };
     let mut envelope = cfg.pagination.paginate(rows, total, &page_req);
-    if truncated {
-        if let Some(obj) = envelope.as_object_mut() {
-            obj.insert("truncated".to_string(), Value::Bool(true));
-        }
+    if truncated && let Some(obj) = envelope.as_object_mut() {
+        obj.insert("truncated".to_string(), Value::Bool(true));
     }
     Ok(Json(envelope).into_response())
 }
@@ -6473,7 +6478,10 @@ async fn action_by_dispatch(
         ObjectScopeOutcome::Unconstrained => {}
         ObjectScopeOutcome::Filter(cond) => filter = filter.and(cond),
         ObjectScopeOutcome::DenyAll => {
-            filter = filter.and(sea_query::Condition::all().add(sea_query::Expr::val(1).eq(0)));
+            filter = filter.and(
+                sea_query::Condition::all()
+                    .add(sea_query::ExprTrait::eq(sea_query::Expr::val(1), 0)),
+            );
         }
     }
     let unlocked = cfg.unlocked_private(&model.table, identity.as_ref());
@@ -6609,10 +6617,10 @@ fn parse_action_route(
         }
     }
     // Under URL-path versioning, the next segment is the version — drop it.
-    if let Some(v) = version {
-        if segments.first() == Some(&v) {
-            segments.remove(0);
-        }
+    if let Some(v) = version
+        && segments.first() == Some(&v)
+    {
+        segments.remove(0);
     }
 
     match segments.as_slice() {

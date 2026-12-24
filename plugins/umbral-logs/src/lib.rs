@@ -179,7 +179,7 @@ fn sampled(seq: u64, rate: f64) -> bool {
     }
     // Period = round(1/rate). Keep when seq is a multiple of the period.
     let period = (1.0 / rate).round().max(1.0) as u64;
-    seq % period == 0
+    seq.is_multiple_of(period)
 }
 
 // ── LogsPlugin ──────────────────────────────────────────────────────────────

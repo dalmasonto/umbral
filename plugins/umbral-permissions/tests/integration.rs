@@ -509,18 +509,16 @@ use umbral_permissions::models::{Group, Permission};
 
 async fn fetch_or_create_group(name: &str) -> Group {
     let pool = pool();
-    sqlx::query(&format!(
-        "INSERT OR IGNORE INTO permissions_group (name) VALUES ('{name}')"
-    ))
-    .execute(&pool)
-    .await
-    .expect("seed group");
-    let id: i64 = sqlx::query_scalar(&format!(
-        "SELECT id FROM permissions_group WHERE name = '{name}'"
-    ))
-    .fetch_one(&pool)
-    .await
-    .expect("group id");
+    sqlx::query("INSERT OR IGNORE INTO permissions_group (name) VALUES (?)")
+        .bind(name)
+        .execute(&pool)
+        .await
+        .expect("seed group");
+    let id: i64 = sqlx::query_scalar("SELECT id FROM permissions_group WHERE name = ?")
+        .bind(name)
+        .fetch_one(&pool)
+        .await
+        .expect("group id");
     Group::objects()
         .filter(umbral::orm::Predicate::<Group>::col_eq("id", id))
         .first()

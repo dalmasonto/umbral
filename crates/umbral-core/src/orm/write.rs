@@ -33,6 +33,7 @@
 //! dynamic writes route through `DynQuerySet::insert_json` /
 //! `update_json`, which land here — so REST is backend-agnostic too.
 
+use sea_query::ExprTrait;
 use sea_query::Value as SeaValue;
 use serde_json::Value as JsonValue;
 
@@ -665,11 +666,11 @@ pub fn json_to_sea_value(
         // `form_str_to_sea_value`'s FK arm in `orm/dynamic.rs`.
         SqlType::ForeignKey => match fk_target_pk {
             Some(SqlType::Text) => {
-                coerce_string(value, field_name).map(|s| SeaValue::String(Some(Box::new(s))))
+                coerce_string(value, field_name).map(|s| SeaValue::String(Some(s)))
             }
             Some(SqlType::Uuid) => match value {
                 JsonValue::String(s) => uuid::Uuid::parse_str(s)
-                    .map(|u| SeaValue::Uuid(Some(Box::new(u))))
+                    .map(|u| SeaValue::Uuid(Some(u)))
                     .map_err(|_| WriteError::TypeMismatch {
                         field: field_name.to_string(),
                         expected: SqlType::Uuid,
@@ -682,7 +683,7 @@ pub fn json_to_sea_value(
         SqlType::Real => coerce_f32(value, field_name).map(|v| SeaValue::Float(Some(v))),
         SqlType::Double => coerce_f64(value, field_name).map(|v| SeaValue::Double(Some(v))),
         SqlType::Text => {
-            coerce_string(value, field_name).map(|s| SeaValue::String(Some(Box::new(s))))
+            coerce_string(value, field_name).map(|s| SeaValue::String(Some(s)))
         }
         SqlType::Date => {
             let s = coerce_string(value, field_name)?;
@@ -693,7 +694,7 @@ pub fn json_to_sea_value(
                     got: format!("{value:?}"),
                 }
             })?;
-            Ok(SeaValue::ChronoDate(Some(Box::new(d))))
+            Ok(SeaValue::ChronoDate(Some(d)))
         }
         SqlType::Time => {
             let s = coerce_string(value, field_name)?;
@@ -710,7 +711,7 @@ pub fn json_to_sea_value(
                     expected: sql_type,
                     got: format!("{value:?}"),
                 })?;
-            Ok(SeaValue::ChronoTime(Some(Box::new(t))))
+            Ok(SeaValue::ChronoTime(Some(t)))
         }
         SqlType::Timestamptz => {
             let s = coerce_string(value, field_name)?;
@@ -731,7 +732,7 @@ pub fn json_to_sea_value(
             // ground truth.
             if let Ok(offset_bearing) = chrono::DateTime::parse_from_rfc3339(&s) {
                 let utc = offset_bearing.with_timezone(&chrono::Utc);
-                return Ok(SeaValue::ChronoDateTimeUtc(Some(Box::new(utc))));
+                return Ok(SeaValue::ChronoDateTimeUtc(Some(utc)));
             }
 
             let naive = chrono::NaiveDateTime::parse_from_str(&s, "%Y-%m-%dT%H:%M:%S")
@@ -765,7 +766,7 @@ pub fn json_to_sea_value(
                     tz: tz.name().to_string(),
                 },
             })?;
-            Ok(SeaValue::ChronoDateTimeUtc(Some(Box::new(dt))))
+            Ok(SeaValue::ChronoDateTimeUtc(Some(dt)))
         }
         // A naive `TIMESTAMP` (no time zone). Unlike `Timestamptz`, the value is
         // a wall-clock reading stored verbatim — NO project-timezone conversion,
@@ -781,7 +782,7 @@ pub fn json_to_sea_value(
                     expected: sql_type,
                     got: format!("{value:?}"),
                 })?;
-            Ok(SeaValue::ChronoDateTime(Some(Box::new(naive))))
+            Ok(SeaValue::ChronoDateTime(Some(naive)))
         }
         SqlType::Uuid => {
             let s = coerce_string(value, field_name)?;
@@ -790,7 +791,7 @@ pub fn json_to_sea_value(
                 expected: sql_type,
                 got: format!("{value:?}"),
             })?;
-            Ok(SeaValue::Uuid(Some(Box::new(u))))
+            Ok(SeaValue::Uuid(Some(u)))
         }
         SqlType::Json => {
             // Store the JSON as-is so sqlx binds JSON/JSONB with the
@@ -811,16 +812,16 @@ pub fn json_to_sea_value(
         | SqlType::Xml
         | SqlType::Ltree
         | SqlType::Bit
-        | SqlType::FullText => Ok(SeaValue::String(Some(Box::new(coerce_string(
+        | SqlType::FullText => Ok(SeaValue::String(Some(coerce_string(
             value, field_name,
-        )?)))),
+        )?))),
         // BLOB / BYTEA. JSON wire shape: an array of u8 numbers, the
         // natural way to encode a byte string in JSON without picking
         // a base16/base64 convention at the framework level.
         // Hex-encoded JSON strings also accepted as a convenience for
         // human-readable test fixtures.
         SqlType::Bytes => {
-            coerce_bytes(value, field_name).map(|b| SeaValue::Bytes(Some(Box::new(b))))
+            coerce_bytes(value, field_name).map(|b| SeaValue::Bytes(Some(b)))
         }
         // BUG-10: NUMERIC. Accept JSON numbers (round-trip through
         // f64 — adequate for most reasonable values; truly large
@@ -851,7 +852,7 @@ fn coerce_geometry(value: &JsonValue, field_name: &str, srid: i32) -> Result<Sea
             }),
             got: e,
         })?;
-    Ok(SeaValue::String(Some(Box::new(ewkt))))
+    Ok(SeaValue::String(Some(ewkt)))
 }
 
 /// Without the `postgis` feature a geometry column can only arrive from a
@@ -886,7 +887,7 @@ fn coerce_decimal(value: &JsonValue, field_name: &str) -> Result<SeaValue, Write
         _ => None,
     };
     parsed
-        .map(|d| SeaValue::Decimal(Some(Box::new(d))))
+        .map(|d| SeaValue::Decimal(Some(d)))
         .ok_or_else(|| WriteError::TypeMismatch {
             field: field_name.to_string(),
             expected: SqlType::Decimal,
@@ -1142,11 +1143,11 @@ pub fn apply_auto_uuid(
 pub fn now_for_column(sql_type: SqlType) -> SeaValue {
     let now = chrono::Utc::now();
     match sql_type {
-        SqlType::Timestamptz => SeaValue::ChronoDateTimeUtc(Some(Box::new(now))),
+        SqlType::Timestamptz => SeaValue::ChronoDateTimeUtc(Some(now)),
         // Naive `TIMESTAMP`: stamp the current wall-clock without an offset.
-        SqlType::Timestamp => SeaValue::ChronoDateTime(Some(Box::new(now.naive_utc()))),
-        SqlType::Date => SeaValue::ChronoDate(Some(Box::new(now.date_naive()))),
-        SqlType::Time => SeaValue::ChronoTime(Some(Box::new(now.time()))),
+        SqlType::Timestamp => SeaValue::ChronoDateTime(Some(now.naive_utc())),
+        SqlType::Date => SeaValue::ChronoDate(Some(now.date_naive())),
+        SqlType::Time => SeaValue::ChronoTime(Some(now.time())),
         _ => null_for(sql_type),
     }
 }
@@ -1177,10 +1178,10 @@ pub fn user_for_column(sql_type: SqlType) -> SeaValue {
             Err(_) => null_for(sql_type),
         },
         SqlType::Uuid => match id.parse::<uuid::Uuid>() {
-            Ok(v) => SeaValue::Uuid(Some(Box::new(v))),
+            Ok(v) => SeaValue::Uuid(Some(v)),
             Err(_) => null_for(sql_type),
         },
-        SqlType::Text => SeaValue::String(Some(Box::new(id))),
+        SqlType::Text => SeaValue::String(Some(id)),
         // A non-identity column tagged `auto_user` is a declaration error the
         // `model.auto_user` boot check rejects; NULL here so a slipped-through
         // case cannot write a nonsense value.
@@ -1278,7 +1279,7 @@ pub(crate) fn returning_with_text_casts<'a>(
                 let quoted = format!("\"{}\"", name.replace('"', "\"\""));
                 sea_query::Expr::cust(format!("CAST({quoted} AS text) AS {quoted}"))
             } else {
-                sea_query::Expr::col(sea_query::Alias::new(name)).into()
+                sea_query::Expr::col(sea_query::Alias::new(name))
             }
         })
         .collect();
@@ -1490,7 +1491,7 @@ mod tests {
     /// as the plain value, exactly what it did before, so no other model's SQL changes.
     #[test]
     fn bound_value_expr_is_the_plain_value_for_every_other_type() {
-        let text = SeaValue::String(Some(Box::new("v".to_string())));
+        let text = SeaValue::String(Some("v".to_string()));
         let int = SeaValue::BigInt(Some(7));
         for (ty, value) in [
             (SqlType::Text, text.clone()),
@@ -1520,7 +1521,7 @@ mod tests {
     #[test]
     fn bound_value_expr_casts_only_the_text_backed_types() {
         use sea_query::{Alias, PostgresQueryBuilder, Query};
-        let text = |s: &str| SeaValue::String(Some(Box::new(s.to_string())));
+        let text = |s: &str| SeaValue::String(Some(s.to_string()));
         let (sql, values) = Query::insert()
             .into_table(Alias::new("t"))
             .columns([

@@ -1298,10 +1298,10 @@ where
         throttle::install(throttle::AuthThrottle::from_config(self.throttle_config));
         // Seal the mailer into the ambient OnceLock. If None (not configured
         // by the builder), the active_mailer() fallback supplies ConsoleMailer.
-        if let Ok(mut guard) = self.mailer.0.lock() {
-            if let Some(m) = guard.take() {
-                crate::mailer::install_mailer(m);
-            }
+        if let Ok(mut guard) = self.mailer.0.lock()
+            && let Some(m) = guard.take()
+        {
+            crate::mailer::install_mailer(m);
         }
         // Seal the verified-email enforcement flag. First boot wins (idempotent),
         // matching the password-policy / mailer / ambient-pool contract.

@@ -31,6 +31,7 @@
 //! here means the admin plugin and any third-party caller get the
 //! same structured errors without re-implementing the wheel.
 
+use sea_query::ExprTrait;
 use serde_json::{Map, Value};
 
 use crate::migrate::{Column, ModelMeta};
@@ -535,22 +536,22 @@ pub fn validate_numeric_bounds(meta: &ModelMeta, body: &Map<String, Value>) -> V
         let Some(n) = parsed else {
             continue;
         };
-        if let Some(min) = col.min {
-            if n < min as f64 {
-                out.push(WriteError::Validator {
-                    field: col.name.clone(),
-                    message: format!("must be >= {min} (got {n})."),
-                });
-                continue;
-            }
+        if let Some(min) = col.min
+            && n < min as f64
+        {
+            out.push(WriteError::Validator {
+                field: col.name.clone(),
+                message: format!("must be >= {min} (got {n})."),
+            });
+            continue;
         }
-        if let Some(max) = col.max {
-            if n > max as f64 {
-                out.push(WriteError::Validator {
-                    field: col.name.clone(),
-                    message: format!("must be <= {max} (got {n})."),
-                });
-            }
+        if let Some(max) = col.max
+            && n > max as f64
+        {
+            out.push(WriteError::Validator {
+                field: col.name.clone(),
+                message: format!("must be <= {max} (got {n})."),
+            });
         }
     }
     out
@@ -951,7 +952,7 @@ async fn check_fk_row_exists_in_tx(
     tx: &mut crate::db::Transaction,
 ) -> Result<bool, WriteError> {
     use sea_query::{Alias, Expr, Func, PostgresQueryBuilder, Query, SqliteQueryBuilder};
-    use sea_query_binder::SqlxBinder;
+    use sea_query_sqlx::SqlxBinder;
 
     let Some(pk) = target.fields.iter().find(|c| c.primary_key) else {
         return Ok(true);
@@ -977,7 +978,7 @@ async fn check_fk_row_exists_in_tx(
                 return Ok(true);
             };
             let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
-            match sqlx::query_scalar_with::<_, i64, _>(&sql, values)
+            match sqlx::query_scalar_with::<_, i64, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                 .fetch_one(&mut **inner)
                 .await
             {
@@ -990,7 +991,7 @@ async fn check_fk_row_exists_in_tx(
                 return Ok(true);
             };
             let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-            match sqlx::query_scalar_with::<_, i64, _>(&sql, values)
+            match sqlx::query_scalar_with::<_, i64, _>(sqlx::AssertSqlSafe(sql), values)
                 .fetch_one(&mut **inner)
                 .await
             {

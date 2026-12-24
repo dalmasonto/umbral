@@ -105,7 +105,7 @@ async fn boot() -> sqlx::SqlitePool {
         let ops = diff(&Snapshot::default(), &snapshot(all_models())).expect("diff");
         for op in &ops {
             for stmt in render_operation_for(op, "sqlite") {
-                sqlx::query(&stmt)
+                sqlx::query(sqlx::AssertSqlSafe(stmt.as_str()))
                     .execute(&pool)
                     .await
                     .unwrap_or_else(|e| panic!("applying `{stmt}` failed: {e}"));

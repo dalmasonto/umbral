@@ -123,21 +123,23 @@ async fn seed_soft(label: &str) -> i64 {
 }
 
 async fn id_of(table: &str, label: &str) -> i64 {
-    sqlx::query_scalar(&format!("SELECT id FROM {table} WHERE label = ?"))
-        .bind(label)
-        .fetch_one(&umbral::db::pool())
-        .await
-        .unwrap_or_else(|e| panic!("no {table} row labelled {label:?}: {e}"))
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT id FROM {table} WHERE label = ?"
+    )))
+    .bind(label)
+    .fetch_one(&umbral::db::pool())
+    .await
+    .unwrap_or_else(|e| panic!("no {table} row labelled {label:?}: {e}"))
 }
 
 type AuditRow = (String, Option<String>, Option<String>, String);
 
 /// `(action, actor, source, changes)` of every audit row for this record, oldest first.
 async fn audit_rows(table: &str, id: i64) -> Vec<AuditRow> {
-    sqlx::query_as::<_, AuditRow>(&format!(
+    sqlx::query_as::<_, AuditRow>(sqlx::AssertSqlSafe(format!(
         "SELECT action, actor, source, changes FROM {AUDIT_TABLE} \
          WHERE table_name = ? AND row_pk = ? ORDER BY id"
-    ))
+    )))
     .bind(table)
     .bind(id.to_string())
     .fetch_all(&umbral::db::pool())

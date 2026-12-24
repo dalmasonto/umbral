@@ -473,14 +473,18 @@ impl RlsPlugin {
         for table in &self.tables {
             let enable = self.render_enable_sql(table);
             tracing::info!(plugin = "umbral-rls", sql = %enable, "enabling RLS");
-            sqlx::query(&enable).execute(&mut *tx).await?;
+            sqlx::query(sqlx::AssertSqlSafe(enable))
+                .execute(&mut *tx)
+                .await?;
             // FORCE subjects the table OWNER to the policies too (audit_2 C2/R1).
             // umbral's single-`DATABASE_URL` app connects as the owner, whom
             // Postgres exempts from non-forced RLS — so ENABLE alone silently
             // enforces nothing on the common deployment.
             let force = self.render_force_sql(table);
             tracing::info!(plugin = "umbral-rls", sql = %force, "forcing RLS on owner");
-            sqlx::query(&force).execute(&mut *tx).await?;
+            sqlx::query(sqlx::AssertSqlSafe(force))
+                .execute(&mut *tx)
+                .await?;
         }
         // Reconcile — DROP any policy on an RLS-managed table that is no longer
         // declared in the builder (audit_2 R5).
@@ -494,13 +498,17 @@ impl RlsPlugin {
                 sql = %drop_sql,
                 "dropping policy if exists"
             );
-            sqlx::query(&drop_sql).execute(&mut *tx).await?;
+            sqlx::query(sqlx::AssertSqlSafe(drop_sql))
+                .execute(&mut *tx)
+                .await?;
             tracing::info!(
                 plugin = "umbral-rls",
                 sql = %create_sql,
                 "creating policy"
             );
-            sqlx::query(&create_sql).execute(&mut *tx).await?;
+            sqlx::query(sqlx::AssertSqlSafe(create_sql))
+                .execute(&mut *tx)
+                .await?;
         }
         tx.commit().await?;
         Ok(())
@@ -539,7 +547,9 @@ impl RlsPlugin {
                     sql = %drop_sql,
                     "dropping undeclared RLS policy (removed from the builder)"
                 );
-                sqlx::query(&drop_sql).execute(&mut **tx).await?;
+                sqlx::query(sqlx::AssertSqlSafe(drop_sql))
+                    .execute(&mut **tx)
+                    .await?;
             }
         }
         Ok(())

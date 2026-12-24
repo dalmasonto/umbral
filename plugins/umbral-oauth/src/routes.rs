@@ -352,12 +352,11 @@ async fn oauth_callback(
     // Connect flow: the user is already logged in as themselves — leave
     // their session alone. Login flow: establish the session now (still
     // useful for a same-origin client; harmless for a token-mode SPA).
-    if flow.connect_user.is_none() {
-        if let Err(e) =
+    if flow.connect_user.is_none()
+        && let Err(e) =
             login_user_id(&headers, response.headers_mut(), Some(user_id.to_string())).await
-        {
-            return server_error(&format!("failed to establish session: {e}"));
-        }
+    {
+        return server_error(&format!("failed to establish session: {e}"));
     }
     response
 }

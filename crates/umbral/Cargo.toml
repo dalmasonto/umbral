@@ -38,7 +38,7 @@ serde = "1"
 # macros, which need DATABASE_URL or an offline cache; umbral doesn't
 # need those here). Feature set otherwise mirrors umbral-core: native
 # Sqlite + Postgres + chrono / uuid / json.
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "derive", "sqlite", "postgres", "chrono", "uuid", "json"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "derive", "sqlite", "postgres", "chrono", "uuid", "json"] }
 # Re-exported as `umbral::async_trait` so plugin authors can write
 # `#[umbral::async_trait] impl Middleware for ...` (feature #68) without a
 # direct async-trait dependency. The trait it desugars is dyn-compatible,
