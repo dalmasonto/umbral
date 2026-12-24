@@ -36,6 +36,20 @@ export function editableInlineColumns(spec: InlineSpec, mode: FormMode = "edit")
 
 export const isEditableInline = (spec: InlineSpec) => spec.perms.change || spec.perms.add;
 
+/**
+ * The file or image columns a NEW row of this inline must fill in: required, and a person is meant to fill them (not a column the server fills
+ * in, not one the model marks read-only). A child row cannot carry a file (gaps8 #111), so a new row of such an inline can never be valid here.
+ */
+export function requiredFileColumns(spec: InlineSpec): SchemaField[] {
+  return inlineColumns(spec).filter(
+    (field) =>
+      (field.kind === "file" || field.kind === "image") && field.required && field.in_form && !isReadonlyIn(field, "create") && !spec.readonly_fields.includes(field.name),
+  );
+}
+
+/** Whether the editor offers new rows: the viewer may add them, and a new row can be completed here (no required picture or file to give it). */
+export const canAddInlineRows = (spec: InlineSpec) => spec.perms.add && requiredFileColumns(spec).length === 0;
+
 function rowFrom(spec: InlineSpec, raw: Record<string, unknown>): InlineRow {
   const values: FormValues = {};
   for (const field of editableInlineColumns(spec)) values[field.name] = toFormValue(field, raw[field.name]);
@@ -51,12 +65,12 @@ export function blankRow(spec: InlineSpec): InlineRow {
   return { key: `new:${++blankCounter}`, id: null, values, raw: {}, deleted: false };
 }
 
-/** The rows the form opens with: what is saved, plus the blank rows the model asks to offer (when adding is allowed). */
+/** The rows the form opens with: what is saved, plus the blank rows the model asks to offer (when a new row can be added and completed here). */
 export function initialInlines(specs: InlineSpec[]): InlineValues {
   const out: InlineValues = {};
   for (const spec of specs) {
     const saved = (spec.rows ?? []).map((raw) => rowFrom(spec, raw));
-    const blanks = spec.perms.add ? Array.from({ length: spec.extra }, () => blankRow(spec)) : [];
+    const blanks = canAddInlineRows(spec) ? Array.from({ length: spec.extra }, () => blankRow(spec)) : [];
     out[spec.model] = [...saved, ...blanks];
   }
   return out;
@@ -174,4 +188,16 @@ export function sortInlineErrors(error: ApiError, sent: InlinePayload["sent"]): 
     else slot.row.push(...messages);
   }
   return { errors, unplaced };
+}
+
+/**
+ * What the server said about cells of a row that have no input on it (a stored file is shown, not edited; a column the form does not show),
+ * as sentences for the row's own line: "Image: This field is required." A message must never be dropped because the cell it names cannot show
+ * it. `drawn` is the names of the cells that do show their own errors.
+ */
+export function undrawnFieldErrors(spec: InlineSpec, byField: Record<string, string[]>, drawn: ReadonlySet<string>): string[] {
+  const labels = new Map(spec.fields.map((field) => [field.name, field.label]));
+  return Object.entries(byField)
+    .filter(([name]) => !drawn.has(name))
+    .map(([name, messages]) => `${labels.get(name) ?? name}: ${messages.join(" ")}`);
 }
