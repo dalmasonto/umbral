@@ -2081,13 +2081,13 @@ impl<'a> DynQuerySet<'a> {
         });
         let mut value_errors = v::validate_numeric_bounds(self.meta, checked);
         value_errors.extend(v::validate_text_format(self.meta, checked));
-        // The link rules, as `update_json` runs them: a create gets them from
+        // The file-value rules, as `update_json` runs them: a create gets them from
         // `validate_on_create`, but `validate_on_update` has no rows to compare with, so
-        // an update judges a link for a column that takes none against what the rows hold
-        // now (the link a client sends back unchanged is not a new one), reading them
-        // only when the form carries such a link.
+        // an update judges a value for a file column against what the rows hold now (a
+        // value a client sends back unchanged is not a new one), reading them only when
+        // the form carries a value those rules would refuse.
         if matches!(write, FormWrite::Update) {
-            let stored = if v::links_need_stored_rows(self.meta, checked) {
+            let stored = if v::file_values_need_stored_rows(self.meta, checked) {
                 Some(match tx {
                     Some(tx) => {
                         audit_snapshot_in_tx(self.meta, &self.live_where_clauses(), tx).await?
@@ -2097,7 +2097,7 @@ impl<'a> DynQuerySet<'a> {
             } else {
                 None
             };
-            value_errors.extend(v::validate_file_links(
+            value_errors.extend(v::validate_file_values(
                 self.meta,
                 checked,
                 stored.as_deref(),
@@ -3610,15 +3610,16 @@ impl<'a> DynQuerySet<'a> {
         value_errors.extend(crate::orm::validation::validate_text_format(
             self.meta, body,
         ));
-        // A link for a column that takes none is judged against what the rows hold now:
-        // sending the stored link back unchanged is not a new link. The rows are read
-        // (through the tx) only when the body carries such a link.
-        let stored_links = if crate::orm::validation::links_need_stored_rows(self.meta, body) {
+        // A file value the write rules refuse is judged against what the rows hold now:
+        // sending the stored value back unchanged is not a new value. The rows are read
+        // (through the tx) only when the body carries such a value.
+        let stored_links = if crate::orm::validation::file_values_need_stored_rows(self.meta, body)
+        {
             Some(audit_snapshot_in_tx(self.meta, &self.live_where_clauses(), tx).await?)
         } else {
             None
         };
-        value_errors.extend(crate::orm::validation::validate_file_links(
+        value_errors.extend(crate::orm::validation::validate_file_values(
             self.meta,
             body,
             stored_links.as_deref(),
@@ -3929,15 +3930,16 @@ impl<'a> DynQuerySet<'a> {
         value_errors.extend(crate::orm::validation::validate_text_format(
             self.meta, body,
         ));
-        // A link for a column that takes none is judged against what the rows hold now:
-        // sending the stored link back unchanged is not a new link. The rows are read
-        // only when the body carries such a link.
-        let stored_links = if crate::orm::validation::links_need_stored_rows(self.meta, body) {
+        // A file value the write rules refuse is judged against what the rows hold now:
+        // sending the stored value back unchanged is not a new value. The rows are read
+        // only when the body carries such a value.
+        let stored_links = if crate::orm::validation::file_values_need_stored_rows(self.meta, body)
+        {
             Some(audit_snapshot(self.meta, &self.live_where_clauses()).await?)
         } else {
             None
         };
-        value_errors.extend(crate::orm::validation::validate_file_links(
+        value_errors.extend(crate::orm::validation::validate_file_values(
             self.meta,
             body,
             stored_links.as_deref(),

@@ -40,7 +40,6 @@ use axum::extract::{Path, Query};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::routing::get;
 use hmac::{Hmac, Mac};
-use serde_json::Value;
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use umbral::routes::RouteSpec;
@@ -134,16 +133,19 @@ pub(crate) fn browser_url(key: &str, backend_url: &str, viewer: i64) -> String {
     format!("{path}?exp={exp}&sig={}", sign(&secret, key, viewer, exp))
 }
 
-/// `true` when `key` is a plain storage key this route may look up: what
-/// `FileField` itself accepts (no absolute path, `..`, backslash or control
-/// character), and not a link. A minted key is `<uuid>-<name>` and never holds
-/// `://`, so a value that does is a URL someone pasted, which this route does not
-/// fetch.
+/// `true` when `key` is a plain storage key this route may look up: what the file rules
+/// accept (`FileField::value_problem`: no absolute path, `..`, backslash, control character or
+/// leading or trailing whitespace), and not a link. A minted key is `<uuid>-<name>` and never
+/// holds `://`, so a value that does is a URL someone pasted, which this route does not fetch.
+///
+/// The rule is asked for by name. This used to rely on `FileField`'s `Deserialize` refusing a bad
+/// key, which stopped being true when reading was made not to judge (gaps8 #116): a security
+/// check must not depend on how a value is decoded.
 pub(crate) fn is_plain_key(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= MAX_KEY_LEN
         && !key.contains("://")
-        && serde_json::from_value::<umbral::orm::FileField>(Value::String(key.to_string())).is_ok()
+        && umbral::orm::FileField::value_problem(key).is_none()
 }
 
 /// Whether the query carries a live signature for `key` and `viewer`.
