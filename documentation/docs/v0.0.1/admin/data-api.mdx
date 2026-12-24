@@ -339,7 +339,7 @@ PATCH /admin/api/models/auth_user/7
 
 - `password` is a string. `password_confirm` is optional and, when sent, must match. An empty `password` is a `422` on `password`; an absent one leaves the password alone; one the account's password policy refuses (the same `validate_password` the register and reset paths use, checked against the account's own username and email) is a `422` on `password` listing the policy's reasons. A `password_confirm` that does not match is a `422` on `password_confirm`.
 - It needs `change` on the model (`add` for a create), like any other field. It is hashed with argon2 (`umbral_auth::hash_password_async`), the same call that hashes a password on a create.
-- **It is never in any answer, never in the audit entry** (which says only that the password changed, `updated User #7 (via api; password changed)`), and never in a log.
+- **It is never in any answer, never in the audit entry** (which says only that the password changed: "changed password"), and never in a log.
 - On a model without a password field, `password` is an unknown field like any other.
 
 **What the answer says.** When a body set a password, the record document (or the `{ table, pk, id, perms }` stub for a viewer who may not view it) gains a top-level `password`:
@@ -378,12 +378,14 @@ One record's trail: what the admin did to it, newest first and paged. It reads t
 {
   "table": "post", "id": "3",
   "entries": [
-    { "id": 41, "action": "update", "summary": "updated Post #3 (via api)", "at": "2026-12-23T05:41:00+00:00",
+    { "id": 41, "action": "update", "summary": "changed title and tags", "at": "2026-12-23T05:41:00+00:00",
       "actor": { "id": 1, "table": "auth_user", "label": "alice" } }
   ],
   "page": { "page": 1, "page_size": 25, "total": 3, "total_pages": 1 }
 }
 ```
+
+`summary` is one sentence about what happened to THIS record, composed when the history is read, so it uses the model's words as they are now: "created this post", "changed title and tags" (the labels of the fields the save really changed, in the model's order, inline rows and a password in the same list: "changed name, slug and comments", "changed password"), "saved this post with no changes", "deleted this post", "ran Mark active" and "tried to run Mark active, but it failed". It names no table, id or route, and never the cause of a failed action (that is in the server log). Entries written by older versions read in the same words with the fields unknown ("changed this post"). The stored `diff_summary` of an entry is structured text (small JSON, field names and never values), not a sentence: a plugin that reads the trail itself with `umbral_admin::models::audit_for_object` gets the sentence from `AuditEntry::description("Post")`, the same call this endpoint uses.
 
 `page` and `page_size` work as in the list (`page_size` 1 to 100, default 25; a page past the end is the last page). It needs `view` on the model and nothing more: the admin has no object-level permission hook, so whoever may view the model may read its records' history. An entry names its `actor` as a record link, and the `label` is `null` unless the viewer may view users, so a history cannot reveal a name the sidebar hides.
 

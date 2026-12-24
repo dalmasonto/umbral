@@ -275,15 +275,18 @@ const ACTIVE_CONTENT_EXTENSIONS: &[&str] = &[
 /// Sanitise a client-supplied filename for embedding in a generated
 /// storage key: strip path separators, NUL bytes, and every other control
 /// character (a raw `\n`/escape in a stored name is a log-injection
-/// surface — audit `plugin-storage-tasks` #12), capped at 120 chars.
+/// surface — audit `plugin-storage-tasks` #12), and the whitespace at either end
+/// (a key never starts or ends with whitespace, and `report.pdf ` would mint one
+/// that ends with a space), capped at 120 chars.
 /// Shared by every key-generating backend (`FsStorage`, `S3Storage`) and
 /// the deferred-save key generator so the rules can't drift apart.
 pub(crate) fn sanitise_filename(filename: &str) -> String {
-    filename
+    let cleaned: String = filename
         .chars()
         .filter(|c| !matches!(c, '/' | '\\') && !c.is_control())
         .take(120)
-        .collect()
+        .collect();
+    cleaned.trim().to_string()
 }
 
 /// The shared stored-XSS guard for every key-generating upload path
@@ -1530,6 +1533,17 @@ mod active_content_tests {
         // Length cap preserved from the original inline sanitiser.
         let long = "x".repeat(200);
         assert_eq!(sanitise_filename(&long).len(), 120);
+    }
+
+    /// A key never starts or ends with whitespace (`validate_storage_key`), and the key
+    /// ends with the client's filename, so a name that ends in a space must not mint one
+    /// that the file column would then refuse. A space inside a name is kept.
+    #[test]
+    fn sanitise_filename_drops_whitespace_at_either_end() {
+        assert_eq!(sanitise_filename("report.pdf "), "report.pdf");
+        assert_eq!(sanitise_filename("  my photo.png\t"), "my photo.png");
+        assert_eq!(sanitise_filename("a b.png"), "a b.png");
+        assert_eq!(sanitise_filename("   "), "");
     }
 
     #[test]

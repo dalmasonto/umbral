@@ -221,15 +221,6 @@ pub(crate) struct FormField {
     /// too so the template / future client JS can branch on the raw
     /// widget name (e.g. load a markdown editor module). Empty = none.
     pub widget: String,
-    /// For `file` / `image` fields: the resolved public URL for the
-    /// currently-stored key, used by the template to render the
-    /// "Current:" link / `<img>` thumbnail. `value` stays the raw
-    /// storage key (the round-trip value the hidden form submits);
-    /// `value_url` is purely presentational. Resolved through the
-    /// ambient Storage backend, falling back to the raw key when no
-    /// backend is wired. Empty string for non-file fields and for an
-    /// empty value.
-    pub value_url: String,
     /// Per-field validation message (gaps2 #43). Populated when
     /// `validate_form_in` rejects the submitted value for this field.
     /// Empty string = no error, which is the default on a field that
@@ -324,18 +315,6 @@ pub(crate) fn form_fields_in(
                 .collect();
             let kind = input_kind(c);
             let value = format_for_input(&raw, c.ty);
-            // For file/image fields resolve the stored key to a public
-            // URL through the ambient Storage backend; fall back to the
-            // raw key when no backend is wired (so the link still
-            // renders something). Non-file fields and empty values get
-            // an empty string (the template skips the markup).
-            let value_url = if (kind == "file" || kind == "image") && !value.is_empty() {
-                umbral::storage::storage_opt()
-                    .map(|s| s.url(&value))
-                    .unwrap_or_else(|| value.clone())
-            } else {
-                String::new()
-            };
             FormField {
                 name: c.name.clone(),
                 kind,
@@ -347,7 +326,6 @@ pub(crate) fn form_fields_in(
                 choices,
                 help: c.help.clone(),
                 widget: c.widget.clone().unwrap_or_default(),
-                value_url,
                 error: String::new(),
             }
         })
@@ -367,7 +345,6 @@ pub(crate) fn form_fields_in(
                     choices: Vec::new(),
                     help: String::new(),
                     widget: String::new(),
-                    value_url: String::new(),
                     error: String::new(),
                 });
             }

@@ -779,8 +779,11 @@ pub struct FieldSpec {
     pub noedit: bool,
 
     /// A `FileField` / `ImageField` that takes an upload only: a link written to it is
-    /// refused, wherever the write comes from (REST, the admin, GraphQL, code). Set via
-    /// `#[umbral(nolink)]`; the macro refuses it on any other column.
+    /// refused on every write that takes client input (the JSON and form writes, so REST,
+    /// the admin and GraphQL, and the typed `create` and `bulk_create`). The typed
+    /// `update_values` and `update_expr` write the program's own values and are not
+    /// checked (gaps8 #115). Set via `#[umbral(nolink)]`; the macro refuses it on any
+    /// other column.
     ///
     /// A file or image column takes an `https://` link as well as an upload by default
     /// (the value is stored as given and never fetched); this is the per-field opt-out.

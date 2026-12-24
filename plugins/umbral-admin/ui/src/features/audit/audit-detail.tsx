@@ -10,7 +10,7 @@ import { ActionBadge, changeCount, ChangesTable } from "@/features/audit/audit-v
 import { auditForRecord } from "@/features/audit/audit-params";
 import { useAuditEntry } from "@/features/audit/api";
 import { useModelSchema } from "@/features/models/api";
-import { formatDate, formatRelative, parseTemporal } from "@/lib/format";
+import { formatExact, formatRelative, parseTemporal } from "@/lib/format";
 import type { AuditEntry, AuditRow, SchemaField } from "@/lib/api-types";
 import { paths } from "@/lib/links";
 
@@ -26,9 +26,9 @@ export function ActorName({ row }: { row: AuditRow }) {
     <span className="inline-flex items-center gap-2 text-muted-foreground">
       No user
       {/* Who and how are two facts: the source is its own chip, never joined to the name with a dot. */}
-      {row.source && (
+      {row.source_label && (
         <Badge variant="outline" className="font-normal text-muted-foreground">
-          {row.source}
+          {row.source_label}
         </Badge>
       )}
     </span>
@@ -90,7 +90,7 @@ function EntryDetail({ row, onClose }: { row: AuditEntry; onClose: () => void })
         </div>
         <SheetTitle asChild>
           <h2 className="flex flex-wrap items-center gap-1.5 text-lg font-semibold tracking-tight">
-            <EntityLink to={{ kind: "model", table: row.model.table, target: row.model.target }}>{row.model.label}</EntityLink>
+            <EntityLink to={{ kind: "model", table: row.model.table, target: row.model.target, note: row.model.target_note }}>{row.model.label}</EntityLink>
             <Icon name="chevron-right" className="size-4 text-muted-foreground" />
             {recordGone ? (
               <>
@@ -114,7 +114,7 @@ function EntryDetail({ row, onClose }: { row: AuditEntry; onClose: () => void })
             <dd className="tabular-nums">
               {when ? (
                 <time dateTime={when.toISOString()} title={formatRelative(when, new Date())}>
-                  {formatDate(when, "datetime")}
+                  {formatExact(when)}
                 </time>
               ) : (
                 row.at
@@ -123,7 +123,7 @@ function EntryDetail({ row, onClose }: { row: AuditEntry; onClose: () => void })
           </div>
           <div className="flex gap-1.5">
             <dt className="text-muted-foreground">Through</dt>
-            <dd>{row.source ?? <span className="text-muted-foreground">Not recorded</span>}</dd>
+            <dd>{row.source_label ?? <span className="text-muted-foreground">Not recorded</span>}</dd>
           </div>
         </dl>
       </div>

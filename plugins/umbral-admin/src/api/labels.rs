@@ -1,9 +1,13 @@
 //! Small shared helpers for turning model metadata and rows into the labels,
 //! keys and visibility decisions the JSON API reports.
 
+use std::collections::HashMap;
+
 use serde_json::{Map, Value};
 use umbral::migrate::{Column, ModelMeta};
-use umbral::orm::SqlType;
+use umbral::orm::{DynQuerySet, SqlType};
+
+use crate::discovery::pk_column;
 
 /// Upper-case the first letter of `word` and leave the rest as written, so a
 /// token that is already in capitals (`USD`, `SKU`) stays in capitals.
@@ -210,33 +214,265 @@ pub(crate) fn value_key(value: &Value) -> Option<String> {
 /// template if it declared one, else its `#[umbral(string)]` column, else its
 /// first visible non-key text column. `None` when none of those yield a value,
 /// in which case the client falls back to showing the key.
+///
+/// This is the ONE place a record gets its name: the sheet's title, the list's name column, a
+/// link to the record, the search palette and the audit log all read it, so they cannot
+/// disagree. A column that holds a file is named by what a person knows the file as: a stored
+/// file by its own name (the key without the `<uuid>-` a backend puts in front of it), a link by
+/// the site it points at, as the list cell shows it. A value that is neither (one written before
+/// the file rules) is no name, and the next text column names the record instead.
 pub(crate) fn label_for_row(model: &ModelMeta, row: &Map<String, Value>) -> Option<String> {
     if let Some(rendered) = model.render_str(row) {
         return Some(rendered);
     }
-    let col = model
+    let visible = |c: &&Column| !c.primary_key && !is_hidden_column(c);
+    let chosen = model
         .fields
         .iter()
-        .find(|c| c.is_string_repr && !c.primary_key && !is_hidden_column(c))
-        .or_else(|| {
-            model
-                .fields
-                .iter()
-                .find(|c| !c.primary_key && matches!(c.ty, SqlType::Text) && !is_hidden_column(c))
-        })?;
-    match row.get(&col.name)? {
-        Value::String(s) => Some(s.clone()),
-        Value::Null => None,
-        other => Some(other.to_string()),
+        .filter(visible)
+        .find(|c| c.is_string_repr);
+    let candidates: Vec<&Column> = match chosen {
+        Some(col) => vec![col],
+        None => model
+            .fields
+            .iter()
+            .filter(visible)
+            .filter(|c| matches!(c.ty, SqlType::Text))
+            .collect(),
+    };
+    for col in candidates {
+        let value = row.get(&col.name)?;
+        if super::uploads::is_file_column(col) {
+            // A file column with nothing usable in it is passed over, not the end of the search.
+            match value {
+                Value::String(stored) => match file_column_name(stored) {
+                    Some(name) => return Some(name),
+                    None => continue,
+                },
+                _ => continue,
+            }
+        }
+        return match value {
+            Value::String(s) => Some(s.clone()),
+            Value::Null => None,
+            other => Some(other.to_string()),
+        };
+    }
+    None
+}
+
+/// What a file column's stored value is called: a link's site, a stored file's own name; `None`
+/// for no value or one the file rules refuse.
+fn file_column_name(stored: &str) -> Option<String> {
+    use super::uploads::{is_link, names_stored_file};
+    if is_link(stored) {
+        return umbral::orm::FileField::from(stored).link_host();
+    }
+    names_stored_file(stored).then(|| file_name_of(stored))
+}
+
+/// A stored key's own file name: its last path segment, without the `<uuid>-` prefix a backend
+/// mints in front of the client's file name. Only a real uuid is taken off.
+fn file_name_of(key: &str) -> String {
+    let name = key.rsplit('/').next().unwrap_or(key);
+    if name.len() > 37
+        && name.is_char_boundary(36)
+        && name.as_bytes()[36] == b'-'
+        && is_uuid(&name[..36])
+    {
+        return name[37..].to_string();
+    }
+    name.to_string()
+}
+
+/// Whether `text` is a canonical hyphenated uuid (8-4-4-4-12 hexadecimal digits).
+fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+/// Which of a set of primary keys still exist in a table, each with the label the record would
+/// show (when one can be derived). `None` when the lookup could not be made, so a caller can say
+/// "unknown" instead of guessing.
+pub(crate) type RecordLabels = Option<HashMap<String, Option<String>>>;
+
+/// `pk -> label` for those of `ids` that exist in `meta`'s table (a row whose label cannot be
+/// derived maps to `None`), or `None` when the lookup failed.
+///
+/// The one place a history entry (the audit log, the dashboard's recent-changes feed) turns a
+/// stored primary key into the name a person knows the record by, so the two cannot drift. It
+/// only reads; whether the viewer may see this table's records is the caller's decision.
+pub(crate) async fn existing_labels(meta: &ModelMeta, ids: &[String]) -> RecordLabels {
+    let pk = pk_column(meta)?;
+    let found = DynQuerySet::for_meta(meta)
+        .filter_in_strings(&pk.name, ids)
+        .fetch_as_json()
+        .await;
+    match found {
+        Ok(rows) => Some(
+            rows.iter()
+                .filter_map(|row| {
+                    let key = row.get(&pk.name).and_then(value_key)?;
+                    Some((key, label_for_row(meta, row)))
+                })
+                .collect(),
+        ),
+        Err(e) => {
+            tracing::warn!(
+                table = %meta.table,
+                error = %e,
+                "umbral-admin: record label lookup failed"
+            );
+            None
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        display_words, humanize, in_prose, model_label, model_label_singular, sentence_case,
-        singularize_label,
+        display_words, humanize, in_prose, label_for_row, model_label, model_label_singular,
+        sentence_case, singularize_label,
     };
+    use serde_json::{Map, Value, json};
+    use umbral::migrate::{Column, ModelMeta};
+    use umbral::orm::SqlType;
+
+    fn text(name: &str) -> Column {
+        Column {
+            name: name.to_string(),
+            ty: SqlType::Text,
+            nullable: true,
+            ..Column::default()
+        }
+    }
+
+    fn image(name: &str) -> Column {
+        Column {
+            widget: Some("image".to_string()),
+            ..text(name)
+        }
+    }
+
+    fn id() -> Column {
+        Column {
+            name: "id".to_string(),
+            ty: SqlType::Integer,
+            primary_key: true,
+            ..Column::default()
+        }
+    }
+
+    fn row(pairs: &[(&str, Value)]) -> Map<String, Value> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), v.clone()))
+            .collect()
+    }
+
+    /// A model whose first text column is its picture, then a caption.
+    fn picture() -> ModelMeta {
+        ModelMeta {
+            fields: vec![id(), image("image"), text("alt_text")],
+            ..ModelMeta::default()
+        }
+    }
+
+    const UUID: &str = "5c9498e0-a95a-4444-8dda-388074fd3418";
+
+    /// A record named by a file column is called by the file's own name, not by the key a backend
+    /// minted for it (`<uuid>-<name>`, under any folder), so the sheet title, the list's name
+    /// column, a link to it and the audit log all read "designer-check-picture.png".
+    #[test]
+    fn a_stored_file_names_its_record_by_its_own_file_name() {
+        let meta = picture();
+        for key in [
+            format!("{UUID}-designer-check-picture.png"),
+            format!("products/{UUID}-designer-check-picture.png"),
+            "designer-check-picture.png".to_string(),
+        ] {
+            let found = label_for_row(
+                &meta,
+                &row(&[("image", json!(key)), ("alt_text", json!("Front"))]),
+            );
+            assert_eq!(
+                found.as_deref(),
+                Some("designer-check-picture.png"),
+                "{key}"
+            );
+        }
+        // Only a real uuid prefix is taken off a name.
+        let odd = row(&[("image", json!("2026-photo.png"))]);
+        assert_eq!(
+            label_for_row(&meta, &odd).as_deref(),
+            Some("2026-photo.png")
+        );
+    }
+
+    /// A link is named by the site it points at, as the list cell names it.
+    #[test]
+    fn a_link_names_its_record_by_its_site() {
+        let found = label_for_row(
+            &picture(),
+            &row(&[("image", json!("https://Pics.Example.com/a/front.png"))]),
+        );
+        assert_eq!(found.as_deref(), Some("pics.example.com"));
+    }
+
+    /// A value that is neither a key nor a link (written before the rules) is no name: the next
+    /// text column names the record, and with none the client falls back to the key. It is never
+    /// shown as a title.
+    #[test]
+    fn a_value_that_is_neither_names_nothing() {
+        let meta = picture();
+        for stored in [
+            "javascript:alert(1)",
+            "http://example.com/a.png",
+            " leading.png",
+            "../up.png",
+        ] {
+            let with_caption = row(&[("image", json!(stored)), ("alt_text", json!("Front view"))]);
+            assert_eq!(
+                label_for_row(&meta, &with_caption).as_deref(),
+                Some("Front view"),
+                "{stored}"
+            );
+            let alone = row(&[("image", json!(stored))]);
+            assert_eq!(label_for_row(&meta, &alone), None, "{stored}");
+        }
+        // An empty column names nothing either.
+        let empty = row(&[("image", json!("")), ("alt_text", json!("Front view"))]);
+        assert_eq!(label_for_row(&meta, &empty).as_deref(), Some("Front view"));
+    }
+
+    /// A text column is still named by its text, and a `#[umbral(string)]` column still wins.
+    #[test]
+    fn a_text_name_is_unchanged() {
+        let plain = ModelMeta {
+            fields: vec![id(), text("title"), image("cover")],
+            ..ModelMeta::default()
+        };
+        let r = row(&[
+            ("title", json!("Hello")),
+            ("cover", json!(format!("{UUID}-c.png"))),
+        ]);
+        assert_eq!(label_for_row(&plain, &r).as_deref(), Some("Hello"));
+        let chosen = ModelMeta {
+            fields: vec![
+                id(),
+                text("title"),
+                Column {
+                    is_string_repr: true,
+                    ..image("cover")
+                },
+            ],
+            ..ModelMeta::default()
+        };
+        assert_eq!(label_for_row(&chosen, &r).as_deref(), Some("c.png"));
+    }
 
     #[test]
     fn humanize_title_cases_snake_case() {
@@ -330,7 +566,9 @@ mod tests {
         assert_eq!(singularize_label("Order SKUs"), "Order SKU");
         assert_eq!(singularize_label("Categories"), "Category");
         assert_eq!(singularize_label("People"), "Person");
-        // Already singular, or no singular at all.
+        // The last word is singularized whatever it is, so a plural that is also a name
+        // ("Settings") loses its `s` ("Deleted the setting."); a word the rules call
+        // uncountable stays as it is.
         assert_eq!(singularize_label("Settings"), "Setting");
         assert_eq!(singularize_label("Media"), "Media");
         assert_eq!(singularize_label(""), "");

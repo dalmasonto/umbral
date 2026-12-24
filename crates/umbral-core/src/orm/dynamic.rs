@@ -2055,14 +2055,14 @@ impl<'a> DynQuerySet<'a> {
         &self,
         checked: &serde_json::Map<String, serde_json::Value>,
         write: FormWrite,
-        tx: Option<&mut crate::db::Transaction>,
+        mut tx: Option<&mut crate::db::Transaction>,
         coercion: Vec<WriteError>,
     ) -> Result<(), DynError> {
         use crate::orm::validation as v;
         let mut structural = if self.trusted {
             Vec::new()
         } else {
-            match (write, tx) {
+            match (write, tx.as_deref_mut()) {
                 (FormWrite::Create, Some(tx)) => {
                     v::validate_on_create_in_tx(self.meta, checked, tx).await
                 }
@@ -2081,6 +2081,28 @@ impl<'a> DynQuerySet<'a> {
         });
         let mut value_errors = v::validate_numeric_bounds(self.meta, checked);
         value_errors.extend(v::validate_text_format(self.meta, checked));
+        // The file-value rules, as `update_json` runs them: a create gets them from
+        // `validate_on_create`, but `validate_on_update` has no rows to compare with, so
+        // an update judges a value for a file column against what the rows hold now (a
+        // value a client sends back unchanged is not a new one), reading them only when
+        // the form carries a value those rules would refuse.
+        if matches!(write, FormWrite::Update) {
+            let stored = if v::file_values_need_stored_rows(self.meta, checked) {
+                Some(match tx {
+                    Some(tx) => {
+                        audit_snapshot_in_tx(self.meta, &self.live_where_clauses(), tx).await?
+                    }
+                    None => audit_snapshot(self.meta, &self.live_where_clauses()).await?,
+                })
+            } else {
+                None
+            };
+            value_errors.extend(v::validate_file_values(
+                self.meta,
+                checked,
+                stored.as_deref(),
+            ));
+        }
         // As on the JSON path: a field the checks above already named keeps
         // their message; a value that only fails to parse reports that.
         let named = errored_field_names(&structural, &value_errors);
@@ -3591,7 +3613,8 @@ impl<'a> DynQuerySet<'a> {
         // A file value the write rules refuse is judged against what the rows hold now:
         // sending the stored value back unchanged is not a new value. The rows are read
         // (through the tx) only when the body carries such a value.
-        let stored_links = if crate::orm::validation::file_values_need_stored_rows(self.meta, body) {
+        let stored_links = if crate::orm::validation::file_values_need_stored_rows(self.meta, body)
+        {
             Some(audit_snapshot_in_tx(self.meta, &self.live_where_clauses(), tx).await?)
         } else {
             None
@@ -3910,7 +3933,8 @@ impl<'a> DynQuerySet<'a> {
         // A file value the write rules refuse is judged against what the rows hold now:
         // sending the stored value back unchanged is not a new value. The rows are read
         // only when the body carries such a value.
-        let stored_links = if crate::orm::validation::file_values_need_stored_rows(self.meta, body) {
+        let stored_links = if crate::orm::validation::file_values_need_stored_rows(self.meta, body)
+        {
             Some(audit_snapshot(self.meta, &self.live_where_clauses()).await?)
         } else {
             None

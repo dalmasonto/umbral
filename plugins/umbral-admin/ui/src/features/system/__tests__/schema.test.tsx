@@ -171,12 +171,16 @@ describe("a model whose reference leads to the audit log", () => {
       ...graph.nodes,
       node("event_trail", "Audit log", "trail", { target: "audit" }),
       node("admin_events", "Admin history", "admin", { target: "none" }),
+      node("user_prefs", "User preferences", "admin", { target: "none" }),
+      node("orphan_trail", "Orphan trail", "admin", { target: "none" }),
       node("note", "Notes", "club", { target: "model" }),
     ],
     edges: [
       ...graph.edges,
       { from: "membership", field: "last_event", to: "event_trail", to_target: "audit", kind: "fk", nullable: true, on_delete: "set_null" },
-      { from: "membership", field: "last_edit", to: "admin_events", to_target: "none", kind: "fk", nullable: true, on_delete: "set_null" },
+      { from: "membership", field: "last_edit", to: "admin_events", to_target: "none", to_target_note: "Read through each record's History.", kind: "fk", nullable: true, on_delete: "set_null" },
+      { from: "membership", field: "last_pref", to: "user_prefs", to_target: "none", to_target_note: "Each person's own settings, saved as they use the admin.", kind: "fk", nullable: true, on_delete: "set_null" },
+      { from: "membership", field: "last_orphan", to: "orphan_trail", to_target: "none", kind: "fk", nullable: true, on_delete: "set_null" },
     ],
   };
   const api = () => server({ "GET /staff/api/schema/graph": () => json(200, withTrail) });
@@ -197,6 +201,19 @@ describe("a model whose reference leads to the audit log", () => {
     expect(within(row).getByText("Admin history")).toBeInTheDocument();
     expect(within(row).queryByRole("link")).not.toBeInTheDocument();
     expect(within(row).getByText("Read through each record's History.")).toBeInTheDocument();
+  });
+
+  it("each such model says its own sentence, and one the server gave none for is named with no caption", async () => {
+    renderApp({ api: api(), entries: ["/staff/app/system/schema?model=membership"] });
+    const table = await screen.findByRole("table", { name: "Relations of Memberships" });
+    const history = within(table).getByRole("row", { name: /last_edit/ });
+    const prefs = within(table).getByRole("row", { name: /last_pref/ });
+    const orphan = within(table).getByRole("row", { name: /last_orphan/ });
+    expect(within(prefs).getByText("Each person's own settings, saved as they use the admin.")).toBeInTheDocument();
+    expect(within(prefs).queryByText(/Read through each record/)).not.toBeInTheDocument();
+    expect(within(history).queryByText(/Each person's own settings/)).not.toBeInTheDocument();
+    expect(within(orphan).getByText("Orphan trail")).toBeInTheDocument();
+    expect(within(orphan).queryByText(/\.$/)).not.toBeInTheDocument();
   });
 
   it("is never the centre: it is not offered, and asking for it in the address shows another model, with no way to open its records", async () => {
@@ -231,6 +248,15 @@ describe("the Database views screen", () => {
     expect(screen.getByRole("link", { name: /Browse rows/ })).toHaveAttribute("href", "/staff/app/models/club_revenue");
     // A refresh is a database write, deferred past 0.0.14: there is no control for it.
     expect(screen.queryByRole("button", { name: /Refresh/ })).not.toBeInTheDocument();
+  });
+
+  it("a view that has no screen is plain text with the server's own sentence, in the list and beside Browse rows", async () => {
+    const trail: SchemaViews = { views: [{ ...views.views[1]!, table: "club_trail", label: "Club trail", target: "none", target_note: "Read through each record's History." }] };
+    renderApp({ api: server({ "GET /staff/api/schema/views": () => json(200, trail) }), entries: ["/staff/app/system/views?view=club_trail"] });
+    const table = await screen.findByRole("table", { name: "Database views" });
+    const row = within(table).getByRole("row", { name: /Club trail/ });
+    expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(row).getByText("Read through each record's History.")).toBeInTheDocument();
   });
 
   it("an app with no views says so", async () => {
@@ -275,7 +301,9 @@ describe("a model as Rust, SQL and TypeScript", () => {
     expect(within(mapping).getAllByText("For comparison").length).toBeGreaterThan(0);
     expect(within(mapping).getByText('"id" integer PRIMARY KEY AUTOINCREMENT,')).toBeInTheDocument();
     expect(within(columns).getByRole("columnheader", { name: "SQLite type" })).toBeInTheDocument();
-    expect(within(within(columns).getByRole("row", { name: /^joined_at/ })).getByText("timestamp_with_timezone_text")).toBeInTheDocument();
+    // A type name is split into parts with break opportunities between them, so read the cell's text, not one text node.
+    const joined = within(columns).getByRole("row", { name: /^joined_at/ });
+    expect([...joined.querySelectorAll("td")].map((cell) => cell.textContent)).toContain("timestamp_with_timezone_text");
   });
 
   it("lists the columns as facts, with a dash where there is no column, key or default", async () => {
@@ -328,6 +356,15 @@ describe("the CREATE TABLE text", () => {
     // On SQLite the decimal column is absent, so joined_at is the last column there and has no comma.
     expect(sqlColumnLines(m, "sqlite").get("joined_at")).toBe('"joined_at" timestamp_with_timezone_text NOT NULL');
     expect(sqlColumnLines(m, "postgres").get("joined_at")).toBe('"joined_at" timestamptz NOT NULL,');
+  });
+
+  it("breaks a long type name only between its parts, never inside a word", async () => {
+    renderApp({ api: server({ "GET /staff/api/schema/graph": () => json(200, graph) }), entries: ["/staff/app/system/schema?model=membership"] });
+    const columns = await screen.findByRole("table", { name: "Columns of Memberships" });
+    const cell = [...within(columns).getByRole("row", { name: /^account/ }).querySelectorAll("td")].find((td) => td.textContent === "ForeignKey<Account>")!;
+    // One break opportunity, after the "<": "ForeignKey<" | "Account>".
+    expect(cell.querySelectorAll("wbr")).toHaveLength(1);
+    expect([...cell.querySelectorAll("span")].map((s) => s.textContent)).toEqual(["ForeignKey<", "Account>"]);
   });
 
   it("splits a Rust type around the model it names, and leaves a plain type alone", () => {

@@ -18,6 +18,15 @@ pub(crate) fn urlencoding_simple(s: &str) -> String {
     out
 }
 
+/// What a field is told when another record already holds the value it was given. The same
+/// words for a record's own write and for an inline row's: the field it sits under (or, on an
+/// inline row, the column the editor names beside it) says which value, so the sentence does
+/// not name the column or quote the value.
+pub(crate) const UNIQUE_VALUE: &str = "Another record already has this value.";
+
+/// The same, when a unique constraint failed but no single column can be named.
+pub(crate) const UNIQUE_ONE_OF: &str = "Another record already has one of these values.";
+
 /// Try to extract the column name from a UNIQUE constraint error
 /// message. Returns the bare column (`"email"`) without the table
 /// prefix so the user-facing message reads naturally regardless of

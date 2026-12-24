@@ -532,7 +532,12 @@ pub struct AdminAuditLog {
     /// audited is not an audit trail.
     #[umbral(noedit)]
     pub object_id: Option<String>,
-    /// Short human description, e.g. `"created Post #42"`.
+    /// What the write remembers about the change, as text a program reads: small JSON
+    /// (`{"fields":["name","slug"]}`) that names the fields an update changed and never holds a
+    /// value, or, in an entry an older version wrote, a free-text sentence such as
+    /// `"created Post #42 (via api)"`. It is not for showing to a person. The sentence a person
+    /// reads ("changed name and slug") is composed from it and `action` by
+    /// [`AuditEntry::description`].
     #[umbral(noedit)]
     pub diff_summary: String,
     #[umbral(noedit)]
@@ -563,8 +568,53 @@ pub async fn log(
     }
 }
 
+/// What a write log entry remembers about the change, stored as JSON in `diff_summary`.
+///
+/// The sentence a person reads ("changed name and slug") is composed when a record's History is
+/// read, from this and the entry's `action`, so it uses the model's words as they are now and
+/// entries older than this format (a free-text sentence naming the table and the id) read in the
+/// same words with the fields unknown. Nothing here is a value: a field is named, never quoted,
+/// and a password is the fact that it changed.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Change {
+    /// Columns and relations the write changed, in the model's declared order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
+    /// The child tables of the inline rows the write saved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inlines: Vec<String>,
+    /// The write set a password.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub password: bool,
+    /// An action that was run and failed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub failed: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+impl Change {
+    /// The text stored in `diff_summary`.
+    pub(crate) fn to_text(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    /// Read a stored `diff_summary`: `Some` for an entry written in this format, `None` for
+    /// the free-text sentence older versions wrote.
+    pub(crate) fn from_text(text: &str) -> Option<Self> {
+        let trimmed = text.trim_start();
+        if !trimmed.starts_with('{') {
+            return None;
+        }
+        serde_json::from_str(trimmed).ok()
+    }
+}
+
 /// Fetch the last `limit` audit entries for one object, newest first.
-/// Returned as [`AuditEntry`] values (timestamps formatted as strings).
+/// Returned as [`AuditEntry`] values (timestamps formatted as strings). To show an entry to a
+/// person, call [`AuditEntry::description`]; its `diff_summary` is structured text, not a sentence.
 pub async fn audit_for_object(
     model: &str,
     object_id: &str,
@@ -619,6 +669,24 @@ pub struct AuditEntry {
     pub object_id: Option<String>,
     pub diff_summary: String,
     pub created_at: String,
+}
+
+impl AuditEntry {
+    /// The sentence a record's History shows for this entry, about THAT record: "created this
+    /// brand", "changed name and slug", "saved this brand with no changes", "deleted this brand",
+    /// "ran Mark active", "tried to run Mark active, but it failed". It is the function the admin's
+    /// own History endpoint calls, so a plugin that showed `diff_summary` moves to this one call
+    /// and reads the same, for an entry written now and for one an older version wrote (which has
+    /// no field list, so it reads "changed this brand").
+    ///
+    /// `model_label` is the model's singular label as the caller names it ("Brand"). Field labels
+    /// come from the model as it is declared; an action reads as its key read as a label
+    /// (`mark_active` is "Mark active") unless the admin's own History, which knows the action's
+    /// configured label, is the caller.
+    pub fn description(&self, model_label: &str) -> String {
+        crate::api::history::Words::standalone(model_label, &self.model)
+            .sentence(&self.action, &self.diff_summary)
+    }
 }
 
 impl From<AdminAuditLog> for AuditEntry {

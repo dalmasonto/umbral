@@ -49,7 +49,7 @@ struct E2eNote {
 
 /// Audited parent of [`E2eLine`].
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
-#[umbral(table = "e2eorder", audited)]
+#[umbral(table = "e2eorder", audited, display = "Order")]
 struct E2eOrder {
     id: i64,
     #[umbral(max_length = 20)]
@@ -58,7 +58,7 @@ struct E2eOrder {
 
 /// Audited inline child, edited on its parent.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
-#[umbral(table = "e2eline", audited)]
+#[umbral(table = "e2eline", audited, display = "Line")]
 struct E2eLine {
     id: i64,
     parent: ForeignKey<E2eOrder>,
@@ -69,13 +69,29 @@ struct E2eLine {
 
 /// Audited, with a secret column the admin sets through the record's `password` key.
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
-#[umbral(table = "e2eaccount", audited)]
+#[umbral(table = "e2eaccount", audited, display = "Account")]
 struct E2eAccount {
     id: i64,
     #[umbral(max_length = 40)]
     name: String,
     #[umbral(secret)]
     pw: String,
+}
+
+/// Audited, with its columns declared in an order that is NOT alphabetical, so
+/// "in the model's order" and "in the order the stored JSON is read" differ.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "e2eticket", audited)]
+struct E2eTicket {
+    id: i64,
+    #[umbral(max_length = 40)]
+    subject: String,
+    #[umbral(max_length = 20)]
+    status: String,
+    #[umbral(max_length = 40)]
+    assignee: String,
+    #[umbral(max_length = 80)]
+    body: String,
 }
 
 struct Fixture {
@@ -108,6 +124,7 @@ async fn boot() -> &'static Fixture {
             .model::<E2eOrder>()
             .model::<E2eLine>()
             .model::<E2eAccount>()
+            .model::<E2eTicket>()
             .build()
             .expect("App::build");
 
@@ -276,6 +293,77 @@ async fn an_update_is_recorded_against_the_person_who_made_it_not_the_creator() 
         json!([{ "field": "title", "label": "Title", "before": "before", "after": "after" }]),
         "{detail}"
     );
+}
+
+/// The fields of one event, as the list names them and as the detail shows them,
+/// are in the order the model declares its columns, whatever order they are stored in.
+#[tokio::test]
+async fn an_events_fields_come_in_the_models_order_in_the_list_and_in_the_detail() {
+    let f = boot().await;
+    let (_, id) = create_as(
+        &f.alice,
+        "e2eticket",
+        json!({ "subject": "s", "status": "open", "assignee": "a", "body": "b" }),
+    )
+    .await;
+    let r = patch_as(
+        &f.bob,
+        "e2eticket",
+        id,
+        json!({ "subject": "s2", "status": "closed", "assignee": "a2", "body": "b2" }),
+    )
+    .await;
+    assert_eq!(r.status.as_u16(), 200, "{}", r.raw);
+
+    let events = history("e2eticket", id).await;
+    assert_eq!(actions(&events), vec!["create", "update"], "{events:?}");
+    for event in &events {
+        let action = event["action"].as_str().expect("action");
+        // A create records every column, the key first; an update records the ones it changed.
+        let (declared, labels) = if action == "create" {
+            (
+                json!(["id", "subject", "status", "assignee", "body"]),
+                json!(["ID", "Subject", "Status", "Assignee", "Body"]),
+            )
+        } else {
+            (
+                json!(["subject", "status", "assignee", "body"]),
+                json!(["Subject", "Status", "Assignee", "Body"]),
+            )
+        };
+        assert_eq!(event["fields"], declared, "{action} list: {event}");
+        assert_eq!(event["field_labels"], labels, "{action} list: {event}");
+
+        let detail = event_detail(event).await;
+        let in_detail: Vec<&Value> = detail["changes"]
+            .as_array()
+            .expect("changes")
+            .iter()
+            .map(|c| &c["field"])
+            .collect();
+        assert_eq!(
+            json!(in_detail),
+            declared,
+            "{action} detail names them in the same order: {detail}"
+        );
+        assert_eq!(detail["fields"], declared, "{action} detail: {detail}");
+    }
+}
+
+/// An event made in the admin is "Admin" to a person; the tag the filter takes
+/// is still the stored `admin`.
+#[tokio::test]
+async fn an_event_made_in_the_admin_says_it_came_from_admin_in_words() {
+    let f = boot().await;
+    let (_, id) = create_as(&f.alice, "e2enote", json!({ "title": "sourced" })).await;
+    let events = history("e2enote", id).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["source"], "admin", "{}", events[0]);
+    assert_eq!(events[0]["source_label"], "Admin", "{}", events[0]);
+
+    let detail = event_detail(&events[0]).await;
+    assert_eq!(detail["source"], "admin", "{detail}");
+    assert_eq!(detail["source_label"], "Admin", "{detail}");
 }
 
 #[tokio::test]
@@ -465,5 +553,93 @@ async fn a_password_change_is_recorded_as_changed_and_the_hash_is_never_shown() 
     assert!(
         !raw.contains(&stored),
         "the hash is in the audit log: {raw}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// What a record's History says (HS1)
+// ---------------------------------------------------------------------------
+
+/// The sentences of a record's own History, newest first.
+async fn sheet_history(table: &str, id: i64) -> Vec<String> {
+    let f = boot().await;
+    let r = f
+        .alice
+        .get(
+            &f.router,
+            &format!("/admin/api/models/{table}/{id}/history"),
+        )
+        .await;
+    assert_eq!(r.status.as_u16(), 200, "history: {}", r.raw);
+    r.body["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|e| e["summary"].as_str().expect("summary").to_string())
+        .collect()
+}
+
+/// Fields and inline rows saved together are one list, in words, with no counts and no
+/// `inlines ... +1 ~0 -0` notation.
+#[tokio::test]
+async fn a_save_of_fields_and_inline_rows_reads_as_one_list_of_what_changed() {
+    let f = boot().await;
+    let (_, order) = create_as(
+        &f.alice,
+        "e2eorder",
+        json!({ "number": "H-1", "inlines": { "e2eline": [{ "sku": "X1", "qty": 1 }] } }),
+    )
+    .await;
+
+    let inline_only = patch_as(
+        &f.alice,
+        "e2eorder",
+        order,
+        json!({ "inlines": { "e2eline": [{ "sku": "X2", "qty": 2 }] } }),
+    )
+    .await;
+    assert_eq!(inline_only.status.as_u16(), 200, "{}", inline_only.raw);
+    let both = patch_as(
+        &f.alice,
+        "e2eorder",
+        order,
+        json!({ "number": "H-2", "inlines": { "e2eline": [{ "sku": "X3", "qty": 3 }] } }),
+    )
+    .await;
+    assert_eq!(both.status.as_u16(), 200, "{}", both.raw);
+
+    assert_eq!(
+        sheet_history("e2eorder", order).await,
+        [
+            "changed number and lines",
+            "changed lines",
+            "created this order"
+        ]
+    );
+}
+
+/// A password change says THAT the password changed, as a change like any other.
+#[tokio::test]
+async fn a_password_change_reads_as_changing_the_password() {
+    let f = boot().await;
+    let account: i64 =
+        sqlx::query("INSERT INTO e2eaccount (name, pw) VALUES ('hist-svc', 'placeholder')")
+            .execute(&umbral::db::pool())
+            .await
+            .expect("seed account")
+            .last_insert_rowid();
+
+    let changed = patch_as(
+        &f.alice,
+        "e2eaccount",
+        account,
+        json!({ "password": NEW_PASSWORD, "password_confirm": NEW_PASSWORD }),
+    )
+    .await;
+    assert_eq!(changed.status.as_u16(), 200, "{}", changed.raw);
+
+    assert_eq!(
+        sheet_history("e2eaccount", account).await,
+        ["changed password"]
     );
 }

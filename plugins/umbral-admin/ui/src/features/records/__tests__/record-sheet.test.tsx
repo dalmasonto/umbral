@@ -134,13 +134,25 @@ describe("previewing a record", () => {
       expect(rowLink()).not.toBe(old);
     });
 
-    it("a record opened from a pasted link has no row that opened it: focus is not sent anywhere", async () => {
+    it("a record opened from a link on another screen has no row that opened it: focus goes to the record's own row on the list behind", async () => {
+      // Designer, 2026-12-24: the actor's name in the audit list opens the user's sheet; on close focus fell to <body>. There is no opener to
+      // return to (it was on another screen), so the page the sheet was over takes it: the row for the same record.
       renderApp({ api: recordServer(), entries: ["/staff/app/models/post?record=1"] });
       await sheet();
       await userEvent.keyboard("{Escape}");
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-      // Not on the row, and not on any other link either: with no opener the code does not choose a place, so focus is the page's own.
-      await waitFor(() => expect(document.activeElement).toBe(document.body));
+      await waitFor(() => expect(rowLink()).toHaveFocus());
+    });
+
+    it("and to the page heading when that record is not on the page behind", async () => {
+      const api = recordServer();
+      api.handlers["GET /staff/api/models/post/99"] = () => json(200, recordDoc({ label: "Far away", record: { id: 99, title: "Far away", status: "draft", views: 0, author: null, published_at: null } }));
+      api.handlers["GET /staff/api/models/post/99/history"] = () => json(200, { table: "post", id: "99", entries: [], page: { page: 1, page_size: 5, total: 0, total_pages: 1 } });
+      renderApp({ api, entries: ["/staff/app/models/post?record=99"] });
+      await sheet();
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: /Posts/ })).toHaveFocus());
     });
   });
 
@@ -176,11 +188,20 @@ describe("previewing a record", () => {
     expect(gone.queryByRole("link", { name: "Search the audit log" })).not.toBeInTheDocument();
     first.unmount();
 
-    const audited = recordServer();
+    const audited = recordServer({ schema: modelSchema({ label_singular: "Post", audited: true }) });
     audited.handlers[`GET ${DOC}`] = () => envelope(404, "not_found", "No such post.");
     audited.handlers["GET /staff/api/bootstrap"] = () => json(200, bootstrapPayload({ capabilities: { audit_log: true, system: false } }));
     renderApp({ api: audited, entries: ["/staff/app/models/post?record=1"] });
     expect(await within(await sheet()).findByRole("link", { name: "Search the audit log" })).toHaveAttribute("href", "/staff/app/system/audit?model=post&row=1");
+    cleanup();
+
+    // A model that is not audited has nothing in the audit store to search: no link, even for someone who may read it.
+    const unaudited = recordServer();
+    unaudited.handlers[`GET ${DOC}`] = () => envelope(404, "not_found", "No such post.");
+    unaudited.handlers["GET /staff/api/bootstrap"] = () => json(200, bootstrapPayload({ capabilities: { audit_log: true, system: false } }));
+    renderApp({ api: unaudited, entries: ["/staff/app/models/post?record=1"] });
+    expect(await within(await sheet()).findByText("This post doesn't exist")).toBeInTheDocument();
+    expect(within(await sheet()).queryByRole("link", { name: "Search the audit log" })).not.toBeInTheDocument();
     cleanup();
 
     const hidden = recordServer();

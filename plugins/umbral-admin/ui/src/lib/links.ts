@@ -72,9 +72,10 @@ export function parseSheetState(search: URLSearchParams): SheetState | null {
 export type EntityRef =
   /**
    * `target` comes from the server: `"audit"` leads to the audit log, since that table is not a generic model. `"none"`
-   * has nowhere to lead: `EntityLink` draws its name as plain text, and `entityPath` is never asked for it.
+   * has nowhere to lead: `EntityLink` draws its name as plain text, and `entityPath` is never asked for it. `note` is the server's sentence saying
+   * where such a table's content lives (`target_note`); `EntityLink` draws it as given and never writes one itself.
    */
-  | { kind: "model"; table: string; target?: ModelTarget | undefined }
+  | { kind: "model"; table: string; target?: ModelTarget | undefined; note?: string | undefined }
   | { kind: "record"; table: string; id: string | number; mode?: "preview" | "edit"; target?: ModelTarget | undefined }
   | { kind: "view"; path: string };
 

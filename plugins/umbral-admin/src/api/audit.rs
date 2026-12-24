@@ -36,23 +36,18 @@ use umbral::orm::{DynQuerySet, Model, SearchMatch, typed_timestamp_window};
 use umbral::routes::RouteSpec;
 use umbral::web::{HeaderMap, Json};
 
-use super::catalog::target_of;
+use super::catalog::{add_target_note, target_of};
 use super::error::ApiError;
 use super::window::{Window, parse_window};
 use super::{gate, labels};
 use crate::AdminState;
 use crate::discovery::{discover_models, find_model, pk_column};
 use crate::pagination::Pagination;
-use crate::permcheck::{AdminPerms, can_read_audit_log, viewer_codenames};
+use crate::permcheck::{AdminPerms, can_read_audit_log, viewable_tables, viewer_codenames};
 use crate::rows::effective_search_fields_owned;
 
 const DEFAULT_PAGE_SIZE: usize = 25;
 const MAX_PAGE_SIZE: usize = 200;
-
-/// Which of a set of primary keys still exist in a table, each with the label
-/// the record would show (when one can be derived). `None` when the lookup
-/// could not be made, so a caller can say "unknown" instead of guessing.
-type Existing = Option<HashMap<String, Option<String>>>;
 
 /// Mount the audit endpoints under `<base>/api/`.
 pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState> {
@@ -111,13 +106,10 @@ async fn authorize(headers: &HeaderMap) -> Result<Option<Reader>, ApiError> {
             "You do not have permission to view the audit trail.",
         ));
     }
-    let visible = codenames.as_ref().map(|held| {
-        discover_models()
-            .into_iter()
-            .filter(|(owner, meta)| AdminPerms::for_viewer(Some(held), owner, &meta.table).can_view)
-            .map(|(_, meta)| meta.table)
-            .collect::<HashSet<String>>()
-    });
+    // The one definition of which tables this viewer may see into, shared with the
+    // dashboard's audit widgets so a count there never includes an event this
+    // endpoint would refuse to list.
+    let visible = viewable_tables(codenames.as_ref());
     Ok(Some(Reader {
         codenames,
         audit,
@@ -515,9 +507,26 @@ struct Context {
     /// `table -> (pk -> label)` for the records that still exist. `None` for a
     /// table whose lookup failed (existence is then reported as unknown, never
     /// guessed), and no entry for a model that no longer exists.
-    records: HashMap<String, Existing>,
+    records: HashMap<String, labels::RecordLabels>,
     /// `user id -> username` for the actors the viewer may name.
     actors: HashMap<String, Option<String>>,
+    /// `source tag -> how a person reads it`, for the sources this page's events carry.
+    source_labels: HashMap<String, String>,
+}
+
+/// Where an event came from, in words. `source` is the tag the writer recorded
+/// (`"admin"` for the admin's own writes, whatever a program passed to
+/// `with_audit_source` otherwise). A tag that names an installed plugin is read as
+/// that plugin is everywhere else in the admin, by the title it gives itself; any
+/// other tag is a label built the way a field's is (`"nightly_job"` is "Nightly job").
+fn source_label(installed: &[umbral::plugin::PluginInfo], source: &str) -> String {
+    installed
+        .iter()
+        .find(|plugin| plugin.name == source)
+        .map_or_else(
+            || labels::sentence_case(source),
+            |plugin| plugin.title.clone(),
+        )
 }
 
 impl Context {
@@ -548,7 +557,7 @@ impl Context {
                 continue;
             }
             let ids: Vec<String> = ids.into_iter().collect();
-            records.insert(table, existing(meta, &ids).await);
+            records.insert(table, labels::existing_labels(meta, &ids).await);
         }
 
         // Actors are named only if the viewer may view users.
@@ -559,7 +568,9 @@ impl Context {
                 AdminPerms::for_viewer(reader.codenames.as_ref(), &plugin, user_table).can_view;
             if may_view_users && !actor_ids.is_empty() {
                 let ids: Vec<String> = actor_ids.into_iter().collect();
-                actors = existing(&user_meta, &ids).await.unwrap_or_default();
+                actors = labels::existing_labels(&user_meta, &ids)
+                    .await
+                    .unwrap_or_default();
             }
         }
 
@@ -569,39 +580,26 @@ impl Context {
             .map(|meta| (meta.table.clone(), state.registry.label_for(meta)))
             .collect();
 
+        // One lookup of the installed plugins for the page, one label per distinct source.
+        let installed = umbral::migrate::plugin_info();
+        let source_labels = rows
+            .iter()
+            .filter_map(|row| text_opt(row, "source"))
+            .filter(|source| !source.is_empty())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|source| {
+                let label = source_label(&installed, &source);
+                (source, label)
+            })
+            .collect();
+
         Self {
             model_labels,
             metas,
             records,
             actors,
-        }
-    }
-}
-
-/// `pk -> label` for those of `ids` that exist in `meta`'s table (a row whose
-/// label cannot be derived maps to `None`), or `None` when the lookup failed.
-async fn existing(meta: &ModelMeta, ids: &[String]) -> Existing {
-    let pk = pk_column(meta)?;
-    let found = DynQuerySet::for_meta(meta)
-        .filter_in_strings(&pk.name, ids)
-        .fetch_as_json()
-        .await;
-    match found {
-        Ok(rows) => Some(
-            rows.iter()
-                .filter_map(|row| {
-                    let key = row.get(&pk.name).and_then(labels::value_key)?;
-                    Some((key, labels::label_for_row(meta, row)))
-                })
-                .collect(),
-        ),
-        Err(e) => {
-            tracing::warn!(
-                table = %meta.table,
-                error = %e,
-                "umbral-admin: api audit: record lookup failed"
-            );
-            None
+            source_labels,
         }
     }
 }
@@ -664,7 +662,9 @@ fn shape(row: &Map<String, Value>, ctx: &Context, with_changes: bool) -> Value {
             "label": label,
             "exists": exists,
         },
+        // The tag as recorded (what the `source` filter takes), and how a person reads it.
         "source": row.get("source").cloned().unwrap_or(Value::Null),
+        "source_label": text_opt(row, "source").and_then(|source| ctx.source_labels.get(&source).cloned()),
         "scope": row.get("scope").cloned().unwrap_or(Value::Null),
         "erased": erased,
         "after_unavailable": after_unavailable,
@@ -672,6 +672,8 @@ fn shape(row: &Map<String, Value>, ctx: &Context, with_changes: bool) -> Value {
         // The same fields, in the same order, as a person reads them.
         "field_labels": changes.iter().map(Change::label).collect::<Vec<_>>(),
     });
+    // Only the model carries it: a record of a table with no screen draws no caption.
+    add_target_note(&mut event["model"], "target_note", &table);
     if with_changes {
         event["changes"] = json!(changes.iter().map(Change::json).collect::<Vec<_>>());
     }
@@ -819,7 +821,7 @@ fn parse_changes(raw: Option<&Value>, meta: Option<&ModelMeta>) -> Parsed {
         };
     }
     let after_unavailable = map.get("_after_unavailable") == Some(&Value::Bool(true));
-    let changes = map
+    let mut changes: Vec<Change> = map
         .iter()
         // Event metadata, whatever its value: never a field.
         .filter(|(key, _)| key.as_str() != "_after_unavailable")
@@ -845,11 +847,24 @@ fn parse_changes(raw: Option<&Value>, meta: Option<&ModelMeta>) -> Parsed {
             }
         })
         .collect();
+    // The stored object is read in key order, which is alphabetical and nobody's
+    // order. A person reads the fields as the model declares them, the order its own
+    // form and list show them in. The sort is stable, so the columns the model no
+    // longer has (or every column, when the model is gone) follow the ones it has, in
+    // the order they were stored.
+    changes.sort_by_key(|change| declared_position(meta, change.field()));
     Parsed {
         erased: false,
         after_unavailable,
         changes,
     }
+}
+
+/// Where `meta` declares the column `field`; a column it does not have sorts after
+/// every column it does.
+fn declared_position(meta: Option<&ModelMeta>, field: &str) -> usize {
+    meta.and_then(|m| m.fields.iter().position(|c| c.name == field))
+        .unwrap_or(usize::MAX)
 }
 
 #[cfg(test)]
@@ -1063,7 +1078,8 @@ mod tests {
         let names: Vec<&str> = parsed.changes.iter().map(Change::field).collect();
         assert_eq!(
             names,
-            vec!["api_key", "title"],
+            // In the model's order (`title` is declared before `api_key`).
+            vec!["title", "api_key"],
             "no `_after_unavailable` field"
         );
     }
@@ -1139,6 +1155,88 @@ mod tests {
             parsed.changes[0].json(),
             json!({ "field": "title", "label": "Title", "before": "a", "after": "b" })
         );
+    }
+
+    fn field_order(changes: &[Change]) -> Vec<&str> {
+        changes.iter().map(Change::field).collect()
+    }
+
+    /// The stored JSON is read in key order (alphabetical), which is nobody's order:
+    /// a person reads the fields in the order the model declares them, the order
+    /// its own form and list show them in.
+    #[test]
+    fn the_changes_follow_the_order_the_model_declares_its_fields() {
+        let parsed = parse_changes(Some(&stored()), Some(&model()));
+        assert_eq!(
+            field_order(&parsed.changes),
+            [
+                "title",
+                "api_key",
+                "internal_note",
+                "password_hash",
+                "ssn",
+                "nickname",
+                // The model no longer has this column: after every column it has.
+                "dropped_column",
+            ]
+        );
+    }
+
+    /// The order is a property of the model's declaration, so a withheld field
+    /// (which is listed, without its values) sits where it is declared, not at the
+    /// end.
+    #[test]
+    fn a_withheld_field_keeps_its_declared_place() {
+        let parsed = parse_changes(Some(&stored()), Some(&model()));
+        let secret = parsed
+            .changes
+            .iter()
+            .position(|c| c.field() == "api_key")
+            .expect("api_key");
+        let title = parsed
+            .changes
+            .iter()
+            .position(|c| c.field() == "title")
+            .expect("title");
+        assert!(matches!(parsed.changes[secret], Change::Withheld { .. }));
+        assert_eq!(
+            (title, secret),
+            (0, 1),
+            "{:?}",
+            field_order(&parsed.changes)
+        );
+    }
+
+    /// Columns the model has no longer (or a model that is gone) have no declared
+    /// place, so they keep the order they were stored in rather than being shuffled.
+    #[test]
+    fn columns_the_model_does_not_know_keep_their_stored_order() {
+        let raw = json!({
+            "zebra": { "from": 1, "to": 2 },
+            "title": { "from": "a", "to": "b" },
+            "apple": { "from": 1, "to": 2 },
+        });
+        let known = parse_changes(Some(&raw), Some(&model())).changes;
+        assert_eq!(field_order(&known), ["title", "apple", "zebra"]);
+        let gone = parse_changes(Some(&raw), None).changes;
+        assert_eq!(field_order(&gone), ["apple", "title", "zebra"]);
+    }
+
+    /// An event says where it came from in words: an installed plugin by the title
+    /// it gives itself, anything else (a tag a program chose, such as `"cli"`) as a
+    /// label built the way a field's is.
+    #[test]
+    fn a_source_is_named_by_its_plugins_title_else_as_a_label() {
+        use umbral::plugin::PluginInfo;
+        let installed = [
+            PluginInfo::new("admin"),
+            PluginInfo::new("storage").title("File storage"),
+        ];
+        assert_eq!(source_label(&installed, "admin"), "Admin");
+        assert_eq!(source_label(&installed, "storage"), "File storage");
+        assert_eq!(source_label(&installed, "api"), "API");
+        assert_eq!(source_label(&installed, "nightly_job"), "Nightly job");
+        assert_eq!(source_label(&[], "admin"), "Admin");
     }
 
     fn query_params(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -1282,5 +1380,52 @@ mod tests {
         assert_eq!(paging(&p(&[("page_size", "0")])), (1, 1));
         assert_eq!(paging(&p(&[("page", "3"), ("page_size", "10")])), (3, 10));
         assert_eq!(paging(&p(&[("page", "x")])), (1, DEFAULT_PAGE_SIZE));
+    }
+
+    /// The list's rows and the entry are shaped by the same function, so one test covers
+    /// both: an event on a table with no screen says why on its `model`, in that table's own
+    /// words, and nowhere else (a record of such a table draws no caption).
+    #[test]
+    fn an_event_on_a_table_with_no_screen_says_why_on_its_model_only() {
+        let ctx = Context {
+            model_labels: HashMap::new(),
+            metas: HashMap::new(),
+            records: HashMap::new(),
+            actors: HashMap::new(),
+            source_labels: HashMap::new(),
+        };
+        let event_on = |table: &str, with_changes: bool| {
+            let row: Map<String, Value> = serde_json::from_value(json!({
+                "id": 1,
+                "at": "2026-12-24T08:00:00Z",
+                "action": "update",
+                "table_name": table,
+                "row_pk": "1",
+            }))
+            .expect("a row");
+            shape(&row, &ctx, with_changes)
+        };
+
+        for with_changes in [false, true] {
+            let prefs = event_on("admin_user_pref", with_changes);
+            assert_eq!(prefs["model"]["target"], "none");
+            let note = prefs["model"]["target_note"].as_str().expect("a note");
+            assert!(note.starts_with("Each person's own"), "{note}");
+            assert!(prefs["record"].get("target_note").is_none(), "{prefs}");
+
+            let history = event_on("admin_audit_log", with_changes);
+            assert_eq!(
+                history["model"]["target_note"],
+                "Read through each record's History."
+            );
+            assert_ne!(
+                history["model"]["target_note"],
+                prefs["model"]["target_note"]
+            );
+
+            let ordinary = event_on("post", with_changes);
+            assert_eq!(ordinary["model"]["target"], "model");
+            assert!(ordinary["model"].get("target_note").is_none(), "{ordinary}");
+        }
     }
 }

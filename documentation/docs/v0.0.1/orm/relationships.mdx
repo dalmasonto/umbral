@@ -289,7 +289,7 @@ This is the right shape for `request.user.profile.avatar`-style flows in Rust: o
 
 ### Unique-constraint violations in the admin
 
-Trying to create a second `Profile` for a user who already has one trips the UNIQUE constraint. The admin surfaces this as **"A record with this `user` already exists."** rather than a generic "database error". The column name comes from the parser in `umbral-admin/src/util.rs::parse_unique_violation_column`, which handles both SQLite (`UNIQUE constraint failed: profile.user`) and Postgres (`Key (user)=(7) already exists.`) message formats.
+Trying to create a second `Profile` for a user who already has one trips the UNIQUE constraint. The admin surfaces this as **"Another record already has this value."** under the `user` field rather than a generic "database error". The field it sits under is the column that `umbral-admin/src/util.rs::parse_unique_violation_column` finds in the database error; it handles both SQLite (`UNIQUE constraint failed: profile.user`) and Postgres (`Key (user)=(7) already exists.`) message formats.
 
 ## Identifying relations: a foreign key that *is* the primary key
 

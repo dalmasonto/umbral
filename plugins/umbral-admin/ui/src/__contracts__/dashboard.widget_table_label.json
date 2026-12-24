@@ -1,0 +1,34 @@
+{
+  "body": {
+    "exportable": true,
+    "filters": [],
+    "key": "table_label",
+    "kind": "table",
+    "payload": {
+      "columns": [
+        {
+          "key": "username",
+          "kind": "text",
+          "label": "User"
+        },
+        {
+          "key": "joined",
+          "kind": "date",
+          "label": "Joined"
+        }
+      ],
+      "kind": "table",
+      "rows": [
+        {
+          "joined": "<timestamp>",
+          "username": "ada"
+        }
+      ],
+      "view_all_label": "View all users",
+      "view_all_url": "/admin/models/auth_user"
+    },
+    "title": "table_label"
+  },
+  "request": "GET /admin/api/dashboard/widgets/table_label/data",
+  "status": 200
+}

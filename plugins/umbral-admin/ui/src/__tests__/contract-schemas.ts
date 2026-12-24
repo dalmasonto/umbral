@@ -20,6 +20,8 @@ import type {
   CardPayload,
   FeedPayload,
   FileDescriptor,
+  FileInvalid,
+  FileLink,
   LinePayload,
   RadialPayload,
   TableColumn,
@@ -82,6 +84,27 @@ import { any, arr, bool, dict, either, lit, members, nul, nullable, num, obj, st
 const recordId = either(str, num);
 const page = obj<{ page: number; page_size: number; total: number; total_pages: number }>({ page: num, page_size: num, total: num, total_pages: num });
 const target = members<ModelTarget>({ model: true, audit: true, none: true });
+
+/**
+ * `note` is present exactly when `tag` is `"none"`, and then it is a sentence: a table with no screen says where its content lives, and no other
+ * table carries a note (a server that forgets one, or sends one beside "model", is a problem).
+ */
+const notedWhenNone =
+  (tag: string, note: string): Check =>
+  (value, path, out) => {
+    const record = value as Record<string, unknown>;
+    if (typeof record !== "object" || record === null) return;
+    const none = record[tag] === "none";
+    if (none && !(note in record)) out.push(`${path}.${note}: missing (${tag} is "none", so the SPA has nothing to say about where its content lives)`);
+    if (!none && note in record) out.push(`${path}.${note}: present beside ${tag} ${JSON.stringify(record[tag] ?? null)}: only a "none" table has one`);
+    if (note in record && !(typeof record[note] === "string" && /\S.*\.$/.test(record[note] as string))) out.push(`${path}.${note}: expected a sentence ending in a full stop, got ${JSON.stringify(record[note])}`);
+  };
+/** Both checks, in order. */
+const allOf =
+  (...checks: Check[]): Check =>
+  (value, path, out) => {
+    for (const check of checks) check(value, path, out);
+  };
 
 // ---- the error envelope (every non-2xx answer) ---------------------------------------------------------------
 
@@ -177,6 +200,7 @@ const schemaField = obj<SchemaField>(
     write_only: bool,
     max_size: nullable(num),
     accept: nullable(arr(str)),
+    takes_link: bool,
   },
   ["write_only", "max_size", "accept"],
 );
@@ -211,6 +235,7 @@ export const modelSchema: Check = obj<ModelSchema>(
     searchable: bool,
     perms: modelPerms,
     password_field: nullable(str),
+    audited: bool,
     fields: arr(schemaField),
     list: obj<ModelSchema["list"]>({ display: arr(str), filters: arr(str), search_fields: arr(str), ordering: arr(str), per_page: num, inline_edit: arr(str), column_widths: dict(str) }),
     actions: arr(
@@ -301,6 +326,41 @@ export const recordDocWithFiles =
     recordDoc(value, path, out);
     const record = (value as { record?: Record<string, unknown> } | null)?.record;
     for (const column of columns) fileDescriptor(record?.[column], `${path}.record.${column}`, out);
+  };
+
+export const fileLink: Check = obj<FileLink>({ kind: lit("link"), url: str, host: str });
+export const fileInvalid: Check = obj<FileInvalid>({ kind: lit("invalid"), value: str });
+
+/**
+ * What a file or image column reads as (`#1719`): null, a stored file (no `kind`, it has a `key`), a link (`kind: "link"`), or a value that is
+ * neither (`kind: "invalid"`). A `kind` nobody listed is a problem, as is a descriptor carrying one.
+ */
+export const fileValue: Check = (value, path, out) => {
+  if (value === null) return;
+  const kind = typeof value === "object" && !Array.isArray(value) ? (value as { kind?: unknown }).kind : undefined;
+  if (kind === "link") return fileLink(value, path, out);
+  if (kind === "invalid") return fileInvalid(value, path, out);
+  if (kind === undefined && typeof value === "object" && !Array.isArray(value)) return fileDescriptor(value, path, out);
+  out.push(`${path}: expected null, a stored file, a link or an invalid value, got ${JSON.stringify(value)?.slice(0, 80)}`);
+};
+
+/** `recordDocWithFiles`, for columns that may also hold a link or a value that is neither (`fileValue`). */
+export const recordDocWithFileValues =
+  (...columns: string[]): Check =>
+  (value, path, out) => {
+    recordDoc(value, path, out);
+    const record = (value as { record?: Record<string, unknown> } | null)?.record;
+    for (const column of columns) fileValue(record?.[column], `${path}.record.${column}`, out);
+  };
+
+/** A record whose inline rows carry a file column: every row's value is held to `fileValue`, by the child's table and the column's name. */
+export const recordDocWithInlineFiles =
+  (model: string, column: string): Check =>
+  (value, path, out) => {
+    recordDoc(value, path, out);
+    const spec = (value as { inlines?: Array<{ model?: string; rows?: Array<Record<string, unknown>> }> } | null)?.inlines?.find((inline) => inline.model === model);
+    if (!spec) return void out.push(`${path}: no inline for ${model}`);
+    (spec.rows ?? []).forEach((row, index) => fileValue(row[column], `${path}.inlines.${model}.rows[${index}].${column}`, out));
   };
 
 export const prefs: Check = obj<Prefs>({ theme: lit("light", "dark", "system"), density: lit("comfortable", "compact"), sidebar_collapsed: bool, hidden_columns: dict(arr(str)) });
@@ -447,7 +507,10 @@ export { nul };
 
 // ---- the audit log -------------------------------------------------------------------------------------------
 
-const modelRefOf = obj<{ table: string; label: string; target?: ModelTarget }>({ table: str, label: str, target }, ["target"]);
+const modelRefOf = allOf(
+  obj<{ table: string; label: string; target?: ModelTarget; target_note?: string }>({ table: str, label: str, target, target_note: str }, ["target", "target_note"]),
+  notedWhenNone("target", "target_note"),
+);
 const auditRecord = obj<AuditRow["record"]>({ table: str, id: recordId, label: nullable(str), exists: nullable(bool), target }, ["target"]);
 
 const auditRowShape = {
@@ -458,6 +521,7 @@ const auditRowShape = {
   model: modelRefOf,
   record: auditRecord,
   source: nullable(str),
+  source_label: nullable(str),
   scope: nullable(str),
   erased: bool,
   after_unavailable: bool,
@@ -489,7 +553,12 @@ export const systemPlugins: Check = obj<PluginsPayload>({
       title: str,
       order: num,
       depends_on: arr(str),
-      models: arr(obj<{ table: string; label: string; target?: ModelTarget }>({ table: str, label: str, target }, ["target"])),
+      models: arr(
+        allOf(
+          obj<{ table: string; label: string; target?: ModelTarget; target_note?: string }>({ table: str, label: str, target, target_note: str }, ["target", "target_note"]),
+          notedWhenNone("target", "target_note"),
+        ),
+      ),
       commands: arr(obj<{ name: string; about: string }>({ name: str, about: str })),
       migrations: nullable(obj<{ counts: MigrationCounts; entries: Array<{ name: string; status: MigrationStatus }> }>({ counts: migrationCounts, entries: migrationEntries })),
     }),
@@ -522,21 +591,30 @@ export const systemDatabases: Check = obj<DatabasesPayload>({
 
 export const schemaGraph: Check = obj<SchemaGraph>({
   nodes: arr(
-    obj<SchemaGraph["nodes"][number]>({ table: str, label: str, plugin: str, database: str, view: bool, primary_key: str, target }, ["target"]),
+    allOf(
+      obj<SchemaGraph["nodes"][number]>({ table: str, label: str, plugin: str, database: str, view: bool, primary_key: str, target, target_note: str }, ["target", "target_note"]),
+      notedWhenNone("target", "target_note"),
+    ),
   ),
   edges: arr(
-    obj<SchemaGraph["edges"][number]>(
-      {
-        from: str,
-        from_target: target,
-        field: str,
-        to: str,
-        to_target: target,
-        kind: lit("fk", "o2o", "m2m"),
-        nullable: nullable(bool),
-        on_delete: nullable(lit("no_action", "cascade", "restrict", "set_null")),
-      },
-      ["from_target", "to_target"],
+    allOf(
+      obj<SchemaGraph["edges"][number]>(
+        {
+          from: str,
+          from_target: target,
+          from_target_note: str,
+          field: str,
+          to: str,
+          to_target: target,
+          to_target_note: str,
+          kind: lit("fk", "o2o", "m2m"),
+          nullable: nullable(bool),
+          on_delete: nullable(lit("no_action", "cascade", "restrict", "set_null")),
+        },
+        ["from_target", "from_target_note", "to_target", "to_target_note"],
+      ),
+      notedWhenNone("from_target", "from_target_note"),
+      notedWhenNone("to_target", "to_target_note"),
     ),
   ),
 });
@@ -571,16 +649,20 @@ export const schemaModel: Check = obj<SchemaModel>({
 
 export const schemaViews: Check = obj<SchemaViews>({
   views: arr(
+    allOf(
     obj<SchemaViews["views"][number]>({
       table: str,
       target,
+      target_note: str,
       label: str,
       plugin: str,
       database: str,
       materialized: bool,
       definition: str,
       fields: arr(obj<{ name: string; type: string; nullable: boolean }>({ name: str, type: str, nullable: bool })),
-    }, ["target"]),
+    }, ["target", "target_note"]),
+    notedWhenNone("target", "target_note"),
+    ),
   ),
 });
 

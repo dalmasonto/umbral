@@ -52,7 +52,7 @@ mod dashboard;
 mod error;
 pub(crate) mod file_url;
 mod gate;
-mod history;
+pub(crate) mod history;
 mod inline_rows;
 pub(crate) mod labels;
 mod list;

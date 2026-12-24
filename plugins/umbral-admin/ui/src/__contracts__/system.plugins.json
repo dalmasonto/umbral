@@ -163,12 +163,14 @@
           {
             "label": "Audit logs",
             "table": "admin_audit_log",
-            "target": "none"
+            "target": "none",
+            "target_note": "Read through each record's History."
           },
           {
             "label": "User preferences",
             "table": "admin_user_pref",
-            "target": "model"
+            "target": "none",
+            "target_note": "Each person's own theme, sidebar, list and dashboard settings, saved as they use the admin."
           }
         ],
         "name": "admin",

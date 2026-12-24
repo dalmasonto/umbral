@@ -77,7 +77,8 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
         }
       }}
     >
-      <header className="flex items-start justify-between gap-3 border-b border-border px-6 py-4">
+      {/* On a phone the name has the whole row and the controls take a second one; from `sm` up they share it (the name was cut to "Mecha…" beside them at 390px). */}
+      <header className="flex flex-col gap-2 border-b border-border px-6 py-4 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
         <div className="min-w-0 space-y-0.5">
           <Heading>{title}</Heading>
           <Description>
@@ -148,7 +149,7 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
                     <Link to={paths.model(schema.table)}>Back to {inProse(schema.label)}</Link>
                   </Button>
                   {/* A deleted record's history is the usual next question; only offered to someone who may read the log. */}
-                  {capabilities.audit_log && id && (
+                  {capabilities.audit_log && schema.audited && id && (
                     <Button asChild variant="ghost" className="text-muted-foreground">
                       <Link to={auditForRecord(schema.table, id)}>Search the audit log</Link>
                     </Button>
@@ -193,7 +194,7 @@ function HistoryView({ schema, doc, nav }: { schema: ModelSchema; doc: RecordDoc
   return (
     <>
       <Body>
-        <HistoryPane table={schema.table} id={id} />
+        <HistoryPane table={schema.table} id={id} audited={schema.audited} />
       </Body>
       <footer className="flex items-center justify-between gap-3 border-t border-border bg-background px-6 py-3">
         <Button type="button" variant="outline" onClick={() => nav.toPreview(id)}>
@@ -209,7 +210,7 @@ function HistoryView({ schema, doc, nav }: { schema: ModelSchema; doc: RecordDoc
 
 function PreviewPane({ schema, doc, nav }: { schema: ModelSchema; doc: RecordDoc; nav: RecordNav }) {
   const id = String(doc.record[doc.pk]);
-  const actions = useRecordActions({ schema, id, subject: doc.label, onDeleted: nav.close });
+  const actions = useRecordActions({ schema, id, subject: doc.label, onDeleted: () => nav.deleted(id) });
   const custom = rowActionsFor(schema.actions, doc.row_actions).filter((action) => action.key !== "view" && action.key !== "edit");
   return (
     <>

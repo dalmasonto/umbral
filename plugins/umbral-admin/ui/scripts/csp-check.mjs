@@ -29,7 +29,7 @@ const BASE = "/admin";
 const CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 /** What the mock server answers for the current screen: whether the account's sidebar is collapsed (D8 measures the dashboard both ways). */
-const mock = { collapsed: false };
+const mock = { collapsed: false, /** Posts the screen has deleted: the list stops showing them, as a server that forgot them would. */ deleted: new Set() };
 const fixture = (name) => JSON.parse(readFileSync(join(CONTRACTS, `${name}.json`), "utf8")).body;
 
 /** A solid, opaque PNG of the given size and colour: a real file for the file input to be given, with a width and height a test can name. */
@@ -196,6 +196,10 @@ const chooseFile = (selector) => ({ choose: selector });
 const realClick = (selector) => ({ realClick: selector });
 /** A real key press, sent to whatever has focus (only Escape is mapped: the protocol wants its virtual key code). */
 const realKey = (key) => ({ realKey: key });
+/** A real mouse click on the first button or menu item whose text is exactly `text` (a Radix menu opens on a real pointer, and its items live outside the dialog). */
+const realClickText = (text) => ({ realClickText: text });
+/** Click the element, then type into it (the text is inserted as typed text is, into whatever the click focused). */
+const realType = (selector, text) => ({ realType: [selector, text] });
 const KEY_CODES = { Escape: 27 };
 /** No chart label reads "NaN", "undefined" or "Infinity": a formatter given the wrong kind of value (a number formatter on category names) prints that. */
 const NO_BROKEN_LABELS = `(() => [...document.querySelectorAll("svg text")].map((t) => t.textContent.trim()).filter((text) => /^(NaN|undefined|Infinity|-Infinity|null)$/.test(text)).slice(0, 3).map((text) => "a chart label reads " + JSON.stringify(text)))()`;
@@ -259,6 +263,30 @@ const FOCUS_BACK_ON_ROW = `(() => {
   const now = document.activeElement;
   if (now !== row) problems.push("focus is on " + (now ? now.tagName.toLowerCase() + (now.getAttribute("href") ? " " + now.getAttribute("href") : "") : "nothing") + ", not on the row link that opened the sheet");
   return problems;
+})()`;
+
+/**
+ * W2: a row deleted from its menu leaves the page with the control that held focus. Once the confirm dialog has finished leaving and the list has
+ * been drawn again, focus is on the name link of the row that took the deleted row's place, not on <body> (where Chrome puts it: the row's "⋯" and
+ * the dialog's disabled confirm button are both gone). Putting the focus code back to doing nothing turns this screen red.
+ */
+const FOCUS_AFTER_DELETE = `(() => {
+  const problems = [];
+  if (document.querySelector("[role=alertdialog]")) problems.push("the confirm dialog is still open");
+  if (document.querySelector("a[href$='?record=2']")) problems.push("the deleted row is still listed");
+  const next = document.querySelector("a[href$='?record=3']");
+  if (!next) return [...problems, "the row that took the deleted row's place (record 3) is not listed"];
+  const now = document.activeElement;
+  if (now !== next) problems.push("focus is on " + (now ? now.tagName.toLowerCase() + (now.getAttribute("href") ? " " + now.getAttribute("href") : "") + (now === document.body ? " (the page)" : "") : "nothing") + ", not on the row link that took the deleted row's place");
+  return problems;
+})()`;
+
+/** W3: a refused save puts focus on the first field the server refused (here Views), not on Save. */
+const FOCUS_ON_REFUSED_FIELD = `(() => {
+  const now = document.activeElement;
+  if (!now || now.getAttribute("aria-invalid") !== "true") return ["focus is on " + (now ? now.tagName.toLowerCase() + (now.getAttribute("type") ? "[" + now.getAttribute("type") + "]" : "") : "nothing") + ", not on the field the server refused"];
+  const label = (now.labels && now.labels[0] ? now.labels[0].textContent : "").trim();
+  return /^Views/.test(label) ? [] : ["focus is on the " + JSON.stringify(label) + " field, not on Views"];
 })()`;
 
 /**
@@ -401,6 +429,152 @@ const DASHBOARD_GRID_STEPS = `(() => {
   return problems;
 })()`;
 
+/**
+ * A saved link in the edit sheet (`#1719`): each link row stays inside itself and inside the sheet at a phone's width, its text is two spans (the start
+ * may shrink, the last 20 characters never are cut), and the anchor tells the other site nothing (`rel="noopener noreferrer"`). The page never scrolls sideways.
+ */
+const LINK_ROW_FITS = `(() => {
+  const problems = [];
+  const sheet = document.querySelector("[role=dialog]");
+  if (!sheet) return ["the sheet is not open"];
+  const rows = [...sheet.querySelectorAll("[role=group]")].filter((row) => row.querySelector("a[target=_blank]"));
+  if (rows.length < 2) return ["expected the two link rows (avatar and badge), found " + rows.length];
+  for (const row of rows) {
+    const name = row.getAttribute("aria-label");
+    const box = row.getBoundingClientRect();
+    if (row.scrollWidth > row.clientWidth + 1) problems.push(name + ": the row is wider than itself (" + row.scrollWidth + "px in " + row.clientWidth + "px)");
+    for (const control of row.querySelectorAll("button, a")) {
+      const r = control.getBoundingClientRect();
+      if (r.right > box.right + 1 || r.left < box.left - 1) problems.push(name + ": " + (control.textContent.trim() || "a control") + " is outside its row");
+    }
+    const link = row.querySelector("a[target=_blank]");
+    const [head, tail] = link.querySelectorAll("span");
+    if (!head || !tail) problems.push(name + ": the link text is not in two spans");
+    else if (tail.scrollWidth > tail.clientWidth + 1) problems.push(name + ": the last part of the link is cut");
+    if (link.getAttribute("rel") !== "noopener noreferrer") problems.push(name + ": the link's rel is " + JSON.stringify(link.getAttribute("rel")));
+    if (row.querySelector("img")) problems.push(name + ": a link is drawn as a picture");
+  }
+  const page = document.documentElement;
+  if (page.scrollWidth > page.clientWidth + 1) problems.push("the page scrolls sideways");
+  return problems;
+})()`;
+
+/** The link box is open with the focus in it (and not the form's own Cancel and Save are the only buttons left). */
+const LINK_BOX_OPEN = `(() => {
+  const box = document.querySelector("input[aria-label='Link to the file']");
+  if (!box) return ["the link box did not open"];
+  return document.activeElement === box ? [] : ["the link box is open but does not have the focus"];
+})()`;
+
+/** Escape in the link box puts the row back and does NOT close the sheet: a real key, which a Radix dialog listens for on the whole document. */
+const LINK_BOX_ESCAPE = `(() => {
+  const problems = [];
+  if (!document.querySelector("[role=dialog]")) problems.push("Escape in the link box closed the whole sheet");
+  if (document.querySelector("input[aria-label='Link to the file']")) problems.push("the link box is still open after Escape");
+  return problems;
+})()`;
+
+/** A value that is neither a file nor a link: text only. No anchor, no picture, and the reason under it. */
+const INVALID_VALUE_IS_TEXT = `(() => {
+  const sheet = document.querySelector("[role=dialog]");
+  if (!sheet) return ["the sheet is not open"];
+  const rows = [...sheet.querySelectorAll("[role=group]")].filter((row) => row.textContent.includes("Not a valid file or link."));
+  if (rows.length < 2) return ["expected both columns to hold a value that is neither a file nor a link, found " + rows.length];
+  return rows.flatMap((row) => (row.querySelector("a, img") ? [row.getAttribute("aria-label") + ": a value that is neither is an anchor or a picture"] : []));
+})()`;
+
+/**
+ * Schema v2's mapping card (Designer's pass, S1): the three headings sit in their own columns and the database switch can be
+ * clicked. A column span built at runtime is a class Tailwind never emitted, so the row collapsed into its left corner, "Rust"
+ * read "R…", and the TypeScript copy icon covered the SQLite button. Then (S3) the Columns table fits its card.
+ */
+const SCHEMA_MAPPING_DRAWN = `(() => {
+  const problems = [];
+  const mapping = document.querySelector("section[aria-label='Type mapping']");
+  if (!mapping) return ["no type mapping on the Schema screen"];
+  for (const name of ["PostgreSQL", "SQLite"]) {
+    const button = [...mapping.querySelectorAll("button[aria-pressed]")].find((b) => b.textContent.trim() === name && b.offsetParent !== null);
+    if (!button) { problems.push("no visible " + name + " switch"); continue; }
+    const box = button.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    if (!hit || !(button === hit || button.contains(hit))) problems.push("the " + name + " switch is covered at its centre by " + (hit?.getAttribute("aria-label") ?? hit?.tagName ?? "nothing"));
+  }
+  for (const title of ["Rust", "SQL", "TypeScript"]) {
+    const el = [...mapping.querySelectorAll("div.truncate")].find((d) => d.textContent.trim() === title && d.offsetParent !== null);
+    if (!el) problems.push("no visible '" + title + "' heading");
+    else if (el.scrollWidth > el.clientWidth + 1) problems.push("the '" + title + "' heading is cut to " + el.clientWidth + "px");
+  }
+  const columns = document.querySelector("table caption")?.closest("table")?.parentElement;
+  const wrapper = [...document.querySelectorAll("table")].find((t) => t.querySelector("caption")?.textContent.startsWith("Columns of"))?.parentElement;
+  if (!wrapper) problems.push("no Columns table");
+  else if (wrapper.scrollWidth > wrapper.clientWidth + 1) problems.push("the Columns table is " + wrapper.scrollWidth + "px in a " + wrapper.clientWidth + "px card");
+  return problems;
+})()`;
+
+/**
+ * The real `schema.model_ctpost` with fifteen more columns carrying the longest names a real model has (Designer's pass measured
+ * them on the shop's Orders: `timestamp_with_timezone_text`, `Option<ForeignKey<Address>>`), so the 1280px fit and the phone
+ * checks see the worst case, not a five-column model that fits anyway.
+ */
+const WIDE_SCHEMA = () => {
+  const base = fixture("schema.model_ctpost");
+  const extra = Array.from({ length: 15 }, (_, i) => ({
+    name: `shipping_address_${i}`,
+    rust: { attrs: [], type: "Option<ForeignKey<ShippingAddress>>", target: null },
+    sql: { postgres: `"shipping_address_${i}" timestamptz`, sqlite: `"shipping_address_${i}" timestamp_with_timezone_text` },
+    sql_note: null,
+    ts: "string | null",
+    sql_type: { postgres: "timestamp with time zone", sqlite: "timestamp_with_timezone_text" },
+    nullable: false,
+    key: null,
+    default: null,
+    notes: ["Where the order goes; set when the customer confirms the cart"],
+  }));
+  return { ...base, fields: [...base.fields, ...extra] };
+};
+
+/** No sideways scroll of the whole page (S2: absolutely positioned screen-reader labels in a table sized the page on a phone). */
+const PAGE_NO_SIDEWAYS = `(() => {
+  // The document and every container the shell scrolls (the page's own content area, not a table's deliberate scroll box).
+  const scrollers = [document.documentElement, document.body, ...document.querySelectorAll("main, [data-slot=sidebar-inset]")];
+  const problems = [];
+  for (const el of new Set(scrollers)) {
+    const overflowX = getComputedStyle(el).overflowX;
+    if (overflowX === "hidden" || overflowX === "clip") continue;
+    if (el.scrollWidth > el.clientWidth + 1) problems.push("the page scrolls sideways (" + el.tagName.toLowerCase() + "): " + el.scrollWidth + "px of content in " + el.clientWidth + "px");
+  }
+  return problems;
+})()`;
+
+/**
+ * The record sheet's header on a phone (SH1): the name has its own row and the controls sit under it. Beside four controls at 390px the name got 79 of
+ * the 227px it needs and read "Mecha…", with nothing to hover for the rest.
+ */
+const SHEET_TITLE_NOT_CUT = `(() => {
+  const sheet = document.querySelector("[role=dialog]");
+  if (!sheet) return ["the record did not open in a sheet"];
+  const title = sheet.querySelector("h2");
+  const close = sheet.querySelector("button[aria-label='Close']");
+  if (!title || !close) return ["the sheet has no heading or no Close button"];
+  const problems = [];
+  if (title.scrollWidth > title.clientWidth + 1) problems.push("the name is cut: " + Math.round(title.clientWidth) + "px of the " + Math.round(title.scrollWidth) + "px it needs (" + JSON.stringify(title.textContent) + ")");
+  if (close.getBoundingClientRect().top < title.getBoundingClientRect().bottom - 1) problems.push("the controls share the name's row");
+  const page = document.documentElement;
+  if (page.scrollWidth > page.clientWidth + 1) problems.push("the page scrolls sideways: " + page.scrollWidth + "px of content in " + page.clientWidth + "px");
+  return problems;
+})()`;
+
+/** A record's History (HS2): every time is one line. A fixed 144px column broke "Dec 24, 2026, 12:09 PM" before the "PM". */
+const HISTORY_TIMES_ONE_LINE = `(() => {
+  const times = [...document.querySelectorAll("[role=dialog] time")];
+  if (times.length === 0) return ["no times in the history"];
+  return times.flatMap((time) => {
+    const tall = time.getBoundingClientRect().height;
+    const line = parseFloat(getComputedStyle(time).fontSize) * 2;
+    return tall > line ? [JSON.stringify(time.textContent) + " wraps: " + Math.round(tall) + "px tall"] : [];
+  });
+})()`;
+
 const SCREENS = [
   // Tall, so every tile is on screen (and in the screenshot) at once.
   { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT, TEXT_COLUMNS_SHARE_BY_NEED, TAB_TITLE("Dashboard · umbral admin"), DASHBOARD_GRID_STEPS] },
@@ -418,11 +592,28 @@ const SCREENS = [
   { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED, TAB_TITLE("Posts · umbral admin")] },
   // The mock answers 404 for a model it does not know, as the server does: the one Not found screen, titled so in the tab.
   { name: "a model that does not exist", path: "/admin/app/models/nope", steps: [wait(2500)], checks: [NOT_FOUND_SCREEN, TAB_TITLE("Not found · umbral admin")] },
+  { name: "schema, a model at 1280px with the sidebar open", path: "/admin/app/system/schema?model=ctpost", viewport: [1280, 1400], steps: [wait(3000)], checks: [SCHEMA_MAPPING_DRAWN, PAGE_NO_SIDEWAYS] },
+  { name: "schema, a model on a phone", path: "/admin/app/system/schema?model=ctpost", viewport: [390, 1600], steps: [wait(3000)], checks: [PAGE_NO_SIDEWAYS] },
+  { name: "schema, a model that does not exist", path: "/admin/app/system/schema?model=nope", steps: [wait(2500)], checks: [NOT_FOUND_SCREEN, TAB_TITLE("Not found · umbral admin")] },
   { name: "record sheet open", path: "/admin/app/models/cpost?record=1", steps: [wait(3000)] },
   { name: "audit log, entry open in the sheet, at 1280px", path: "/admin/app/system/audit?entry=1", viewport: [1280, 800], steps: [wait(2500)], checks: [AUDIT_SHEET_FITS] },
   { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)], checks: [MENU_LABELS_QUIET] },
   { name: "record sheet closed with Esc, focus back on its row", path: "/admin/app/models/cpost", steps: [wait(2500), realClick("a[href$='?record=1']"), wait(2500), realKey("Escape"), wait(1500)], checks: [FOCUS_BACK_ON_ROW] },
+  // K1, the other way in: nothing on the page opened this sheet (a link on another screen, a pasted address), so there is no row to go back to; focus goes to the record's own row.
+  { name: "record sheet opened from an address, closed with Esc, focus on the record's row", path: "/admin/app/models/cpost?record=1", steps: [wait(3000), realKey("Escape"), wait(1500)], checks: [FOCUS_BACK_ON_ROW] },
+  // W2 in a real browser, with real clicks: the menu, its Delete item, and the confirm dialog's button.
+  { name: "row deleted from its menu, focus on the row that took its place", path: "/admin/app/models/cpost", steps: [wait(2500), realClick("button[aria-label='Actions for Post 02']"), wait(600), realClick("[role=menuitem][data-variant=destructive]"), wait(800), realClick("[data-slot=alert-dialog-action]"), wait(2500)], checks: [FOCUS_AFTER_DELETE] },
+  // W3 in a real browser: the server refuses Views; the person pressed Save with the mouse.
+  { name: "save refused by the server, focus on the field it names", path: "/admin/app/models/cpost?record=1&mode=edit", steps: [wait(3000), realType("input[id$='-views']", "5"), realClick("button[type=submit]"), wait(2000)], checks: [FOCUS_ON_REFUSED_FIELD] },
   // `cprofile` is the contract fixtures' model with image columns (`schema.file_field`, `record.file_descriptor`).
+  // `cprofile` records 2 and 3 hold links and values that are neither (`record.file_link`, `record.file_invalid`).
+  { name: "saved links in the edit sheet at 390px", path: "/admin/app/models/cprofile?record=2&mode=edit", viewport: [390, 900], steps: [wait(2800)], checks: [LINK_ROW_FITS] },
+  // `cpost` record 2 is the contract's record with a long name and times a person reads in a column ("12:09 PM", the widest case).
+  { name: "the record sheet's header on a phone (SH1)", path: "/admin/app/models/cpost?record=2", viewport: [390, 900], steps: [wait(2800)], checks: [SHEET_TITLE_NOT_CUT] },
+  { name: "a record's history times stay on one line (HS2)", path: "/admin/app/models/cpost?record=2&mode=history", steps: [wait(2800)], checks: [HISTORY_TIMES_ONE_LINE] },
+  { name: "values that are neither a file nor a link", path: "/admin/app/models/cprofile?record=3&mode=edit", steps: [wait(2800)], checks: [INVALID_VALUE_IS_TEXT] },
+  { name: "Paste a link opens the box with the focus", path: "/admin/app/models/cprofile?record=2&mode=edit", steps: [wait(2800), realClickText("Replace"), wait(700), realClickText("Paste a link"), wait(700)], checks: [LINK_BOX_OPEN] },
+  { name: "Escape in the link box keeps the sheet open", path: "/admin/app/models/cprofile?record=2&mode=edit", steps: [wait(2800), realClickText("Replace"), wait(700), realClickText("Paste a link"), wait(700), realKey("Escape"), wait(700)], checks: [LINK_BOX_ESCAPE] },
   { name: "file row, an image chosen", path: "/admin/app/models/cprofile?record=1", steps: [wait(3000), clickText("Edit"), wait(1500), chooseFile("input[type=file]"), wait(2000)], checks: [FILE_PICK_DRAWN, STORED_PICTURE_FAILED] },
 ];
 
@@ -452,13 +643,44 @@ function serve(dist) {
         return json(res, 200, { key, kind: PAYLOADS[key].kind, title: CATALOG.find((e) => e.key === key).title, payload: PAYLOADS[key], exportable: false, filters: [] });
       }
       if (api === "/models/cpost/schema") return json(res, 200, fixture("schema.cpost"));
-      if (api === "/models/cpost") return json(res, 200, fixture("list.page_1"));
+      if (api === "/schema/graph") return json(res, 200, fixture("schema.graph"));
+      if (api === "/schema/models/ctpost") return json(res, 200, WIDE_SCHEMA());
+      if (req.method === "POST" && api === "/models/cpost/actions/delete") {
+        let raw = "";
+        req.on("data", (chunk) => (raw += chunk)).on("end", () => {
+          const ids = JSON.parse(raw || "{}").ids ?? [];
+          for (const id of ids) mock.deleted.add(String(id));
+          json(res, 200, { result: { kind: "toast", level: "success", message: "Deleted." }, matched: ids.length });
+        });
+        return;
+      }
+      if (req.method === "PATCH" && api === "/models/cpost/1") {
+        req.resume().on("end", () => json(res, 422, { error: { code: "validation_failed", message: "Some fields need attention.", fields: { views: ["Views cannot be negative."] }, non_field: [] } }));
+        return;
+      }
+      if (api === "/models/cpost") {
+        const list = fixture("list.page_1");
+        const rows = list.rows.filter((row) => !mock.deleted.has(String(row.id)));
+        return json(res, 200, { ...list, rows, page: { ...list.page, total: list.page.total - mock.deleted.size } });
+      }
       if (api === "/models/cpost/1") return json(res, 200, fixture("record.detail"));
       if (api === "/models/cpost/1/history") return json(res, 200, fixture("history"));
+      if (api === "/models/cpost/2") {
+        const doc = fixture("record.detail");
+        return json(res, 200, { ...doc, label: "Mechanical Dev Keyboard", record: { ...doc.record, id: 2 } });
+      }
+      if (api === "/models/cpost/2/history") {
+        const history = fixture("history");
+        // The fixtures keep an instant as `<timestamp>`; the screen is given real ones (the widest a column holds: a two-digit day and hour, PM).
+        return json(res, 200, { ...history, entries: history.entries.map((entry, i) => ({ ...entry, at: i === 0 ? "2026-12-24T21:09:00Z" : "2026-12-23T12:09:00Z" })) });
+      }
       if (api === "/models/cprofile/schema") return json(res, 200, fixture("schema.file_field"));
       if (api === "/models/cprofile") return json(res, 200, { ...fixture("list.page_1"), rows: [], row_actions: {}, facets: [], searchable: false, page: { page: 1, page_size: 10, total: 0, total_pages: 1 } });
       if (api === "/models/cprofile/1") return json(res, 200, fixture("record.file_descriptor"));
       if (api === "/models/cprofile/1/history") return json(res, 200, { ...fixture("history"), entries: [] });
+      if (api === "/models/cprofile/2") return json(res, 200, fixture("record.file_link"));
+      if (api === "/models/cprofile/3") return json(res, 200, fixture("record.file_invalid"));
+      if (api === "/models/cprofile/2/history" || api === "/models/cprofile/3/history") return json(res, 200, { ...fixture("history"), entries: [] });
       return json(res, 404, { error: { code: "not_found", message: `mock API has no ${api}` } });
     }
     const rel = path.startsWith(`${BASE}/app/`) ? path.slice(`${BASE}/app/`.length) : null;
@@ -509,13 +731,17 @@ function client(url) {
   const socket = new WebSocket(url);
   let id = 0;
   const pending = new Map();
+  const listeners = new Map();
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
     if (message.id !== undefined) pending.get(message.id)?.(message);
+    else listeners.get(message.method)?.(message.params);
   });
   const opened = new Promise((ok) => socket.addEventListener("open", ok));
   return opened.then(() => ({
     call: (method, params = {}) => new Promise((ok) => { id += 1; pending.set(id, ok); socket.send(JSON.stringify({ id, method, params })); }),
+    /** Run `handler` for every protocol event of this name (one handler per event). */
+    on: (method, handler) => listeners.set(method, handler),
     close: () => socket.close(),
   }));
 }
@@ -537,6 +763,16 @@ const PICK = join(work, "pick.png");
 writeFileSync(PICK, solidPng(PICK_WIDTH, PICK_HEIGHT, [200, 40, 40]));
 let chrome;
 let server;
+/** A real mouse move, press and release at the centre of the element (the browser focuses what is clicked, which a synthetic `click` event does not). */
+async function realClickAt(cdp, screenName, selector) {
+  const at = (await cdp.call("Runtime.evaluate", { expression: `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`, returnByValue: true })).result.result.value;
+  if (!at) throw new Error(`${screenName}: no element matches ${selector}, so there is nothing to click`);
+  const { x, y } = JSON.parse(at);
+  await cdp.call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none" });
+  await cdp.call("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+  await cdp.call("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+}
+
 let failed = false;
 try {
   console.log("building the UI into a scratch directory…");
@@ -551,6 +787,9 @@ try {
   await cdp.call("Page.enable");
   await cdp.call("Runtime.enable");
   await cdp.call("DOM.enable");
+  // A form with unsaved changes asks "Leave site?" when the next screen loads (the leave guard's `beforeunload`). Nobody is here to answer it,
+  // and an unanswered dialog stops the page from navigating at all: leave, as a person who pressed "Leave" would.
+  cdp.on("Page.javascriptDialogOpening", () => void cdp.call("Page.handleJavaScriptDialog", { accept: true }));
   await cdp.call("Page.addScriptToEvaluateOnNewDocument", { source: COLLECT });
   if (process.env.SHOTS) mkdirSync(process.env.SHOTS, { recursive: true });
 
@@ -558,6 +797,7 @@ try {
   for (const screen of SCREENS) {
     const [width, height] = screen.viewport ?? [1400, 1000];
     mock.collapsed = screen.collapsed === true;
+    mock.deleted.clear();
     await cdp.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await cdp.call("Page.navigate", { url: `http://127.0.0.1:${appPort}${screen.path}` });
     for (const step of screen.steps) {
@@ -565,9 +805,14 @@ try {
       if (step.keydown) await cdp.call("Runtime.evaluate", { expression: `document.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(step.keydown)}, ctrlKey: true, bubbles: true }))` });
       // A Radix menu opens on pointerdown, not on click: a bare .click() leaves it shut and the screen measured would be the closed one.
       if (step.clickText) await cdp.call("Runtime.evaluate", { expression: `(() => { const el = [...document.querySelectorAll("[role=dialog] button, [role=dialog] [role=radio]")].find((b) => b.textContent.trim() === ${JSON.stringify(step.clickText)}); if (!el) return; for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" })); })()` });
-      if (step.realClick) {
-        const at = (await cdp.call("Runtime.evaluate", { expression: `(() => { const el = document.querySelector(${JSON.stringify(step.realClick)}); if (!el) return null; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`, returnByValue: true })).result.result.value;
-        if (!at) throw new Error(`${screen.name}: no element matches ${step.realClick}, so there is nothing to click`);
+      if (step.realClick) await realClickAt(cdp, screen.name, step.realClick);
+      if (step.realType) {
+        await realClickAt(cdp, screen.name, step.realType[0]);
+        await cdp.call("Input.insertText", { text: step.realType[1] });
+      }
+      if (step.realClickText) {
+        const at = (await cdp.call("Runtime.evaluate", { expression: `(() => { const el = [...document.querySelectorAll("[role=dialog] button, [role=menuitem]")].find((b) => b.textContent.trim() === ${JSON.stringify(step.realClickText)}); if (!el) return null; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`, returnByValue: true })).result.result.value;
+        if (!at) throw new Error(`${screen.name}: no button or menu item reads "${step.realClickText}", so there is nothing to click`);
         const { x, y } = JSON.parse(at);
         await cdp.call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none" });
         await cdp.call("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });

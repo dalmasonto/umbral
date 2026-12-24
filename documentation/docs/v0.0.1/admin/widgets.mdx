@@ -79,7 +79,7 @@ default_span: Span { cols: 12, rows: 4 },  // full width, a big table
 A user override (via `Widget::with_span(cols, rows)`) wins over `default_span` at registration time:
 
 ```rust
-umbral_admin::builtin_total_models_widget().with_span(8, 2)
+shop_total_sales_widget().with_span(8, 2)
 ```
 
 ## Sections: grouping widgets
@@ -157,6 +157,7 @@ data: WidgetDataFn::with_params(|_user, params| async move {
     WidgetPayload::Line(LinePayload {
         series: vec![Series { name: "USD".to_string(), points }],
         x_type: "date".to_string(),
+        ..Default::default()
     })
 }),
 ```
@@ -171,6 +172,7 @@ WidgetPayload::Line(LinePayload {
         Series { name: "New customers".into(),  points: customers_points },
     ],
     x_type: "date".to_string(),
+    ..Default::default()
 })
 ```
 
@@ -244,6 +246,7 @@ WidgetPayload::Bar(BarPayload {
             .collect(),
     }],
     x_type: "category".to_string(),
+    ..Default::default()
 })
 ```
 
@@ -349,7 +352,7 @@ data: WidgetDataFn::new(|_user| async move {
 }),
 ```
 
-Each column says what it holds with `.kind(ColumnKind::…)`: `Text` (the default: a name or prose, which shares the leftover width and is cut with an ellipsis), `Number` and `Money` (aligned to the right), `Status` and `Date` (never wrap, never cut). The dashboard lays the table out from the kind and never guesses it from the strings, so a string column you leave as `Text` is treated as prose. A cell whose JSON value is a number is still drawn as a number (right-aligned, tabular, never cut) whatever the column's kind, so a widget that never sets kinds keeps its numbers right. It is sent as `"kind": "text" | "number" | "status" | "date" | "money"` on every column. `TableColumn` is `#[non_exhaustive]`: build it with `TableColumn::new(key, label)` and the setters, so a field added later does not break your widget.
+Each column says what it holds with `.kind(ColumnKind::…)`: `Text` (the default: a name or prose, which shares the leftover width and is cut with an ellipsis), `Number` and `Money` (aligned to the right), `Status` and `Date` (never wrap, never cut). A `Date` cell written as an RFC 3339 timestamp (`2026-12-23T13:03:27Z`) is shown as relative time ("14 hours ago") with the full date in the viewer's time zone on hover, like the feed's times; any other text, a day on its own included, is shown exactly as it was sent. The dashboard lays the table out from the kind and never guesses it from the strings, so a string column you leave as `Text` is treated as prose. A cell whose JSON value is a number is still drawn as a number (right-aligned, tabular, never cut) whatever the column's kind, so a widget that never sets kinds keeps its numbers right. It is sent as `"kind": "text" | "number" | "status" | "date" | "money"` on every column. `TableColumn` is `#[non_exhaustive]`: build it with `TableColumn::new(key, label)` and the setters, so a field added later does not break your widget.
 
 The `view_all_for::<T>()` helper takes any `T: Model` and resolves to the admin list of that table (`<base>/models/<table>`, following the admin's base path). No string-typing, rename-safe: a `#[umbral(table = "...")]` change to the model propagates without chasing strings in the widget code. For a non-managed target, set `view_all_url(...)` explicitly. To link to the admin from anywhere else, use `umbral_admin::admin_model_url(table, id)` and `umbral_admin::admin_view_url(path)`, which know where the app lives; a path written by hand does not follow it.
 
@@ -373,8 +376,11 @@ WidgetPayload::Feed(FeedPayload {
         })
         .collect(),
     view_all_url: Some(umbral_admin::admin_model_url("auth_user", None)),
+    view_all_label: Some("View all users".into()),
 })
 ```
+
+`actor` is the name to show; an empty string means nobody acted (a background job, the CLI), and the admin words it "No user". Build `view_all_url` with `admin_model_url` or `admin_system_url`, never by hand: they follow the admin's base path.
 
 The `at` value is an RFC 3339 timestamp string; the admin shows it as relative time ("2 hours ago") with the absolute date in a hover tooltip.
 
@@ -401,20 +407,23 @@ WidgetDataFn::with_params(|user, params| async move {
 
 ## Built-ins
 
-Two builtins ship with `umbral-admin`:
+The dashboard ships its own widgets: the "At a glance" section shows them without any code, and you choose which ones with `AdminPlugin::default_widgets([..])`. They are listed on the [default dashboard widgets](/docs/v0.0.1/admin/default-widgets) page.
 
-- `umbral_admin::builtin_total_models_widget()`: a bar chart of model counts grouped by plugin.
-- `umbral_admin::builtin_recent_users_widget()`: a feed of the 5 most-recent signups.
+Two older helpers are **deprecated since 0.0.14** and will be removed. Each has a replacement in `umbral_admin::defaults`:
 
-Both are regular `Widget` values you opt into via `.widget(...)` on a section. Register them where you want, override `with_span(cols, rows)` for a non-default size, and skip them if your dashboard doesn't need them.
+- `umbral_admin::builtin_total_models_widget()` is now `umbral_admin::defaults::models_by_plugin()`: the same bar chart of model counts grouped by plugin.
+- `umbral_admin::builtin_recent_users_widget()` is now `umbral_admin::defaults::recent_signups()`. The new one is a table with the username, email and join time, where the old one was a feed.
+
+A default widget is a `DefaultWidget`. `.with_span(cols, rows)` resizes it and `.into_widget()` gives the plain `Widget` that `.widget(...)` takes. The default section already shows each one, so putting one in your own section as well draws it twice: drop it from `.default_widgets([..])` (or call `.no_default_widgets()`) when you place it yourself.
 
 ```rust
-.dashboard_section(
-    WidgetSection::new("System")
-        .subtitle("Framework-wide health")
-        .widget(umbral_admin::builtin_total_models_widget().with_span(8, 2))
-        .widget(umbral_admin::builtin_recent_users_widget().with_span(4, 2)),
-)
+AdminPlugin::default()
+    .default_widgets([defaults::users(), defaults::signups()])
+    .dashboard_section(
+        WidgetSection::new("System")
+            .subtitle("Framework-wide health")
+            .widget(defaults::models_by_plugin().with_span(8, 2).into_widget()),
+    )
 ```
 
 ## There is no model grid on the dashboard

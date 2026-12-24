@@ -1913,24 +1913,22 @@ impl RestPlugin {
             };
             if let Some(meta) = meta_opt {
                 for col in &meta.fields {
-                    // File/image columns store a bare storage KEY in a TEXT
-                    // column. REST consumers want the resolved public URL, not
-                    // the opaque key, so swap a non-empty string value for
-                    // `storage().url(key)`. A nullable field with no upload is
-                    // `Value::Null` and stays null; an empty string stays empty
-                    // (never turned into a bare `/media/`). Resolved through the
-                    // ambient Storage backend, falling back to the raw key when
-                    // no backend is wired.
+                    // File/image columns store a bare storage KEY, or an `https://`
+                    // link, in a TEXT column. REST consumers want the resolved public
+                    // URL, not the opaque key, so swap a non-empty string value for
+                    // `FileField::url()`: `storage().url(key)` for a key (the raw key
+                    // when no backend is wired), and a link unchanged, because it
+                    // already is the URL and storage is never asked about it. A
+                    // nullable field with no upload is `Value::Null` and stays null;
+                    // an empty string stays empty (never turned into a bare `/media/`).
                     if matches!(col.widget.as_deref(), Some("file") | Some("image")) {
                         // Compute the owned resolved URL while only borrowing
                         // `row` immutably (via `row.get`); let that borrow end
                         // before the `row.insert` below (borrow-checker dance).
                         let resolved: Option<String> = match row.get(&col.name) {
-                            Some(Value::String(key)) if !key.is_empty() => Some(
-                                umbral::storage::storage_opt()
-                                    .map(|s| s.url(key))
-                                    .unwrap_or_else(|| key.clone()),
-                            ),
+                            Some(Value::String(key)) if !key.is_empty() => {
+                                Some(umbral::orm::FileField::from(key.as_str()).url())
+                            }
                             _ => None,
                         };
                         if let Some(url) = resolved {

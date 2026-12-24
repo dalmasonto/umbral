@@ -89,7 +89,7 @@ assert_eq!(doc.attachment.url(), "https://cdn.example.com/spec.pdf");   // the b
 
 A value shaped like a URL is checked as a link and refused unless it is `https://` with a host and no `user:password@` (`http:`, `ftp:`, `javascript:`, `data:` and every other scheme are refused), with the sentences "This is not a link.", "The link must start with https://" and "The link must not contain a user name or password.". A storage key with a colon in its filename is still a key.
 
-Turn links off for one field with `#[umbral(nolink)]`: a link written to it is refused with "This field does not take a link." on every path that validates a write (REST, GraphQL, the admin, `create`). A link the field already holds stays readable, can be cleared, and may be sent back unchanged.
+Turn links off for one field with `#[umbral(nolink)]`: a link written to it is refused with "This field does not take a link." on every path that validates a write: the JSON and form writes that REST, GraphQL and the admin use, and the typed `create` and `bulk_create`. The typed `update_values` and `update_expr` write the program's own values and are not checked. A link the field already holds stays readable, can be cleared, and may be sent back unchanged.
 
 <Callout type="warning">
 **The price of storing a link as given.** A field's accepted types and size limit apply to an upload only: nothing can check a link's type or size, or that anything is there, and nothing notices when a link dies. Code that treats every value as a storage key (deleting or replacing the stored file, serving it, signing its URL) must skip a link. The framework's own do. If yours doesn't, check `is_link()` first.

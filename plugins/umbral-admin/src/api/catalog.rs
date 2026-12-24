@@ -27,7 +27,9 @@ use umbral::web::{HeaderMap, Json};
 use super::error::ApiError;
 use super::{gate, labels, model};
 use crate::AdminState;
-use crate::discovery::{discover_models, is_trail_table, pk_column};
+use crate::discovery::{
+    discover_models, is_own_state_table, is_trail_table, is_unserved_table, pk_column,
+};
 use crate::permcheck::{Action as Perm, AdminPerms, viewer_codenames};
 use crate::view::sql_type_name;
 
@@ -93,16 +95,50 @@ pub(super) fn database_of(meta: &ModelMeta) -> String {
 /// no screen to open. The audit trails are not served as ordinary models (gaps8
 /// #68): core's `umbral_audit` is read through the audit log, and the admin's own
 /// `admin_audit_log` is read only as each record's history, so a link to either
-/// as a model would be a 404. Every endpoint that names a table builds its
-/// `target` here, so the answer cannot differ between them, and the set of trail
-/// tables is the one the generic admin refuses, [`is_trail_table`].
+/// as a model would be a 404. The admin's own preferences table is the same: its
+/// screen is the theme, sidebar and View controls, and as a model it is a 404 too.
+/// Every endpoint that names a table builds its `target` here, so the answer cannot
+/// differ between them, and the set of tables with no screen is the one the generic
+/// admin refuses, [`is_unserved_table`].
 pub(super) fn target_of(table: &str) -> &'static str {
     if table == AUDIT_TABLE {
         "audit"
-    } else if is_trail_table(table) {
+    } else if is_unserved_table(table) {
         "none"
     } else {
         "model"
+    }
+}
+
+/// Said beside a `"none"` target for the admin's own history table.
+const TRAIL_NOTE: &str = "Read through each record's History.";
+/// Said beside a `"none"` target for the admin's own preferences table.
+const OWN_STATE_NOTE: &str =
+    "Each person's own theme, sidebar, list and dashboard settings, saved as they use the admin.";
+
+/// Where the content of a `"none"` table lives, in a sentence a person can read, so the
+/// client never has to guess it from the table name: `Some` for exactly the tables
+/// [`target_of`] answers `"none"` for, and `None` for every other table. A model with no
+/// screen and no explanation is a puzzle; each such table says its own reason.
+pub(super) fn target_note_of(table: &str) -> Option<&'static str> {
+    if table == AUDIT_TABLE {
+        None
+    } else if is_trail_table(table) {
+        Some(TRAIL_NOTE)
+    } else if is_own_state_table(table) {
+        Some(OWN_STATE_NOTE)
+    } else {
+        None
+    }
+}
+
+/// Puts `key` (the note beside a `target`, such as `target_note` or `from_target_note`)
+/// into `object` when `table`'s target is `"none"`, and leaves `object` as it is for every
+/// other table. The one way a payload carries the note, so the key is present exactly when
+/// the target is `"none"`.
+pub(super) fn add_target_note(object: &mut Value, key: &str, table: &str) {
+    if let (Some(note), Some(fields)) = (target_note_of(table), object.as_object_mut()) {
+        fields.insert(key.to_string(), Value::String(note.to_string()));
     }
 }
 
@@ -135,40 +171,38 @@ fn relation_edges(models: &[(String, ModelMeta)]) -> Vec<Value> {
             if !visible.contains(target) {
                 continue;
             }
-            edges.push((
-                meta.table.clone(),
-                col.name.clone(),
-                json!({
-                    "from": meta.table,
-                    "from_target": target_of(&meta.table),
-                    "field": col.name,
-                    "to": target,
-                    "to_target": target_of(target),
-                    // A unique foreign key is a one-to-one.
-                    "kind": if col.unique { "o2o" } else { "fk" },
-                    "nullable": col.nullable,
-                    "on_delete": fk_action_key(col.on_delete),
-                }),
-            ));
+            let mut edge = json!({
+                "from": meta.table,
+                "from_target": target_of(&meta.table),
+                "field": col.name,
+                "to": target,
+                "to_target": target_of(target),
+                // A unique foreign key is a one-to-one.
+                "kind": if col.unique { "o2o" } else { "fk" },
+                "nullable": col.nullable,
+                "on_delete": fk_action_key(col.on_delete),
+            });
+            add_target_note(&mut edge, "from_target_note", &meta.table);
+            add_target_note(&mut edge, "to_target_note", target);
+            edges.push((meta.table.clone(), col.name.clone(), edge));
         }
         for rel in &meta.m2m_relations {
             if !visible.contains(rel.target_table.as_str()) {
                 continue;
             }
-            edges.push((
-                meta.table.clone(),
-                rel.field_name.clone(),
-                json!({
-                    "from": meta.table,
-                    "from_target": target_of(&meta.table),
-                    "field": rel.field_name,
-                    "to": rel.target_table,
-                    "to_target": target_of(&rel.target_table),
-                    "kind": "m2m",
-                    "nullable": null,
-                    "on_delete": null,
-                }),
-            ));
+            let mut edge = json!({
+                "from": meta.table,
+                "from_target": target_of(&meta.table),
+                "field": rel.field_name,
+                "to": rel.target_table,
+                "to_target": target_of(&rel.target_table),
+                "kind": "m2m",
+                "nullable": null,
+                "on_delete": null,
+            });
+            add_target_note(&mut edge, "from_target_note", &meta.table);
+            add_target_note(&mut edge, "to_target_note", &rel.target_table);
+            edges.push((meta.table.clone(), rel.field_name.clone(), edge));
         }
     }
     edges.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
@@ -181,7 +215,10 @@ fn relation_edges(models: &[(String, ModelMeta)]) -> Vec<Value> {
 /// and `edges` are `{ from, from_target, field, to, to_target, kind, nullable,
 /// on_delete }` with `kind` one of `fk`, `o2o` or `m2m` (`nullable` and
 /// `on_delete` are `null` for `m2m`). Every `target` is `"model"`, `"audit"` or
-/// `"none"` (see [`target_of`]).
+/// `"none"` (see [`target_of`]). Beside a `"none"` target, and only then, a
+/// node carries `target_note` and an edge carries `from_target_note` or
+/// `to_target_note`: the sentence saying where that table's content lives (see
+/// [`target_note_of`]).
 pub(crate) async fn graph(
     State(state): State<AdminState>,
     headers: HeaderMap,
@@ -192,7 +229,7 @@ pub(crate) async fn graph(
     let nodes: Vec<Value> = models
         .iter()
         .map(|(owner, meta)| {
-            json!({
+            let mut node = json!({
                 "table": meta.table,
                 "target": target_of(&meta.table),
                 "label": state.registry.label_for(meta),
@@ -200,7 +237,9 @@ pub(crate) async fn graph(
                 "database": database_of(meta),
                 "view": meta.view.is_some(),
                 "primary_key": pk_column(meta).map(|c| c.name.clone()),
-            })
+            });
+            add_target_note(&mut node, "target_note", &meta.table);
+            node
         })
         .collect();
 
@@ -212,7 +251,7 @@ pub(crate) async fn graph(
 /// `GET schema/views` — the models that are database views, read-only.
 ///
 /// Each is `{ table, target, label, plugin, database, materialized, definition,
-/// fields }`:
+/// fields }`, plus `target_note` beside a `"none"` target:
 /// `definition` is the view's `SELECT`, as the developer wrote it, and `fields`
 /// are its visible columns. Only views the viewer may view are listed. Nothing
 /// here refreshes or changes a view.
@@ -239,7 +278,7 @@ pub(crate) async fn views(
                     })
                 })
                 .collect();
-            json!({
+            let mut view = json!({
                 "table": meta.table,
                 "target": target_of(&meta.table),
                 "label": state.registry.label_for(meta),
@@ -248,7 +287,9 @@ pub(crate) async fn views(
                 "materialized": meta.materialized,
                 "definition": meta.view,
                 "fields": fields,
-            })
+            });
+            add_target_note(&mut view, "target_note", &meta.table);
+            view
         })
         .collect();
 
@@ -465,6 +506,11 @@ mod tests {
             };
             assert_eq!(target_of(trail), expected, "{trail}");
         }
+        // The admin's own preferences are listed in the schema but are no model to
+        // open either: the Schema picker keeps only `"model"` targets.
+        for own in crate::discovery::OWN_STATE_TABLES {
+            assert_eq!(target_of(own), "none", "{own}");
+        }
 
         let models = vec![
             model(AUDIT_TABLE, vec![column("id")]),
@@ -485,6 +531,85 @@ mod tests {
         let edge = &edges[0];
         assert_eq!(edge["from_target"], "audit");
         assert_eq!(edge["to_target"], "model");
+    }
+
+    /// A model with no screen says why, in its own words, and a model with a screen
+    /// says nothing: the note exists for exactly the tables whose target is `"none"`.
+    #[test]
+    fn a_none_target_has_its_own_note_and_no_other_target_has_one() {
+        let tables = [
+            "post",
+            AUDIT_TABLE,
+            "admin_audit_log",
+            "admin_user_pref",
+            "",
+        ];
+        for table in tables {
+            let note = target_note_of(table);
+            assert_eq!(
+                note.is_some(),
+                target_of(table) == "none",
+                "{table:?}: a note exactly when the target is none"
+            );
+            let mut object = json!({ "table": table });
+            add_target_note(&mut object, "target_note", table);
+            assert_eq!(
+                object.get("target_note").and_then(Value::as_str),
+                note,
+                "{table:?}: the payload carries what the function says"
+            );
+        }
+
+        let history = target_note_of("admin_audit_log").expect("the history table's note");
+        let preferences = target_note_of("admin_user_pref").expect("the preferences note");
+        assert_eq!(history, "Read through each record's History.");
+        assert_ne!(history, preferences, "each table says its own reason");
+        // A finished sentence, so a client can print it as it is.
+        for note in [history, preferences] {
+            assert!(note.ends_with('.') && note.len() > 1, "{note:?}");
+        }
+        // Every table the admin refuses as a model is covered.
+        for table in crate::discovery::TRAIL_TABLES
+            .into_iter()
+            .chain(crate::discovery::OWN_STATE_TABLES)
+            .filter(|t| *t != AUDIT_TABLE)
+        {
+            assert!(target_note_of(table).is_some(), "{table} has no note");
+        }
+    }
+
+    #[test]
+    fn an_edge_names_the_note_of_each_end_that_has_no_screen() {
+        let models = vec![
+            model("post", vec![column("id")]),
+            model("admin_user_pref", vec![column("id"), fk("post", "post")]),
+            model("admin_audit_log", vec![column("id"), fk("entry", "post")]),
+            model("comment", vec![column("id"), fk("pref", "admin_user_pref")]),
+        ];
+        let edges = relation_edges(&models);
+        let edge = |from: &str| {
+            edges
+                .iter()
+                .find(|e| e["from"] == from)
+                .unwrap_or_else(|| panic!("no edge from {from}"))
+        };
+
+        let from_prefs = edge("admin_user_pref");
+        assert_eq!(from_prefs["from_target"], "none");
+        assert_eq!(from_prefs["from_target_note"], OWN_STATE_NOTE);
+        assert_eq!(from_prefs["to_target"], "model");
+        assert!(
+            from_prefs.get("to_target_note").is_none(),
+            "{from_prefs}: a model with a screen has no note"
+        );
+
+        let from_trail = edge("admin_audit_log");
+        assert_eq!(from_trail["from_target_note"], TRAIL_NOTE);
+
+        let to_prefs = edge("comment");
+        assert_eq!(to_prefs["to_target"], "none");
+        assert_eq!(to_prefs["to_target_note"], OWN_STATE_NOTE);
+        assert!(to_prefs.get("from_target_note").is_none(), "{to_prefs}");
     }
 
     #[test]

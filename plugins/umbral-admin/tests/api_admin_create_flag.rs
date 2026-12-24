@@ -339,15 +339,26 @@ async fn a_superuser_cannot_create_a_media_tracking_row_through_the_admin() {
     );
 }
 
+/// The per-user preferences model carries `admin_create = false` too, but that is no
+/// longer what keeps a hand-made row out: the admin does not serve the table as a model
+/// at all (see `api_own_state_tables.rs`), so there is no create to refuse and the answer
+/// is the one for a table that does not exist.
 #[tokio::test]
 async fn a_superuser_cannot_create_a_preference_row_through_the_admin() {
     let table = <umbral_admin::models::AdminUserPref as Model>::TABLE;
+    let before = count_where(table, "user_id", "7777").await;
     let r = send(
         Method::POST,
         &format!("/admin/api/models/{table}"),
-        Some(json!({ "user_id": 1 })),
+        Some(json!({ "user_id": 7777 })),
     )
     .await;
 
-    assert_refused_by_the_model(&r);
+    assert_eq!(r.status.as_u16(), 404, "{}", r.raw);
+    assert_eq!(r.body["error"]["code"], "not_found", "{}", r.raw);
+    assert_eq!(
+        count_where(table, "user_id", "7777").await,
+        before,
+        "no preferences row was made"
+    );
 }

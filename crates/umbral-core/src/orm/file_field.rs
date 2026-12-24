@@ -67,8 +67,8 @@ use serde::{Deserialize, Serialize};
 /// record's key at an absolute path or a `..`-traversal string. A legit
 /// storage key is a relative slug the backend minted (e.g.
 /// `"ab12-photo.jpg"` or `"posts/ab12-photo.jpg"`); it never begins with
-/// `/`, never carries a `..` segment, and never contains backslashes or
-/// control characters. The empty key is the "no file attached" state and
+/// `/`, never carries a `..` segment, never contains backslashes or
+/// control characters, and never starts or ends with whitespace. The empty key is the "no file attached" state and
 /// is allowed. This is NOT an ownership / cross-tenant check — that stays
 /// app-level (`media_access`); this only rejects structurally malformed
 /// keys.
@@ -85,6 +85,12 @@ pub(crate) fn validate_storage_key(key: &str) -> Result<(), &'static str> {
     }
     if key.chars().any(|c| c.is_control()) {
         return Err("storage key must not contain control characters");
+    }
+    // A leading or trailing space is not part of any name a backend mints, and a browser
+    // strips leading whitespace from an `href`, so `" javascript:alert(1)"` would be a
+    // script link that no scheme list ever saw. Whitespace inside a name is fine.
+    if key.trim() != key {
+        return Err("storage key must not start or end with whitespace");
     }
     // Reject a `..` path segment anywhere in the key. Splitting on `/`
     // (backslashes are already rejected above) catches `../x`, `x/..`,
@@ -104,6 +110,19 @@ pub(crate) const MAX_LINK_LEN: usize = 2048;
 /// these is never a storage key, so it is refused as a link even though it has
 /// no `//` after the colon (`javascript:alert(1)`, `data:text/html,...`).
 const OPAQUE_SCHEMES: &[&str] = &["javascript", "vbscript", "data", "blob", "file", "about"];
+
+/// `value` as a browser looks at it when it is put in an `href` or an `src`: leading
+/// control characters and spaces are dropped, and every tab and newline is removed
+/// wherever it is (the WHATWG URL parser's first two steps). `" javascript:x"` and
+/// `"java\tscript:x"` are both the script link `"javascript:x"` to it, whatever bytes
+/// are stored.
+fn as_a_browser_reads_it(value: &str) -> String {
+    value
+        .trim_start_matches(|c: char| c <= ' ')
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .collect()
+}
 
 /// `true` when `value` is shaped like a URL rather than a storage key: a scheme
 /// (RFC 3986 grammar) followed by `//`, or one of [`OPAQUE_SCHEMES`].
@@ -295,10 +314,23 @@ impl FileField {
     /// production posture — the boot system check enforces it for any model with
     /// a file/image field), this returns `storage.url(key)`. When none is
     /// registered, it falls back to the raw key so a template render never
-    /// panics. See the module docs.
+    /// panics. A value shaped like a URL that fails the link rules, or that a
+    /// browser would read as one (a leading space, a tab inside the scheme), gives an empty
+    /// string. See the module docs.
     pub fn url(&self) -> String {
         if self.is_link() {
             return self.0.clone();
+        }
+        // A value shaped like a URL that is not a valid link (a legacy `javascript:` or
+        // `http://` string) is never returned as a URL, with or without a backend: asking
+        // storage about it would build `/media/javascript:...`, and with no backend the
+        // raw value would come back verbatim to be put in an `href`. It is judged the
+        // way a browser will judge it, so a value stored with a leading space or a tab
+        // inside the scheme (which no write allows now, but an older one did) is caught.
+        // A value with no `:` cannot be link-shaped, however it is read, so the common case
+        // (a plain key on a REST list) skips the normalising copy.
+        if self.0.contains(':') && is_link_shaped(&as_a_browser_reads_it(&self.0)) {
+            return String::new();
         }
         crate::storage::storage_opt()
             .map(|s| s.url(self.key()))
@@ -816,6 +848,76 @@ mod tests {
             );
             assert!(!FileField::from(unusable).is_valid(), "{unusable:?}");
             assert!(!ImageField::from(unusable).is_valid(), "{unusable:?}");
+        }
+    }
+
+    #[test]
+    fn a_key_with_leading_or_trailing_whitespace_is_refused() {
+        for key in [
+            " javascript:alert(1)", // a browser strips the space and runs the script
+            " https://example.com/a.png",
+            "a.png ",
+            " a.png",
+            "posts/a.png\u{00a0}",
+            "\u{3000}a.png",
+        ] {
+            assert!(
+                FileField::value_problem(key).is_some(),
+                "{key:?} must be refused"
+            );
+            assert!(!FileField::from(key).is_valid(), "{key:?}");
+        }
+        // Whitespace inside a name is a name.
+        for key in ["my photo.png", "posts/my photo.png", "a  b.png"] {
+            assert_eq!(FileField::value_problem(key), None, "{key:?}");
+        }
+    }
+
+    #[test]
+    fn the_url_of_a_value_shaped_like_a_url_but_not_a_valid_link_is_empty() {
+        // No backend is registered in this binary, which is the case where the raw value
+        // used to come back verbatim.
+        for stored in [
+            "javascript:alert(1)",
+            "http://example.com/a.png",
+            "https://u:pw@example.com/a.png",
+            "data:text/html,<script>x</script>",
+            "https://example.com/a b.png",
+        ] {
+            assert_eq!(FileField::from(stored).url(), "", "{stored:?}");
+            assert_eq!(ImageField::from(stored).url(), "", "{stored:?}");
+        }
+        // A link is its own URL; a key is returned as it is with no backend.
+        assert_eq!(
+            FileField::from("https://example.com/a.png").url(),
+            "https://example.com/a.png"
+        );
+        assert_eq!(FileField::from("posts/a.png").url(), "posts/a.png");
+        assert_eq!(FileField::default().url(), "");
+    }
+
+    /// A browser reads an `href` the way it reads a location bar: it drops leading control
+    /// characters and spaces and every tab and newline, then looks at the scheme. A value
+    /// written before the key rule (or by raw SQL) can start with one of those, so the
+    /// scheme check has to look at what the browser will look at, not at the stored bytes.
+    #[test]
+    fn the_url_of_a_value_a_browser_would_read_as_a_link_is_empty() {
+        for stored in [
+            " javascript:alert(1)",
+            "\u{1}javascript:alert(1)",
+            "\n\tjavascript:alert(1)",
+            "java\tscript:alert(1)",
+            "javascript\n:alert(1)",
+            "  http://example.com/a.png",
+            "ht\ttp://example.com/a.png",
+            " https://example.com/a.png",
+        ] {
+            assert_eq!(FileField::from(stored).url(), "", "{stored:?}");
+            assert_eq!(ImageField::from(stored).url(), "", "{stored:?}");
+        }
+        // A name with a space or a colon inside it is still a key.
+        for key in ["posts/my photo.png", "a1b2-report:v2.pdf", "posts/a.png"] {
+            assert_eq!(FileField::from(key).url(), key, "{key:?}");
         }
     }
 }

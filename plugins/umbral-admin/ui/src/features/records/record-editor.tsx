@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,7 @@ import { useSaveRecord } from "@/features/records/api";
 import { DiscardDialog } from "@/features/records/discard-dialog";
 import { toApiValue, type FormValue } from "@/features/records/field-codecs";
 import { buildPayload, changedFields, editableFields, hasRefusedFile, initialValues, sortServerErrors, type FormValues, type ServerErrors } from "@/features/records/form-state";
+import { firstNeedingAttention } from "@/features/records/focus-attention";
 import { passwordNotice } from "@/features/records/password-notice";
 import type { RecordNav } from "@/features/records/record-nav";
 import { InlineEditor } from "@/features/records/inlines/inline-editor";
@@ -51,6 +52,14 @@ export function RecordEditor({ schema, doc, nav }: Props) {
   const fields = useMemo(() => editableFields(schema, creating ? "create" : "edit"), [schema, creating]);
   const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
   const save = useSaveRecord(schema.table);
+  // After a save is refused, focus goes to the first field that needs attention: the person pressed Create or Save, and the summary is
+  // announced, but nobody should have to tab back up the whole form to find what it was about. The count is the signal (it changes on every
+  // refusal, so a second one in a row fires again), and the effect runs after the errors are drawn, when the fields are marked.
+  const body = useRef<HTMLDivElement>(null);
+  const [refusals, setRefusals] = useState(0);
+  useEffect(() => {
+    if (refusals > 0 && body.current) firstNeedingAttention(body.current)?.focus();
+  }, [refusals]);
 
   // The form's baseline: what it opened with, then what its own last save answered. It does NOT follow the record
   // being read again (the window regaining focus, a reconnect): that must never throw away what is being typed, and
@@ -80,13 +89,14 @@ export function RecordEditor({ schema, doc, nav }: Props) {
   const unparsable = fields.some((field) => field.kind === "json" && !toApiValue(field, values[field.name]).ok) || hasRefusedFile(fields, values);
   const guard = useLeaveGuard(dirty);
   // Deleting from the form leaves it: let that navigation through without the "discard changes" question.
+  const recordId = doc ? String(doc.record[doc.pk]) : "";
   const actions = useRecordActions({
     schema,
-    id: doc ? String(doc.record[doc.pk]) : "",
+    id: recordId,
     subject: doc?.label,
     onDeleted: () => {
       guard.allow();
-      nav.close();
+      nav.deleted(recordId);
     },
   });
   const deleteAction = schema.actions.find((action) => action.key === "delete");
@@ -106,6 +116,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
     if (Object.keys(clientErrors).length > 0 || Object.keys(inline.errors).length > 0) {
       setErrors({ byField: clientErrors, general: [] });
       setInlineErrors(Object.fromEntries(Object.entries(inline.errors).map(([key, byField]) => [key, { byField, row: [] }])));
+      setRefusals((count) => count + 1);
       return;
     }
     if (Object.keys(inline.body).length > 0) body["inlines"] = inline.body;
@@ -159,6 +170,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
             const placed = sortInlineErrors(error, inline.sent);
             setErrors({ byField: sorted.byField, general: [...sorted.general, ...placed.unplaced] });
             setInlineErrors(placed.errors.byRow);
+            setRefusals((count) => count + 1);
           }
           else toast.error(`Could not save: ${error instanceof Error ? error.message : String(error)}`);
         },
@@ -171,6 +183,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
   return (
     <>
       <div
+        ref={body}
         className="scrollbar-themed min-h-0 flex-1 overflow-y-auto px-6 py-5"
         onKeyDown={(event) => {
           if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
@@ -191,6 +204,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
                   errors={inlineErrors}
                   disabled={save.isPending}
                   parentId={doc ? String(doc.record[doc.pk]) : null}
+                  parentLabel={label}
                 />
               ))}
             </div>

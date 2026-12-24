@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useNav } from "@/app/nav";
 import { useBootstrapData } from "@/app/session";
 import { useSchemaGraph, useSchemaModel } from "@/features/system/api";
+import { NotFoundPage } from "@/features/not-found/not-found-page";
 import { humanize } from "@/features/system/plugins-page";
 import { SchemaMap } from "@/features/system/schema-map";
 import { incomingKind, incomingOf, modelsInScope, mostRelated, onDeleteWords, outgoingKind, outgoingOf, pluginsOf, relationsInScope } from "@/features/system/schema-relations";
@@ -51,11 +52,11 @@ function SchemaBody({ graph }: { graph: SchemaGraph }) {
 
   // The other end of a relation opens its own schema view, except a model the server says leads to the audit log (that
   // has only the log) or nowhere (named, with no link).
-  const RelationName = ({ table, target, children }: { table: string; target: ModelTarget | undefined; children?: ReactNode }) => {
+  const RelationName = ({ table, target, note, children }: { table: string; target: ModelTarget | undefined; note: string | undefined; children?: ReactNode }) => {
     const name = children ?? labelOf.get(table) ?? table;
     if (target === "audit" || target === "none") {
       return (
-        <EntityLink to={{ kind: "model", table, target }} className="font-medium">
+        <EntityLink to={{ kind: "model", table, target, note }} className="font-medium">
           {name}
         </EntityLink>
       );
@@ -208,13 +209,13 @@ function Relations(props: {
   outgoing: Edge[];
   incoming: Edge[];
   labelOf: Map<string, string>;
-  RelationName: (p: { table: string; target: ModelTarget | undefined; children?: ReactNode }) => ReactNode;
+  RelationName: (p: { table: string; target: ModelTarget | undefined; note: string | undefined; children?: ReactNode }) => ReactNode;
 }) {
   const { centre, outgoing, incoming, RelationName } = props;
   const count = outgoing.length + incoming.length;
-  const card = (edge: Edge, table: string, target: ModelTarget | undefined) => (
+  const card = (edge: Edge, table: string, target: ModelTarget | undefined, note: string | undefined) => (
     <div key={`${edge.from}.${edge.field}`} className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-sm">
-      <RelationName table={table} target={target} />
+      <RelationName table={table} target={target} note={note} />
       <span className="font-mono text-xs text-muted-foreground">{edge.field}</span>
     </div>
   );
@@ -238,7 +239,7 @@ function Relations(props: {
           <div className="flex flex-col items-stretch gap-3 p-4 md:flex-row md:items-center">
             <div className="min-w-0 flex-1 space-y-2">
               <div className="text-xs text-muted-foreground">{centre.label} points to</div>
-              {outgoing.length ? outgoing.map((edge) => card(edge, edge.to, edge.to_target)) : <p className="text-sm text-muted-foreground">Nothing</p>}
+              {outgoing.length ? outgoing.map((edge) => card(edge, edge.to, edge.to_target, edge.to_target_note)) : <p className="text-sm text-muted-foreground">Nothing</p>}
             </div>
             {arrows}
             <div className="shrink-0 rounded-md border border-border bg-muted px-4 py-3 text-center">
@@ -248,7 +249,7 @@ function Relations(props: {
             {arrows}
             <div className="min-w-0 flex-1 space-y-2">
               <div className="text-xs text-muted-foreground">Point to {centre.label}</div>
-              {incoming.length ? incoming.map((edge) => card(edge, edge.from, edge.from_target)) : <p className="text-sm text-muted-foreground">Nothing</p>}
+              {incoming.length ? incoming.map((edge) => card(edge, edge.from, edge.from_target, edge.from_target_note)) : <p className="text-sm text-muted-foreground">Nothing</p>}
             </div>
           </div>
           <div className="overflow-x-auto border-t border-border">
@@ -269,7 +270,7 @@ function Relations(props: {
                     <td className="whitespace-nowrap px-4 py-2 text-muted-foreground">Points to</td>
                     <td className="px-4 py-2 font-mono text-xs text-foreground">{edge.field}</td>
                     <td className="px-4 py-2">
-                      <RelationName table={edge.to} target={edge.to_target} />
+                      <RelationName table={edge.to} target={edge.to_target} note={edge.to_target_note} />
                     </td>
                     <td className="whitespace-nowrap px-4 py-2 text-foreground">{outgoingKind(edge)}</td>
                     <td className="px-4 py-2 text-foreground">{onDeleteWords(edge) ?? "—"}</td>
@@ -280,7 +281,7 @@ function Relations(props: {
                     <td className="whitespace-nowrap px-4 py-2 text-muted-foreground">Pointed to by</td>
                     <td className="px-4 py-2 font-mono text-xs text-foreground">{edge.field}</td>
                     <td className="px-4 py-2">
-                      <RelationName table={edge.from} target={edge.from_target} />
+                      <RelationName table={edge.from} target={edge.from_target} note={edge.from_target_note} />
                     </td>
                     <td className="whitespace-nowrap px-4 py-2 text-foreground">{incomingKind(edge)}</td>
                     <td className="px-4 py-2 text-foreground">{onDeleteWords(edge) ?? "—"}</td>
@@ -295,15 +296,25 @@ function Relations(props: {
   );
 }
 
-export function SchemaPage() {
-  const query = useSchemaGraph();
+function SchemaScreen({ graph }: { graph: SchemaGraph }) {
+  const [search] = useSearchParams();
+  const asked = search.get("model");
+  // An address that names a model the app does not have is the Not found screen, as for an unknown model anywhere else;
+  // never another model shown in its place. (A model that exists but has no schema view of its own, such as an audit
+  // trail, still falls back to one that does: see `SchemaBody`.)
+  if (asked && !graph.nodes.some((node) => node.table === asked)) return <NotFoundPage />;
   return (
     <div className="space-y-6">
       <header className="space-y-1">
         <h1 className="text-xl font-semibold tracking-tight">Schema</h1>
         <p className="max-w-2xl text-sm text-muted-foreground">What each model is in Rust, in the database and in TypeScript, and how the models link to each other.</p>
       </header>
-      <QueryBoundary query={query}>{(graph) => <SchemaBody graph={graph} />}</QueryBoundary>
+      <SchemaBody graph={graph} />
     </div>
   );
+}
+
+export function SchemaPage() {
+  const query = useSchemaGraph();
+  return <QueryBoundary query={query}>{(graph) => <SchemaScreen graph={graph} />}</QueryBoundary>;
 }

@@ -65,7 +65,7 @@ export function ViewsPage() {
                         className={cn("cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", selected?.table === view.table && "bg-muted/60")}
                       >
                         <TableCell>
-                          <EntityLink to={{ kind: "model", table: view.table, target: view.target }} className="font-medium">
+                          <EntityLink to={{ kind: "model", table: view.table, target: view.target, note: view.target_note }} className="font-medium">
                             {view.label}
                           </EntityLink>
                           <div className="font-mono text-xs text-muted-foreground">{view.table}</div>
@@ -103,7 +103,7 @@ export function ViewsPage() {
                     </div>
                     <div className="flex flex-wrap gap-2 border-t border-border p-4">
                       <Button asChild>
-                        <EntityLink to={{ kind: "model", table: selected.table, target: selected.target }} className="no-underline">
+                        <EntityLink to={{ kind: "model", table: selected.table, target: selected.target, note: selected.target_note }} className="no-underline">
                           <Icon name="table" className="size-3.5" />
                           Browse rows
                         </EntityLink>

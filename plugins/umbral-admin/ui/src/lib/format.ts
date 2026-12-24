@@ -66,6 +66,15 @@ export function formatDate(date: Date, kind: "date" | "datetime", { locale, time
     : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone }).format(date);
 }
 
+/**
+ * A moment to the second, with the zone it is shown in: "Dec 24, 2026, 6:32:14 AM EAT". For where the exact time is the point (one audit
+ * entry), not for a list, where minutes are enough and the zone would be repeated on every row. `dateStyle` and `timeStyle` cannot be
+ * combined with a zone name, so the fields are spelled out.
+ */
+export function formatExact(date: Date, { locale, timeZone }: FormatOptions = {}): string {
+  return new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short", timeZone }).format(date);
+}
+
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;

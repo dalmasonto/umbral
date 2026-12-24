@@ -30,11 +30,13 @@ use umbral_permissions::PermissionsPlugin;
 use umbral_sessions::SessionsPlugin;
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
-#[umbral(table = "histnote")]
+#[umbral(table = "histnote", display = "Note")]
 struct HistNote {
     id: i64,
     #[umbral(max_length = 40)]
     title: String,
+    #[umbral(max_length = 20)]
+    payment_status: Option<String>,
 }
 
 struct Fixture {
@@ -53,6 +55,10 @@ struct Fixture {
     gone: i64,
     /// Five entries written straight into the trail, oldest first, for paging.
     seeded: &'static str,
+    /// A note written through the API in the ways a sentence has to tell apart.
+    sentenced: i64,
+    /// Entries in the shapes older versions wrote, for a record id only the trail knows.
+    legacy: &'static str,
 }
 
 static BOOT: OnceCell<Fixture> = OnceCell::const_new();
@@ -162,6 +168,63 @@ async fn boot() -> &'static Fixture {
                 .expect("seed trail entry");
         }
 
+        // One note, written in the ways a History sentence has to tell apart: one field, two
+        // fields, and a save that changes nothing.
+        let made = send(
+            Method::POST,
+            "/admin/api/models/histnote".into(),
+            json!({ "title": "first" }),
+        )
+        .await;
+        let sentenced = made.body["record"]["id"].as_i64().expect("id");
+        for body in [
+            json!({ "title": "second" }),
+            json!({ "title": "third", "payment_status": "paid" }),
+            json!({ "title": "third" }),
+        ] {
+            let r = send(
+                Method::PATCH,
+                format!("/admin/api/models/histnote/{sentenced}"),
+                body,
+            )
+            .await;
+            assert_eq!(r.status.as_u16(), 200, "update: {}", r.raw);
+        }
+
+        // The shapes older versions wrote, one a day, for a record only the trail knows.
+        for (day, action, text) in [
+            (1u32, "create", "created Note #9 (via api)"),
+            (
+                2,
+                "update",
+                "updated Note #9 (via api; inlines ccomment +1 ~0 -0; password changed)",
+            ),
+            (
+                3,
+                "action:publish",
+                "ran action `publish` on histnote [\"9\"] (via api)",
+            ),
+            (
+                4,
+                "action:publish",
+                "action `publish` on histnote failed: connection refused to 10.0.0.5:5432",
+            ),
+            (5, "delete", "deleted Note #9 (via api)"),
+        ] {
+            AdminAuditLog::objects()
+                .save(AdminAuditLog {
+                    id: 0,
+                    actor_user_id: root_id,
+                    action: action.to_string(),
+                    model: "histnote".to_string(),
+                    object_id: Some("legacy".to_string()),
+                    diff_summary: text.to_string(),
+                    created_at: Utc.with_ymd_and_hms(2026, 2, day, 12, 0, 0).unwrap(),
+                })
+                .await
+                .expect("seed legacy trail entry");
+        }
+
         Fixture {
             router,
             root,
@@ -172,6 +235,8 @@ async fn boot() -> &'static Fixture {
             edited,
             gone,
             seeded: "seeded",
+            sentenced,
+            legacy: "legacy",
         }
     })
     .await
@@ -201,6 +266,16 @@ fn summaries(r: &Reply) -> Vec<&str> {
         .unwrap_or_else(|| panic!("no entries in {}", r.raw))
         .iter()
         .map(|e| e["summary"].as_str().expect("summary"))
+        .collect()
+}
+
+/// The day (`2026-01-05`) of each entry, in the order they come back.
+fn days(r: &Reply) -> Vec<&str> {
+    r.body["entries"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no entries in {}", r.raw))
+        .iter()
+        .map(|e| &e["at"].as_str().expect("at")[..10])
         .collect()
 }
 
@@ -293,6 +368,125 @@ async fn a_record_nobody_ever_wrote_to_has_an_empty_history_not_an_error() {
 }
 
 // ---------------------------------------------------------------------------
+// What an entry says (HS1)
+// ---------------------------------------------------------------------------
+
+/// The record's own sheet says what happened to THIS record, in the words of the list
+/// beside it: no table notation, no id, no "(via api)".
+#[tokio::test]
+async fn an_entry_reads_as_what_happened_to_this_record() {
+    let f = boot().await;
+
+    let r = history(&f.root, f.sentenced, "").await;
+
+    assert_eq!(r.status.as_u16(), 200, "{}", r.raw);
+    assert_eq!(
+        summaries(&r),
+        [
+            // A save that names a field with the value it already has changes nothing.
+            "saved this note with no changes",
+            // Each field by its label, in lower case, in the order the model declares them.
+            "changed title and payment status",
+            "changed title",
+            "created this note",
+        ],
+        "{}",
+        r.raw
+    );
+}
+
+#[tokio::test]
+async fn a_delete_reads_as_deleting_this_record() {
+    let f = boot().await;
+
+    let r = history(&f.root, f.gone, "").await;
+
+    assert_eq!(
+        summaries(&r),
+        ["deleted this note", "created this note"],
+        "{}",
+        r.raw
+    );
+}
+
+/// A plugin outside the admin that showed `diff_summary` gets the sentence from one call, the same
+/// one History uses, for an entry written now and for one an older version wrote.
+#[tokio::test]
+async fn the_public_composer_gives_the_sentence_history_shows_for_a_new_entry_and_an_old_one() {
+    let f = boot().await;
+
+    for (id, expect_new) in [
+        (f.sentenced.to_string(), true),
+        (f.legacy.to_string(), false),
+    ] {
+        let shown = history(&f.root, &id, "").await;
+        let sentences = summaries(&shown);
+        let entries = umbral_admin::models::audit_for_object("histnote", &id, 20)
+            .await
+            .expect("audit lookup");
+        let composed: Vec<String> = entries.iter().map(|e| e.description("Note")).collect();
+        assert_eq!(composed, sentences, "{id}: {}", shown.raw);
+        // The stored text of a new entry is JSON, which is why a plugin needs the call.
+        let stored = &entries[0].diff_summary;
+        assert_eq!(stored.starts_with('{'), expect_new, "{id}: {stored}");
+    }
+    // A new entry, in words.
+    let entries = umbral_admin::models::audit_for_object("histnote", &f.sentenced.to_string(), 20)
+        .await
+        .expect("audit lookup");
+    assert_eq!(
+        entries
+            .iter()
+            .map(|e| e.description("Note"))
+            .collect::<Vec<_>>(),
+        [
+            "saved this note with no changes",
+            "changed title and payment status",
+            "changed title",
+            "created this note",
+        ]
+    );
+}
+
+/// Entries already in a database were written by older versions with a sentence that names the
+/// table, the id and "(via api)", and a failed action with the cause. They read in the same
+/// words, and nothing of the old text reaches the client.
+#[tokio::test]
+async fn an_entry_an_older_version_wrote_reads_the_same_and_leaks_nothing() {
+    let f = boot().await;
+
+    let r = history(&f.root, f.legacy, "").await;
+
+    assert_eq!(
+        summaries(&r),
+        [
+            "deleted this note",
+            "tried to run Publish, but it failed",
+            "ran Publish",
+            "changed this note",
+            "created this note",
+        ],
+        "{}",
+        r.raw
+    );
+    for leaked in [
+        "via api",
+        "#9",
+        "inlines",
+        "ccomment",
+        "connection refused",
+        "10.0.0.5",
+        "password",
+    ] {
+        assert!(
+            !r.raw.contains(leaked),
+            "`{leaked}` reached the client: {}",
+            r.raw
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Paging
 // ---------------------------------------------------------------------------
 
@@ -301,7 +495,7 @@ async fn the_history_is_paged_newest_first() {
     let f = boot().await;
 
     let first = history(&f.root, f.seeded, "?page_size=2").await;
-    assert_eq!(summaries(&first), ["change 5", "change 4"], "{}", first.raw);
+    assert_eq!(days(&first), ["2026-01-05", "2026-01-04"], "{}", first.raw);
     assert_eq!(
         first.body["page"],
         json!({ "page": 1, "page_size": 2, "total": 5, "total_pages": 3 }),
@@ -310,11 +504,11 @@ async fn the_history_is_paged_newest_first() {
     );
 
     let last = history(&f.root, f.seeded, "?page_size=2&page=3").await;
-    assert_eq!(summaries(&last), ["change 1"], "{}", last.raw);
+    assert_eq!(days(&last), ["2026-01-01"], "{}", last.raw);
 
     // A page past the end is the last page, as in the list.
     let beyond = history(&f.root, f.seeded, "?page_size=2&page=99").await;
-    assert_eq!(summaries(&beyond), ["change 1"], "{}", beyond.raw);
+    assert_eq!(days(&beyond), ["2026-01-01"], "{}", beyond.raw);
     assert_eq!(beyond.body["page"]["page"], 3, "{}", beyond.raw);
 }
 

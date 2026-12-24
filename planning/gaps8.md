@@ -369,6 +369,24 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
 105. [x] **[LOW] umbral-core (transfer) — `reset_sequence` builds its Postgres SQL from the table and column names without quoting them as identifiers** — archived in `planning/archive/gaps8-done.md`
 
+106. [ ] **[LOW] umbral-admin — the default dashboard widgets count days in UTC, not in the configured timezone**
+    - `umbral_admin::defaults` (TaskFlow #1716) buckets signups, "Changes today" and the trend sparklines by UTC calendar day (`day_start` in `plugins/umbral-admin/src/defaults.rs`). An app whose `timezone` is not UTC sees "today" start at the wrong hour for its staff: a team in Nairobi (UTC+3) sees yesterday evening's signups counted into "today".
+    - Fix: build each day window from `umbral::timezone::active_tz()` (local midnight to local midnight, through `naive_local_to_utc`), and decide what a day that has no local midnight (a DST gap) means. `bucket_days` and `audit_day_counts` are the two places; the docs page says "Days are UTC days" until then.
+    - Test to add with the fix: an app with a non-UTC `timezone` and a user who joined at 22:30 UTC, drawn on the next local day.
+    - *(src: Nova #1716)*
+
+107. [ ] **[LOW] umbral-sessions — `RedisStore` cannot count its live sessions, so "Signed in now" says it cannot be counted**
+    - `SessionStore::active_count` (added for the admin's default "Signed in now" card, TaskFlow #1716) is `Ok(None)` by default; `DbStore` and `CachedDbStore` implement it through the ORM. `RedisStore` keeps its sessions as TTL keys and inherits the default, so an app on Redis sessions gets a muted dash and "This session store cannot be counted".
+    - Fix: count the live keys under the store's prefix (an incremental `SCAN`, never `KEYS`) in `RedisStore::active_count`, bounded so a large keyspace cannot stall the dashboard, and say in the doc comment what the bound is. A `CookieStore` stays `None` by nature.
+    - Test: the existing `redis_store.rs` suite needs a live Redis (`UMBRAL_TEST_REDIS_URL`); add a count test beside its revocation tests.
+    - *(src: Nova #1716; Builder #17406)*
+
+108. [ ] **[LOW] umbral-admin — a viewer who may not see one default widget leaves a hole in its row**
+    - `defaults::assemble` shares each row's 12 columns between the widgets whose SOURCE exists (three cards are 4 wide each), decided once at boot. Whether a viewer may SEE a widget is decided per request (`Widget::permission`, superuser-only widgets), after the spans are fixed. A staff user without `view` on sessions sees three cards where the layout was drawn for four, and the row is not full.
+    - Fix: share the row out per viewer, in the catalog, from the widgets that survive `can_view_widget` (the catalog already filters per viewer, so the widths belong beside it), or have the client lay a section's tiles out to fill the row. The first needs a way for a section to mark a widget's width as "stretch", which `Span` does not have.
+    - Not done: the viewer-specific case is documented in `documentation/docs/v0.0.1/admin/default-widgets.mdx` as sharing the row among widgets that exist, not among widgets a viewer can see.
+    - *(src: Nova #1716; Designer #17435)*
+
 109. [ ] **[LOW] umbral-graphql — `noedit` columns are left out of every input type, so a model whose required column is `noedit` cannot be created over GraphQL (the admin and REST were fixed in #91 and #104)**
     - Where: `plugins/umbral-graphql/src/mutation.rs:40` (`is_writable`: `!(col.primary_key || col.privileged || col.noedit || …)`), used by `input_types` (`:126`, which builds both `{T}Input` and `{T}Patch`) and `body_from_input_object` (`:311`).
     - Why: `is_writable` answers "can a client set this?" with one rule and no create/update mode, and says no for `noedit`. Since #91 `noedit` means "supplied once, when the record is created", so the create input should carry it and only the patch input should leave it out (an update that names one is refused by the write path since #104). As it stands a NOT NULL `noedit` column (an account's `handle`) can never be set over GraphQL, and the module doc's "mass-assignment defence (… `noedit`)" describes the old meaning.
@@ -457,3 +475,5 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 125. [x] **[HIGH] umbral-admin — inline rows were updated and deleted by primary key alone, so a post to one parent's inline formset could rewrite, re-parent or delete another parent's child rows** — archived in `planning/archive/gaps8-done.md` (2026-12-24)
 
 126. [x] **[LOW] workspace (CI) — clippy never builds the `s3` feature of `umbral-storage`, so lint errors in `s3.rs` go unseen** — archived in `planning/archive/gaps8-done.md` (2026-12-24)
+
+127. [x] **[MEDIUM] umbral-admin (API, inline rows) — a new inline row that leaves a required file or image column empty is refused with no field named, and a child write's database text reaches the response** — archived in `planning/archive/gaps8-done.md` (2026-12-24)

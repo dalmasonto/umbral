@@ -40,6 +40,8 @@ function server(opts: { inline?: InlineSpec; patch?: (body: Record<string, unkno
   return api;
 }
 const patches = (api: ReturnType<typeof server>) => api.requests.filter((r) => r.method === "PATCH");
+/** A paragraph whose whole text is `text`, links in it included (a sentence with a link in it is not one text node). */
+const sentence = (text: string) => screen.getByText((_, element) => element?.tagName === "P" && element.textContent === text);
 
 beforeEach(() => window.localStorage.clear());
 
@@ -108,12 +110,139 @@ describe("editing inline rows", () => {
     expect(screen.getByText(/Contact 2: This row belongs to another record\./)).toBeInTheDocument();
   });
 
+  it("focus goes to the cell the server names (W3), and to a field of the record itself before any row", async () => {
+    const cell = server({ patch: () => envelope(422, "validation_failed", "Fix.", { fields: { "inlines.contact.0.phone": ["Not a phone number."] } }) });
+    renderApp({ api: cell, entries: edit });
+    await userEvent.type(await screen.findByLabelText("Phone, Contact 1"), "x");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Not a phone number.");
+    await waitFor(() => expect(screen.getByLabelText("Phone, Contact 1")).toHaveFocus());
+  });
+
+  it("focus goes to a field of the record before any inline row when both are refused", async () => {
+    const both = server({
+      patch: () => envelope(422, "validation_failed", "Fix.", { fields: { "inlines.contact.0.phone": ["Not a phone number."], title: ["A post with this title already exists."] } }),
+    });
+    renderApp({ api: both, entries: edit });
+    await userEvent.type(await screen.findByLabelText("Phone, Contact 1"), "x");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("A post with this title already exists.");
+    await waitFor(() => expect(screen.getByLabelText(/^Title/)).toHaveFocus());
+  });
+
+  it("focus goes to a row's own message when the whole row is refused and no cell is", async () => {
+    const row = server({ patch: () => envelope(422, "validation_failed", "Fix.", { fields: { "inlines.contact.1": ["This row belongs to another record."] } }) });
+    renderApp({ api: row, entries: edit });
+    // The server names a row by its place among the rows SENT, so both rows are changed: the second is `inlines.contact.1`.
+    await userEvent.type(await screen.findByLabelText("Phone, Contact 1"), "x");
+    await userEvent.type(screen.getByLabelText("Name, Contact 2"), "!");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    const message = await screen.findByText(/Contact 2: This row belongs to another record\./);
+    await waitFor(() => expect(message).toHaveFocus());
+  });
+
   it("a viewer who may not delete is offered no Remove on saved rows, and one who may not add gets no Add button", async () => {
     const api = server({ inline: contacts({ can_delete: false, perms: { add: false, change: true, delete: false } }) });
     renderApp({ api, entries: edit });
     await screen.findByLabelText("Phone, Contact 1");
     expect(screen.queryByRole("button", { name: /Remove Contact/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add contact" })).not.toBeInTheDocument();
+  });
+
+  describe("when a new row needs a picture or a file that a child row cannot carry (gaps8 #111)", () => {
+    const withPhoto = (kind: "image" | "file" = "image", over: Parameters<typeof schemaField>[3] = {}, specOver: Partial<InlineSpec> = {}) =>
+      contacts({
+        fields: [...contacts().fields, schemaField("photo", kind, kind, { required: true, ...over })],
+        rows: [
+          { id: 7, name: "Beatrice", phone: "0712", photo: null },
+          { id: 9, name: "Brian", phone: null, photo: null },
+        ],
+        ...specOver,
+      });
+
+    it("offers no Add and no blank row, says where to add one, and still edits and removes the rows that are there", async () => {
+      const api = server({ inline: withPhoto() });
+      renderApp({ api, entries: edit });
+      const phone = await screen.findByLabelText("Phone, Contact 1");
+      expect(screen.queryByRole("button", { name: "Add contact" })).not.toBeInTheDocument();
+      // `extra: 1` would have offered a third row to type in; a row nobody can finish is not offered.
+      expect(screen.queryByLabelText("Name, Contact 3")).not.toBeInTheDocument();
+      expect(sentence("Contacts need a picture, so add them from the list.")).toBeInTheDocument();
+      // "the list" is the way there, the same link the heading has, so it is at hand where the person reads the sentence.
+      const openAsList = screen.getByRole("link", { name: "Open as a list" });
+      expect(screen.getByRole("link", { name: "the list" })).toHaveAttribute("href", openAsList.getAttribute("href"));
+
+      await userEvent.clear(phone);
+      await userEvent.type(phone, "0799");
+      await userEvent.click(screen.getByRole("button", { name: "Remove Contact 2" }));
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(patches(api)).toHaveLength(1));
+      expect(await patches(api)[0]!.json()).toEqual({ inlines: { contact: [{ id: 7, phone: "0799" }, { id: 9, _delete: true }] } });
+    });
+
+    it("asks for a file when the column is a file, not a picture", async () => {
+      renderApp({ api: server({ inline: withPhoto("file") }), entries: edit });
+      await screen.findByLabelText("Phone, Contact 1");
+      expect(sentence("Contacts need a file, so add them from the list.")).toBeInTheDocument();
+    });
+
+    it("on a record that is not saved yet there is no list to go to, so the sentence says to save first and carries no link", async () => {
+      const api = postServer(undefined, modelSchema({ label_singular: "Post", inlines: [withPhoto()] }));
+      renderApp({ api, entries: ["/staff/app/models/post?mode=create"] });
+      await waitFor(() => expect(sentence("Contacts need a picture. Save the post first, then add them from its list.")).toBeInTheDocument());
+      expect(screen.queryByRole("link", { name: "the list" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Open as a list" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Add contact" })).not.toBeInTheDocument();
+    });
+
+    it("controls: an optional picture, a column the server fills in, or a viewer who may not add change nothing about the Add button or the line", async () => {
+      const optional = renderApp({ api: server({ inline: withPhoto("image", { required: false, nullable: true }) }), entries: edit });
+      await screen.findByLabelText("Phone, Contact 1");
+      expect(screen.getByRole("button", { name: "Add contact" })).toBeInTheDocument();
+      expect(screen.getByLabelText("Name, Contact 3")).toBeInTheDocument();
+      expect(screen.queryByText(/so add them from the list/)).not.toBeInTheDocument();
+      optional.unmount();
+
+      const filledIn = renderApp({ api: server({ inline: withPhoto("image", { readonly: true, readonly_on_create: true }) }), entries: edit });
+      await screen.findByLabelText("Phone, Contact 1");
+      expect(screen.getByRole("button", { name: "Add contact" })).toBeInTheDocument();
+      filledIn.unmount();
+
+      // Someone who may not add is told nothing about adding.
+      renderApp({ api: server({ inline: withPhoto("image", {}, { perms: { add: false, change: true, delete: true } }) }), entries: edit });
+      await screen.findByLabelText("Phone, Contact 1");
+      expect(screen.queryByRole("button", { name: "Add contact" })).not.toBeInTheDocument();
+      expect(screen.queryByText(/so add them from the list/)).not.toBeInTheDocument();
+    });
+
+    it("a refused save whose only error is on a cell with no input moves focus to the row's line, as it does to a refused field", async () => {
+      const api = server({
+        inline: withPhoto(),
+        patch: () => envelope(422, "validation_failed", "Fix.", { fields: { "inlines.contact.0.photo": ["This file is required."] } }),
+      });
+      renderApp({ api, entries: edit });
+      await userEvent.type(await screen.findByLabelText("Phone, Contact 1"), "x");
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      const line = (await screen.findByText(/Contact 1: Photo: This file is required\./)).closest("td")!;
+      await waitFor(() => expect(line).toHaveFocus());
+    });
+
+    it("an error the server names on a cell that has no input is said on the row's own line, never dropped", async () => {
+      const api = server({
+        inline: withPhoto(),
+        patch: () => envelope(422, "validation_failed", "Fix.", { fields: { "inlines.contact.0.photo": ["This field is required."], "inlines.contact.0.phone": ["Not a phone number."] } }),
+      });
+      renderApp({ api, entries: edit });
+      await userEvent.type(await screen.findByLabelText("Phone, Contact 1"), "x");
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      // The cell with an input keeps its own error under it; the one with none is on the row's line, once.
+      expect(await screen.findByText("Not a phone number.")).toHaveAttribute("role", "alert");
+      const line = screen.getByText(/Contact 1: Photo: This field is required\./);
+      expect(line.closest("td")).toHaveAttribute("role", "alert");
+      expect(line).not.toHaveTextContent("Not a phone number.");
+    });
   });
 
   it("leaving with an inline edit unsaved asks first", async () => {

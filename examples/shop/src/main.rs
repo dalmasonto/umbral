@@ -126,7 +126,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     "ecommerce",
                     AdminModel::new("product")
                         .search_fields(&["name", "sku", "slug"])
-                        .list_filter(&["status", "category", "brand", "is_featured", "currency"]),
+                        .list_filter(&["status", "category", "brand", "is_featured", "currency"])
+                        // A product's pictures, edited on the product itself: the shop's
+                        // example of an inline whose child has a required image column.
+                        .inlines(vec![umbral_admin::InlineModel::new(
+                            "product_image",
+                            "product",
+                            &["image", "alt_text", "position"],
+                        )]),
                 )
                 .register_for(
                     "ecommerce",
@@ -185,12 +192,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         .subtitle("Editorial activity from the content plugin")
                         .widget(widgets::content_post_status_donut())
                         .widget(widgets::content_recent_posts_table()),
-                )
-                .dashboard_section(
-                    umbral_admin::WidgetSection::new("System")
-                        .subtitle("Framework-wide health + recent activity")
-                        .widget(umbral_admin::builtin_total_models_widget().with_span(8, 2))
-                        .widget(umbral_admin::builtin_recent_users_widget().with_span(4, 2)),
                 ),
         )
         // REST: three resources, three different auth + permission

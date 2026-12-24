@@ -234,14 +234,30 @@ const alignsRight = (kind: ColumnKind) => kind === "number" || kind === "money";
  * - Padding is 16px at the table's two edges and 8px between columns, which returns room to a narrow tile.
  * The rules are the design's `admin-widget` (v9) and `/admin/widgets` "Tables in a tile".
  */
+/** What the server writes a moment as: RFC 3339 (`2026-12-23T13:03:27Z`). A day on its own, or any other text, is not one. */
+const RFC_3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
 function TableBody({ payload }: { payload: TablePayload }) {
   const kinds = payload.columns.map((column) => effectiveKind(column, payload.rows));
+  const now = new Date();
   const padding = (index: number) => (payload.columns.length === 1 ? "px-4" : index === 0 ? "pl-4 pr-2" : index === payload.columns.length - 1 ? "pl-2 pr-4" : "px-2");
   const cell = (value: unknown, kind: ColumnKind) => {
     if (value === null || value === undefined) return <span className="text-muted-foreground">—</span>;
     // A number is drawn as a number whatever its column says (a number among strings in a text column included).
     if (typeof value === "number") return kind === "text" ? <span className="block whitespace-nowrap text-right tabular-nums">{formatNumber(value)}</span> : formatNumber(value);
     const text = typeof value === "object" ? JSON.stringify(value) : String(value);
+    // A moment reads as every other time in the admin does (the feed above it): relative, with the full date in the viewer's zone for a title.
+    // Text the server did not write as a moment (a day on its own, a ready-made string) is shown as it was sent, never guessed at.
+    if (kind === "date" && RFC_3339.test(text)) {
+      const when = parseTemporal(text, "datetime");
+      if (when) {
+        return (
+          <time dateTime={when.toISOString()} title={formatDate(when, "datetime")}>
+            {formatRelative(when, now)}
+          </time>
+        );
+      }
+    }
     if (kind !== "text") return text;
     return (
       <span className="line-clamp-1 min-w-16 break-all" title={text}>

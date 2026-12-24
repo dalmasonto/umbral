@@ -794,11 +794,12 @@ async fn permission_is_decided_before_the_window_is_validated() {
 
 /// What a link to `table` must open, written out literally here rather than
 /// derived from the code under test: the core audit table opens the audit log,
-/// the admin's own trail is listed but has no screen, everything else is a model.
+/// the admin's own trail and its own preferences are listed but have no screen,
+/// everything else is a model.
 fn expected_target(table: &str) -> &'static str {
     match table {
         "umbral_audit" => "audit",
-        "admin_audit_log" => "none",
+        "admin_audit_log" | "admin_user_pref" => "none",
         _ => "model",
     }
 }
@@ -855,6 +856,12 @@ async fn the_graph_sends_each_audit_trail_where_it_can_be_read() {
     for node in nodes {
         let table = node["table"].as_str().expect("table");
         assert_eq!(node["target"], expected_target(table), "{node}");
+        // A note exactly when there is no screen: a target with no explanation is a puzzle.
+        assert_eq!(
+            node.get("target_note").is_some(),
+            node["target"] == "none",
+            "{node}"
+        );
     }
     for trail in ["umbral_audit", "admin_audit_log"] {
         assert!(
@@ -869,6 +876,11 @@ async fn the_graph_sends_each_audit_trail_where_it_can_be_read() {
         for (end, target) in [("from", "from_target"), ("to", "to_target")] {
             let table = edge[end].as_str().expect("table");
             assert_eq!(edge[target], expected_target(table), "{edge}");
+            assert_eq!(
+                edge.get(format!("{target}_note")).is_some(),
+                edge[target] == "none",
+                "{edge}"
+            );
         }
     }
 }
@@ -1248,6 +1260,35 @@ fn change_of<'a>(detail: &'a Value, field: &str) -> &'a Value {
         .iter()
         .find(|c| c["field"] == field)
         .unwrap_or_else(|| panic!("no change for `{field}` in {detail}"))
+}
+
+/// An event nobody tagged with a source has none to put in words: `source_label`
+/// is `null` beside a `null` source, never an empty string or a guess.
+#[tokio::test]
+async fn an_event_with_no_source_has_no_source_label_either() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/audit?model=auditshelf&row=1",
+        Some(&f.superuser),
+    )
+    .await;
+    let events = rows(&r);
+    assert!(!events.is_empty(), "{}", r.raw);
+    for event in events {
+        assert!(event["source"].is_null(), "{event}");
+        assert!(event["source_label"].is_null(), "{event}");
+        assert!(
+            event
+                .as_object()
+                .expect("object")
+                .contains_key("source_label"),
+            "the key is always there: {event}"
+        );
+    }
+    let one = detail(f, events[0]["id"].as_i64().expect("id"), &f.superuser).await;
+    assert!(one.body["source"].is_null(), "{}", one.raw);
+    assert!(one.body["source_label"].is_null(), "{}", one.raw);
 }
 
 #[tokio::test]
