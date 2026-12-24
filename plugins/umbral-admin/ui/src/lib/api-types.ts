@@ -558,9 +558,20 @@ export interface ProgressPayload {
   kind: "progress";
   items: Array<{ label: string; display: string; percent: number; color?: string | null }>;
 }
+/**
+ * What a table widget's column holds (`ColumnKind` in `widgets.rs`), so a cell is laid out without guessing from its values: a status
+ * or a date keeps its whole width, a number or an amount is aligned right, text takes what is left and is cut. Always sent; "text" when
+ * the widget says nothing. More kinds may follow, so a reader draws one it does not know as text.
+ */
+export type ColumnKind = "text" | "number" | "status" | "date" | "money";
+export interface TableColumn {
+  key: string;
+  label: string;
+  kind: ColumnKind;
+}
 export interface TablePayload {
   kind: "table";
-  columns: Array<{ key: string; label: string }>;
+  columns: TableColumn[];
   rows: Array<Record<string, unknown>>;
   view_all_url?: string | null;
   /** The link's words ("View all users"); "View all" when absent. */
@@ -827,4 +838,57 @@ export interface SchemaViews {
     definition: string;
     fields: Array<{ name: string; type: string; nullable: boolean }>;
   }>;
+}
+
+/** The two SQL dialects umbral renders. */
+export type SqlBackend = "postgres" | "sqlite";
+/** One text per database; null where that database has none (SQLite cannot store a decimal; a view has no CREATE TABLE). */
+type PerBackend = Record<SqlBackend, string | null>;
+/** A model a schema text names, which opens that model on the Schema screen. */
+export interface SchemaTarget {
+  table: string;
+  label: string;
+}
+
+/**
+ * `GET /schema/models/{table}`: one model as the Rust struct umbral sees, the CREATE TABLE the migration engine runs on
+ * each database, and the TypeScript type typegen writes, one row per field. Built from the model registry and the
+ * engine, never read from the database.
+ */
+export interface SchemaModel {
+  model: {
+    name: string;
+    label: string;
+    table: string;
+    plugin: string;
+    database: string;
+    audited: boolean;
+    soft_delete: boolean;
+    view: boolean;
+    /** Secret or private columns left out of every text here, so a copied statement is not the whole table. */
+    hidden_columns: number;
+  };
+  backends: SqlBackend[];
+  /** The database this app runs on: its SQL is shown first and marked "Used by this app". */
+  active_backend: SqlBackend;
+  /** `open.sql` is `CREATE TABLE "t" (`, preceded by any statement the table needs first (`CREATE EXTENSION ...;`). */
+  open: { rust: string[]; sql: PerBackend | null; ts: string };
+  /** `close.sql` is `);`, then the statements that follow the table (indexes, comments), one per line. Drawn verbatim. */
+  close: { rust: string; sql: PerBackend | null; ts: string };
+  fields: Array<{
+    name: string;
+    rust: { attrs: string[]; type: string; target: SchemaTarget | null };
+    /** The whole column definition, quoted name included, no trailing comma. Null: no column (many to many, a view). */
+    sql: PerBackend | null;
+    /** Why a database has no column for it: the join table, a type that database cannot store, a view. */
+    sql_note: string | null;
+    /** The TypeScript type alone, without the name. */
+    ts: string;
+    sql_type: PerBackend | null;
+    nullable: boolean;
+    key: "primary" | "unique" | "foreign" | null;
+    default: string | null;
+    notes: string[];
+  }>;
+  constraints: Array<{ column: string; kind: "primary" | "unique" | "foreign" | "check"; target: SchemaTarget | null; detail: string }>;
 }

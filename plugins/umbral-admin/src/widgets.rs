@@ -806,11 +806,73 @@ impl ProgressPayload {
     }
 }
 
+/// What a table column holds, so a client can lay it out without guessing from the
+/// values: a text column takes the room that is left over and is cut with an ellipsis,
+/// a number is aligned to the right, a status or a date keeps its whole width, and a
+/// money amount is aligned like a number. The default is [`ColumnKind::Text`], which is
+/// what every column was before a column could say.
+///
+/// Sent as `"text" | "number" | "status" | "date" | "money"`. More kinds may follow,
+/// so match on it with a wildcard arm.
+///
+/// The kind says what a string cannot: a status, a date, an amount. It does not turn a
+/// number into text. **A cell whose JSON value is a number is drawn as a number (right
+/// aligned, tabular, never cut) whatever its column's kind**, so a widget that never
+/// sets kinds still gets its numbers right; only the strings it sends stay `Text`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum ColumnKind {
+    /// Prose or a name: shares the leftover width and is cut.
+    #[default]
+    Text,
+    /// A count or a measure: aligned to the right.
+    Number,
+    /// A short state ("paid", "draft"): never wraps, never cut.
+    Status,
+    /// A date or a time: never wraps, never cut.
+    Date,
+    /// An amount of money: aligned to the right like a number.
+    Money,
+}
+
 /// Table widget column descriptor.
+///
+/// Build it with [`TableColumn::new`] and the chainable setters. The struct is
+/// `#[non_exhaustive]`, so a field added later does not break a widget written today.
+///
+/// ```
+/// use umbral_admin::{ColumnKind, TableColumn};
+///
+/// let total = TableColumn::new("grand_total", "Total").kind(ColumnKind::Money);
+/// assert_eq!(total.kind, ColumnKind::Money);
+/// assert_eq!(TableColumn::new("name", "Name").kind, ColumnKind::Text);
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TableColumn {
     pub key: String,
     pub label: String,
+    /// What the column holds; see [`ColumnKind`]. A payload that omits it reads as text.
+    #[serde(default)]
+    pub kind: ColumnKind,
+}
+
+impl TableColumn {
+    /// A text column reading `key` from each row, headed `label`.
+    pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            kind: ColumnKind::Text,
+        }
+    }
+
+    /// Say what the column holds ([`ColumnKind`]).
+    pub fn kind(mut self, kind: ColumnKind) -> Self {
+        self.kind = kind;
+        self
+    }
 }
 
 /// Table widget payload.
@@ -1958,6 +2020,61 @@ mod tests {
         assert_eq!(json["items"][0]["percent"], 100.0);
         // No explicit color -> the field is skipped entirely.
         assert!(json["items"][0].get("color").is_none());
+    }
+
+    #[test]
+    fn a_table_column_says_what_it_holds_and_defaults_to_text() {
+        let plain = serde_json::to_value(TableColumn::new("name", "Name")).unwrap();
+        assert_eq!(
+            plain,
+            serde_json::json!({ "key": "name", "label": "Name", "kind": "text" }),
+            "the kind is always on the wire, so a client never guesses"
+        );
+        for (kind, wire) in [
+            (ColumnKind::Text, "text"),
+            (ColumnKind::Number, "number"),
+            (ColumnKind::Status, "status"),
+            (ColumnKind::Date, "date"),
+            (ColumnKind::Money, "money"),
+        ] {
+            let column = serde_json::to_value(TableColumn::new("c", "C").kind(kind)).unwrap();
+            assert_eq!(column["kind"], wire);
+        }
+    }
+
+    #[test]
+    fn a_column_without_a_kind_reads_as_text() {
+        // A payload written before a column could say what it holds.
+        let column: TableColumn =
+            serde_json::from_value(serde_json::json!({ "key": "id", "label": "Id" })).unwrap();
+        assert_eq!(column.kind, ColumnKind::Text);
+        let unknown = serde_json::from_value::<TableColumn>(
+            serde_json::json!({ "key": "id", "label": "Id", "kind": "emoji" }),
+        );
+        assert!(
+            unknown.is_err(),
+            "a kind this build does not know is refused, not guessed"
+        );
+    }
+
+    #[test]
+    fn a_table_payload_carries_each_columns_kind() {
+        let payload = TablePayload::new(
+            vec![
+                TableColumn::new("number", "Order"),
+                TableColumn::new("status", "Status").kind(ColumnKind::Status),
+                TableColumn::new("grand_total", "Total").kind(ColumnKind::Money),
+            ],
+            Vec::new(),
+        );
+        let json = serde_json::to_value(&payload).unwrap();
+        let kinds: Vec<&str> = json["columns"]
+            .as_array()
+            .expect("columns")
+            .iter()
+            .map(|c| c["kind"].as_str().expect("kind"))
+            .collect();
+        assert_eq!(kinds, ["text", "status", "money"]);
     }
 }
 

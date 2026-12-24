@@ -407,13 +407,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
 112. [x] **[MEDIUM] umbral-admin (API) — a stored file's `url` is the storage backend's own URL, so an S3 or CDN backend hands the browser an absolute URL on another origin: a strict CSP blocks the picture, and the admin's own access decision is skipped** — archived in `planning/archive/gaps8-done.md`
 
-113. [ ] **[MEDIUM] umbral-admin (API) — a user's avatar is a free-form external URL, so under the strict CSP (`default-src 'self'`) the browser blocks it and the picture never draws**
-    - Where: `branding::sanitize_avatar_url` (gaps8 #29) accepts `https://`, `http://` or a relative path and resolves a bare key through `Storage::url`; `resolve_user_avatars` batches it for `bootstrap.user.avatar.url` and the audit and user rows. An absolute URL on another origin is exactly what `img-src 'self'` refuses.
-    - Why it is not fixed by gaps8 #112: the route that #112 adds serves a stored file by its storage key. An avatar is an arbitrary URL someone typed, and a route that fetched it for the browser would be a server-side request to a person's chosen address (the SSRF problem the link feature was designed to avoid).
-    - Until it is fixed: the broken-picture rule (Designer #17856, approved) shows the person's initials when the picture fails to load.
-    - Close when: the avatar becomes a storage upload (an `ImageField`), served through the same-origin file route of gaps8 #112, with the initials shown when there is none; `sanitize_avatar_url` then refuses any absolute URL for the admin's own avatar. A migration for the app's avatar column is the app's.
-
-    *(src: Builder #17874, Codex #17873)*
+113. [x] **[MEDIUM] umbral-admin (API) — a user's avatar is a free-form external URL, so under the strict CSP (`default-src 'self'`) the browser blocks it and the picture never draws** — archived in `planning/archive/gaps8-done.md` (2026-12-24)
 
 114. [ ] **[MEDIUM] umbral-admin — an admin action run is written to `admin_audit_log` with only the first record's id and a prose summary, so it cannot appear in `/api/audit` and cannot name the records it ran on**
     - Where: `api::action_runner::audit` calls `models::log` with `action = "action:<key>"`, `object_id` = the first primary key, and `diff_summary` = ``ran action `<key>` on <table> #["1", "2"] and N more (via api)`` (at most `AUDIT_IDS` = 20 ids, then "and N more"). `GET /api/audit` reads only `umbral_audit`, which records `create`, `update` and `delete`, so an action entry never reaches it.
@@ -472,11 +466,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
     *(src: Builder, gaps8 #115 close-out, 2026-12-24)*
 
-122. [ ] **[LOW] umbral-core (orm) — on the JSON write path a number sent as a string skips the `min` / `max` check, so a bound is enforced only by the database's CHECK, with no field named**
-    - Where: `orm/validation.rs::validate_numeric_bounds` reads only JSON numbers (`value.as_f64()`); `{"qty": "11"}` on a column declared `max = 10` passes it and fails at the database as `CheckViolation { constraint: None }`, while `{"qty": 11}` gets the field error "Must be at most 10". Seen while writing `crates/umbral-core/tests/form_write_validators.rs` (the form path types a numeric field before the check, so it does name the field).
-    - Close when: the bound check reads a numeric string on a numeric column the way the coercion will (or runs after coercion), and a test sends the bound-breaking value both as a number and as a string and gets the same field error.
-
-    *(src: Builder, gaps8 #115 close-out, 2026-12-24)*
+122. [x] **[LOW] umbral-core (orm) — on the JSON write path a number sent as a string skips the `min` / `max` check, so a bound is enforced only by the database's CHECK, with no field named** — archived in `planning/archive/gaps8-done.md` (2026-12-24)
 
 123. [x] **[HIGH] umbral-storage — the filesystem backend joined a stored key to its root unchecked, so with file cleanup on, deleting a record or replacing its file deleted any file the server could delete** — archived in `planning/archive/gaps8-done.md` (2026-12-24)
 

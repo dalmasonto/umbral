@@ -16,7 +16,9 @@ const ON_DELETE: Record<NonNullable<Edge["on_delete"]>, string> = {
   set_null: "The link is cleared",
   no_action: "Nothing is done automatically, and the database may refuse",
 };
-export const onDeleteWords = (edge: Edge): string | null => (edge.on_delete ? ON_DELETE[edge.on_delete] : null);
+/** What deleting the model at the far end does. A many-to-many link lives in its join table, which drops the link. */
+export const onDeleteWords = (edge: Edge): string | null =>
+  edge.kind === "m2m" ? "The link is removed" : edge.on_delete ? ON_DELETE[edge.on_delete] : null;
 
 /**
  * The models you can open a schema view of (all of them, or one plugin's), in the order the server sent them. A model
