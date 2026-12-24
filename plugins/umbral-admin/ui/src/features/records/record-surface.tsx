@@ -148,7 +148,7 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
                     <Link to={paths.model(schema.table)}>Back to {inProse(schema.label)}</Link>
                   </Button>
                   {/* A deleted record's history is the usual next question; only offered to someone who may read the log. */}
-                  {capabilities.audit_log && id && (
+                  {capabilities.audit_log && schema.audited && id && (
                     <Button asChild variant="ghost" className="text-muted-foreground">
                       <Link to={auditForRecord(schema.table, id)}>Search the audit log</Link>
                     </Button>
@@ -193,7 +193,7 @@ function HistoryView({ schema, doc, nav }: { schema: ModelSchema; doc: RecordDoc
   return (
     <>
       <Body>
-        <HistoryPane table={schema.table} id={id} />
+        <HistoryPane table={schema.table} id={id} audited={schema.audited} />
       </Body>
       <footer className="flex items-center justify-between gap-3 border-t border-border bg-background px-6 py-3">
         <Button type="button" variant="outline" onClick={() => nav.toPreview(id)}>

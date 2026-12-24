@@ -52,10 +52,14 @@ function Entries({ entries }: { entries: HistoryEntry[] }) {
   );
 }
 
-/** The link to this record's changes in the audit log: only for someone who may read it, never a dead end. */
-function OpenInAuditLog({ table, id }: { table: string; id: string }) {
+/**
+ * The link to this record's changes in the audit log: only for someone who may read it, and only for a model that is audited (`schema.audited`). The
+ * record's History above it is the admin's own write log, which every model has; the Audit log page reads the audit store, which holds audited models
+ * alone, so for any other model the link would open "No entries match": a link to nowhere.
+ */
+function OpenInAuditLog({ table, id, audited }: { table: string; id: string; audited: boolean }) {
   const { capabilities } = useBootstrapData();
-  if (!capabilities.audit_log) return null;
+  if (!capabilities.audit_log || !audited) return null;
   return (
     <TextLink to={auditForRecord(table, id)} className="text-muted-foreground no-underline hover:underline">
       Open in audit log
@@ -68,7 +72,7 @@ function OpenInAuditLog({ table, id }: { table: string; id: string }) {
  * `view` on the model, so anyone who can read the record can read this. It fails on its own: a history that could not
  * be loaded says so and offers a retry, and the rest of the record is still there.
  */
-export function HistoryBlock({ table, id, onViewAll }: { table: string; id: string; onViewAll: () => void }) {
+export function HistoryBlock({ table, id, audited, onViewAll }: { table: string; id: string; audited: boolean; onViewAll: () => void }) {
   const history = useRecordHistory(table, id, 1, 5);
   const total = history.data?.page.total ?? 0;
   return (
@@ -83,7 +87,7 @@ export function HistoryBlock({ table, id, onViewAll }: { table: string; id: stri
               View all {formatNumber(total)} {total === 1 ? "change" : "changes"}
             </button>
           )}
-          <OpenInAuditLog table={table} id={id} />
+          <OpenInAuditLog table={table} id={id} audited={audited} />
         </span>
       </div>
       {history.isPending ? (
@@ -100,7 +104,7 @@ export function HistoryBlock({ table, id, onViewAll }: { table: string; id: stri
 }
 
 /** Every change to a record, newest first and paged: where "View all changes" and the sheet's History button lead. */
-export function HistoryPane({ table, id }: { table: string; id: string }) {
+export function HistoryPane({ table, id, audited }: { table: string; id: string; audited: boolean }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const history = useRecordHistory(table, id, page, pageSize);
@@ -111,7 +115,7 @@ export function HistoryPane({ table, id }: { table: string; id: string }) {
           All changes
           {history.data && <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">{formatNumber(history.data.page.total)}</span>}
         </h2>
-        <OpenInAuditLog table={table} id={id} />
+        <OpenInAuditLog table={table} id={id} audited={audited} />
       </div>
       {history.isPending ? (
         <LoadingState label="Loading the history" />

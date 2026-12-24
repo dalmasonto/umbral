@@ -176,11 +176,20 @@ describe("previewing a record", () => {
     expect(gone.queryByRole("link", { name: "Search the audit log" })).not.toBeInTheDocument();
     first.unmount();
 
-    const audited = recordServer();
+    const audited = recordServer({ schema: modelSchema({ label_singular: "Post", audited: true }) });
     audited.handlers[`GET ${DOC}`] = () => envelope(404, "not_found", "No such post.");
     audited.handlers["GET /staff/api/bootstrap"] = () => json(200, bootstrapPayload({ capabilities: { audit_log: true, system: false } }));
     renderApp({ api: audited, entries: ["/staff/app/models/post?record=1"] });
     expect(await within(await sheet()).findByRole("link", { name: "Search the audit log" })).toHaveAttribute("href", "/staff/app/system/audit?model=post&row=1");
+    cleanup();
+
+    // A model that is not audited has nothing in the audit store to search: no link, even for someone who may read it.
+    const unaudited = recordServer();
+    unaudited.handlers[`GET ${DOC}`] = () => envelope(404, "not_found", "No such post.");
+    unaudited.handlers["GET /staff/api/bootstrap"] = () => json(200, bootstrapPayload({ capabilities: { audit_log: true, system: false } }));
+    renderApp({ api: unaudited, entries: ["/staff/app/models/post?record=1"] });
+    expect(await within(await sheet()).findByText("This post doesn't exist")).toBeInTheDocument();
+    expect(within(await sheet()).queryByRole("link", { name: "Search the audit log" })).not.toBeInTheDocument();
     cleanup();
 
     const hidden = recordServer();
