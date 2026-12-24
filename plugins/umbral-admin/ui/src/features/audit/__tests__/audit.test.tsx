@@ -164,6 +164,23 @@ describe("the audit list", () => {
     expect(nobody.queryByText("System")).not.toBeInTheDocument();
   });
 
+  it("the model of an entry that has no screen is plain text with the server's own sentence, in the list and in the sheet", async () => {
+    const model = { table: "admin_user_pref", label: "User preferences", target: "none" as const, target_note: "Each person's own settings, saved as they use the admin." };
+    const record = { table: "admin_user_pref", id: 3, label: null, exists: true, target: "none" as const };
+    const api = () => server([row({ model, record })], { "1": entry({ model, record }) });
+    const list = renderApp({ api: api(), entries: open });
+    const table = await screen.findByRole("table", { name: "Audit log" });
+    const first = within(within(table).getByRole("row", { name: /User preferences/ }));
+    expect(first.queryByRole("link", { name: "User preferences" })).not.toBeInTheDocument();
+    expect(first.getByText("Each person's own settings, saved as they use the admin.")).toBeInTheDocument();
+    list.unmount();
+
+    renderApp({ api: api(), entries: ["/staff/app/system/audit?entry=1"] });
+    const sheet = within(await screen.findByRole("dialog"));
+    expect(await sheet.findByText("Each person's own settings, saved as they use the admin.")).toBeInTheDocument();
+    expect(sheet.queryByRole("link", { name: "User preferences" })).not.toBeInTheDocument();
+  });
+
   it("an entry with no user shows where it came from as its own chip, and no chip when that is not recorded", async () => {
     const rows = [
       row({ id: 5, action: "create", actor: null, source: "nightly_job", model: { table: "invite", label: "Invites" }, record: { table: "invite", id: 5, label: "a@x.test", exists: true } }),

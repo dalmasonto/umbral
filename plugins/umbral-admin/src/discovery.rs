@@ -39,23 +39,49 @@ pub(crate) fn is_trail_table(table: &str) -> bool {
     TRAIL_TABLES.contains(&table)
 }
 
+/// The admin's own state: tables it keeps so that what a person chose in the admin
+/// follows their account (theme, density, hidden columns, the dashboard layout).
+///
+/// Their screen is the theme, sidebar and View controls, not a list of rows: shown
+/// as a model, `admin_user_pref` is a "User preferences" entry whose list has a
+/// bare `User ID 1` and raw JSON, and a way to hand-edit what the controls already
+/// write. So the generic admin treats them as not a model either, by the same rule
+/// as the audit trails ([`is_unserved_table`]). They are written only through the
+/// typed helpers in `models.rs` and `GET`/`PATCH /api/prefs`.
+pub(crate) const OWN_STATE_TABLES: [&str; 1] =
+    [<crate::models::AdminUserPref as umbral::orm::Model>::TABLE];
+
+/// Whether `table` is one of the [`OWN_STATE_TABLES`].
+pub(crate) fn is_own_state_table(table: &str) -> bool {
+    OWN_STATE_TABLES.contains(&table)
+}
+
+/// Whether the generic admin refuses `table` as a model: an audit trail
+/// ([`TRAIL_TABLES`]) or the admin's own state ([`OWN_STATE_TABLES`]). The one
+/// question the sidebar, the command palette, the Schema picker and every
+/// per-model route ask, so they cannot disagree about which tables are models.
+pub(crate) fn is_unserved_table(table: &str) -> bool {
+    is_trail_table(table) || is_own_state_table(table)
+}
+
 /// The models the generic admin lists and offers: every discovered model except
-/// the audit trails. For anything that ENUMERATES models for a person to pick
-/// from (the sidebar, the command palette). Use [`discover_models`] only where
-/// the trails must still appear as what they are, such as a schema graph.
+/// the audit trails and the admin's own state. For anything that ENUMERATES models
+/// for a person to pick from (the sidebar, the command palette). Use
+/// [`discover_models`] only where those tables must still appear as what they
+/// are, such as a schema graph.
 pub(crate) fn browsable_models() -> Vec<(String, ModelMeta)> {
     discover_models()
         .into_iter()
-        .filter(|(_, m)| !is_trail_table(&m.table))
+        .filter(|(_, m)| !is_unserved_table(&m.table))
         .collect()
 }
 
 /// Look up one model by SQL table name. Returns `None` for unknown tables and
-/// for the audit trails ([`TRAIL_TABLES`]): callers map that to a 404, so a
-/// trail table is indistinguishable from one that does not exist, for every
-/// per-model route in the JSON API.
+/// for the tables the admin does not serve as models ([`is_unserved_table`]):
+/// callers map that to a 404, so such a table is indistinguishable from one that
+/// does not exist, for every per-model route in the JSON API.
 pub(crate) fn find_model(table: &str) -> Option<(String, ModelMeta)> {
-    if is_trail_table(table) {
+    if is_unserved_table(table) {
         return None;
     }
     discover_models()
@@ -148,7 +174,9 @@ fn is_long_display_type(col: &Column) -> bool {
 
 #[cfg(test)]
 mod trail_table_tests {
-    use super::{TRAIL_TABLES, is_trail_table};
+    use super::{
+        OWN_STATE_TABLES, TRAIL_TABLES, is_own_state_table, is_trail_table, is_unserved_table,
+    };
 
     #[test]
     fn both_trails_are_trail_tables_and_ordinary_tables_are_not() {
@@ -164,6 +192,29 @@ mod trail_table_tests {
         // Derived from the model, so the literal below is what pins it: if the
         // model were renamed, the rule would silently stop covering it.
         assert_eq!(TRAIL_TABLES[1], "admin_audit_log");
+    }
+
+    #[test]
+    fn the_admins_own_state_is_the_table_the_preferences_model_writes_to() {
+        // Same reason as the trail above: the literal is what pins the rule.
+        assert_eq!(OWN_STATE_TABLES, ["admin_user_pref"]);
+    }
+
+    #[test]
+    fn one_question_covers_the_trails_and_the_admins_own_state_and_nothing_else() {
+        for table in ["umbral_audit", "admin_audit_log", "admin_user_pref"] {
+            assert!(
+                is_unserved_table(table),
+                "{table} is not a model the admin serves"
+            );
+        }
+        // Each list still answers for its own kind: the preferences are not a trail,
+        // so the audit log's checks (`target_of`, the registry's warning) do not claim them.
+        assert!(!is_trail_table("admin_user_pref"));
+        assert!(!is_own_state_table("admin_audit_log"));
+        for table in ["auth_user", "umbral_audit_log", "admin_user_prefs", ""] {
+            assert!(!is_unserved_table(table), "{table:?} is an ordinary table");
+        }
     }
 }
 

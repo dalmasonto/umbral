@@ -151,7 +151,9 @@ pub struct Product {
 pub struct ProductImage {
     pub id: i64,
     pub product: ForeignKey<Product>,
-    pub image: String,
+    /// The picture itself, uploaded or linked. It was a plain `String` holding the same
+    /// storage key in the same TEXT column, so this is a type change and no migration.
+    pub image: ImageField,
     pub alt_text: Option<String>,
     #[umbral(default = "0")]
     pub position: i32,

@@ -36,7 +36,7 @@ use umbral::orm::{DynQuerySet, Model, SearchMatch, typed_timestamp_window};
 use umbral::routes::RouteSpec;
 use umbral::web::{HeaderMap, Json};
 
-use super::catalog::target_of;
+use super::catalog::{add_target_note, target_of};
 use super::error::ApiError;
 use super::window::{Window, parse_window};
 use super::{gate, labels};
@@ -672,6 +672,8 @@ fn shape(row: &Map<String, Value>, ctx: &Context, with_changes: bool) -> Value {
         // The same fields, in the same order, as a person reads them.
         "field_labels": changes.iter().map(Change::label).collect::<Vec<_>>(),
     });
+    // Only the model carries it: a record of a table with no screen draws no caption.
+    add_target_note(&mut event["model"], "target_note", &table);
     if with_changes {
         event["changes"] = json!(changes.iter().map(Change::json).collect::<Vec<_>>());
     }
@@ -1378,5 +1380,52 @@ mod tests {
         assert_eq!(paging(&p(&[("page_size", "0")])), (1, 1));
         assert_eq!(paging(&p(&[("page", "3"), ("page_size", "10")])), (3, 10));
         assert_eq!(paging(&p(&[("page", "x")])), (1, DEFAULT_PAGE_SIZE));
+    }
+
+    /// The list's rows and the entry are shaped by the same function, so one test covers
+    /// both: an event on a table with no screen says why on its `model`, in that table's own
+    /// words, and nowhere else (a record of such a table draws no caption).
+    #[test]
+    fn an_event_on_a_table_with_no_screen_says_why_on_its_model_only() {
+        let ctx = Context {
+            model_labels: HashMap::new(),
+            metas: HashMap::new(),
+            records: HashMap::new(),
+            actors: HashMap::new(),
+            source_labels: HashMap::new(),
+        };
+        let event_on = |table: &str, with_changes: bool| {
+            let row: Map<String, Value> = serde_json::from_value(json!({
+                "id": 1,
+                "at": "2026-12-24T08:00:00Z",
+                "action": "update",
+                "table_name": table,
+                "row_pk": "1",
+            }))
+            .expect("a row");
+            shape(&row, &ctx, with_changes)
+        };
+
+        for with_changes in [false, true] {
+            let prefs = event_on("admin_user_pref", with_changes);
+            assert_eq!(prefs["model"]["target"], "none");
+            let note = prefs["model"]["target_note"].as_str().expect("a note");
+            assert!(note.starts_with("Each person's own"), "{note}");
+            assert!(prefs["record"].get("target_note").is_none(), "{prefs}");
+
+            let history = event_on("admin_audit_log", with_changes);
+            assert_eq!(
+                history["model"]["target_note"],
+                "Read through each record's History."
+            );
+            assert_ne!(
+                history["model"]["target_note"],
+                prefs["model"]["target_note"]
+            );
+
+            let ordinary = event_on("post", with_changes);
+            assert_eq!(ordinary["model"]["target"], "model");
+            assert!(ordinary["model"].get("target_note").is_none(), "{ordinary}");
+        }
     }
 }

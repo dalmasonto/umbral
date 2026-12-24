@@ -735,7 +735,7 @@ export interface AuditRow {
   /** create | update | delete | action, or whatever the app's own audit calls it. */
   action: string;
   actor: RecordRef | null;
-  model: { table: string; label: string; target?: ModelTarget };
+  model: { table: string; label: string; target?: ModelTarget; target_note?: string };
   /** `exists` is false for a record that was deleted and null when the server could not tell. */
   record: { table: string; id: RecordId; label: string | null; exists: boolean | null; target?: ModelTarget };
   /** The stored tag of what the change came through ("admin", "rest", ...): what the `source` filter takes, not what a person reads. */
@@ -802,6 +802,12 @@ export interface MigrationCounts {
  */
 export type ModelTarget = "model" | "audit" | "none";
 
+/**
+ * Beside every `target` that names a MODEL link (a plugin's models, a graph node or edge end, a view, an audit entry's model), the server sends
+ * `target_note` exactly when the target is `"none"`: the sentence saying where that table's content lives, since a table with no screen cannot be
+ * clicked into ("Read through each record's History."). Absent for `"model"` and `"audit"`. The SPA draws it as given and never writes one itself.
+ */
+
 export interface PluginInfo {
   name: string;
   /** What the plugin is called on screen: its own spelling ("REST", "OAuth", "Row-level security"), else the key in title case. Sent for every plugin, models or none. */
@@ -810,7 +816,7 @@ export interface PluginInfo {
   order: number;
   depends_on: string[];
   /** The models this plugin owns, labelled as the sidebar shows them. */
-  models: Array<{ table: string; label: string; target?: ModelTarget }>;
+  models: Array<{ table: string; label: string; target?: ModelTarget; target_note?: string }>;
   commands: Array<{ name: string; about: string }>;
   /** Null when the migration report could not be built (the cause is in the server log). */
   migrations: { counts: MigrationCounts; entries: Array<{ name: string; status: MigrationStatus }> } | null;
@@ -851,14 +857,16 @@ export interface MigrationsPayload {
 
 /** `GET schema/graph` (Atlas, room 194 message 16459; not yet run): only models the viewer may view, edges to others dropped. */
 export interface SchemaGraph {
-  nodes: Array<{ table: string; label: string; plugin: string; database: string; view: boolean; primary_key: string; target?: ModelTarget }>;
+  nodes: Array<{ table: string; label: string; plugin: string; database: string; view: boolean; primary_key: string; target?: ModelTarget; target_note?: string }>;
   edges: Array<{
     from: string;
     /** Which screen a link to each end opens; absent means `model`. */
     from_target?: ModelTarget;
+    from_target_note?: string;
     field: string;
     to: string;
     to_target?: ModelTarget;
+    to_target_note?: string;
     kind: "fk" | "o2o" | "m2m";
     /** Null for many-to-many, which has neither. */
     nullable: boolean | null;
@@ -871,6 +879,7 @@ export interface SchemaViews {
   views: Array<{
     table: string;
     target?: ModelTarget;
+    target_note?: string;
     label: string;
     plugin: string;
     database: string;

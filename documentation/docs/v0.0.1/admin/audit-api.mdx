@@ -39,7 +39,7 @@ A signed-in staff user needs the `view` permission on the audit trail itself, an
 ```
 
 - `actor` is `null` when nobody was signed in (a job, the CLI), never a guess. Its `label` is `null` when the viewer may not view users.
-- `target` on `actor`, `model` and `record` says which screen a link to that table opens (see [Where a link goes](/docs/v0.0.1/admin/system-api#where-a-link-goes)).
+- `target` on `actor`, `model` and `record` says which screen a link to that table opens (see [Where a link goes](/docs/v0.0.1/admin/system-api#where-a-link-goes)). A `model` whose `target` is `"none"` also carries a `target_note`, the sentence to draw beside its name.
 - `record.exists` is `false` for a record that has since been deleted, and `null` when the lookup could not be made. `label` is the record's current label.
 - The list names the changed `fields` but carries no values. They are in the detail. `field_labels` is the same fields in the same order as a person reads them (`external_id` is "External ID"), from the function that labels the column in the model's schema, so a list cell and the detail's rows cannot name a field differently. A column the model no longer has is its column name.
 - The fields, the labels and the detail's `changes` are in the order the model declares its columns, the order its own form and list show them in, not the order the event happened to be stored in. A column the model no longer has comes after the ones it has.

@@ -143,11 +143,24 @@ export function FileEdit({ field, value, onChange, id, invalid, describedBy, dis
     // The row it was opened from has changed under the focus, so the first control of the row takes it back.
     queueMicrotask(() => group.current?.querySelector<HTMLElement>("button, a")?.focus());
   };
+  /** Focus the row's first button that reads one of `names` (the control that took the place of the one just used), once the row has been redrawn. */
+  const focusButton = (...names: string[]) =>
+    queueMicrotask(() => {
+      const buttons = [...(group.current?.querySelectorAll<HTMLElement>("button") ?? [])];
+      for (const name of names) {
+        const found = buttons.find((button) => button.textContent?.trim() === name);
+        if (found) return found.focus();
+      }
+    });
   const useLink = () => {
     const link = draft.trim();
     const why = linkProblem(link);
-    // Nothing happens until the shape is right: the sentence says why, and the box stays open with what was typed.
-    if (why !== null) return setDraftProblem(why);
+    // Nothing happens until the shape is right: the sentence says why, and the box stays open with what was typed, with the focus in it (where the fix is made).
+    if (why !== null) {
+      setDraftProblem(why);
+      linkBox.current?.focus();
+      return;
+    }
     setPasting(false);
     setDraftProblem(null);
     onChange({ link, replaces: before });
@@ -211,7 +224,18 @@ export function FileEdit({ field, value, onChange, id, invalid, describedBy, dis
   // A required field cannot be cleared: the server would refuse it, so the way to do it is not offered.
   const removeHeld = (what: FileValue) =>
     !field.required && (
-      <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => onChange({ removed: what })} className={muted}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={disabled}
+        onClick={() => {
+          onChange({ removed: what });
+          // The button that was pressed goes with the row's other controls: Undo takes the focus, and gives it back to Remove.
+          focusButton("Undo");
+        }}
+        className={muted}
+      >
         Remove
       </Button>
     );
@@ -326,7 +350,17 @@ export function FileEdit({ field, value, onChange, id, invalid, describedBy, dis
               <div className="truncate text-sm text-muted-foreground line-through">{heldName(removed)}</div>
               <div className="text-xs text-muted-foreground">Removed when you save.</div>
             </div>
-            <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => onChange(removed)}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={disabled}
+              onClick={() => {
+                onChange(removed);
+                // Back to what it was: Remove where there is one (a required field has none), else Replace.
+                focusButton("Remove", "Replace");
+              }}
+            >
               Undo
             </Button>
           </>
@@ -378,8 +412,8 @@ export function FileEdit({ field, value, onChange, id, invalid, describedBy, dis
           </>
         ) : (
           <>
-            <Tile image={false}>
-              <Icon name="upload" className="size-4 text-muted-foreground" />
+            <Tile image={image}>
+              <Icon name="upload" className={cn("text-muted-foreground", image ? "size-5" : "size-4")} />
             </Tile>
             <div className="min-w-0 flex-1 basis-48">
               <div className="text-sm text-foreground">No file</div>

@@ -77,7 +77,8 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
         }
       }}
     >
-      <header className="flex items-start justify-between gap-3 border-b border-border px-6 py-4">
+      {/* On a phone the name has the whole row and the controls take a second one; from `sm` up they share it (the name was cut to "Mecha…" beside them at 390px). */}
+      <header className="flex flex-col gap-2 border-b border-border px-6 py-4 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
         <div className="min-w-0 space-y-0.5">
           <Heading>{title}</Heading>
           <Description>
