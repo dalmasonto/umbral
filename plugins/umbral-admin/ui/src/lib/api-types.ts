@@ -828,3 +828,43 @@ export interface SchemaViews {
     fields: Array<{ name: string; type: string; nullable: boolean }>;
   }>;
 }
+
+/** The two SQL dialects umbral renders. */
+export type SqlBackend = "postgres" | "sqlite";
+type PerBackend = Record<SqlBackend, string>;
+/** A model a schema text names, which opens that model on the Schema screen. */
+export interface SchemaTarget {
+  table: string;
+  label: string;
+}
+
+/**
+ * `GET /schema/models/{table}`: one model as the Rust struct umbral sees, the CREATE TABLE the migration engine runs on
+ * each database, and the TypeScript type typegen writes, one row per field. Built from the model registry and the
+ * engine, never read from the database.
+ */
+export interface SchemaModel {
+  model: { name: string; label: string; table: string; plugin: string; database: string; audited: boolean; soft_delete: boolean; view: boolean };
+  backends: SqlBackend[];
+  /** The database this app runs on: its SQL is shown first and marked "Used by this app". */
+  active_backend: SqlBackend;
+  open: { rust: string[]; sql: PerBackend; ts: string };
+  /** `close.sql` may carry table-level lines before `);`, separated by newlines. */
+  close: { rust: string; sql: PerBackend; ts: string };
+  fields: Array<{
+    name: string;
+    rust: { attrs: string[]; type: string; target: SchemaTarget | null };
+    /** The whole column definition, quoted name included, no trailing comma. Null: the field has no column (many to many). */
+    sql: PerBackend | null;
+    /** Why there is no column, e.g. the join table's name. */
+    sql_note: string | null;
+    /** The TypeScript type alone, without the name. */
+    ts: string;
+    sql_type: PerBackend | null;
+    nullable: boolean;
+    key: "primary" | "unique" | "foreign" | null;
+    default: string | null;
+    notes: string[];
+  }>;
+  constraints: Array<{ column: string; kind: "primary" | "unique" | "foreign" | "check"; target: SchemaTarget | null; detail: string }>;
+}
