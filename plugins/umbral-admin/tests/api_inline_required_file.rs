@@ -358,10 +358,10 @@ async fn a_value_another_row_holds_in_a_unique_column_is_refused_on_its_field_in
     .await;
     assert_eq!(r.status.as_u16(), 422, "{}", r.raw);
     assert_readable(&r);
-    let on_the_field = field_errors(&r, "inlines.reqpic.0.code");
-    assert!(
-        on_the_field.as_array().is_some_and(|m| !m.is_empty()),
-        "refused on the row's own `code` field: {}",
+    assert_eq!(
+        field_errors(&r, "inlines.reqpic.0.code"),
+        json!(["Another record already has this value."]),
+        "refused on the row's own `code` field, naming no column: {}",
         r.raw
     );
     assert_eq!(
