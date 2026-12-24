@@ -90,7 +90,7 @@ function EntryDetail({ row, onClose }: { row: AuditEntry; onClose: () => void })
         </div>
         <SheetTitle asChild>
           <h2 className="flex flex-wrap items-center gap-1.5 text-lg font-semibold tracking-tight">
-            <EntityLink to={{ kind: "model", table: row.model.table, target: row.model.target }}>{row.model.label}</EntityLink>
+            <EntityLink to={{ kind: "model", table: row.model.table, target: row.model.target, note: row.model.target_note }}>{row.model.label}</EntityLink>
             <Icon name="chevron-right" className="size-4 text-muted-foreground" />
             {recordGone ? (
               <>

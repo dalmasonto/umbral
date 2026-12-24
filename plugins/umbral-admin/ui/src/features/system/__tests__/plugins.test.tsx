@@ -128,7 +128,11 @@ describe("the plugins screen", () => {
   });
 
   it("a model that is listed but has no screen is plain text with a caption, never a link, never a disabled one", async () => {
-    const admin = plugin({ name: "admin", order: 3, models: [{ table: "event_log", label: "Admin history", target: "none" }, { table: "note", label: "Notes", target: "model" }] });
+    const admin = plugin({
+      name: "admin",
+      order: 3,
+      models: [{ table: "event_log", label: "Admin history", target: "none", target_note: "Read through each record's History." }, { table: "note", label: "Notes", target: "model" }],
+    });
     renderApp({ api: server(payload([plugin(), admin])), entries: open });
     await userEvent.click(await screen.findByRole("row", { name: "Admin" }));
 
@@ -141,6 +145,29 @@ describe("the plugins screen", () => {
     expect(name.className).not.toMatch(/muted/);
     expect(within(models).getByText("Read through each record's History.")).toBeInTheDocument();
     expect(within(models).getAllByRole("link")).toHaveLength(1);
+  });
+
+  it("each model with no screen says its own sentence, as the server sent it, and one sent without a sentence gets no caption (never a guessed one)", async () => {
+    const admin = plugin({
+      name: "admin",
+      order: 3,
+      models: [
+        { table: "event_log", label: "Admin history", target: "none", target_note: "Read through each record's History." },
+        { table: "user_pref", label: "User preferences", target: "none", target_note: "Each person's own settings, saved as they use the admin." },
+        { table: "orphan_trail", label: "Orphan trail", target: "none" },
+      ],
+    });
+    renderApp({ api: server(payload([plugin(), admin])), entries: open });
+    await userEvent.click(await screen.findByRole("row", { name: "Admin" }));
+
+    const models = (await screen.findByRole("heading", { name: /^Models/ })).closest("section")!;
+    const item = (label: string) => within(models).getByText(label).closest("li")!;
+    expect(within(item("Admin history")).getByText("Read through each record's History.")).toBeInTheDocument();
+    expect(within(item("Admin history")).queryByText(/Each person's own settings/)).not.toBeInTheDocument();
+    expect(within(item("User preferences")).getByText("Each person's own settings, saved as they use the admin.")).toBeInTheDocument();
+    expect(within(item("User preferences")).queryByText(/Read through each record/)).not.toBeInTheDocument();
+    // No sentence from the server: the name alone, and nothing borrowed from a neighbour.
+    expect(item("Orphan trail").textContent).toBe("Orphan trail");
   });
 
   it("the plugins it depends on are buttons that go to them, and the choice is in the URL", async () => {

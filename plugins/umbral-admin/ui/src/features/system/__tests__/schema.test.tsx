@@ -171,12 +171,16 @@ describe("a model whose reference leads to the audit log", () => {
       ...graph.nodes,
       node("event_trail", "Audit log", "trail", { target: "audit" }),
       node("admin_events", "Admin history", "admin", { target: "none" }),
+      node("user_prefs", "User preferences", "admin", { target: "none" }),
+      node("orphan_trail", "Orphan trail", "admin", { target: "none" }),
       node("note", "Notes", "club", { target: "model" }),
     ],
     edges: [
       ...graph.edges,
       { from: "membership", field: "last_event", to: "event_trail", to_target: "audit", kind: "fk", nullable: true, on_delete: "set_null" },
-      { from: "membership", field: "last_edit", to: "admin_events", to_target: "none", kind: "fk", nullable: true, on_delete: "set_null" },
+      { from: "membership", field: "last_edit", to: "admin_events", to_target: "none", to_target_note: "Read through each record's History.", kind: "fk", nullable: true, on_delete: "set_null" },
+      { from: "membership", field: "last_pref", to: "user_prefs", to_target: "none", to_target_note: "Each person's own settings, saved as they use the admin.", kind: "fk", nullable: true, on_delete: "set_null" },
+      { from: "membership", field: "last_orphan", to: "orphan_trail", to_target: "none", kind: "fk", nullable: true, on_delete: "set_null" },
     ],
   };
   const api = () => server({ "GET /staff/api/schema/graph": () => json(200, withTrail) });
@@ -197,6 +201,19 @@ describe("a model whose reference leads to the audit log", () => {
     expect(within(row).getByText("Admin history")).toBeInTheDocument();
     expect(within(row).queryByRole("link")).not.toBeInTheDocument();
     expect(within(row).getByText("Read through each record's History.")).toBeInTheDocument();
+  });
+
+  it("each such model says its own sentence, and one the server gave none for is named with no caption", async () => {
+    renderApp({ api: api(), entries: ["/staff/app/system/schema?model=membership"] });
+    const table = await screen.findByRole("table", { name: "Relations of Memberships" });
+    const history = within(table).getByRole("row", { name: /last_edit/ });
+    const prefs = within(table).getByRole("row", { name: /last_pref/ });
+    const orphan = within(table).getByRole("row", { name: /last_orphan/ });
+    expect(within(prefs).getByText("Each person's own settings, saved as they use the admin.")).toBeInTheDocument();
+    expect(within(prefs).queryByText(/Read through each record/)).not.toBeInTheDocument();
+    expect(within(history).queryByText(/Each person's own settings/)).not.toBeInTheDocument();
+    expect(within(orphan).getByText("Orphan trail")).toBeInTheDocument();
+    expect(within(orphan).queryByText(/\.$/)).not.toBeInTheDocument();
   });
 
   it("is never the centre: it is not offered, and asking for it in the address shows another model, with no way to open its records", async () => {
@@ -231,6 +248,15 @@ describe("the Database views screen", () => {
     expect(screen.getByRole("link", { name: /Browse rows/ })).toHaveAttribute("href", "/staff/app/models/club_revenue");
     // A refresh is a database write, deferred past 0.0.14: there is no control for it.
     expect(screen.queryByRole("button", { name: /Refresh/ })).not.toBeInTheDocument();
+  });
+
+  it("a view that has no screen is plain text with the server's own sentence, in the list and beside Browse rows", async () => {
+    const trail: SchemaViews = { views: [{ ...views.views[1]!, table: "club_trail", label: "Club trail", target: "none", target_note: "Read through each record's History." }] };
+    renderApp({ api: server({ "GET /staff/api/schema/views": () => json(200, trail) }), entries: ["/staff/app/system/views?view=club_trail"] });
+    const table = await screen.findByRole("table", { name: "Database views" });
+    const row = within(table).getByRole("row", { name: /Club trail/ });
+    expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(row).getByText("Read through each record's History.")).toBeInTheDocument();
   });
 
   it("an app with no views says so", async () => {

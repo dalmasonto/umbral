@@ -96,7 +96,7 @@ function PluginDetail({ plugin, label, labelOf, onSelect }: { plugin: PluginInfo
           <ul className="mt-2 divide-y divide-border rounded-md border border-border text-sm">
             {plugin.models.map((model) => (
               <li key={model.table} className="px-3 py-1.5">
-                <EntityLink to={{ kind: "model", table: model.table, target: model.target }} className="font-medium">
+                <EntityLink to={{ kind: "model", table: model.table, target: model.target, note: model.target_note }} className="font-medium">
                   {model.label}
                 </EntityLink>
               </li>

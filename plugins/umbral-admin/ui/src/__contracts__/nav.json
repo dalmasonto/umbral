@@ -2,23 +2,6 @@
   "body": {
     "apps": [
       {
-        "label": "Admin",
-        "models": [
-          {
-            "icon": "settings-2",
-            "label": "User preferences",
-            "perms": {
-              "add": false,
-              "change": true,
-              "delete": true,
-              "view": true
-            },
-            "table": "admin_user_pref"
-          }
-        ],
-        "plugin": "admin"
-      },
-      {
         "label": "Auth",
         "models": [
           {
