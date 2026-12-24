@@ -50,6 +50,7 @@ fn one_bar(name: String) -> WidgetPayload {
             }],
         }],
         x_type: "t".to_string(),
+        ..Default::default()
     })
 }
 
@@ -110,6 +111,9 @@ async fn boot() -> &'static axum::Router {
             .plugin(SessionsPlugin::default().without_auto_layer())
             .plugin(
                 AdminPlugin::default()
+                    // These tests pin the exact widgets they register, so the default "At a glance"
+                    // section stays out of them (it has its own tests in `default_widgets*.rs`).
+                    .no_default_widgets()
                     .register_widget(windowed())
                     .register_widget(carried())
                     .register_widget(dated()),

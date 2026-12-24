@@ -192,6 +192,28 @@ pub struct CardPayload {
     /// trail visually. Keep the series small (7–30 points) —
     /// anything denser turns into noise at sparkline scale.
     pub sparkline: Option<Vec<f64>>,
+    /// The screen this card opens: a local path, from [`crate::admin_model_url`] or
+    /// [`crate::admin_system_url`]. A client draws the card's title as the link. Left
+    /// out of the JSON when unset, so an ordinary card's wire shape is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
+    /// When the card has no number to show: [`CardState::Unreadable`] (its source could not
+    /// be read) or [`CardState::Uncountable`] (its source cannot say). The client draws a
+    /// muted dash and its own sentence for the state, and `value` is ignored. Left out of the
+    /// JSON when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<CardState>,
+}
+
+/// Why a [`CardPayload`] has no number. The wording is the client's, so a sentence lives in
+/// one place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CardState {
+    /// The source failed when it was read (the cause is in the server log).
+    Unreadable,
+    /// The source works but cannot count (a session store that keeps no record).
+    Uncountable,
 }
 
 impl CardPayload {
@@ -207,7 +229,21 @@ impl CardPayload {
             delta_percent: None,
             delta_label: None,
             sparkline: None,
+            href: None,
+            state: None,
         }
+    }
+
+    /// Make the card's title a link to a local path.
+    pub fn href(mut self, url: impl Into<String>) -> Self {
+        self.href = Some(url.into());
+        self
+    }
+
+    /// Say why the card has no number. See [`CardPayload::state`].
+    pub fn state(mut self, state: CardState) -> Self {
+        self.state = Some(state);
+        self
     }
 
     pub fn unit(mut self, unit: impl Into<String>) -> Self {
@@ -349,19 +385,70 @@ pub struct ChartPoint {
     pub y: f64,
 }
 
+/// `skip_serializing_if` for a flag that is only on the wire when it is on.
+fn is_false(flag: &bool) -> bool {
+    !*flag
+}
+
 /// Line chart payload.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Build it with a struct literal and `..Default::default()` for the fields you do not set, so
+/// the next optional field costs your widget nothing.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LinePayload {
     pub series: Vec<Series>,
     /// Describes what `x` represents; e.g. "date", "category".
     pub x_type: String,
+    /// Fill under the line, drawn as an area chart. Left out of the JSON when `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub area: bool,
+}
+
+impl LinePayload {
+    /// Draw the line as an area chart.
+    pub fn area(mut self) -> Self {
+        self.area = true;
+        self
+    }
 }
 
 /// Bar chart payload (same shape as Line).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Build it with a struct literal and `..Default::default()` for the fields you do not set.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BarPayload {
     pub series: Vec<Series>,
     pub x_type: String,
+    /// Draw the bars sideways, one per row: the shape for a list of categories with long
+    /// labels. Left out of the JSON when `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub horizontal: bool,
+    /// Optional footer link target: a local path, as on [`TablePayload::view_all_url`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_all_url: Option<String>,
+    /// What the footer link says. Left out when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_all_label: Option<String>,
+}
+
+impl BarPayload {
+    /// Draw the bars sideways.
+    pub fn horizontal(mut self) -> Self {
+        self.horizontal = true;
+        self
+    }
+
+    /// Footer link target: a local path.
+    pub fn view_all_url(mut self, url: impl Into<String>) -> Self {
+        self.view_all_url = Some(url.into());
+        self
+    }
+
+    /// What the footer link says.
+    pub fn view_all_label(mut self, label: impl Into<String>) -> Self {
+        self.view_all_label = Some(label.into());
+        self
+    }
 }
 
 /// One slice of a donut chart.
@@ -428,6 +515,33 @@ pub struct RadialTrack {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RadialPayload {
     pub tracks: Vec<RadialTrack>,
+    /// A line under the gauge that says what the number means ("All caught up",
+    /// "2 waiting"), with the tone that picks its icon. Left out of the JSON when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<WidgetStatus>,
+    /// Optional footer link, as on [`TablePayload::view_all_url`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_all_url: Option<String>,
+    /// What the footer link says ("Open databases"). Left out when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_all_label: Option<String>,
+}
+
+/// How a status line reads: a check (`Ok`), a warning icon (`Warning`) or an alert icon
+/// (`Error`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StatusTone {
+    Ok,
+    Warning,
+    Error,
+}
+
+/// A short line of text with the tone that picks its icon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WidgetStatus {
+    pub tone: StatusTone,
+    pub text: String,
 }
 
 impl RadialPayload {
@@ -442,7 +556,31 @@ impl RadialPayload {
                     ..t
                 })
                 .collect(),
+            status: None,
+            view_all_url: None,
+            view_all_label: None,
         }
+    }
+
+    /// Add the line under the gauge, with the tone that picks its icon.
+    pub fn status(mut self, tone: StatusTone, text: impl Into<String>) -> Self {
+        self.status = Some(WidgetStatus {
+            tone,
+            text: text.into(),
+        });
+        self
+    }
+
+    /// Footer link target: a local path.
+    pub fn view_all_url(mut self, url: impl Into<String>) -> Self {
+        self.view_all_url = Some(url.into());
+        self
+    }
+
+    /// What the footer link says.
+    pub fn view_all_label(mut self, label: impl Into<String>) -> Self {
+        self.view_all_label = Some(label.into());
+        self
     }
 
     /// A single-track gauge — the common case (one big ring with the
@@ -748,6 +886,10 @@ pub struct TablePayload {
     /// isn't a managed admin model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view_all_url: Option<String>,
+    /// What the footer link says ("View all users"); a client falls back to "View all"
+    /// when it is unset. Left out of the JSON when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_all_label: Option<String>,
 }
 
 impl TablePayload {
@@ -757,7 +899,14 @@ impl TablePayload {
             columns,
             rows,
             view_all_url: None,
+            view_all_label: None,
         }
+    }
+
+    /// What the footer link says. See [`TablePayload::view_all_label`].
+    pub fn view_all_label(mut self, label: impl Into<String>) -> Self {
+        self.view_all_label = Some(label.into());
+        self
     }
 
     /// Auto-resolve the "View all" link from a `Model` type — the
@@ -788,6 +937,9 @@ impl TablePayload {
 /// One item in an activity feed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FeedItem {
+    /// Who did it. An empty string means nobody did: a background job, the CLI, a
+    /// migration. The client draws its own "No user" for it, so the wording is in one
+    /// place.
     pub actor: String,
     pub verb: String,
     pub object: String,
@@ -804,6 +956,10 @@ pub struct FeedPayload {
     /// from a `Model` via [`Self::view_all_for`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view_all_url: Option<String>,
+    /// What the footer link says ("Open audit log"); a client falls back to "View all"
+    /// when it is unset. Left out of the JSON when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_all_label: Option<String>,
 }
 
 impl FeedPayload {
@@ -812,7 +968,14 @@ impl FeedPayload {
         Self {
             items,
             view_all_url: None,
+            view_all_label: None,
         }
+    }
+
+    /// What the footer link says. See [`FeedPayload::view_all_label`].
+    pub fn view_all_label(mut self, label: impl Into<String>) -> Self {
+        self.view_all_label = Some(label.into());
+        self
     }
 
     /// Auto-resolve the "View all" link from a `Model` type. The
@@ -1514,8 +1677,8 @@ impl Widget {
     /// without having to re-construct the whole struct literal:
     ///
     /// ```rust,ignore
-    /// .register_widget(builtin_total_models_widget().with_span(6, 2))
-    /// .register_widget(builtin_recent_users_widget().with_span(6, 2))
+    /// .register_widget(shop_total_sales_widget().with_span(6, 2))
+    /// .register_widget(shop_new_customers_widget().with_span(6, 2))
     /// ```
     ///
     /// `cols` is clamped at the 12-col grid; `rows` is whatever
@@ -1969,6 +2132,7 @@ mod csv_tests {
                 ],
             }],
             x_type: "day".into(),
+            ..Default::default()
         });
         let csv = payload.to_csv().expect("a bar chart has rows");
         assert_eq!(csv, "series,x,y\nsales,Mon,3\nsales,Tue,4.5\n");

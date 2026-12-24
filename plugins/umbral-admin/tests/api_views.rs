@@ -8,6 +8,10 @@
 //! open is a 403, and inside an open view a widget they may not see (and a section
 //! left empty by that) is ABSENT, never an error.
 
+// `builtin_total_models_widget` and `builtin_recent_users_widget` are deprecated since 0.0.14. This
+// file keeps using them as ready-made sample widgets, which also keeps them covered until removal.
+#![allow(deprecated)]
+
 mod api_support;
 
 use api_support::{Browser, Reply, get, grant_perm, signed_in, sqlite_pool};
@@ -58,6 +62,9 @@ async fn boot() -> &'static Fixture {
             .plugin(PermissionsPlugin)
             .plugin(
                 AdminPlugin::default()
+                    // These tests pin the exact widgets they register, so the default "At a glance"
+                    // section stays out of them (it has its own tests in `default_widgets*.rs`).
+                    .no_default_widgets()
                     // The dashboard's own widgets. A view's widgets are not listed
                     // by the dashboard catalog, so these are what it lists here.
                     .register_widget(builtin_total_models_widget())

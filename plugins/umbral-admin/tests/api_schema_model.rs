@@ -500,8 +500,19 @@ async fn a_link_is_made_only_to_a_model_the_viewer_may_open() {
     let body = ok(&r);
 
     // The column is still there, as it is in the table; only the way to open its target is not.
+    // The type text and the SQL still name the model it points to (the table has that
+    // `REFERENCES`, and the type is the column's type), so only the LINK is withheld.
     let vault = field(body, "vault");
     assert_eq!(vault["rust"]["type"], "Option<ForeignKey<SmVault>>");
+    assert_eq!(vault["ts"], "number | null");
+    for backend in ["postgres", "sqlite"] {
+        assert!(
+            vault["sql"][backend]
+                .as_str()
+                .is_some_and(|sql| sql.contains("REFERENCES \"smvault\"(\"id\")")),
+            "{backend}: the column still names its target: {vault}"
+        );
+    }
     assert_eq!(vault["rust"]["target"], Value::Null);
     let constraint = body["constraints"]
         .as_array()

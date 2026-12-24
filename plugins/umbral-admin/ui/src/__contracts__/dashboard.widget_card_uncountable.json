@@ -1,0 +1,23 @@
+{
+  "body": {
+    "exportable": false,
+    "filters": [],
+    "key": "card_uncountable",
+    "kind": "card",
+    "payload": {
+      "delta_label": null,
+      "delta_percent": null,
+      "href": "/admin/models/session",
+      "icon": "monitor-smartphone",
+      "kind": "card",
+      "sparkline": null,
+      "state": "uncountable",
+      "subtitle": null,
+      "unit": null,
+      "value": "—"
+    },
+    "title": "card_uncountable"
+  },
+  "request": "GET /admin/api/dashboard/widgets/card_uncountable/data",
+  "status": 200
+}

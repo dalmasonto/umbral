@@ -336,6 +336,7 @@ pub fn logs_status_distribution() -> Widget {
                     },
                 ],
                 x_type: "category".to_string(),
+                ..Default::default()
             })
         }),
     )

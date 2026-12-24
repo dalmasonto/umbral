@@ -112,6 +112,9 @@ async fn boot() -> &'static axum::Router {
             .plugin(PermissionsPlugin)
             .plugin(
                 AdminPlugin::default()
+                    // These tests pin the exact widgets they register, so the default "At a glance"
+                    // section stays out of them (it has its own tests in `default_widgets*.rs`).
+                    .no_default_widgets()
                     // Visible view with a "rpt_total" KPI widget — covers
                     // page render + widget-data reachability tests.
                     .view(

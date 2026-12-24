@@ -51,6 +51,7 @@ fn echo_widget() -> Widget {
                     }],
                 }],
                 x_type: "t".to_string(),
+                ..Default::default()
             })
         }),
     )
@@ -94,6 +95,7 @@ fn plain_line() -> Widget {
             WidgetPayload::Bar(BarPayload {
                 series: Vec::new(),
                 x_type: "t".to_string(),
+                ..Default::default()
             })
         }),
     )
@@ -110,6 +112,9 @@ async fn boot() -> &'static axum::Router {
             .plugin(SessionsPlugin::default().without_auto_layer())
             .plugin(
                 AdminPlugin::default()
+                    // These tests pin the exact widgets they register, so the default "At a glance"
+                    // section stays out of them (it has its own tests in `default_widgets*.rs`).
+                    .no_default_widgets()
                     .register_widget(echo_widget())
                     .register_widget(plain_kpi())
                     .register_widget(plain_line()),

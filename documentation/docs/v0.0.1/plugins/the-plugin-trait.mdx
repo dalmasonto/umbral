@@ -166,7 +166,7 @@ for plugin in umbral::migrate::plugin_info() {
 
 It lists plugins that own no model, which `umbral::migrate::registered_plugins()` (model owners only) does not. The `app` entry carries the commands you registered directly with `App::builder().command(..)`. It is read-only introspection: nothing about the plugin contract changes beyond one optional method. It is empty until `App::build()` has run, and the admin's [System API](/docs/v0.0.1/admin/system-api) is built on it.
 
-`PluginInfo` is `#[non_exhaustive]`: the record grows (the title is the latest field), so a struct literal would break at every addition. Build one, in a test or a tool of yours, with `PluginInfo::new("name")` and the setters `.title(..)`, `.dependencies(..)` and `.commands(..)`; reading its fields is unchanged.
+`PluginInfo` is `#[non_exhaustive]`: the record grows (the title is the latest field), so a struct literal would break at every addition. Build one, in a test or a tool of yours, with `PluginInfo::new("name")` and the setters `.title(..)`, `.dependencies(..)` and `.commands(..)`; reading its fields is unchanged. `PluginCommandInfo`, the entries of `commands`, is `#[non_exhaustive]` too: build one with `PluginCommandInfo::new("name", "about")`.
 
 ### A plugin's title
 

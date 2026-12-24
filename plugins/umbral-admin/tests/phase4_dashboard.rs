@@ -7,6 +7,9 @@
 //! 5. PUT + GET /admin/api/dashboard/layout round-trips.
 
 #![allow(dead_code)]
+// `builtin_total_models_widget` and `builtin_recent_users_widget` are deprecated since 0.0.14. This
+// file keeps using them as ready-made sample widgets, which also keeps them covered until removal.
+#![allow(deprecated)]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -117,6 +120,7 @@ async fn boot() -> &'static axum::Router {
                         }],
                     }],
                     x_type: "t".to_string(),
+                    ..Default::default()
                 })
             }),
         )
@@ -151,6 +155,9 @@ async fn boot() -> &'static axum::Router {
             // shapes registered: both builtins + a custom widget.
             .plugin(
                 AdminPlugin::default()
+                    // These tests pin the exact widgets they register, so the default "At a glance"
+                    // section stays out of them (it has its own tests in `default_widgets*.rs`).
+                    .no_default_widgets()
                     .register_widget(umbral_admin::builtin_total_models_widget())
                     .register_widget(umbral_admin::builtin_recent_users_widget())
                     .register_widget(custom_widget)
