@@ -197,6 +197,8 @@ export interface SchemaField {
    */
   max_size?: number | null;
   accept?: string[] | null;
+  /** Whether a file or image field also takes a link (`#[umbral(nolink)]` turns it off). False for every other kind. */
+  takes_link: boolean;
 }
 
 /** How an action is drawn, as the server names it: `danger` is one that destroys or cannot be undone. */
@@ -234,6 +236,8 @@ export interface ModelSchema {
   searchable: boolean;
   perms: ModelPerms;
   password_field: string | null;
+  /** Whether the model writes to the audit log (`#[umbral(audited)]`): "Open in audit log" is offered only when it does, since the page reads that store alone. */
+  audited: boolean;
   fields: SchemaField[];
   list: {
     display: string[];
@@ -312,6 +316,29 @@ export interface FileDescriptor {
   width: number | null;
   height: number | null;
 }
+
+/**
+ * A link in a file or image column (`#1719`): the record holds the link itself, as typed, and the server never fetches it, so there is no
+ * size, type, thumbnail or key. `host` arrives lower-cased and in its ASCII form (a look-alike domain shows as what it is); `url` is for an
+ * `href` and is NEVER a picture's `src`, in any state.
+ */
+export interface FileLink {
+  kind: "link";
+  url: string;
+  host: string;
+}
+
+/**
+ * What a file or image column holds that is neither a file key nor an https link: a value written while the column was plain text
+ * ("/static/old.png", "http://…"). Reading it never fails. It is text and only text: never an anchor, never a `src`, whatever it looks like.
+ */
+export interface FileInvalid {
+  kind: "invalid";
+  value: string;
+}
+
+/** What a file or image column reads as, besides `null`: a stored file, a link, or a value that is neither. */
+export type FileValue = FileDescriptor | FileLink | FileInvalid;
 
 /** How a choice or boolean value is drawn (`gaps8 #27`: declarative semantic colour and icon). */
 export interface BadgeSpec {

@@ -59,6 +59,13 @@ const CONSUMERS: Record<string, { status: number; check: Check }> = {
   "prefs.refused": { status: 422, check: shape.errorEnvelope },
   "record.file_created": { status: 201, check: shape.recordDocWithFiles("avatar", "badge") },
   "record.file_descriptor": { status: 200, check: shape.recordDocWithFiles("avatar", "badge") },
+  "record.file_link": { status: 200, check: shape.recordDocWithFileValues("avatar", "badge") },
+  "record.file_invalid": { status: 200, check: shape.recordDocWithFileValues("avatar", "badge") },
+  "record.link_refused": { status: 422, check: shape.errorEnvelope },
+  "record.inline_files": { status: 200, check: shape.recordDocWithInlineFiles("cfolderfile", "file") },
+  "record.inline_file_created": { status: 201, check: shape.recordDocWithInlineFiles("cfolderfile", "file") },
+  "record.inline_file_refused": { status: 422, check: shape.errorEnvelope },
+  "schema.audited_model": { status: 200, check: shape.modelSchema },
   "record.file_required": { status: 422, check: shape.errorEnvelope },
   "record.password_created": { status: 201, check: shape.recordDoc },
   "record.password_updated": { status: 200, check: shape.recordDoc },
@@ -237,6 +244,59 @@ describe("what the file and label fixtures pin that the SPA relies on", () => {
       expect(signedSameOrigin(bad), bad).toBe(false);
     }
     expect(signedSameOrigin("/admin/api/files/uploads/ada.png?exp=1800&sig=abc")).toBe(true);
+  });
+
+  /** What a link descriptor must be for the SPA to draw it as an anchor and never a picture: an https address, and the host the server read from it, lower-cased and in its ASCII form. */
+  const linkProblems = (link: { url: string; host: string }): string[] => {
+    const out: string[] = [];
+    if (!link.url.startsWith("https://")) out.push(`url is not https: ${link.url}`);
+    try {
+      if (new URL(link.url).host !== link.host) out.push(`host ${link.host} is not the address's own host ${new URL(link.url).host}`);
+    } catch {
+      out.push(`url does not parse: ${link.url}`);
+    }
+    if (link.host !== link.host.toLowerCase() || /[^\x00-\x7f]/.test(link.host)) out.push(`host is not lower-cased ASCII: ${link.host}`);
+    return out;
+  };
+
+  /** Every `{ kind: "link" }` object anywhere in a fixture body, with where it was found. */
+  const linksIn = (value: unknown, path = "$"): Array<{ at: string; link: { url: string; host: string } }> =>
+    Array.isArray(value)
+      ? value.flatMap((item, index) => linksIn(item, `${path}[${index}]`))
+      : value !== null && typeof value === "object"
+        ? (value as { kind?: unknown }).kind === "link"
+          ? [{ at: path, link: value as { url: string; host: string } }]
+          : Object.entries(value).flatMap(([key, item]) => linksIn(item, `${path}.${key}`))
+        : [];
+
+  it("a link is an https address with the host the server read from it, lower-cased and ASCII, wherever a column carries one", () => {
+    let found = 0;
+    for (const name of ["record.file_link", "record.inline_files", "record.inline_file_created"]) {
+      const links = linksIn(fixture(name).body);
+      expect(links.length, `${name} carries a link`).toBeGreaterThan(0);
+      for (const { at, link } of links) expect(linkProblems(link), `${name} ${at}`).toEqual([]);
+      found += links.length;
+    }
+    expect(found).toBeGreaterThanOrEqual(4);
+  });
+
+  it("the link check names an address that is not https, a host that is not the address's own, and a host that is not lower-cased ASCII", () => {
+    expect(linkProblems({ url: "http://img.example.com/a.png", host: "img.example.com" })[0]).toMatch(/not https/);
+    expect(linkProblems({ url: "https://img.example.com/a.png", host: "cdn.example.com" })[0]).toMatch(/is not the address's own host/);
+    expect(linkProblems({ url: "https://Img.Example.com/a.png", host: "Img.Example.com" }).join(" ")).toMatch(/lower-cased ASCII|own host/);
+    expect(linkProblems({ url: "https://img.example.com/a.png", host: "img.example.com" })).toEqual([]);
+  });
+
+  it("a value that is neither a file nor a link is carried as `invalid` with the text as stored, never as a link, even when it looks like one", () => {
+    const record = (fixture("record.file_invalid").body as { record: Record<string, { kind: string; value: string }> }).record;
+    expect(record["avatar"]).toEqual({ kind: "invalid", value: "http://img.example.com/hedy.png" });
+    expect(record["badge"]!.kind).toBe("invalid");
+    expect(linksIn(fixture("record.file_invalid").body)).toEqual([]);
+  });
+
+  it("the three file shapes are all in the inline fixture, so the list cell is read against each", () => {
+    const rows = (fixture("record.inline_files").body as { inlines: Array<{ rows: Array<{ file: { kind?: string; key?: string } }> }> }).inlines[0]!.rows;
+    expect(rows.map((row) => row.file.kind ?? (row.file.key ? "stored" : "?")).sort()).toEqual(["invalid", "link", "stored"]);
   });
 
   it("the primary key's label is `ID`, as it is drawn in a list header and in the audit trail", () => {

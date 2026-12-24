@@ -142,6 +142,8 @@ export function schemaField(name: string, type: string, kind: FieldKind, extra: 
     filterable: false,
     primary_key: false,
     unique: false,
+    // As the server sends it: true for a file or image field that has not turned links off, false for every other kind.
+    takes_link: kind === "file" || kind === "image",
     ...extra,
   };
 }
@@ -158,6 +160,7 @@ export function modelSchema(overrides: Partial<ModelSchema> = {}): ModelSchema {
     searchable: true,
     perms: FULL_ACCESS,
     password_field: null,
+    audited: false,
     fields: [
       schemaField("id", "integer", "number", { primary_key: true, readonly: true }),
       schemaField("title", "text", "text", { required: true, searchable: true }),

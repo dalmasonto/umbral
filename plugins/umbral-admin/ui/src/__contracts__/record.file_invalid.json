@@ -1,0 +1,41 @@
+{
+  "body": {
+    "inlines": [],
+    "label": "Hedy",
+    "link": {
+      "id": 3,
+      "label": "Hedy",
+      "table": "cprofile"
+    },
+    "m2m": {},
+    "perms": {
+      "add": true,
+      "change": true,
+      "delete": true,
+      "view": true
+    },
+    "pk": "id",
+    "record": {
+      "avatar": {
+        "kind": "invalid",
+        "value": "http://img.example.com/hedy.png"
+      },
+      "badge": {
+        "kind": "invalid",
+        "value": "/static/badge.png"
+      },
+      "id": 3,
+      "name": "Hedy"
+    },
+    "reverse": [],
+    "row_actions": [
+      "view",
+      "edit",
+      "delete"
+    ],
+    "soft_delete": false,
+    "table": "cprofile"
+  },
+  "request": "GET /admin/api/models/cprofile/3",
+  "status": 200
+}
