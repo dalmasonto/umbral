@@ -292,3 +292,63 @@ async fn a_valid_form_write_and_a_skipped_column_still_go_through() {
         .expect("present");
     assert_eq!((item.stage, item.qty), (Stage::Live, 3));
 }
+
+/// gaps8 #122: a number sent as a JSON string is the same number to the write, which parses it, so the bound check reads
+/// it too: `{"qty": "11"}` and `{"qty": 11}` get the same field error, on create and on update, and neither is written.
+#[tokio::test]
+async fn a_bound_breaking_number_sent_as_text_is_refused_as_the_number_is() {
+    let _serial = LOCK.lock().await;
+    let owner = boot().await;
+    let item_meta = meta();
+    let body = |qty: Value| -> Map<String, Value> {
+        let mut b = as_json(&form(owner, "code", "num"));
+        b.insert("qty".into(), qty);
+        b
+    };
+    let before = codes().await;
+    let as_number = DynQuerySet::for_meta(&item_meta)
+        .insert_json(&body(Value::from(11)))
+        .await
+        .expect_err("11 is over max = 10")
+        .field_errors();
+    assert!(as_number.contains_key("qty"), "{as_number:?}");
+    for text in ["11", " 11 ", "10.5"] {
+        let as_text = DynQuerySet::for_meta(&item_meta)
+            .insert_json(&body(Value::String(text.into())))
+            .await
+            .expect_err(&format!("{text:?} is over max = 10"))
+            .field_errors();
+        assert!(as_text.contains_key("qty"), "create {text:?}: {as_text:?}");
+        if text == "11" {
+            assert_eq!(as_text, as_number, "the same message as the number");
+        }
+    }
+    assert_eq!(codes().await, before, "nothing was written");
+
+    let id = match DynQuerySet::for_meta(&item_meta)
+        .insert_form(&form(owner, "code", "num2"), &[])
+        .await
+        .expect("valid create")
+    {
+        umbral::orm::InsertedPk::Int(n) => n,
+        other => panic!("{other:?}"),
+    };
+    let mut patch = Map::new();
+    patch.insert("qty".into(), Value::String("-1".into()));
+    let err = DynQuerySet::for_meta(&item_meta)
+        .filter_eq_string("id", &id.to_string())
+        .update_json(&patch)
+        .await
+        .expect_err("-1 is under min = 0")
+        .field_errors();
+    assert!(err.contains_key("qty"), "update: {err:?}");
+    // A string that is not a number is the coercion's to refuse, not this check's.
+    patch.insert("qty".into(), Value::String("many".into()));
+    let err = DynQuerySet::for_meta(&item_meta)
+        .filter_eq_string("id", &id.to_string())
+        .update_json(&patch)
+        .await
+        .expect_err("not a number")
+        .field_errors();
+    assert!(err.contains_key("qty"), "update, not a number: {err:?}");
+}

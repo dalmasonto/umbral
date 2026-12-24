@@ -139,7 +139,7 @@ pub(crate) fn browser_url(key: &str, backend_url: &str, viewer: i64) -> String {
 /// character), and not a link. A minted key is `<uuid>-<name>` and never holds
 /// `://`, so a value that does is a URL someone pasted, which this route does not
 /// fetch.
-fn is_plain_key(key: &str) -> bool {
+pub(crate) fn is_plain_key(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= MAX_KEY_LEN
         && !key.contains("://")
