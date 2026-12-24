@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { WidgetPayload, WidgetSpec } from "@/lib/api-types";
+import type { ColumnKind, TableColumn, WidgetPayload, WidgetSpec } from "@/lib/api-types";
 import { WidgetGrid, WidgetTile } from "@/features/widgets/widget-tile";
 import { filterParams, initialFilterStates, type FilterStates } from "@/features/widgets/widget-filters";
 
@@ -173,7 +173,7 @@ describe("tiles drawn without a chart library", () => {
   });
 
   it("a table right-aligns numeric columns, shows null as a dash, and offers View all only for a local path", () => {
-    const payload = { kind: "table" as const, columns: [{ key: "account", label: "Account" }, { key: "seats", label: "Seats" }], rows: [{ account: "Otieno", seats: 120 }, { account: "Peter", seats: null }], view_all_url: "/staff/invoices/" };
+    const payload = { kind: "table" as const, columns: [{ key: "account", label: "Account", kind: "text" as const }, { key: "seats", label: "Seats", kind: "text" as const }], rows: [{ account: "Otieno", seats: 120 }, { account: "Peter", seats: null }], view_all_url: "/staff/invoices/" };
     const first = show(<WidgetTile spec={spec({ kind: "table", title: "Top accounts", span: { cols: 12, rows: 1 } })} status="ready" payload={payload} />);
     expect(screen.getByRole("columnheader", { name: "Seats" })).toHaveClass("text-right");
     expect(screen.getByText("—")).toBeInTheDocument();
@@ -184,34 +184,106 @@ describe("tiles drawn without a chart library", () => {
     expect(screen.queryByRole("link", { name: "View all" })).not.toBeInTheDocument();
   });
 
-  it("a table keeps every row on one line with no width of its own: the text column takes what the card leaves and is cut to it, the others keep their content's width (D6, D7)", () => {
-    const title = "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest";
-    const payload = {
-      kind: "table" as const,
-      columns: [{ key: "title", label: "Title" }, { key: "status", label: "Status" }, { key: "views", label: "Views" }],
-      rows: [{ title, status: "Published", views: 1204 }, { title: "CANCEL-005", status: "Draft", views: null }],
-      view_all_url: null,
-    };
-    const { container } = show(<WidgetTile spec={spec({ kind: "table", title: "Recent posts", span: { cols: 4, rows: 1 } })} status="ready" payload={payload} />);
+  describe("a table's columns, by what each holds (D8)", () => {
+    const text = (key: string, label: string) => ({ key, label, kind: "text" as const });
+    const table = (columns: TableColumn[], rows: Array<Record<string, unknown>>) => ({ kind: "table" as const, columns, rows, view_all_url: null });
+    const tile = (payload: ReturnType<typeof table>, cols = 4) => show(<WidgetTile spec={spec({ kind: "table", title: "Recent", span: { cols, rows: 1 } })} status="ready" payload={payload} />);
+    const heading = (name: string) => screen.getByRole("columnheader", { name });
 
-    // The text column is the first one that is not numeric. Its cell is `w-full max-w-0` (a table cell ignores overflow until it has a width
-    // to be cut to), its content is a truncating block, and the full value is on hover. "CANCEL-005" is one cell on one line.
-    const long = screen.getByText(title);
-    expect(long).toHaveClass("block", "truncate");
-    expect(long).toHaveAttribute("title", title);
-    expect(long.closest("td")).toHaveClass("w-full", "max-w-0");
-    expect(screen.getByText("CANCEL-005")).toHaveAttribute("title", "CANCEL-005");
+    it("a text column has no width of its own: one line that may break anywhere, never under 4rem, the whole value on hover", () => {
+      const title = "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest";
+      const { container } = tile(table([text("title", "Title"), { key: "status", label: "Status", kind: "status" }], [{ title, status: "Published" }, { title: "CANCEL-005", status: "Draft" }]));
 
-    // A status and a number keep their content's width and are never cut: no truncation, no title, no wrapping. The number stays right-aligned.
-    const status = screen.getByText("Published");
-    expect(status).toHaveClass("whitespace-nowrap");
-    expect(status).not.toHaveAttribute("title");
-    expect(screen.getByText("1,204")).toHaveClass("whitespace-nowrap", "text-right");
-    expect(screen.getByRole("columnheader", { name: "Views" })).toHaveClass("text-right");
-    // The dash for no value is not a title either.
-    expect(screen.getByText("—")).not.toHaveAttribute("title");
-    // And no width in characters or pixels anywhere in the table: that cap is what pushed the Total column out of a 304px card (D7).
-    expect(container.querySelector("table [class*='max-w-[']")).toBeNull();
+      const long = screen.getByText(title);
+      expect(long).toHaveClass("line-clamp-1", "break-all", "min-w-16");
+      expect(long).toHaveAttribute("title", title);
+      // No width on the cell (a width is what made one column take the card and shove the next one out of it: D7), and none in characters or pixels.
+      expect(long.closest("td")).not.toHaveClass("w-full", "max-w-0", "w-px");
+      expect(container.querySelector("table [class*='max-w-']")).toBeNull();
+      expect(screen.getByText("CANCEL-005")).toHaveAttribute("title", "CANCEL-005");
+      expect(heading("Title")).not.toHaveClass("w-px");
+    });
+
+    it("two text columns are both cut by what each can spare, not given equal shares", () => {
+      const { container } = tile(table([text("user", "User"), text("email", "Email")], [{ user: "wanjiru.k", email: "wanjiru@club.example" }]), 12);
+      for (const value of ["wanjiru.k", "wanjiru@club.example"]) expect(screen.getByText(value)).toHaveClass("line-clamp-1", "break-all", "min-w-16");
+      expect(container.querySelector("td[class*='w-1/'], td[class*='basis-']")).toBeNull();
+    });
+
+    it("a status and a date keep their content's width: never wrapped, never cut, and not right-aligned", () => {
+      tile(table([text("name", "Name"), { key: "tier", label: "Tier", kind: "status" }, { key: "joined", label: "Joined", kind: "date" }], [{ name: "Ada", tier: "Premium", joined: "Dec 20, 2026" }]));
+      for (const value of ["Premium", "Dec 20, 2026"]) {
+        const cell = screen.getByText(value).closest("td")!;
+        expect(cell).toHaveClass("w-px", "whitespace-nowrap");
+        expect(cell).not.toHaveClass("text-right");
+        expect(screen.getByText(value)).not.toHaveAttribute("title");
+        expect(screen.getByText(value)).not.toHaveClass("line-clamp-1");
+      }
+      for (const name of ["Tier", "Joined"]) expect(heading(name)).toHaveClass("w-px", "whitespace-nowrap");
+      expect(heading("Tier")).not.toHaveClass("text-right");
+    });
+
+    it("a number and an amount are right aligned in tabular figures, as wide as their content", () => {
+      tile(table([text("name", "Name"), { key: "seats", label: "Seats", kind: "number" }, { key: "billed", label: "Billed, KES", kind: "money" }], [{ name: "Ada", seats: 120, billed: "412,000.00" }]));
+      for (const [value, name] of [["120", "Seats"], ["412,000.00", "Billed, KES"]] as const) {
+        expect(screen.getByText(value).closest("td")).toHaveClass("w-px", "whitespace-nowrap", "text-right", "tabular-nums");
+        expect(heading(name)).toHaveClass("w-px", "whitespace-nowrap", "text-right");
+      }
+    });
+
+    it("every heading is one line, so no column is narrower than its own heading", () => {
+      tile(table([text("a", "Account"), { key: "b", label: "Tier", kind: "status" }, { key: "c", label: "Billed, KES", kind: "money" }], [{ a: "Ada", b: "Pro", c: "1" }]));
+      for (const name of ["Account", "Tier", "Billed, KES"]) expect(heading(name)).toHaveClass("whitespace-nowrap");
+    });
+
+    it("a number is drawn as a number whatever its column says: a text column holding only numbers is a number column", () => {
+      tile(table([text("name", "Name"), text("seats", "Seats")], [{ name: "Ada", seats: 120 }, { name: "Peter", seats: null }]));
+      expect(heading("Seats")).toHaveClass("text-right", "w-px");
+      expect(screen.getByText("120").closest("td")).toHaveClass("text-right", "tabular-nums", "w-px");
+      expect(screen.getByText("—")).toBeInTheDocument();
+    });
+
+    it("a number among strings in a text column is that cell alone drawn as a number; the strings stay text", () => {
+      tile(table([text("note", "Note")], [{ note: 42 }, { note: "Paid in full on delivery" }]));
+      expect(screen.getByText("42")).toHaveClass("text-right", "tabular-nums", "whitespace-nowrap");
+      expect(screen.getByText("42")).not.toHaveAttribute("title");
+      expect(screen.getByText("Paid in full on delivery")).toHaveClass("line-clamp-1", "break-all");
+      expect(heading("Note")).not.toHaveClass("text-right");
+    });
+
+    it("reads the value's type and does not guess its meaning: a string that looks like a number stays text", () => {
+      tile(table([text("name", "Name"), text("total", "Total")], [{ name: "Ada", total: "412,000" }]));
+      expect(screen.getByText("412,000")).toHaveClass("line-clamp-1");
+      expect(heading("Total")).not.toHaveClass("text-right");
+    });
+
+    it("a kind this build does not know is text, as the wire promises more kinds may follow", () => {
+      tile(table([text("name", "Name"), { key: "share", label: "Share", kind: "percent" as unknown as ColumnKind }], [{ name: "Ada", share: "12%" }]));
+      expect(screen.getByText("12%")).toHaveClass("line-clamp-1", "break-all");
+      expect(heading("Share")).toHaveAttribute("data-kind", "text");
+    });
+
+    it("pads 16px at the table's edges and 8px between columns, and a single column is 16px both sides", () => {
+      const first = tile(table([text("a", "A"), { key: "b", label: "B", kind: "status" }, { key: "c", label: "C", kind: "number" }], [{ a: "x", b: "y", c: 1 }]));
+      expect(heading("A")).toHaveClass("pl-4", "pr-2");
+      expect(heading("B")).toHaveClass("px-2");
+      expect(heading("C")).toHaveClass("pl-2", "pr-4");
+      first.unmount();
+      tile(table([text("a", "Only")], [{ a: "x" }]));
+      expect(heading("Only")).toHaveClass("px-4");
+    });
+
+    it("keeps the sideways scroll inside the tile for when the floors alone are wider than it", () => {
+      const { container } = tile(table([text("a", "A"), text("b", "B")], [{ a: "x", b: "y" }]));
+      expect(container.querySelector("table")!.parentElement).toHaveClass("overflow-x-auto");
+    });
+
+    it("shows no value as a dash that is not a title, in a text column or any other", () => {
+      tile(table([text("a", "A"), { key: "b", label: "B", kind: "status" }], [{ a: null, b: null }]));
+      const dashes = screen.getAllByText("—");
+      expect(dashes).toHaveLength(2);
+      for (const dash of dashes) expect(dash).not.toHaveAttribute("title");
+    });
   });
 
   it("a feed names who did what to what, links only local objects, and shows the time", () => {
@@ -400,7 +472,7 @@ describe("what the \"At a glance\" section needs of a payload", () => {
   });
 
   describe("the footer link", () => {
-    const table = { kind: "table" as const, columns: [{ key: "a", label: "User" }], rows: [{ a: "Ada" }] };
+    const table = { kind: "table" as const, columns: [{ key: "a", label: "User", kind: "text" as const }], rows: [{ a: "Ada" }] };
 
     it("uses the words the server gave it, and 'View all' when it gave none", () => {
       const first = show(<WidgetTile spec={glance({ kind: "table" })} status="ready" payload={{ ...table, view_all_url: "/admin/models/auth_user", view_all_label: "View all users" }} />);
