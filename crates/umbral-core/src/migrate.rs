@@ -7330,6 +7330,11 @@ fn build_column_def_sqlite(col: &Column) -> sea_query::ColumnDef {
             .unwrap_or("_unknown_")
             .replace('"', "\"\"");
         let (pk_col_name, pk_col_type) = fk_target_pk(&fk_target);
+        // SQLite declares a 64-bit key as `bigint`; see `backend::sqlite_bigint`.
+        let pk_col_type = match pk_col_type {
+            ColumnType::BigInteger => crate::backend::sqlite_bigint(),
+            other => other,
+        };
         let mut def = ColumnDef::new_with_type(Alias::new(&col.name), pk_col_type);
         if !col.nullable {
             def.not_null();
@@ -8947,8 +8952,10 @@ mod tests {
             );
             let p = &pstmts[0];
             assert!(
-                p.to_lowercase().contains("default now()"),
-                "{label} Postgres: expected DEFAULT now() in ALTER, got: {p}",
+                // sea-query 1.0 parenthesises a default that is an expression; Postgres reads
+                // `DEFAULT (now())` and `DEFAULT now()` as the same thing.
+                p.to_lowercase().contains("default (now())"),
+                "{label} Postgres: expected DEFAULT (now()) in ALTER, got: {p}",
             );
             assert!(
                 p.to_uppercase().contains("NOT NULL"),
