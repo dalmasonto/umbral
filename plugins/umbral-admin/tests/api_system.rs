@@ -227,6 +227,22 @@ async fn plugins_report_what_they_declared() {
     assert_eq!(plugin(body, "admin")["commands"], json!([]));
 }
 
+/// A plugin's `title` is how a person reads its name: what `Plugin::title()` said, which is
+/// the key in title case when the plugin said nothing. A client draws it and never derives
+/// one from `name`, so the same key is written one way on every screen.
+#[tokio::test]
+async fn plugins_carry_the_title_they_state() {
+    let (router, cookies) = boot().await;
+    let r = get(router, ENDPOINTS[0], Some(&cookies.superuser)).await;
+    let body = ok_body(&r);
+
+    assert_eq!(plugin(body, "auth")["title"], "Auth");
+    assert_eq!(plugin(body, "sessions")["title"], "Sessions");
+    assert_eq!(plugin(body, "admin")["title"], "Admin");
+    // The implicit plugin that owns `.model::<T>()` is written by the same rule.
+    assert_eq!(plugin(body, "app")["title"], "App");
+}
+
 #[tokio::test]
 async fn models_are_listed_under_their_owning_plugin() {
     let (router, cookies) = boot().await;

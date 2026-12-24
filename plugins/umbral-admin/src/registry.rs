@@ -31,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 use umbral_auth::AuthUser;
 
 use crate::AdminModel;
-use crate::api::labels::{model_label, plugin_title};
+use crate::api::labels::model_label;
 
 /// One registered model entry: the display config plus metadata.
 #[derive(Debug, Clone)]
@@ -54,8 +54,8 @@ pub struct AdminRegistration {
 pub struct App {
     /// The plugin name used as the group header.
     pub plugin: String,
-    /// Display label for the group: the plugin's key as a title
-    /// ([`plugin_title`]), the same words the System plugins page uses.
+    /// Display label for the group: the plugin's own title
+    /// ([`umbral::migrate::plugin_title`]), the same words the System plugins page uses.
     pub label: String,
     /// Models in this group, sorted by label.
     pub models: Vec<AdminRegistration>,
@@ -209,7 +209,7 @@ impl AdminRegistry {
             .into_iter()
             .map(|(plugin, mut models)| {
                 models.sort_by(|a, b| a.label.cmp(&b.label));
-                let label = plugin_title(&plugin);
+                let label = umbral::migrate::plugin_title(&plugin);
                 App {
                     plugin,
                     label,

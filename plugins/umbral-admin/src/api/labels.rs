@@ -28,9 +28,9 @@ pub(crate) fn humanize(name: &str) -> String {
 
 /// Words a label writes in capitals wherever they appear, whatever case the
 /// column name had: a column `external_id` is "External ID", `ip_address` is
-/// "IP address". An explicit table, like [`PLUGIN_TITLES`], because nothing in the
-/// letters says `id` is an acronym and `bid` is not. A word that is already in
-/// capitals in the name (`USD`) is kept without being listed.
+/// "IP address". An explicit table, because nothing in the letters says `id` is
+/// an acronym and `bid` is not. A word that is already in capitals in the name
+/// (`USD`) is kept without being listed.
 const LABEL_ACRONYMS: &[&str] = &[
     "api", "cdn", "css", "csv", "gps", "html", "id", "ip", "json", "otp", "pdf", "sku", "sms",
     "sql", "ssl", "tls", "uri", "url", "uuid", "vat", "xml",
@@ -61,45 +61,6 @@ pub(crate) fn sentence_case(name: &str) -> String {
             } else {
                 word.to_lowercase()
             }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// Plugin keys that are written some other way than "first letter capital":
-/// acronyms and house spellings. An explicit table, not a guess from the
-/// letters: nothing in a key says `oauth` is `OAuth` and `auth` is not `AUTH`.
-const PLUGIN_TITLES: &[(&str, &str)] = &[
-    ("api", "API"),
-    ("cdn", "CDN"),
-    ("csp", "CSP"),
-    ("graphql", "GraphQL"),
-    ("json", "JSON"),
-    ("oauth", "OAuth"),
-    ("openapi", "OpenAPI"),
-    ("rest", "REST"),
-    ("rls", "RLS"),
-    ("sql", "SQL"),
-    ("ui", "UI"),
-];
-
-/// How a plugin's name is written for a person: the title of its group in the
-/// sidebar and of its row on the System plugins page, so the two cannot name
-/// the same plugin differently.
-///
-/// A plugin has a key (`Plugin::name()`), not a title, so the title is the key
-/// in title case (`"plugin_directory"` is `"Plugin Directory"`), with the
-/// spellings in [`PLUGIN_TITLES`] for the keys that are acronyms (`"rest"` is
-/// `"REST"`, `"oauth"` is `"OAuth"`). A plugin whose key is not in the table
-/// and reads badly in title case is a row to add to it.
-pub(crate) fn plugin_title(key: &str) -> String {
-    key.split(['_', '-', ' '])
-        .filter(|word| !word.is_empty())
-        .map(|word| {
-            PLUGIN_TITLES
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(word))
-                .map_or_else(|| capitalize(word), |(_, title)| (*title).to_string())
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -221,7 +182,7 @@ pub(crate) fn label_for_row(model: &ModelMeta, row: &Map<String, Value>) -> Opti
 
 #[cfg(test)]
 mod tests {
-    use super::{display_words, humanize, model_label, plugin_title, sentence_case};
+    use super::{display_words, humanize, model_label, sentence_case};
 
     #[test]
     fn humanize_title_cases_snake_case() {
@@ -274,26 +235,6 @@ mod tests {
         assert_eq!(sentence_case("in_progress"), "In progress");
         assert_eq!(sentence_case("USD"), "USD");
         assert_eq!(sentence_case("KES"), "KES");
-    }
-
-    #[test]
-    fn a_plugin_title_is_the_key_in_title_case_with_the_acronyms_spelled_out() {
-        assert_eq!(plugin_title("ecommerce"), "Ecommerce");
-        assert_eq!(plugin_title("auth"), "Auth");
-        assert_eq!(plugin_title("app"), "App");
-        assert_eq!(plugin_title("plugin_directory"), "Plugin Directory");
-        assert_eq!(plugin_title("umbral-oauth"), "Umbral OAuth");
-        for (key, title) in [
-            ("rest", "REST"),
-            ("rls", "RLS"),
-            ("oauth", "OAuth"),
-            ("openapi", "OpenAPI"),
-            ("graphql", "GraphQL"),
-            ("REST", "REST"),
-        ] {
-            assert_eq!(plugin_title(key), title, "{key}");
-        }
-        assert_eq!(plugin_title(""), "");
     }
 
     #[test]

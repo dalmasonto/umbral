@@ -307,6 +307,26 @@ pub fn plugin_info() -> Vec<crate::plugin::PluginInfo> {
     PLUGIN_ORDER.get().cloned().unwrap_or_default()
 }
 
+/// How a person reads the plugin `key`: the [`Plugin::title`](crate::plugin::Plugin::title)
+/// the installed plugin states, or [`default_title`](crate::plugin::default_title) of the key
+/// when no installed plugin has it.
+///
+/// The second case is real. A model's owner is the key of the plugin that registered it, and
+/// the implicit `"app"` plugin owns whatever `.model::<T>()` registered, so a caller that
+/// names owners (the admin's sidebar) can ask about a key that no `Plugin` stands behind, or
+/// ask before `App::build()` has published anything. It gets the same answer a plugin that
+/// states no title would: the key in title case, never a panic and never an empty string for
+/// a non-empty key.
+pub fn plugin_title(key: &str) -> String {
+    PLUGIN_ORDER
+        .get()
+        .and_then(|plugins| plugins.iter().find(|info| info.name == key))
+        .map_or_else(
+            || crate::plugin::default_title(key),
+            |info| info.title.clone(),
+        )
+}
+
 /// The client-facing API endpoints every registered plugin advertised
 /// via `Plugin::api_endpoints()`, collected by `App::build()`. `None`
 /// until that runs; an app with no advertising plugins publishes an

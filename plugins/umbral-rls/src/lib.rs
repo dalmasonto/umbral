@@ -308,6 +308,10 @@ impl Plugin for RlsPlugin {
         "umbral-rls"
     }
 
+    fn title(&self) -> String {
+        "Row-level security".to_string()
+    }
+
     fn routes(&self) -> Router {
         Router::new()
     }
