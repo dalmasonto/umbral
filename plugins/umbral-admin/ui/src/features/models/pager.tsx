@@ -41,6 +41,9 @@ export function Pager({
   const { from, to } = pageRange(page, pageSize, total);
   // The model's own page size is offered too, even when it is not one of the usual choices.
   const sizes = offered.includes(pageSize) ? offered : [...offered, pageSize].sort((a, b) => a - b);
+  // The controls are always drawn, even for one page or an empty list (human, 2026-12-24): a table that grows a second
+  // page must not change shape, and a person looking for "Next" should find it disabled, not missing.
+  const pages = Math.max(1, totalPages);
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-sm">
       <p className="text-muted-foreground" aria-live="polite">
@@ -62,7 +65,6 @@ export function Pager({
             </SelectContent>
           </Select>
         </label>
-        {totalPages > 1 && (
           <Pagination className="mx-0 w-auto">
             <PaginationContent>
               <PaginationItem>
@@ -71,7 +73,7 @@ export function Pager({
                   Previous
                 </Button>
               </PaginationItem>
-              {pageWindow(page, totalPages).map((entry, index) =>
+              {pageWindow(page, pages).map((entry, index) =>
                 entry === "…" ? (
                   <PaginationItem key={`gap-${index}`}>
                     <PaginationEllipsis />
@@ -91,14 +93,13 @@ export function Pager({
                 ),
               )}
               <PaginationItem>
-                <Button variant="ghost" size="sm" disabled={page >= totalPages} onClick={() => onPage(page + 1)} aria-label="Next page">
+                <Button variant="ghost" size="sm" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Next page">
                   Next
                   <Icon name="chevron-right" className="size-4" />
                 </Button>
               </PaginationItem>
             </PaginationContent>
           </Pagination>
-        )}
       </div>
     </div>
   );

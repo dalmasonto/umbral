@@ -1,6 +1,6 @@
 ---
 name: admin-spa-shell
-description: Use when changing the admin SPA's shell: the sidebar tree, the top bar, the ⌘K palette, the shared header height, scrollbars, cursors, type weights, or anything in `app/app-sidebar.tsx`, `app/palette*.ts(x)`, `index.css` base rules. Also when a CSS-only change needs proof and jsdom cannot see it.
+description: Use when changing the admin SPA's shell: the sidebar tree, the top bar, the breadcrumb trail, the browser tab's title (`document.title`), the Not found screen, the ⌘K palette, the shared header height, scrollbars, cursors, type weights, or anything in `app/app-sidebar.tsx`, `app/trail.ts`, `app/document-title.ts`, `app/page-name.ts`, `app/palette*.ts(x)`, `index.css` base rules. Also when a CSS-only change needs proof and jsdom cannot see it.
 ---
 
 # Admin SPA shell: sidebar, palette, scrollbars, cursors, weights
@@ -24,6 +24,8 @@ The shell is what the human looks at first, and fidelity to the design surface (
 
 **Weights.** Only three things are 600: the app name, the page title (`text-xl font-semibold tracking-tight`) and the sheet title. Buttons, tabs, labels, plugin titles and the current model are 500; everything else 400. Table column headings are `text-xs font-medium text-muted-foreground`. A count beside a title is `text-sm tabular-nums text-muted-foreground`.
 
+**The trail, the tab title and the Not found screen (`app/trail.ts`, `document-title.ts`, `page-name.ts`).** One trail feeds both the breadcrumbs and the tab: `useTrail()` builds it from the matched routes' `handle.ancestors` (a plugin, a group of views: `page: false`) and `handle.crumb` (`page: true`, except a `crumbLink: false` heading like "System"). `tabTitle` reads the PAGES backwards and ends with the site (`siteTitle(branding)`, the same fallback as the sidebar): "Acme Widget · Products · Shop", "Audit log · Shop", "Dashboard · Shop". `document.title` is written in ONE place (`useTabTitle`); the shell calls `useDocumentTitle()` and the login page `useTabTitle("Sign in")` (the site's title is not known before sign-in: gaps8 #120). What a route cannot know, a page says with `usePageName({ notFound?, title? })`, a small per-pathname store that clears when the page leaves (layout effect, so the first paint carries it): a loaded record gives its label (the route only has "#5"), and `NotFoundPage` gives `notFound`, which collapses the trail to "Not found" so the raw `nope` from the URL is never a crumb. An address that holds nothing is ONE screen (`NotFoundPage`: h1 "Not found", the admin's own sentence, "Back to the dashboard"), reached by an unmatched path and, through `QueryBoundary`'s `notFound` prop, by a model, a record's model or a view whose API answers 404; a 403 stays "You don't have access" and a record that does not exist in a model that does keeps its own screen.
+
 ## Proving CSS (jsdom cannot)
 jsdom does not process stylesheets, so scrollbar and cursor changes need a real browser. Build to a scratch dir (`npx vite build --outDir /tmp/x --emptyOutDir`, never `dist/`), copy the `index-*.css` next to a static page holding one element per case, open it in a PRIVATE headless Chrome over CDP (`google-chrome --headless=new --remote-debugging-port=…`, python `websockets`, run WITHOUT `-I` from `/tmp`) and read `getComputedStyle(el).cursor` / `.scrollbarWidth` / `.scrollbarColor`. Include the negative cases (disabled, aria-disabled, a plain span): the first probe of the cursor rule caught a disabled `<button role="checkbox">` matching the role selector. Never touch the human's browser or start a shop for this.
 
@@ -35,6 +37,10 @@ The alternatives lost for stated reasons: an icon rail for the sidebar says noth
 - Plugin titles appear twice on a model page (sidebar group button and the page's own subtitle): scope queries to `[data-slot="sidebar"]`, or filter it out.
 - Page-entry "Recent" rows for the audit page only exist when the viewer has the capability (use `superuserBootstrap`).
 - Model use is counted per pathname visit, not per render: keep it in its own effect, not one that depends on the target list.
+
+- A crumb must not be turned into "Not found" from the NAV alone ("not in the nav" is also a model that exists and is reachable by a link but is not listed, or one the viewer may not open): only the page that got the 404 may say so, which is why it goes through `usePageName`.
+- `useSyncExternalStore` needs a stable snapshot: the page-name store hands back the object it stored, and the effect re-stores only when `notFound` or `title` changes.
+- The mock in `check:csp` answers 404 for a model it does not know, which is how its "a model that does not exist" screen reaches the Not found screen; its `TAB_TITLE` and `NOT_FOUND_SCREEN` checks read the real tab and the real DOM.
 
 ## See also
 `admin-spa-contracts.md` (fixtures and strict checkers), `admin-spa-system.md` (the System group), `admin-spa-widgets.md`, design pages `admin-shell` v17, `admin-palette`.

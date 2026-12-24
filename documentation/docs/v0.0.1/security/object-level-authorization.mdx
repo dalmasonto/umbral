@@ -24,7 +24,7 @@ Reach for the app-level scope (`owned_by`) as the baseline on every write surfac
 ## One example per layer
 
 <Tabs>
-  <Tab title="REST">
+  <Tab label="REST">
 ```rust
 use umbral_rest::{ResourceConfig, RestPlugin};
 
@@ -34,7 +34,7 @@ RestPlugin::default()
     .resource(ResourceConfig::new("order").owned_by("owner_id"))
 ```
   </Tab>
-  <Tab title="GraphQL">
+  <Tab label="GraphQL">
 ```rust
 use umbral_graphql::GraphqlPlugin;
 
@@ -44,7 +44,7 @@ GraphqlPlugin::new()
     .owned_by("post", "author") // a caller edits only their own posts
 ```
   </Tab>
-  <Tab title="Storage">
+  <Tab label="Storage">
 ```rust
 use umbral_storage::StoragePlugin;
 
@@ -70,7 +70,7 @@ Because forgetting a scope is silent, umbral runs a boot-time system check that 
 Two surfaces are legitimately left without an app-level scope: rows secured by an RLS policy one layer down, and genuinely public data. Declare the decision so the warning goes quiet for exactly that surface - and leaves a greppable record of why.
 
 <Tabs>
-  <Tab title="REST">
+  <Tab label="REST">
 ```rust
 // Row security enforced by a Postgres RLS policy on this table:
 ResourceConfig::new("invoice").rls_backed()
@@ -79,13 +79,13 @@ ResourceConfig::new("invoice").rls_backed()
 ResourceConfig::new("changelog").unscoped_ok("public append-only feed")
 ```
   </Tab>
-  <Tab title="GraphQL">
+  <Tab label="GraphQL">
 ```rust
 GraphqlPlugin::new().expose("invoice").mutable("invoice").rls_backed("invoice")
 GraphqlPlugin::new().expose("tag").mutable("tag").unscoped_ok("shared public vocabulary")
 ```
   </Tab>
-  <Tab title="Storage">
+  <Tab label="Storage">
 ```rust
 // Avatars / public assets - no gate, on purpose:
 StoragePlugin::new().media("/media", "./media").media_public()
@@ -97,7 +97,7 @@ StoragePlugin::new().media("/media", "./media").media_public()
 
 By default a missing scope is a **Warning**: boot continues and the message lands in the log, matching umbral's other security nudges. Set `UMBRAL_STRICT_OBJECT_SCOPE=true` (or `strict_object_scope = true` in `umbral.toml`) to escalate every `security.object_scope` finding to a boot-blocking **Error** - `App::build()` then returns `BuildError::SystemCheckFailed` until every write surface is either scoped or acknowledged.
 
-<Callout type="warn">Strict mode is an explicit opt-in today. When the `EnterprisePreset` lands it will turn strict mode on for you.</Callout>
+<Callout type="warning">Strict mode is an explicit opt-in today. When the `EnterprisePreset` lands it will turn strict mode on for you.</Callout>
 
 ## Design rationale
 

@@ -117,6 +117,26 @@ Developer::objects()
     .await?;
 ```
 
+### Ordering by a related column
+
+The typed form also works in `order_by`: pass `.asc()` or `.desc()` on the target model's column instead of a predicate. Each hop is a plain forward foreign key, and the whole thing runs as one query (the ordering value is resolved with a correlated subquery, so there is no join to fan out the rows):
+
+```rust
+// members ordered by their account's full name
+Membership::objects()
+    .order_by(membership::ACCOUNT.to(account::FULL_NAME.asc()))
+    .fetch()
+    .await?;
+
+// multi-hop: member -> account -> country name
+Membership::objects()
+    .order_by(membership::ACCOUNT.to(account::COUNTRY.to(country::NAME.asc())))
+    .fetch()
+    .await?;
+```
+
+It composes with `.limit(..)` and `.offset(..)`, so pagination stays in SQL, and it works through a nullable foreign key (`membership::SPONSOR.to(account::FULL_NAME.desc())`): rows with no related record sort by NULL, which on SQLite puts them last in descending order. Cover it with a behavioural test on your own data if the NULL placement matters to you, since it follows the backend's `ORDER BY` rules.
+
 Both forms cover **forward FK / O2O** hops to arbitrary depth. Reverse-FK / M2M `__` filters on the WHERE side (a to-*many* relation, which widens to an `EXISTS`) are a documented follow-up; a to-many segment in the string form errors clearly rather than emitting a wrong query.
 
 ## Scope for this phase

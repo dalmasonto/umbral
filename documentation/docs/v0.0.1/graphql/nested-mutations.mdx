@@ -1,0 +1,141 @@
+---
+title: Nested mutations
+description: Create or update a parent and its children - 1:1 objects, 1:N lists, forward-FK objects and M2M items - in one atomic GraphQL mutation, with natural-key get-or-create via lookup_by.
+sidebar_position: 2
+icon: git-branch
+tags: [graphql, mutations, nested, atomic]
+---
+
+# Nested mutations
+
+A flat `createUser` mutation makes a client send one request per row and stitch ids together. **Nested mutations** let one mutation carry a whole object graph - a user, their account, their blogs, the categories on each blog - and write it atomically: either every row lands or none does. It is the GraphQL counterpart of [nested writes over REST](/docs/v0.0.1/rest/nested), built on the same writer, and it is **opt-in per relation**.
+
+## Turn it on
+
+Both the parent and the child table must already be exposed and mutable ([Mutations](/docs/v0.0.1/graphql#mutations)). Then declare the nested relations, and the natural keys used to deduplicate shared rows:
+
+```rust
+GraphqlPlugin::new()
+    .expose("gn_user").mutable("gn_user").unscoped_ok("gn_user")
+    .expose("gn_account").mutable("gn_account").unscoped_ok("gn_account")
+    .expose("gn_blog").mutable("gn_blog").unscoped_ok("gn_blog")
+    .expose("gn_category").mutable("gn_category").unscoped_ok("gn_category")
+    .expose("gn_country").mutable("gn_country").unscoped_ok("gn_country")
+    // parent table, field name in the input, child table
+    .nested("gn_user", "account", "gn_account")
+    .nested("gn_user", "blogs", "gn_blog")
+    .nested("gn_category", "categories", "gn_category")
+    // natural keys: a second create with the same code / name reuses the row
+    .lookup_by("gn_country", &["code"])
+    .lookup_by("gn_category", &["name"])
+```
+
+(`unscoped_ok` acknowledges, in this example, that the tables have no per-owner scope; see [Object-level authorization](/docs/v0.0.1/security/object-level-authorization) for scoping writes with `owned_by`.)
+
+| Method | Declares |
+|---|---|
+| `.nested(parent, field, child)` | A writable reverse-FK relation: `field` appears in the parent's input. It is a **single object** when the child's FK to the parent is unique (a one-to-one), and a **list** otherwise. |
+| `.nested_one(parent, field, child)` | The same, forcing a single object on a non-unique FK. |
+| `.lookup_by(table, &["col", ...])` | Natural-key columns for get-or-create when `table` is written as a nested forward-FK object or as an M2M item. |
+
+## Create a graph
+
+The table `gn_user` becomes the mutation `createGnUser`. A forward foreign key is written as an object under `<fk>_input` (here `country_input`), a one-to-many child as a list, and many-to-many items as a list of objects:
+
+```graphql
+mutation {
+  createGnUser(data: {
+    name: "Dalmas",
+    account: {
+      address: "1234 main",
+      country_input: { name: "usa", code: "us" }
+    },
+    blogs: [
+      {
+        title: "title 1",
+        excerpt: "excerpt 1",
+        categories: [
+          {
+            name: "finance",
+            categories: [ { name: "Budgeting" }, { name: "Debt Management" } ]
+          }
+        ]
+      },
+      {
+        title: "title 2",
+        excerpt: "excerpt 2",
+        categories: [
+          {
+            name: "finance",
+            categories: [ { name: "Budgeting" }, { name: "Debt Management" } ]
+          }
+        ]
+      }
+    ]
+  }) {
+    id
+    name
+    account { address country { id name code } }
+    blogs { id title categories { id name categories { id name } } }
+  }
+}
+```
+
+The selection set reads the created graph back. Because `gn_category` has `lookup_by(&["name"])`, both blogs end up attached to the **same** `finance` row, with two child categories, and the database holds one `gn_country` row and three `gn_category` rows however many times the same key appears. A later mutation that sends `country_input: { code: "us", .. }` reuses the existing country instead of inserting a second one.
+
+To attach rows that already exist, pass their ids with the `<field>_ids` form instead of objects: `categories_ids: ["<id>"]`.
+
+## Update a graph
+
+`updateGnUser(id: ..., data: { ... })` reconciles the same shape against an existing parent. A child item that carries its `id` is updated in place, an item without one is created with its foreign key set, and a child that is missing from the list is left alone (an upsert, never an implicit delete):
+
+```graphql
+mutation {
+  updateGnUser(id: "<user id>", data: {
+    name: "Dalmas Updated",
+    blogs: [
+      { id: "<blog id>", title: "title 1 edited" },
+      { title: "title 3", excerpt: "excerpt 3", categories_ids: ["<category id>"] }
+    ]
+  }) {
+    name
+    blogs { id title categories { id name } }
+  }
+}
+```
+
+## Validation and atomicity
+
+Validation runs for the whole document before anything is written, and **every** problem is reported together, with the path to the offending input:
+
+```json
+{
+  "errors": [ {
+    "extensions": {
+      "field_errors": {
+        "name": ["..."],
+        "blogs[1].title": ["..."]
+      }
+    }
+  } ]
+}
+```
+
+A mutation with a blank root `name` and a blank `blogs[1].title` returns both errors in one response and writes zero rows. This structured `extensions` error shape applies to every GraphQL mutation, nested or not.
+
+## Authorization still applies to every child
+
+Writing a child is a write to the child's table, so its rules run as well:
+
+- A child table gated with `mutable_if` refuses the whole mutation when the caller doesn't pass, with `extensions.code == "forbidden"`, and the parent row rolls back with it.
+- `owned_by` is enforced on nested writes: the owner column is set from the caller, so a client can't forge another owner, and an `update` against another owner's row returns `null` and writes nothing, children included.
+
+<Callout type="info">
+The plugin's `max_depth` (default 12) and `max_complexity` (default 500) caps apply to GraphQL documents, and the five-level test of this feature raises both. If a legitimate nested write is rejected, raise them; keep them low on a public endpoint.
+</Callout>
+
+## See also
+
+- [GraphQL](/docs/v0.0.1/graphql) - exposing models, mutations, and the depth and complexity caps.
+- [Nested writes over REST](/docs/v0.0.1/rest/nested) - the same writer behind `POST /api/<table>/`.
+- Design rationale: `arch.md` (the GraphQL layer).

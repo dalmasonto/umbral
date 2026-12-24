@@ -28,6 +28,8 @@ const CONTRACTS = join(ROOT, "src", "__contracts__");
 const BASE = "/admin";
 const CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
+/** What the mock server answers for the current screen: whether the account's sidebar is collapsed (D8 measures the dashboard both ways). */
+const mock = { collapsed: false };
 const fixture = (name) => JSON.parse(readFileSync(join(CONTRACTS, `${name}.json`), "utf8")).body;
 
 /** A solid, opaque PNG of the given size and colour: a real file for the file input to be given, with a width and height a test can name. */
@@ -139,28 +141,42 @@ const AUDIT_ROW = {
   erased: false,
   after_unavailable: false,
   fields: ["created_at", "updated_at", "token"],
+  field_labels: ["Created at", "Updated at", "Token"],
 };
 const AUDIT_ENTRY = {
   ...AUDIT_ROW,
   changes: [
-    { field: "created_at", before: null, after: "2026-12-23T13:03:31.400834300Z" },
-    { field: "updated_at", before: "2026-12-22T09:00:00.123456789Z", after: "2026-12-23T13:03:31.400834300Z" },
-    { field: "token", before: null, after: "3f9a1c2e-7b4d-4e8a-9c01-5d2f6a7b8c90" },
+    { field: "created_at", label: "Created at", before: null, after: "2026-12-23T13:03:31.400834300Z" },
+    { field: "updated_at", label: "Updated at", before: "2026-12-22T09:00:00.123456789Z", after: "2026-12-23T13:03:31.400834300Z" },
+    { field: "token", label: "Token", before: null, after: "3f9a1c2e-7b4d-4e8a-9c01-5d2f6a7b8c90" },
   ],
 };
 
-/** The audit entry's change table stays inside its panel, and the page does not scroll sideways (it ran 62px past the panel at 1280px). */
-const AUDIT_PANEL_FITS = `(() => {
+/**
+ * The audit entry opens in the wide right sheet the records use, and the list keeps its full width behind it (it was squeezed to two
+ * thirds by a panel beside it). The sheet is wide enough to read, its change table stays inside it with no cell cut off, and the page
+ * does not scroll sideways (a table ran 62px past its panel at 1280px).
+ */
+const AUDIT_SHEET_FITS = `(() => {
   const problems = [];
   const page = document.documentElement;
   if (page.scrollWidth > page.clientWidth + 1) problems.push("the page scrolls sideways: " + page.scrollWidth + "px of content in " + page.clientWidth + "px");
-  const table = [...document.querySelectorAll("table")].find((t) => t.querySelector("th")?.textContent === "Field");
-  const panel = table?.closest(".rounded-lg");
-  if (!table || !panel) return problems.concat(["the change table or its panel was not found"]);
+  const sheet = document.querySelector("[role=dialog]");
+  if (!sheet) return problems.concat(["the entry did not open in a sheet"]);
+  const box = sheet.getBoundingClientRect();
+  if (box.width < 600) problems.push("the sheet is only " + Math.round(box.width) + "px wide: it should be as wide as the record sheet");
+  const table = [...sheet.querySelectorAll("table")].find((t) => t.querySelector("th")?.textContent === "Field");
+  if (!table) return problems.concat(["the change table was not found in the sheet"]);
   const t = table.getBoundingClientRect();
-  const p = panel.getBoundingClientRect();
-  if (t.right > p.right + 0.5) problems.push("the change table runs " + Math.round(t.right - p.right) + "px past its panel");
+  if (t.right > box.right + 0.5) problems.push("the change table runs " + Math.round(t.right - box.right) + "px past its sheet");
   for (const cell of table.querySelectorAll("td")) if (cell.scrollWidth > cell.clientWidth + 1) problems.push("a value is cut off in its cell: " + JSON.stringify(cell.textContent.slice(0, 40)));
+  const main = document.querySelector("main");
+  const list = main && [...main.querySelectorAll("table")].find((t) => t.querySelector("th")?.textContent?.startsWith("When"));
+  if (!main || !list) problems.push("the list behind the sheet was not found");
+  else {
+    const inner = main.getBoundingClientRect().width;
+    if (list.getBoundingClientRect().width < inner * 0.9) problems.push("the list is " + Math.round(list.getBoundingClientRect().width) + "px of " + Math.round(inner) + "px: it should keep its full width behind the sheet");
+  }
   return problems;
 })()`;
 
@@ -301,16 +317,71 @@ const STORED_PICTURE_FAILED = `(() => {
   });
 })()`;
 
+/** The tab names the page, in the real browser: `document.title` is what the history and a bookmark show, and no jsdom test can see the tab itself. */
+const TAB_TITLE = (expected) => `(() => document.title === ${JSON.stringify(expected)} ? [] : ["the tab says " + JSON.stringify(document.title) + ", not " + ${JSON.stringify(expected)}])()`;
+
+/**
+ * An address that holds nothing is one screen: a single h1 "Not found", the admin's own sentence and a way back to the dashboard, with
+ * no backtick (the server's sentences quote the name in backticks) and no raw name in the breadcrumb.
+ */
+const NOT_FOUND_SCREEN = `(() => {
+  const problems = [];
+  const h1s = [...document.querySelectorAll("h1")].map((h) => h.textContent.trim());
+  if (h1s.length !== 1 || h1s[0] !== "Not found") problems.push("the h1s are " + JSON.stringify(h1s) + ", not one reading Not found");
+  if (!document.body.textContent.includes("There is nothing at this address.")) problems.push("the admin's own sentence is missing");
+  if (document.body.textContent.includes("\u0060")) problems.push("a backtick is on screen (the server's sentence leaked)");
+  const link = [...document.querySelectorAll("main a")].find((a) => a.textContent.trim() === "Back to the dashboard");
+  if (!link) problems.push("no link back to the dashboard");
+  const trail = document.querySelector("nav[aria-label=breadcrumb]")?.textContent ?? "";
+  if (/nope/.test(trail)) problems.push("the breadcrumb names the raw address: " + JSON.stringify(trail));
+  if (!/Not found/.test(trail)) problems.push("the breadcrumb does not say Not found: " + JSON.stringify(trail));
+  return problems;
+})()`;
+
+/**
+ * The dashboard grid answers to its OWN width, not the window's (D8): the sidebar takes 256px of the window, so a window breakpoint made
+ * a "4 of 12" tile 219px wide at 1024px. Below 40rem of grid every tile is a full row; from 40rem a tile of span 4 or less is half a row
+ * and a wider one is still a full row; from 56rem every tile has its developer's span. Measured: each tile's real width against the
+ * width its step gives it (columns share a 16px gap), in the grid the tile sits in.
+ */
+const DASHBOARD_GRID_STEPS = `(() => {
+  const COLS = ${JSON.stringify(Object.fromEntries(CATALOG.map((entry) => [entry.title, entry.default_span.cols])))};
+  const tiles = [...document.querySelectorAll("main section[aria-label]")].filter((tile) => COLS[tile.getAttribute("aria-label")] !== undefined);
+  if (tiles.length < 10) return ["expected the dashboard's tiles, found " + tiles.length];
+  const problems = [];
+  for (const tile of tiles) {
+    const grid = tile.parentElement;
+    const width = grid.getBoundingClientRect().width;
+    const gap = parseFloat(getComputedStyle(grid).columnGap);
+    const span = (n) => n * ((width - 11 * gap) / 12) + (n - 1) * gap;
+    const name = tile.getAttribute("aria-label");
+    const cols = COLS[name];
+    const want = width < 640 ? 12 : width < 896 ? (cols <= 4 ? 6 : 12) : cols;
+    const got = tile.getBoundingClientRect().width;
+    if (Math.abs(got - span(want)) > 2) problems.push(name + ": " + Math.round(got) + "px in a grid of " + Math.round(width) + "px, expected " + want + " of 12 (" + Math.round(span(want)) + "px)");
+  }
+  return problems;
+})()`;
+
 const SCREENS = [
   // Tall, so every tile is on screen (and in the screenshot) at once.
-  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT] },
+  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT, TAB_TITLE("Dashboard · umbral admin"), DASHBOARD_GRID_STEPS] },
   // The same tiles at the widths Designer measured D7 at: the table must not be wider than its card at any of them.
-  ...[390, 768, 1024, 1280].map((width) => ({ name: `dashboard table widgets fit their cards at ${width}px`, path: "/admin/app/", viewport: [width, 2600], steps: [wait(3500)], checks: [TABLE_WIDGETS_FIT] })),
+  ...[[390, false], [768, false], [1024, false], [1152, false], [1280, false], [768, true], [1024, true]].map(([width, collapsed]) => ({
+    name: `dashboard grid steps and table widgets at ${width}px${collapsed ? ", sidebar collapsed" : ""}`,
+    path: "/admin/app/",
+    viewport: [width, 2600],
+    collapsed,
+    steps: [wait(3500)],
+    checks: [DASHBOARD_GRID_STEPS, TABLE_WIDGETS_FIT],
+  })),
   { name: "search dialog open", path: "/admin/app/", steps: [wait(1500), press("k"), wait(1200)] },
   { name: "account menu open", path: "/admin/app/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
-  { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED] },
+  { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED, TAB_TITLE("Posts · umbral admin")] },
+  // The mock answers 404 for a model it does not know, as the server does: the one Not found screen, titled so in the tab.
+  { name: "a model that does not exist", path: "/admin/app/models/nope", steps: [wait(2500)], checks: [NOT_FOUND_SCREEN, TAB_TITLE("Not found · umbral admin")] },
   { name: "record sheet open", path: "/admin/app/models/cpost?record=1", steps: [wait(3000)] },
-  { name: "audit log, entry open, at 1280px", path: "/admin/app/system/audit?entry=1", viewport: [1280, 800], steps: [wait(2500)], checks: [AUDIT_PANEL_FITS] },
+  { name: "audit log, entry open in the sheet, at 1280px", path: "/admin/app/system/audit?entry=1", viewport: [1280, 800], steps: [wait(2500)], checks: [AUDIT_SHEET_FITS] },
   { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)], checks: [MENU_LABELS_QUIET] },
   { name: "record sheet closed with Esc, focus back on its row", path: "/admin/app/models/cpost", steps: [wait(2500), realClick("a[href$='?record=1']"), wait(2500), realKey("Escape"), wait(1500)], checks: [FOCUS_BACK_ON_ROW] },
   // `cprofile` is the contract fixtures' model with image columns (`schema.file_field`, `record.file_descriptor`).
@@ -330,7 +401,7 @@ function serve(dist) {
       const api = path.slice(`${BASE}/api`.length);
       if (api === "/bootstrap") {
         const boot = fixture("bootstrap.signed_in");
-        return json(res, 200, { ...boot, capabilities: { ...boot.capabilities, audit_log: true, system: true } });
+        return json(res, 200, { ...boot, capabilities: { ...boot.capabilities, audit_log: true, system: true }, prefs: { ...boot.prefs, sidebar_collapsed: mock.collapsed } });
       }
       if (api === "/audit") return json(res, 200, { enabled: true, rows: [AUDIT_ROW], page: { page: 1, page_size: 50, total: 1, total_pages: 1 } });
       if (api === "/audit/1") return json(res, 200, AUDIT_ENTRY);
@@ -448,6 +519,7 @@ try {
   let total = 0;
   for (const screen of SCREENS) {
     const [width, height] = screen.viewport ?? [1400, 1000];
+    mock.collapsed = screen.collapsed === true;
     await cdp.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await cdp.call("Page.navigate", { url: `http://127.0.0.1:${appPort}${screen.path}` });
     for (const step of screen.steps) {

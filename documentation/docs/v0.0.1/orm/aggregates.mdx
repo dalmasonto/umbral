@@ -152,6 +152,34 @@ let rows = pd::Plugin::objects()
 // only VISIBLE, non-trashed comments contribute to "comment_set_count"
 ```
 
+### Grouped counts and per-group thresholds
+
+`annotate_count` counts children per parent row. When the question is "how many rows per value of a column, each compared against something on a joined table", use the grouped counters: `group_count_by(col)` returns typed `(key, count)` pairs, and `group_count_where_by(col, predicate)` counts only the rows that satisfy a predicate.
+
+The classic case is unread messages per channel, where each user has a read cursor per channel:
+
+```rust
+use umbral::orm::{F, FColExt, JoinKind};
+
+let unread: Vec<(i64, i64)> = Message::objects()
+    .join_model::<ReadCursor>(
+        JoinKind::Left,
+        "channel_id",                         // column on Message
+        "channel_id",                         // column on ReadCursor
+        Some(read_cursor::USER_ID.eq(alice_id)),
+    )
+    .group_count_where_by::<i64>(
+        "channel_id",
+        message::ID.gt_f(F::outer("read_cursor.last_read_id").coalesce(0_i64)),
+    )
+    .await?;
+```
+
+- `join_model::<J>(kind, local_col, foreign_col, extra)` joins another model onto the query; `extra` is an optional predicate on the joined model that goes into the `ON` clause (here, only Alice's cursors).
+- `F::outer("table.column")` refers to a column of the joined table inside the predicate, and `.coalesce(0_i64)` supplies a default when there is no joined row (a channel Alice has never opened has no cursor, so every message counts as unread).
+- `group_count_where_by` **keeps every group**: a channel with nothing unread comes back as `(channel, 0)`. The look-alike `.filter(pred).group_count_by("channel_id")` drops groups with no matching rows, so a fully read channel disappears from the result. Reach for the filtered form only when absent groups are what you want.
+- An unknown column name poisons the query, and every fallible terminal then returns a clear error before running any SQL.
+
 ### Counting an `M2M` relation
 
 `annotate_count` also resolves a many-to-many relation (`#[umbral(m2m = "...")]`). Instead of correlating against a child table, it counts rows of the junction table (`<parent>_<field>`, columns `parent_id` / `child_id`):

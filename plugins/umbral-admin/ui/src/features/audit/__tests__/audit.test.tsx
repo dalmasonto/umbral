@@ -212,18 +212,72 @@ describe("one entry", () => {
     return screen.findByText("3 fields changed");
   };
 
-  it("opens beside the list with its fields, before and after, and who and when", async () => {
+  it("shows its fields, before and after, and who and when", async () => {
     const { router } = renderApp({ api: server(), entries: open });
     await detail();
     expect(router.state.location.search).toBe("?entry=1");
 
     const changes = screen.getByRole("table", { name: "" });
-    expect(within(changes).getByText("tier")).toBeInTheDocument();
+    expect(within(changes).getByText(labelOf("tier"))).toBeInTheDocument();
     expect(within(changes).getByText("Pro")).toBeInTheDocument();
     expect(within(changes).getByText("Premium")).toBeInTheDocument();
     expect(within(changes).getByText("14")).toBeInTheDocument();
     expect(screen.getByText("Through")).toBeInTheDocument();
     expect(screen.getByText("admin")).toBeInTheDocument();
+  });
+
+  describe("in the wide right sheet the records open in", () => {
+    const rowOfEntry = () => screen.getByRole("row", { name: /update Memberships/ });
+
+    it("opens as a dialog headed by the model and the record, with the address in the URL, over a list that is still there", async () => {
+      const { router } = renderApp({ api: server(), entries: open });
+      await userEvent.click(await screen.findByRole("row", { name: /update Memberships/ }));
+      const dialog = await screen.findByRole("dialog");
+
+      expect(router.state.location.search).toBe("?entry=1");
+      const heading = await within(dialog).findByRole("heading", { level: 2 });
+      expect(heading).toHaveTextContent("Memberships");
+      expect(heading).toHaveTextContent("MBR-01042");
+      // The list is behind the sheet, not replaced by it and not squeezed beside it: its rows are still in the page.
+      expect(document.querySelector('tr[aria-label^="update Memberships"]')).not.toBeNull();
+      expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["Esc", async () => userEvent.keyboard("{Escape}")],
+      ["the Close button in the footer", async () => userEvent.click(within(await screen.findByRole("dialog")).getAllByRole("button", { name: "Close" }).at(-1)!)],
+      ["the X in the corner", async () => userEvent.click(within(await screen.findByRole("dialog")).getAllByRole("button", { name: "Close" })[0]!)],
+    ])("closes with %s, leaves the list as it was, and puts focus back on the row that was opened", async (_way, close) => {
+      const { router } = renderApp({ api: server(), entries: [`${open[0]}?search=x`] });
+      await userEvent.click(await screen.findByRole("row", { name: /update Memberships/ }));
+      await screen.findByRole("dialog");
+      await close();
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(new URLSearchParams(router.state.location.search).get("entry")).toBeNull();
+      await waitFor(() => expect(rowOfEntry()).toHaveFocus());
+    });
+
+    it("marks a record that no longer exists as Deleted, struck through and not a link, and offers no Open record", async () => {
+      const gone = entry({ record: { table: "membership", id: 1042, label: "MBR-01042", exists: false } });
+      renderApp({ api: server([row()], { "1": gone }), entries: ["/staff/app/system/audit?entry=1"] });
+      const dialog = await screen.findByRole("dialog");
+      const name = await within(dialog).findByText("MBR-01042");
+
+      expect(name).toHaveClass("line-through");
+      expect(name.closest("a")).toBeNull();
+      expect(within(dialog).getByText("Deleted")).toBeInTheDocument();
+      expect(within(dialog).queryByRole("link", { name: /Open record/ })).not.toBeInTheDocument();
+    });
+
+    it("a record with no name left shows its id, struck through, with Deleted beside it", async () => {
+      const gone = entry({ record: { table: "membership", id: 99, label: null, exists: false } });
+      renderApp({ api: server([row()], { "1": gone }), entries: ["/staff/app/system/audit?entry=1"] });
+      const dialog = await screen.findByRole("dialog");
+
+      expect(await within(dialog).findByText("#99")).toHaveClass("line-through");
+      expect(within(dialog).getByText("Deleted")).toBeInTheDocument();
+    });
   });
 
   it("an entry with no user reads 'No user' in By, and 'Through' says the source or, when there is none, a muted 'Not recorded'", async () => {
@@ -245,23 +299,132 @@ describe("one entry", () => {
   it("a secret column is one muted cell across Before and After, never a dash in each", async () => {
     renderApp({ api: server(), entries: open });
     await detail();
-    const note = screen.getByText("Changed. Value not recorded.");
+    const note = screen.getByText("Hidden. This field's values are never recorded.");
     const cell = note.closest("td")!;
     expect(cell).toHaveAttribute("colspan", "2");
     expect(cell).toHaveClass("text-muted-foreground");
-    // The row is the field's name and that one cell: no second and third cell reading "—".
-    expect(cell.parentElement!.querySelectorAll("td")).toHaveLength(2);
+    // The lock says it is hidden by the model, which a dash in each column would not: that reads as "was empty, is empty".
+    expect(cell.querySelector("svg.lucide-lock")).not.toBeNull();
+    // The row is the field's name (its row header) and that one cell: no second and third cell reading "—".
+    expect(cell.parentElement!.querySelectorAll('th[scope="row"]')).toHaveLength(1);
+    expect(cell.parentElement!.querySelectorAll("td")).toHaveLength(1);
     expect(within(cell.parentElement!).queryByText("—")).not.toBeInTheDocument();
   });
 
   it("an erased entry says its values were erased, and an entry with no fields says so", async () => {
     const erased = server([row()], { "1": entry({ erased: true, changes: [] }) });
     const first = renderApp({ api: erased, entries: ["/staff/app/system/audit?entry=1"] });
-    expect(await screen.findByText("Values erased.")).toBeInTheDocument();
+    expect(await screen.findByText("The values of this entry were erased for privacy.")).toBeInTheDocument();
+    // One sentence and no table: the fields and their values are gone.
+    expect(screen.queryByRole("table", { name: "" })).not.toBeInTheDocument();
     first.unmount();
 
     renderApp({ api: server([row()], { "1": entry({ changes: [], fields: [] }) }), entries: ["/staff/app/system/audit?entry=1"] });
-    expect(await screen.findByText("This entry has no field-level changes.")).toBeInTheDocument();
+    expect(await screen.findByText("What changed was not recorded.")).toBeInTheDocument();
+    // The header says the same thing in two words, and no empty table is drawn under it.
+    expect(screen.getByText("Not recorded", { selector: "span.text-sm" })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "" })).not.toBeInTheDocument();
+  });
+
+  describe("the change table follows the kind of entry (AU5 to AU8)", () => {
+    const at = ["/staff/app/system/audit?entry=1"];
+    const headers = () => within(screen.getByRole("table", { name: "" })).getAllByRole("columnheader").map((th) => th.textContent);
+    const created = (changes: AuditEntry["changes"]) => entry({ action: "create", fields: changes.map((c) => c.field), changes });
+    const deleted = (changes: AuditEntry["changes"]) => entry({ action: "delete", record: { table: "membership", id: 1042, label: "MBR-01042", exists: false }, fields: changes.map((c) => c.field), changes });
+
+    it("an update has Field, Before and After, with an emptied field a muted dash", async () => {
+      renderApp({ api: server([row()], { "1": entry({ changes: [{ field: "tier", label: labelOf("tier"), before: "Pro", after: null }] }) }), entries: at });
+      await screen.findByText("1 field changed");
+      expect(headers()).toEqual(["Field", "Before", "After"]);
+      expect(screen.getByText("—")).toHaveClass("text-muted-foreground");
+    });
+
+    it("a create has Field and Value, no row for a field left empty, and one line naming those, while the header still counts them", async () => {
+      const changes: AuditEntry["changes"] = [
+        { field: "number", label: labelOf("number"), before: null, after: "CANCEL-005" },
+        { field: "coupon", label: labelOf("coupon"), before: null, after: null },
+        { field: "invoice", label: labelOf("invoice"), before: null, after: null },
+        { field: "payment_token", label: labelOf("payment_token"), redacted: true },
+      ];
+      renderApp({ api: server([row({ action: "create" })], { "1": created(changes) }), entries: at });
+      expect(await screen.findByText("4 fields set")).toBeInTheDocument();
+      expect(headers()).toEqual(["Field", "Value"]);
+
+      const table = screen.getByRole("table", { name: "" });
+      expect(within(table).getByText(labelOf("number"))).toBeInTheDocument();
+      expect(within(table).getByText("CANCEL-005")).toBeInTheDocument();
+      // The hidden field is a row of its own, one cell: it is not "empty", and it is not in the empty line.
+      expect(within(table).getByText("Hidden. This field's values are never recorded.")).toBeInTheDocument();
+      expect(within(table).queryByText(labelOf("coupon"))).not.toBeInTheDocument();
+      expect(within(table).queryByText("—")).not.toBeInTheDocument();
+      const line = screen.getByText("2 fields left empty:").closest("p")!;
+      expect(line).toHaveTextContent("2 fields left empty: Coupon, Invoice.");
+    });
+
+    it("a delete has Field and Value, the values the record had, says the record is gone, and names the fields that were empty", async () => {
+      const changes: AuditEntry["changes"] = [
+        { field: "code", label: labelOf("code"), before: "INV-00318", after: null },
+        { field: "email", label: labelOf("email"), before: "peter@riftvalley.example", after: null },
+        { field: "accepted_at", label: labelOf("accepted_at"), before: null, after: null },
+      ];
+      renderApp({ api: server([row({ action: "delete" })], { "1": deleted(changes) }), entries: at });
+      expect(await screen.findByText("3 fields removed")).toBeInTheDocument();
+      expect(screen.getByText("This record no longer exists. These are the values it had when it was deleted.")).toBeInTheDocument();
+      expect(headers()).toEqual(["Field", "Value"]);
+      expect(screen.getByText("INV-00318")).toBeInTheDocument();
+      expect(screen.getByText("peter@riftvalley.example")).toBeInTheDocument();
+      expect(screen.getByText("1 field was empty:").closest("p")).toHaveTextContent("1 field was empty: Accepted at.");
+    });
+
+    it("says 'were' for several empty fields of a delete and 'was' for one", async () => {
+      const two: AuditEntry["changes"] = [
+        { field: "code", label: labelOf("code"), before: "INV-00318", after: null },
+        { field: "accepted_at", label: labelOf("accepted_at"), before: null, after: null },
+        { field: "note", label: labelOf("note"), before: null, after: null },
+      ];
+      renderApp({ api: server([row({ action: "delete" })], { "1": deleted(two) }), entries: at });
+      expect((await screen.findByText("2 fields were empty:")).closest("p")).toHaveTextContent("2 fields were empty: Accepted at, Note.");
+    });
+
+    it("draws a value by the field's kind: a date as a date, a choice as its label, each with the stored value on hover", async () => {
+      const schema = modelSchema({
+        fields: [
+          schemaField("id", "integer", "number", { primary_key: true }),
+          schemaField("renews_on", "date", "date"),
+          schemaField("tier", "text", "select", { choices: [{ value: "pro", label: "Professional" }, { value: "prem", label: "Premium" }] }),
+        ],
+      });
+      const api = server([row()], { "1": entry({ changes: [{ field: "tier", label: labelOf("tier"), before: "pro", after: "prem" }, { field: "renews_on", label: labelOf("renews_on"), before: "2027-01-20", after: "2027-12-20" }] }) });
+      api.handlers["GET /staff/api/models/membership/schema"] = () => json(200, schema);
+      renderApp({ api, entries: at });
+
+      const before = await screen.findByText("Professional");
+      expect(before).toHaveAttribute("title", "pro");
+      expect(screen.getByText("Premium")).toHaveAttribute("title", "prem");
+      const date = await screen.findByText("Dec 20, 2027");
+      expect(date.closest("time")).toHaveAttribute("title", "2027-12-20");
+    });
+
+    it("draws a linked record as a link to it, by name, with the stored id on hover; where the name cannot be had it is the stored id as text", async () => {
+      const schema = modelSchema({
+        fields: [schemaField("id", "integer", "number", { primary_key: true }), schemaField("owner", "integer", "fk", { relation: { kind: "fk", table: "auth_user" } })],
+      });
+      const api = server([row()], { "1": entry({ changes: [{ field: "owner", label: labelOf("owner"), before: 3, after: 8 }] }) });
+      api.handlers["GET /staff/api/models/membership/schema"] = () => json(200, schema);
+      // Only the new owner can be named: the old one's row is gone, which the server says by leaving it out.
+      api.handlers["GET /staff/api/models/membership/owner/options/resolve"] = (request) => {
+        const ids = new URL(request.url).searchParams.getAll("ids[]");
+        return json(200, { items: ids.includes("8") ? [{ value: 8, label: "Amina Wanjiru" }] : [] });
+      };
+      renderApp({ api, entries: at });
+
+      const named = await screen.findByRole("link", { name: "Amina Wanjiru" });
+      expect(named).toHaveAttribute("href", "/staff/app/models/auth_user?record=8");
+      expect(named).toHaveAttribute("title", "8");
+      const gone = await screen.findByText("3");
+      expect(gone.closest("a")).toBeNull();
+      expect(gone).toHaveAttribute("title", "3");
+    });
   });
 
   describe("whose new values were not recorded", () => {
@@ -277,16 +440,16 @@ describe("one entry", () => {
       expect(note).not.toHaveClass("text-muted-foreground");
 
       const changes = screen.getByRole("table", { name: "" });
-      const tier = within(changes).getByText("tier").closest("tr")!;
+      const tier = within(changes).getByText(labelOf("tier")).closest("tr")!;
       expect(within(tier).getByText("Pro")).toBeInTheDocument();
       const unknown = within(tier).getByText("Not recorded");
       expect(unknown).toHaveClass("text-muted-foreground");
       // Unknown is not empty: no dash, no "null", no "empty" in that row.
       expect(within(tier).queryByText("—")).not.toBeInTheDocument();
       expect(within(tier).queryByText(/null|empty/i)).not.toBeInTheDocument();
-      expect(within(within(changes).getByText("seats").closest("tr")!).getByText("Not recorded")).toBeInTheDocument();
+      expect(within(within(changes).getByText(labelOf("seats")).closest("tr")!).getByText("Not recorded")).toBeInTheDocument();
       // A secret column is unchanged: its one muted cell, not "Not recorded".
-      const secret = screen.getByText("Changed. Value not recorded.").closest("tr")!;
+      const secret = screen.getByText("Hidden. This field's values are never recorded.").closest("tr")!;
       expect(within(secret).queryByText("Not recorded")).not.toBeInTheDocument();
     });
 
@@ -296,7 +459,7 @@ describe("one entry", () => {
         entries: open1,
       });
       await screen.findByText("The new values were not recorded for this change.");
-      const tier = within(screen.getByRole("table", { name: "" })).getByText("tier").closest("tr")!;
+      const tier = within(screen.getByRole("table", { name: "" })).getByText(labelOf("tier")).closest("tr")!;
       expect(within(tier).getByText("Not recorded")).toBeInTheDocument();
     });
 
@@ -313,7 +476,7 @@ describe("one entry", () => {
         api: server([row()], { "1": entry({ changes: [{ field: "tier", label: labelOf("tier"), before: "Pro", after: null }] }) }),
         entries: open1,
       });
-      const tier = (await screen.findByText("tier")).closest("tr")!;
+      const tier = (await screen.findByText(labelOf("tier"))).closest("tr")!;
       expect(within(tier).getByText("—")).toBeInTheDocument();
       expect(within(tier).queryByText("Not recorded")).not.toBeInTheDocument();
       expect(screen.queryByText("The new values were not recorded for this change.")).not.toBeInTheDocument();
@@ -321,7 +484,7 @@ describe("one entry", () => {
 
     it("an erased entry shows no note, whatever else it carries", async () => {
       renderApp({ api: server([row()], { "1": entry({ erased: true, after_unavailable: false, changes: [] }) }), entries: open1 });
-      expect(await screen.findByText("Values erased.")).toBeInTheDocument();
+      expect(await screen.findByText("The values of this entry were erased for privacy.")).toBeInTheDocument();
       expect(screen.queryByText("The new values were not recorded for this change.")).not.toBeInTheDocument();
     });
   });
@@ -433,15 +596,15 @@ describe("a date range the server refuses", () => {
   });
 });
 
-describe("what the list and the panel say was changed", () => {
+describe("what the list and the sheet say was changed", () => {
   const fields = (n: number) => Array.from({ length: n }, (_, i) => `field_${i + 1}`);
 
   it("names up to three changed fields in the Changes column and counts the rest", async () => {
     renderApp({ api: server([row({ fields: ["name", "email", "plan", "seats", "tier"] })]), entries: open });
     const line = await screen.findByRole("row", { name: /update Memberships/ });
-    expect(within(line).getByText("name, email, plan +2")).toBeInTheDocument();
+    expect(within(line).getByText("Name, Email, Plan +2")).toBeInTheDocument();
     // The whole list of names is still there on hover.
-    expect(within(line).getByText("name, email, plan +2")).toHaveAttribute("title", "name, email, plan, seats, tier");
+    expect(within(line).getByText("Name, Email, Plan +2")).toHaveAttribute("title", "Name, Email, Plan, Seats, Tier");
   });
 
   it("says how many fields a create set, not which, and 1 field in the singular", async () => {
@@ -460,11 +623,12 @@ describe("what the list and the panel say was changed", () => {
     expect(await screen.findByRole("columnheader", { name: "Changes" })).toBeInTheDocument();
   });
 
-  it("heads the panel with the same words: a create sets fields, an update changes them", async () => {
+  it("heads the sheet with the same words: a create sets fields, an update changes them", async () => {
     const created = entry({ id: 5, action: "create", changes: fields(19).map((field) => ({ field, label: labelOf(field), before: null, after: "x" })) });
     const api = server([row({ id: 5, action: "create", fields: fields(19) })], { "5": created });
     renderApp({ api, entries: ["/staff/app/system/audit?entry=5"] });
-    expect(await screen.findByText("19 fields set")).toBeInTheDocument();
+    // The list's Changes cell says the same words; the sheet's header is the one under test.
+    expect(await within(await screen.findByRole("dialog")).findByText("19 fields set")).toBeInTheDocument();
     expect(screen.queryByText(/fields changed/)).not.toBeInTheDocument();
 
     renderApp({ api: server(), entries: ["/staff/app/system/audit?entry=1"] });
@@ -515,5 +679,35 @@ describe("values in the change table", () => {
     // Both timestamps are as stored; the table is there regardless.
     expect(await screen.findAllByText(stored)).toHaveLength(2);
     expect(screen.queryByText(/Dec 23, 2026/)).not.toBeInTheDocument();
+  });
+});
+
+describe("searching and filtering the log", () => {
+  it("sends what is typed in the search box as `q`, from page 1", async () => {
+    const api = server();
+    renderApp({ api, entries: ["/staff/app/system/audit?page=3"] });
+    const box = await screen.findByRole("searchbox", { name: "Search the audit log" });
+    await userEvent.type(box, "renamed{Enter}");
+    await waitFor(() => expect(auditRequests(api).at(-1)?.get("q")).toBe("renamed"));
+    expect(auditRequests(api).at(-1)?.get("page")).toBe("1");
+    // And it stays: the search box must not send its stale paused text after Enter (it once wiped the search on the next render).
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(auditRequests(api).at(-1)?.get("q")).toBe("renamed");
+  });
+
+  it("shows a search that finds nothing as no results, with a way back", async () => {
+    renderApp({ api: server([]), entries: ["/staff/app/system/audit?q=zzz"] });
+    expect(await screen.findByText("No entries match")).toBeInTheDocument();
+    expect(screen.getByText("Try another search, or remove a filter.")).toBeInTheDocument();
+  });
+
+  it("filters by action from the Filter menu, and counts the filter on the button", async () => {
+    const api = server();
+    renderApp({ api, entries: open });
+    await userEvent.click(await screen.findByRole("button", { name: /^Filter/ }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Action" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Delete" }));
+    await waitFor(() => expect(auditRequests(api).at(-1)?.get("action")).toBe("delete"));
+    expect(screen.getByRole("button", { name: /^Filter\s?1$/ })).toBeInTheDocument();
   });
 });

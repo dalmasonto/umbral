@@ -194,7 +194,10 @@ describe("states", () => {
     const api = postServer();
     api.handlers["GET /staff/api/models/post/schema"] = () => envelope(404, "not_found", "No such model.");
     renderApp({ api, entries: [open()] });
-    expect(await screen.findByText("Not found")).toBeInTheDocument();
+    // The one Not found screen (an h1, and the breadcrumb says so too), in the admin's own words and not the server's.
+    expect(await screen.findByRole("heading", { level: 1, name: "Not found" })).toBeInTheDocument();
+    expect(screen.getByText("There is nothing at this address.")).toBeInTheDocument();
+    expect(screen.queryByText("No such model.")).not.toBeInTheDocument();
   });
 
   it("the trash tab is only there for a soft-delete model, and asks for the trash", async () => {

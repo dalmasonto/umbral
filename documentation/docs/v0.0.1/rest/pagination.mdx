@@ -1,0 +1,96 @@
+---
+title: Pagination
+description: Choose how REST list endpoints return rows - the default capped list, page-number, limit/offset, or keyset CursorPagination - and what each envelope looks like.
+sidebar_position: 15
+icon: list-ordered
+tags: [rest, pagination, cursor, performance]
+---
+
+# Pagination
+
+A REST list endpoint (`GET /api/<table>/`) returns its rows in an envelope, and the `Pagination` class you give `RestPlugin::paginate(...)` decides the shape. Reach for this page when a table is big enough that returning everything is wrong, or when deep pages get slow.
+
+Pagination is set once for the whole plugin:
+
+```rust
+use umbral_rest::{PageNumberPagination, RestPlugin};
+
+RestPlugin::default().paginate(PageNumberPagination::new(25))
+```
+
+| Class | Query parameters | Counts rows? | Pick it when |
+|---|---|---|---|
+| `NoPagination` (default) | none | no | the table is small; the list is capped at 1000 rows |
+| `PageNumberPagination::new(n)` | `?page=2&page_size=50` | yes | a UI with numbered pages |
+| `LimitOffsetPagination::new(n)` | `?limit=50&offset=100` | yes | the classic REST style |
+| `CursorPagination::new(n)` | `?cursor=<id>&limit=50` | no | long scrolls and deep pages |
+
+Every class takes a default size and a ceiling for what a client may ask for: `new(n)` sets the default to `n` and the ceiling to `4 * n`, and `with_max_page_size(..)` / `with_max_limit(..)` change the ceiling. `PageNumberPagination::lock_page_size()` stops clients overriding the page size at all.
+
+## The default: capped, unpaginated
+
+With no `.paginate(...)`, a list returns up to 1000 rows in a `{ count, results }` envelope. If the ceiling cut the list short the envelope also carries `"truncated": true`, so a client can tell "this is everything" from "there is more; paginate".
+
+```json
+{ "count": 3, "results": [ { "id": 1 }, { "id": 2 }, { "id": 3 } ] }
+```
+
+## Page-number and limit/offset
+
+Both fold the total into the page query (`COUNT(*) OVER()`), so there is no second round trip for the count; a separate count query only runs when a client pages past the last page.
+
+```json
+{
+  "count": 1234,
+  "total_pages": 25,
+  "current_page": 2,
+  "page_size": 50,
+  "next": 3,
+  "previous": 1,
+  "results": [ ]
+}
+```
+
+`next` and `previous` are page numbers, or `null` at the ends; they are not URLs, so the envelope doesn't depend on your host. `LimitOffsetPagination` returns `count`, `limit`, `offset`, `next` and `previous` (offsets, or `null`) and `results`.
+
+## Keyset: `CursorPagination`
+
+`OFFSET` pagination has to walk past every skipped row, so deep pages get slower, and the count is another scan. `CursorPagination` avoids both: it asks for `limit + 1` rows with `WHERE id > <cursor>` in a single indexed query, with no `OFFSET` and no `COUNT(*)`.
+
+```rust
+use umbral_rest::{CursorPagination, RestPlugin};
+
+RestPlugin::default().paginate(CursorPagination::new(25).with_max_limit(100))
+```
+
+```http
+GET /api/post/?limit=2
+GET /api/post/?limit=2&cursor=2
+```
+
+```json
+{ "results": [ ], "next_cursor": "2", "has_next": true, "limit": 2 }
+```
+
+On the last page `has_next` is `false` and `next_cursor` is `null`. Pass the `next_cursor` of one page as `?cursor=` for the next. `?ordering=-id` walks backwards (`WHERE id < <cursor>`), and filters and `?fields=` combine with the cursor. A malformed cursor is a `400`.
+
+Know the limits before you choose it:
+
+- **The cursor is the primary key.** Pages are keyed on the primary key, so use it with the default ordering or `?ordering=id` / `?ordering=-id`. Ordering by another column is not supported yet: the rows are sorted by that column but the cursor still compares ids, so pages can skip or repeat rows.
+- **`cursor` is a reserved query key.** A model column literally named `cursor` can't be filtered with `?cursor=`.
+- **No total.** There is no `count`; the client learns only whether another page exists.
+- **Not a drop-in swap** for a client written against `count` / `total_pages`.
+
+<Callout type="info">
+`cargo run -- startpagination <Name>` generates your own class. If you name it `CursorPagination` and also import `umbral_rest::CursorPagination`, the two names collide, so give the generated class another name or import the built-in by its full path.
+</Callout>
+
+## Writing your own
+
+Implement the `Pagination` trait for a custom envelope; the scaffolder in [Scaffolding classes](/docs/v0.0.1/rest/scaffolding-classes) generates a starting point. The trait has two halves: `extract_request` reads the query string into a `PageRequest` (limit, offset, page), and `paginate` shapes the fetched rows into the JSON the client sees. Override `needs_total` to `false` if your envelope has no count, and `is_keyset` to opt in to the keyset query.
+
+## See also
+
+- [REST overview](/docs/v0.0.1/rest) - the list endpoint, filtering and the 1000-row cap.
+- [Read-side expand](/docs/v0.0.1/rest/expand) - embedding related rows in list responses.
+- Design rationale: `arch.md` (the REST layer) and `planning/improvments.md`.

@@ -119,15 +119,17 @@ That's the whole loop. Every browser in `public:lobby` logs `got ping { message:
 `Realtime::to_group(...).send(...)` is a **no-op when `RealtimePlugin` isn't installed**, so you can call it unconditionally and an app (or test) that doesn't wire realtime simply ignores it instead of panicking. Use `Realtime::is_installed()` if you need to check.
 </Callout>
 
-## The three ways to target a send
+## Ways to target a send
 
 | Call | Reaches |
 |---|---|
 | `Realtime::to_user(id.to_string())` | every live connection authenticated as that user (`id` is the PK string) |
+| `Realtime::to_identity(id)` | the same as `to_user`, under the name that reads better when you are addressing an authenticated identity directly (a DM, a private typing indicator) |
+| `Realtime::to_identities(ids)` | every live connection of each listed identity; duplicate ids are dropped and the payload is serialized once before it fans out |
 | `Realtime::to_group(group)` | every connection that joined that group/room |
 | `Realtime::broadcast()` | every connection |
 
-Each returns a `Target`; call `.send(event_name, &data).await` on it.
+Each returns a pending send; call `.send(event_name, &data).await` on it.
 
 ## What's next
 
