@@ -19,8 +19,10 @@ interface Props {
   onChange: (rows: InlineRow[]) => void;
   errors: InlineErrors["byRow"];
   disabled: boolean;
-  /** The parent's id, to link "Open as a list" to the child rows of this record. */
+  /** The parent's id, to link "Open as a list" to the child rows of this record. Null while the parent is not saved yet. */
   parentId: string | null;
+  /** The parent's own singular label in prose case ("membership"), for the sentence an unsaved parent gets. */
+  parentLabel: string;
 }
 
 /** What a new row of this inline needs and cannot be given here: "a picture" when every such column is an image, else "a file". */
@@ -33,7 +35,7 @@ function needsLine(spec: InlineSpec): string {
  * same registry as the parent form). Saved rows can be marked for removal (undoable until Save), new rows are added
  * with the button, and what the server says about a row or a cell is shown on that row or cell.
  */
-export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId }: Props) {
+export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId, parentLabel }: Props) {
   const uid = useId();
   const columns = inlineColumns(spec);
   // A saved row edits what an update may change; a new row is a create, where a `noedit` column is an input too.
@@ -172,8 +174,18 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId 
         </table>
         {spec.perms.add && !canAddInlineRows(spec) && (
           // A new row of this inline needs a file or an image, and a child row cannot carry one here: it is added from the list, where the child has its own form.
+          // Before the parent is saved there is no list to go to, so the sentence says to save first and carries no link.
           <p className="border-t border-border px-3 py-2 text-sm text-muted-foreground">
-            {spec.label} need {needsLine(spec)}, so add them from the list.
+            {parentId === null ? (
+              <>
+                {spec.label} need {needsLine(spec)}. Save the {parentLabel} first, then add them from its list.
+              </>
+            ) : (
+              <>
+                {spec.label} need {needsLine(spec)}, so add them from{" "}
+                <TextLink to={paths.related(spec.model, spec.fk_field, parentId)}>the list</TextLink>.
+              </>
+            )}
           </p>
         )}
         {canAddInlineRows(spec) && (

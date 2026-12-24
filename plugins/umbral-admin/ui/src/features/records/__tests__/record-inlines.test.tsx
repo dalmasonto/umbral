@@ -40,6 +40,8 @@ function server(opts: { inline?: InlineSpec; patch?: (body: Record<string, unkno
   return api;
 }
 const patches = (api: ReturnType<typeof server>) => api.requests.filter((r) => r.method === "PATCH");
+/** A paragraph whose whole text is `text`, links in it included (a sentence with a link in it is not one text node). */
+const sentence = (text: string) => screen.getByText((_, element) => element?.tagName === "P" && element.textContent === text);
 
 beforeEach(() => window.localStorage.clear());
 
@@ -165,9 +167,10 @@ describe("editing inline rows", () => {
       expect(screen.queryByRole("button", { name: "Add contact" })).not.toBeInTheDocument();
       // `extra: 1` would have offered a third row to type in; a row nobody can finish is not offered.
       expect(screen.queryByLabelText("Name, Contact 3")).not.toBeInTheDocument();
-      expect(screen.getByText("Contacts need a picture, so add them from the list.")).toBeInTheDocument();
-      // The way there is the link the editor already has.
-      expect(screen.getByRole("link", { name: "Open as a list" })).toBeInTheDocument();
+      expect(sentence("Contacts need a picture, so add them from the list.")).toBeInTheDocument();
+      // "the list" is the way there, the same link the heading has, so it is at hand where the person reads the sentence.
+      const openAsList = screen.getByRole("link", { name: "Open as a list" });
+      expect(screen.getByRole("link", { name: "the list" })).toHaveAttribute("href", openAsList.getAttribute("href"));
 
       await userEvent.clear(phone);
       await userEvent.type(phone, "0799");
@@ -180,7 +183,16 @@ describe("editing inline rows", () => {
     it("asks for a file when the column is a file, not a picture", async () => {
       renderApp({ api: server({ inline: withPhoto("file") }), entries: edit });
       await screen.findByLabelText("Phone, Contact 1");
-      expect(screen.getByText("Contacts need a file, so add them from the list.")).toBeInTheDocument();
+      expect(sentence("Contacts need a file, so add them from the list.")).toBeInTheDocument();
+    });
+
+    it("on a record that is not saved yet there is no list to go to, so the sentence says to save first and carries no link", async () => {
+      const api = postServer(undefined, modelSchema({ label_singular: "Post", inlines: [withPhoto()] }));
+      renderApp({ api, entries: ["/staff/app/models/post?mode=create"] });
+      await waitFor(() => expect(sentence("Contacts need a picture. Save the post first, then add them from its list.")).toBeInTheDocument());
+      expect(screen.queryByRole("link", { name: "the list" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Open as a list" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Add contact" })).not.toBeInTheDocument();
     });
 
     it("controls: an optional picture, a column the server fills in, or a viewer who may not add change nothing about the Add button or the line", async () => {

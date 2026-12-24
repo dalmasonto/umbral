@@ -204,6 +204,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
                   errors={inlineErrors}
                   disabled={save.isPending}
                   parentId={doc ? String(doc.record[doc.pk]) : null}
+                  parentLabel={label}
                 />
               ))}
             </div>
