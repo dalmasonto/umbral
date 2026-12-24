@@ -3,9 +3,10 @@ import { RecordLink } from "@/components/entity-link";
 import { Button } from "@/components/ui/button";
 import { Cell } from "@/features/models/cells";
 import type { DisplayProps } from "@/features/records/fields/types";
-import { isStoredFile } from "@/features/records/field-codecs";
+import { isFileLink, isInvalidFile, isStoredFile } from "@/features/records/field-codecs";
 import { StoredPicture } from "@/components/stored-picture";
-import { storedFacts } from "@/features/records/fields/file-facts";
+import { linkText, storedFacts } from "@/features/records/fields/file-facts";
+import { LinkSpans } from "@/features/records/fields/link-text";
 import { cn } from "@/lib/utils";
 import { isRecordRef } from "@/lib/record-ref";
 
@@ -85,8 +86,60 @@ export function ManyToManyDisplay({ value }: DisplayProps) {
  * it is a record of what is stored, not an action.
  */
 export function FileDisplay({ field, value, badges, locked }: DisplayProps) {
-  if (!isStoredFile(value)) return <CellDisplay field={field} value={value} badges={badges} />;
   const image = field.kind === "image";
+  const tile = (name: string) => (
+    <span className={cn("grid shrink-0 place-items-center rounded-md bg-muted text-muted-foreground", image ? "size-14 border border-border" : "size-10")}>
+      <Icon name={name} className={image ? "size-5" : "size-4"} />
+    </span>
+  );
+  // A link: where it goes, never what is behind it. The text is the site and the rest of the address, cut in the middle, and the one action is Open,
+  // which takes a new tab and does not tell the other site which page the click came from. No picture, in an image field too: the admin loads
+  // nothing from other sites. A row the viewer may not change has no Open button (it is a record of what is stored); its text is the link instead.
+  if (isFileLink(value)) {
+    return (
+      <span className={cn("flex flex-wrap items-center gap-3 rounded-lg border p-3", locked ? "border-border bg-muted/40" : "border-border bg-card")}>
+        {tile("link")}
+        <span className="min-w-0 flex-1 basis-64">
+          {locked ? (
+            <span className="flex min-w-0 items-center gap-1.5">
+              <a href={value.url} target="_blank" rel="noopener noreferrer" title={value.url} className="flex min-w-0 text-sm font-medium underline-offset-4 hover:underline">
+                <LinkSpans text={linkText(value)} />
+              </a>
+              <Icon name="external-link" className="size-3 shrink-0 text-muted-foreground" />
+            </span>
+          ) : (
+            <span className="flex min-w-0 text-sm font-medium" title={value.url}>
+              <LinkSpans text={linkText(value)} />
+            </span>
+          )}
+          <span className="block text-xs text-muted-foreground">Link to another site</span>
+        </span>
+        {!locked && (
+          <Button asChild variant="outline" size="sm">
+            <a href={value.url} target="_blank" rel="noopener noreferrer">
+              Open
+              <Icon name="external-link" className="size-3.5 text-muted-foreground" />
+            </a>
+          </Button>
+        )}
+      </span>
+    );
+  }
+  // Neither a file nor a link: text and only text, as it is stored, with no action: there is nothing to open.
+  if (isInvalidFile(value)) {
+    return (
+      <span className={cn("flex flex-wrap items-center gap-3 rounded-lg border p-3", locked ? "border-border bg-muted/40" : "border-border bg-card")}>
+        {tile("circle-alert")}
+        <span className="min-w-0 flex-1 basis-64">
+          <span className="flex min-w-0 text-sm text-muted-foreground" title={value.value}>
+            <LinkSpans text={value.value} />
+          </span>
+          <span className="block text-xs text-muted-foreground">Not a valid file or link.</span>
+        </span>
+      </span>
+    );
+  }
+  if (!isStoredFile(value)) return <CellDisplay field={field} value={value} badges={badges} />;
   const picture = image && value.preview_kind === "image";
   return (
     <span className={cn("flex items-center gap-3 rounded-lg border p-3", locked ? "border-border bg-muted/40" : "border-input bg-card")}>

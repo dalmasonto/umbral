@@ -278,6 +278,113 @@ describe("the model screens on the server's real schema, list and record", () =>
   });
 });
 
+describe("a link in a file or image field, on the server's real answers", () => {
+  type Column = Record<string, { kind?: string; url?: string; host?: string; value?: string }>;
+  const avatar = (name: string) => body<{ record: Column }>(name).record["avatar"]!;
+  const badge = (name: string) => body<{ record: Column }>(name).record["badge"]!;
+
+  function profiles(doc: string, id: number, over: Record<string, () => Response> = {}) {
+    return signedInServer({
+      "GET /staff/api/models/cprofile/schema": () => reply("schema.file_field"),
+      [`GET /staff/api/models/cprofile/${id}`]: () => reply(doc),
+      [`GET /staff/api/models/cprofile/${id}/history`]: () => reply("history"),
+      ...over,
+    });
+  }
+
+  it("a link the server sent is the preview's row: the site, 'Link to another site' and Open, which opens it in a new tab and tells the other site nothing", async () => {
+    renderApp({ api: profiles("record.file_link", 2), entries: ["/staff/app/models/cprofile?record=2"] });
+    const sheet = await screen.findByRole("dialog");
+    const url = avatar("record.file_link").url!;
+    await within(sheet).findByRole("heading", { name: "Grace" });
+    // Both columns are links, each its own row: the avatar's link and the badge's link, each opened by its own Open.
+    const opens = within(sheet).getAllByRole("link", { name: /Open/ }).filter((anchor) => anchor.getAttribute("href") === url || anchor.getAttribute("href") === badge("record.file_link").url);
+    expect(opens).toHaveLength(2);
+    for (const anchor of opens) {
+      expect(anchor).toHaveAttribute("target", "_blank");
+      expect(anchor.getAttribute("rel")).toContain("noopener");
+    }
+    expect(within(sheet).getAllByText("Link to another site")).toHaveLength(2);
+    // The admin loads nothing from other sites: no picture, in an image column.
+    expect(sheet.querySelector("img")).toBeNull();
+    expect(within(sheet).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a value that is neither a file nor a link is shown as the server stored it, never a link, and the record still opens", async () => {
+    renderApp({ api: profiles("record.file_invalid", 3), entries: ["/staff/app/models/cprofile?record=3&mode=edit"] });
+    const sheet = await screen.findByRole("dialog");
+    expect(await within(sheet).findAllByText("Not a valid file or link.")).toHaveLength(2);
+    for (const value of [avatar("record.file_invalid").value!, badge("record.file_invalid").value!]) {
+      expect(sheet.querySelector(`[title='${value}']`)!.textContent).toBe(value);
+    }
+    expect(within(sheet).queryByRole("link", { name: /img\.example\.com|static/ })).not.toBeInTheDocument();
+    expect(sheet.querySelector("img")).toBeNull();
+  });
+
+  it("a link the server refuses is shown in its own sentence under the row, and the link stays", async () => {
+    const refused = body<{ error: { fields: { avatar: string[] } } }>("record.link_refused").error.fields.avatar[0]!;
+    const api = profiles("record.file_link", 2, { "PATCH /staff/api/models/cprofile/2": () => reply("record.link_refused") });
+    renderApp({ api, entries: ["/staff/app/models/cprofile?record=2&mode=edit"] });
+    const sheet = await screen.findByRole("dialog");
+    await within(sheet).findByDisplayValue("Grace");
+    const row = within(sheet).getByRole("group", { name: /^Avatar/ });
+    await userEvent.click(within(row).getByRole("button", { name: "Replace" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Paste a link" }));
+    const box = within(row).getByLabelText("Link to the file");
+    await userEvent.clear(box);
+    await userEvent.type(box, "https://img.example.com/other.png{Enter}");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Save" }));
+
+    expect(await within(sheet).findByText(refused)).toBeInTheDocument();
+    expect(within(sheet).getByRole("group", { name: /^Avatar/ })).toHaveClass("border-destructive");
+    expect(within(sheet).getByRole("button", { name: "Change link" })).toBeInTheDocument();
+  });
+
+  it("an inline row's file column is that field's list cell: a link is the site, a stored file its picture, a value that is neither muted text", async () => {
+    const doc = body<{ inlines: Array<Record<string, unknown> & { rows: Array<{ caption: string; file: { kind?: string; url?: string; host?: string; value?: string; filename?: string } }> }> }>("record.inline_files");
+    const spec = { ...doc.inlines[0]! } as Record<string, unknown>;
+    delete spec["rows"];
+    const schema = { ...body<Record<string, unknown>>("schema.file_field"), table: "cfolder", label: "Docs", label_singular: "Doc", fields: [], inlines: [spec] };
+    const api = signedInServer({
+      "GET /staff/api/models/cfolder/schema": () => json(200, schema),
+      "GET /staff/api/models/cfolder/1": () => reply("record.inline_files"),
+      "GET /staff/api/models/cfolder/1/history": () => reply("history"),
+    });
+    renderApp({ api, entries: ["/staff/app/models/cfolder?record=1"] });
+    const sheet = await screen.findByRole("dialog");
+    const table = await within(sheet).findByRole("table", { name: "CFolder files" });
+    const [linked, kept, legacy] = doc.inlines[0]!.rows;
+
+    const anchor = within(table).getByRole("link", { name: linked!.file.host! });
+    expect(anchor).toHaveAttribute("href", linked!.file.url);
+    expect(anchor).toHaveAttribute("target", "_blank");
+    expect(anchor.getAttribute("rel")).toContain("noopener");
+    expect(anchor.querySelector("svg.lucide-external-link")).not.toBeNull();
+
+    // A stored image is its 24px thumbnail in the list cell, not the preview's 56px card.
+    expect(within(table).getByRole("img", { name: kept!.file.filename! }).closest("a")).toHaveClass("size-6");
+    const text = within(table).getByText(legacy!.file.value!);
+    expect(text).toHaveClass("text-muted-foreground", "truncate");
+    expect(within(table).queryByRole("link", { name: legacy!.file.value! })).not.toBeInTheDocument();
+    expect(within(table).queryByRole("button", { name: /Download|Open|Paste/ })).not.toBeInTheDocument();
+  });
+
+  it("a model the server says is audited offers 'Open in audit log' on a record's history, from the schema alone", async () => {
+    const audited = body<{ table: string; audited: boolean }>("schema.audited_model");
+    expect(audited.audited).toBe(true);
+    const record = body<Record<string, unknown>>("record.detail");
+    const api = signedInServer({
+      "GET /staff/api/bootstrap": () => json(200, { ...body<Record<string, unknown>>("bootstrap.signed_in"), capabilities: { audit_log: true, system: false } }),
+      "GET /staff/api/models/ctnote/schema": () => reply("schema.audited_model"),
+      "GET /staff/api/models/ctnote/1": () => json(200, { ...record, table: audited.table }),
+      "GET /staff/api/models/ctnote/1/history": () => reply("history"),
+    });
+    renderApp({ api, entries: ["/staff/app/models/ctnote?record=1"] });
+    const sheet = await screen.findByRole("dialog");
+    expect(await within(sheet).findByRole("link", { name: "Open in audit log" })).toHaveAttribute("href", `/staff/app/system/audit?model=${audited.table}&row=1`);
+  });
+});
+
 describe("the audit log on the server's real events", () => {
   const rows = body<{ rows: Array<{ id: number }> }>("audit.list").rows;
   const entries: Record<string, string> = {
