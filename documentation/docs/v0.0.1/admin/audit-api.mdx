@@ -26,6 +26,7 @@ A signed-in staff user needs the `view` permission on the audit trail itself, an
       "model": { "table": "post", "target": "model", "label": "Post" },
       "record": { "table": "post", "target": "model", "id": "9", "label": "Hello", "exists": true },
       "source": "web",
+      "source_label": "Web",
       "scope": null,
       "erased": false,
       "after_unavailable": false,
@@ -41,6 +42,8 @@ A signed-in staff user needs the `view` permission on the audit trail itself, an
 - `target` on `actor`, `model` and `record` says which screen a link to that table opens (see [Where a link goes](/docs/v0.0.1/admin/system-api#where-a-link-goes)).
 - `record.exists` is `false` for a record that has since been deleted, and `null` when the lookup could not be made. `label` is the record's current label.
 - The list names the changed `fields` but carries no values. They are in the detail. `field_labels` is the same fields in the same order as a person reads them (`external_id` is "External ID"), from the function that labels the column in the model's schema, so a list cell and the detail's rows cannot name a field differently. A column the model no longer has is its column name.
+- The fields, the labels and the detail's `changes` are in the order the model declares its columns, the order its own form and list show them in, not the order the event happened to be stored in. A column the model no longer has comes after the ones it has.
+- `source` is the tag the writer recorded and the value the `source` filter takes (`"admin"` for a change made in the admin). `source_label` is the same tag as a person reads it: an installed plugin's own title (`"admin"` is "Admin"), otherwise the tag as a label (`"nightly_job"` is "Nightly job"). It is `null` when the event has no source. Show `source_label`, filter by `source`.
 - `after_unavailable` is `true` when the write was recorded but the row could not be read back afterwards, so the new values are not known. It is on every event, so a client never has to infer it from a missing key. See [One event](#one-event) for what the detail shows then.
 - `enabled` is `false`, with an empty page, in an app that audits no model (it has no audit table). That is a normal state, not an error.
 

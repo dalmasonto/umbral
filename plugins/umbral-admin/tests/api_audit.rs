@@ -1250,6 +1250,35 @@ fn change_of<'a>(detail: &'a Value, field: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no change for `{field}` in {detail}"))
 }
 
+/// An event nobody tagged with a source has none to put in words: `source_label`
+/// is `null` beside a `null` source, never an empty string or a guess.
+#[tokio::test]
+async fn an_event_with_no_source_has_no_source_label_either() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/audit?model=auditshelf&row=1",
+        Some(&f.superuser),
+    )
+    .await;
+    let events = rows(&r);
+    assert!(!events.is_empty(), "{}", r.raw);
+    for event in events {
+        assert!(event["source"].is_null(), "{event}");
+        assert!(event["source_label"].is_null(), "{event}");
+        assert!(
+            event
+                .as_object()
+                .expect("object")
+                .contains_key("source_label"),
+            "the key is always there: {event}"
+        );
+    }
+    let one = detail(f, events[0]["id"].as_i64().expect("id"), &f.superuser).await;
+    assert!(one.body["source"].is_null(), "{}", one.raw);
+    assert!(one.body["source_label"].is_null(), "{}", one.raw);
+}
+
 #[tokio::test]
 async fn an_event_with_no_after_image_says_so_and_never_claims_a_new_value() {
     let f = boot().await;
