@@ -15,6 +15,7 @@ import { useBootstrapData } from "@/app/session";
 import { modelKeys } from "@/features/models/api";
 import type { ModelSchema } from "@/lib/api-types";
 import { paths } from "@/lib/links";
+import { useFocusReturn } from "@/components/use-focus-return";
 import { cn } from "@/lib/utils";
 
 interface PaletteContextValue {
@@ -166,8 +167,8 @@ function CommandPalette() {
   const { pathname } = useLocation();
   const [query, setQuery] = useState("");
   const typed = query.trim();
-  /** What had focus when the dialog opened: a controlled dialog has no trigger for Radix to give focus back to. */
-  const opener = useRef<HTMLElement | null>(null);
+  /** A controlled dialog has no trigger for Radix to give focus back to: it remembers what had focus when it opened. */
+  const returnFocus = useFocusReturn();
 
   const memory = useMemo(() => (open ? readMemory() : NO_MEMORY), [open]);
   const targets = useMemo(() => (nav.data ? paletteTargets(nav.data, capabilities) : []), [nav.data, capabilities]);
@@ -240,19 +241,7 @@ function CommandPalette() {
       </DialogHeader>
       <DialogContent
         showCloseButton={false}
-        // Runs before focus moves into the dialog, so the active element is still the one to go back to.
-        onOpenAutoFocus={() => {
-          opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        }}
-        onCloseAutoFocus={(event) => {
-          const back = opener.current;
-          opener.current = null;
-          // Back to where the person was, unless it is gone (a navigation replaced the page): then Radix's own choice stands.
-          if (back && back !== document.body && back.isConnected) {
-            event.preventDefault();
-            back.focus();
-          }
-        }}
+        {...returnFocus}
         className="top-24 translate-y-0 gap-0 overflow-hidden rounded-xl p-0 shadow-2xl max-sm:top-2 max-sm:max-w-[calc(100%-1rem)] sm:max-w-xl"
       >
         <Command

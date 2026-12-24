@@ -191,6 +191,44 @@ describe("asking first", () => {
   });
 });
 
+describe("closing a confirmation gives the focus back (FC1)", () => {
+  const ask = async (opener: () => Promise<void>) => {
+    await opener();
+    return within(await screen.findByRole("alertdialog"));
+  };
+
+  it("from the bulk bar: Cancel, and Escape, put the focus back on the button that asked", async () => {
+    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    await table();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select Hello world" }));
+    const bar = await screen.findByRole("toolbar");
+    const delete1 = within(bar).getByRole("button", { name: "Delete" });
+
+    const dialog = await ask(() => userEvent.click(delete1));
+    await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(within(await screen.findByRole("toolbar")).getByRole("button", { name: "Delete" })).toHaveFocus();
+
+    // By keyboard alone: Enter on the button opens it, Escape closes it, and the focus is where it was.
+    within(screen.getByRole("toolbar")).getByRole("button", { name: "Delete" }).focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("alertdialog");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(within(screen.getByRole("toolbar")).getByRole("button", { name: "Delete" })).toHaveFocus();
+  });
+
+  it("from a row's menu: the focus goes back to that row's \"Actions for\" button, not to the menu item that is gone", async () => {
+    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    await table();
+    await openMenu("Hello world");
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Actions for Hello world" })).toHaveFocus());
+  });
+});
+
 describe("the bulk bar", () => {
   it("appears with the count when rows are ticked, offers the bulk actions, and clears when they are not", async () => {
     renderApp({ api: server(), entries: ["/staff/app/models/post"] });
