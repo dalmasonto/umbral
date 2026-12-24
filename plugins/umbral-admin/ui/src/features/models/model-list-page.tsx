@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { Icon } from "@/components/icon";
 import { QueryBoundary } from "@/components/query-boundary";
@@ -17,13 +17,14 @@ import { cn } from "@/lib/utils";
 import { RecordSheet } from "@/features/records/record-sheet";
 import { paths, parseSheetState, withSheet } from "@/lib/links";
 import { useModelList, useModelSchema } from "@/features/models/api";
-import { bulkActionsFor, rowActionsFor } from "@/features/models/actions";
+import { bulkActionsFor, isDelete, rowActionsFor } from "@/features/models/actions";
 import { BulkBar } from "@/features/models/bulk-bar";
 import { Cell } from "@/features/models/cells";
 import { DataTable, type Row } from "@/features/models/data-table";
 import { ListToolbar } from "@/features/models/list-toolbar";
 import { ROW_ACTION_BUTTON, RowActions } from "@/features/models/row-actions";
 import { useConfirmedAction } from "@/features/models/use-confirmed-action";
+import { focusRowAt, rowFocusTarget, useFocusAfterRemoval } from "@/features/models/use-focus-after-removal";
 import { parseListParams, refusedFilters, withListChange, type ListParams } from "@/features/models/list-params";
 import { isApiError } from "@/lib/api";
 import { Pager } from "@/features/models/pager";
@@ -118,8 +119,28 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
     return typeof value === "string" || typeof value === "number" ? String(value) : `#${String(row[schema.pk])}`;
   };
 
+  // A delete takes the row that held focus (its menu, or the bulk bar's button, or the record's sheet) out of the page. Focus then goes to
+  // the row that took its place, else the row above it, else "New ..." (and the heading for someone who may not add): see use-focus-after-removal.ts.
+  const region = useRef<HTMLDivElement>(null);
+  const createButton = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const rowIds = useMemo(() => list.data?.rows.map((row) => String(row[schema.pk])), [list.data, schema.pk]);
+  const focusAfterDelete = useFocusAfterRemoval({
+    ids: rowIds,
+    scope: JSON.stringify([resultSet, params.page, params.pageSize]),
+    place: { row: (index) => focusRowAt(region.current, index), empty: () => (createButton.current ?? heading.current)?.focus() },
+  });
+
   // Actions: ask first when the action says so (and always for a destructive one), then run and refresh.
-  const actions = useConfirmedAction({ table, noun, softDelete: schema.soft_delete, onSuccess: () => setSelection(EMPTY_SELECTION) });
+  const actions = useConfirmedAction({
+    table,
+    noun,
+    softDelete: schema.soft_delete,
+    onSuccess: (action, target) => {
+      setSelection(EMPTY_SELECTION);
+      if (isDelete(action)) focusAfterDelete(rowIds ?? [], target);
+    },
+  });
   const matchQuery = { search: params.search, filters: params.filters, trash: params.trash };
   const requestAction = actions.request;
   const runRowAction = (action: ModelAction, row: Row) => {
@@ -179,7 +200,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
     <div className="space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <h1 className="flex items-baseline gap-2 text-xl font-semibold tracking-tight">
+          <h1 ref={heading} tabIndex={-1} className="flex items-baseline gap-2 text-xl font-semibold tracking-tight outline-none">
             {schema.label}
             {total !== undefined && <span className="text-sm font-normal tabular-nums text-muted-foreground">{formatNumber(total)}</span>}
           </h1>
@@ -215,7 +236,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
             </Button>
           )}
           {schema.perms.add && (
-            <Button onClick={() => setSearch((current) => withSheet(current, { mode: "create" }))}>
+            <Button ref={createButton} onClick={() => setSearch((current) => withSheet(current, { mode: "create" }))}>
               <Icon name="plus" className="size-3.5" />
               New {inProse(schema.label_singular ?? "record")}
             </Button>
@@ -232,7 +253,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
         </Tabs>
       )}
 
-      <div className="rounded-lg border border-border bg-card">
+      <div ref={region} className="rounded-lg border border-border bg-card">
         <ListToolbar
           table={table}
           fieldOf={(name) => fields.get(name)}
@@ -345,7 +366,15 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
         )}
       </div>
 
-      {sheet && <RecordSheet schema={schema} state={sheet} />}
+      {sheet && (
+        <RecordSheet
+          schema={schema}
+          state={sheet}
+          onDeleted={(id) => focusAfterDelete(rowIds ?? [], { ids: [id] })}
+          // A sheet no row here opened (a link on another screen, a pasted address) closes onto the record's own row, else the heading.
+          focusAfterClose={() => (sheet.record ? rowFocusTarget(region.current, sheet.record) : null) ?? heading.current}
+        />
+      )}
 
       <BulkBar
         count={selectedCount}

@@ -81,6 +81,8 @@ function CardList(props: DataTableProps & { pageSelected: boolean; someSelected:
           return (
             <li
               key={id}
+              data-row
+              data-row-id={id}
               tabIndex={0}
               data-state={selected ? "selected" : undefined}
               aria-current={activeId === id ? "true" : undefined}
@@ -96,7 +98,7 @@ function CardList(props: DataTableProps & { pageSelected: boolean; someSelected:
                 <Checkbox aria-label={`Select ${props.rowLabel(row)}`} checked={selected} onCheckedChange={() => props.onToggleRow(id)} />
                 <div className="min-w-0 flex-1 text-sm font-medium">
                   {link ? (
-                    <Link to={href} className={TEXT_LINK}>
+                    <Link to={href} data-row-name className={TEXT_LINK}>
                       {title}
                     </Link>
                   ) : (
@@ -221,6 +223,8 @@ export function DataTable(props: DataTableProps) {
             return (
               <TableRow
                 key={id}
+                data-row
+                data-row-id={id}
                 tabIndex={0}
                 data-state={selected ? "selected" : undefined}
                 aria-current={activeId === id ? "true" : undefined}
@@ -243,7 +247,7 @@ export function DataTable(props: DataTableProps) {
                   return (
                     <TableCell key={column.key} className={cn(cellPad, ALIGN[column.align], index === 0 && cn(PINNED, "left-10", edges.start && "border-r border-border"))}>
                       {wrap ? (
-                        <Link to={href} className={cn(TEXT_LINK, "font-medium")}>
+                        <Link to={href} data-row-name className={cn(TEXT_LINK, "font-medium")}>
                           {content}
                         </Link>
                       ) : (

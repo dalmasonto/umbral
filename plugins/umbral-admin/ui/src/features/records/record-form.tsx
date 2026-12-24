@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { describedByFor, FieldShell } from "@/features/records/fields/field-shell";
+import { ATTENTION_SUMMARY } from "@/features/records/focus-attention";
 import { rendererFor } from "@/features/records/fields/registry";
 import type { FormValue } from "@/features/records/field-codecs";
 import { readOnlyFields, type FormValues, type ServerErrors } from "@/features/records/form-state";
@@ -48,7 +49,7 @@ export function RecordForm({ formId, schema, doc, fields, values, onChange, erro
       className="space-y-6"
     >
       {(failing > 0 || errors.general.length > 0) && (
-        <div role="alert" className="flex gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm">
+        <div role="alert" tabIndex={-1} {...{ [ATTENTION_SUMMARY]: "" }} className="flex gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm outline-none">
           <Icon name="circle-alert" className="mt-0.5 size-4 shrink-0 text-destructive" />
           <div className="space-y-0.5">
             {failing > 0 && <p className="font-medium text-foreground">{failing === 1 ? "1 field needs attention" : `${failing} fields need attention`}</p>}

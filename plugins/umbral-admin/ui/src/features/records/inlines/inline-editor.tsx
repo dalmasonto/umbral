@@ -4,6 +4,7 @@ import { TextLink } from "@/components/entity-link";
 import { Button } from "@/components/ui/button";
 import { describedByFor, errorId } from "@/features/records/fields/field-shell";
 import { rendererFor } from "@/features/records/fields/registry";
+import { NEEDS_ATTENTION } from "@/features/records/focus-attention";
 import { blankRow, editableInlineColumns, inlineColumns, type InlineErrors, type InlineRow } from "@/features/records/inlines/inline-state";
 import type { FormValue } from "@/features/records/field-codecs";
 import type { InlineSpec } from "@/lib/api-types";
@@ -99,7 +100,7 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId 
                     const id = `${uid}-${row.key}-${field.name}`;
                     const cellErrors = rowErrors?.byField[field.name] ?? [];
                     return (
-                      <td key={field.name} className="px-2 py-1.5">
+                      <td key={field.name} className="px-2 py-1.5" {...(cellErrors.length > 0 && { [NEEDS_ATTENTION]: "" })}>
                         {(row.id === null ? editableOnNew : editableOnSaved).has(field.name) && mayEdit ? (
                           <>
                             <label htmlFor={id} className="sr-only">
@@ -149,7 +150,7 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId 
                 </tr>,
                 rowErrors && rowErrors.row.length > 0 ? (
                   <tr key={`${row.key}:errors`} className={cn("bg-destructive/5")}>
-                    <td colSpan={columns.length + 1} role="alert" className="px-3 py-1.5 text-xs font-medium text-destructive">
+                    <td colSpan={columns.length + 1} role="alert" tabIndex={-1} {...{ [NEEDS_ATTENTION]: "" }} className="px-3 py-1.5 text-xs font-medium text-destructive outline-none">
                       {name}: {rowErrors.row.join(" ")}
                     </td>
                   </tr>

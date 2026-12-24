@@ -1,3 +1,4 @@
+import { isDelete } from "@/features/models/actions";
 import { useConfirmedAction } from "@/features/models/use-confirmed-action";
 import type { ModelAction, ModelSchema } from "@/lib/api-types";
 import { inProse } from "@/lib/text";
@@ -13,7 +14,7 @@ export function useRecordActions({ schema, id, subject, onDeleted }: { schema: M
     noun: inProse(schema.label),
     softDelete: schema.soft_delete,
     onSuccess: (action) => {
-      if (action.key === "delete") onDeleted();
+      if (isDelete(action)) onDeleted();
     },
   });
   return { request: (action: ModelAction) => actions.request(action, { ids: [id] }, 1, subject), confirmDialog: actions.dialog, busy: actions.busy };
