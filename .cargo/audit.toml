@@ -9,12 +9,6 @@
 
 [advisories]
 ignore = [
-    # rsa — Marvin timing side-channel. No fixed upgrade exists, AND `rsa` is not
-    # in umbral's compiled dependency graph: it's a Cargo.lock phantom pulled by an
-    # unused sqlx MySQL feature. `cargo tree -i rsa` prints "nothing to print".
-    # Re-evaluate if a real code path ever links it.
-    "RUSTSEC-2023-0071",
-
     # quick-xml — NsReader namespace-allocation DoS + quadratic duplicate-attr
     # scan. Transitive via `syntect -> plist`, which pins `quick-xml ^0.38`, so the
     # >=0.41 fix can't resolve until syntect/plist bump. syntect parses only the
@@ -30,31 +24,9 @@ ignore = [
     "RUSTSEC-2025-0141",
     "RUSTSEC-2024-0320",
 
-    # rkyv 0.7 — OOB reads validating archives that contain Rc/Arc. Fixed in
-    # >=0.8.17, but rkyv is an UNUSED optional dependency: rust_decimal declares
-    # it behind an `rkyv` feature that nothing in umbral turns on, so the
-    # vulnerable code is never compiled (`cargo tree -e features -i rkyv` prints
-    # nothing — it's a Cargo.lock phantom, not a linked crate). umbral also never
-    # deserializes an rkyv archive from untrusted bytes. The >=0.8.17 fix can't
-    # resolve anyway: rust_decimal 1.42 (latest) still pins `rkyv ^0.7`. Drop
-    # this the moment rust_decimal moves to rkyv 0.8.
-    "RUSTSEC-2026-0235",
-
     # curve25519-dalek 4.1.3 — AVX-512 backend scalar multiplication bug.
     # Transitive via `crypto_box 0.9.1` (latest stable release on crates.io),
     # which pins `curve25519-dalek ^4`; the >=5.1.0 fix cannot resolve until
     # `crypto_box` ships a stable release on curve25519-dalek 5.
     "RUSTSEC-2026-0620",
-
-    # libsqlite3-sys 0.30.1 — C SQLite CVE-2026-119375. Pinned transitively by
-    # `sqlx-sqlite 0.8.6` (latest sqlx 0.8); the >=0.39.0 fix cannot resolve
-    # until sqlx 0.9 releases.
-    "RUSTSEC-2026-0459",
-
-    # time 0.3.45 — stack exhaustion parsing attacker-controlled RFC 2822
-    # inputs. Transitive ONLY via `syntect -> plist` (bundled trusted syntax/
-    # theme XML, never user-supplied RFC 2822 strings). `time >=0.3.47` raises
-    # MSRV to Rust 1.88, above umbral's workspace MSRV of 1.85; drop once MSRV
-    # moves to >=1.88 or syntect drops plist/time.
-    "RUSTSEC-2026-0009",
 ]
