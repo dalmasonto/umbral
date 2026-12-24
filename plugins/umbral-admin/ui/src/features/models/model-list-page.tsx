@@ -148,6 +148,13 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
     else if (action.key === "edit") openRecord(row, "edit");
     else requestAction(action, { ids: [String(row[schema.pk])] }, 1, rowLabelOf(row));
   };
+  // One row ticked is named in the question about it, as the row's own menu does ("Delete Acme Corp?"); a row that is not on this page has no name to give.
+  const tickedRowName = () => {
+    if (selection.kind !== "ids" || selection.ids.size !== 1) return undefined;
+    const [id] = selection.ids;
+    const row = list.data?.rows.find((candidate) => String(candidate[schema.pk]) === id);
+    return row ? rowLabelOf(row) : undefined;
+  };
   const bulkActions = bulkActionsFor(schema.actions);
   const selectedCount = selectionCount(selection, total ?? 0);
 
@@ -380,7 +387,7 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
         count={selectedCount}
         actions={bulkActions}
         busy={actions.busy}
-        onRun={(action) => requestAction(action, bulkTarget(selection, matchQuery), selectedCount)}
+        onRun={(action) => requestAction(action, bulkTarget(selection, matchQuery), selectedCount, tickedRowName())}
         onClear={() => setSelection(EMPTY_SELECTION)}
       />
       {actions.dialog}

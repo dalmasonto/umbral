@@ -786,7 +786,7 @@ pub(super) fn file_text(
 /// link the record already holds (a client echoing the record back). Decided here, before
 /// anything is written, so the refusal names the field in the admin's own sentence; the
 /// form write then judges the same value again (`check_form_write` runs
-/// `validate_file_links` with the stored rows, as `update_json` does), so a caller that
+/// `validate_file_values` with the stored rows, as `update_json` does), so a caller that
 /// does not come through here is held to the same rule.
 async fn refuse_links_where_not_taken(
     meta: &ModelMeta,

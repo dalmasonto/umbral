@@ -39,6 +39,24 @@ pub struct LinkDoc {
     pub cover: Option<ImageField>,
 }
 
+/// A related row of a [`LinkDoc`]: reading it with `select_related("doc")` rebuilds the doc through
+/// its own `Deserialize`, the JSON hydration path (gaps8 #116).
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "link_note")]
+pub struct LinkNote {
+    pub id: i64,
+    pub title: String,
+    pub doc: umbral::orm::ForeignKey<LinkDoc>,
+}
+
+/// A row two hops from a [`LinkDoc`], so `select_related("note__doc")` hydrates a nested path.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "link_reply")]
+pub struct LinkReply {
+    pub id: i64,
+    pub note: umbral::orm::ForeignKey<LinkNote>,
+}
+
 /// A backend whose `url` is not the link, so a link that comes back unchanged proves
 /// `url()` never asked it.
 #[derive(Debug)]
@@ -99,6 +117,8 @@ async fn boot() {
             .settings(settings)
             .database("default", pool)
             .model::<LinkDoc>()
+            .model::<LinkNote>()
+            .model::<LinkReply>()
             .plugin(StoragePlugin)
             .build()
             .expect("App::build");
@@ -505,15 +525,12 @@ async fn a_legacy_value_is_still_refused_as_a_new_one_and_can_be_replaced_or_cle
     assert!(read(other).await.attachment.is_none());
 }
 
-/// gaps8 #116, waiting for whoever fixes it. A row the ORM read must come back through
-/// its own model's `Deserialize`: that is how the JSON hydration path (a relation the
-/// typed fast path does not handle, or `UMBRAL_TYPED_PREFETCH=off`) rebuilds a related
-/// row. `FileField`'s `Deserialize` runs the WRITE rules, so a row that holds a value
-/// written before them does not round-trip, and the relation stays unresolved with only
-/// a warning. The fix moves the rules to where a value enters (create, update,
-/// `update_json`, REST and admin input) and lets `Deserialize` read any stored string.
+/// gaps8 #116. A row the ORM read must come back through its own model's `Deserialize`: that
+/// is how the JSON hydration path (a relation the typed fast path does not handle, a nested
+/// `a__b` path, or `UMBRAL_TYPED_PREFETCH=off`) rebuilds a related row. `Deserialize` reads
+/// whatever is stored, so a row that holds a value written before the file rules round-trips;
+/// the rules run where a value is written (`validate_file_values`), not where one is read.
 #[tokio::test]
-#[ignore = "gaps8 #116: FileField's Deserialize runs the write rules on a stored value"]
 async fn gaps8_116_a_row_read_back_as_json_deserializes_into_its_own_model() {
     boot().await;
     let meta = ModelMeta::for_::<LinkDoc>();
@@ -530,6 +547,189 @@ async fn gaps8_116_a_row_read_back_as_json_deserializes_into_its_own_model() {
     assert_eq!(
         model.attachment.as_ref().map(FileField::key),
         Some("/static/x.png")
+    );
+}
+
+/// The related row is the case that failed in production terms: `select_related` joins it
+/// and rebuilds it through the JSON hydration path, and before #116 a doc holding a legacy
+/// value stayed unresolved with one `warn`, so a page that showed `note.doc.name` showed
+/// nothing.
+#[tokio::test]
+async fn gaps8_116_a_related_row_holding_a_legacy_file_value_is_resolved_by_select_related() {
+    boot().await;
+    let doc_id = doc_holding_a_raw_attachment("related legacy", "/static/x.png").await;
+    let note = LinkNote::objects()
+        .create(LinkNote {
+            id: 0,
+            title: "n".to_string(),
+            doc: umbral::orm::ForeignKey::new(doc_id),
+        })
+        .await
+        .expect("create the note");
+
+    let found = LinkNote::objects()
+        .filter(link_note::ID.eq(note.id))
+        .select_related("doc")
+        .get()
+        .await
+        .expect("read the note with its doc");
+    let resolved = found
+        .doc
+        .__resolved()
+        .expect("the doc is resolved, though it holds a value written before the rules");
+    assert_eq!(resolved.name, "related legacy");
+    assert_eq!(
+        resolved.attachment.as_ref().map(FileField::key),
+        Some("/static/x.png"),
+        "and holds exactly what is stored"
+    );
+    assert!(!resolved.attachment.as_ref().expect("held").is_valid());
+}
+
+/// The same through a nested path, which is always the JSON path.
+#[tokio::test]
+async fn gaps8_116_a_row_two_hops_away_holding_a_legacy_value_is_resolved_too() {
+    boot().await;
+    let doc_id = doc_holding_a_raw_attachment("two hops", "http://example.com/a.png").await;
+    let note = LinkNote::objects()
+        .create(LinkNote {
+            id: 0,
+            title: "hop".to_string(),
+            doc: umbral::orm::ForeignKey::new(doc_id),
+        })
+        .await
+        .expect("create the note");
+    let reply = LinkReply::objects()
+        .create(LinkReply {
+            id: 0,
+            note: umbral::orm::ForeignKey::new(note.id),
+        })
+        .await
+        .expect("create the reply");
+
+    let found = LinkReply::objects()
+        .filter(link_reply::ID.eq(reply.id))
+        .select_related("note__doc")
+        .get()
+        .await
+        .expect("read the reply with its note and doc");
+    let doc = found
+        .note
+        .__resolved()
+        .and_then(|note| note.doc.__resolved())
+        .expect("the doc two hops away is resolved");
+    assert_eq!(doc.name, "two hops");
+    assert_eq!(
+        doc.attachment.as_ref().map(FileField::key),
+        Some("http://example.com/a.png")
+    );
+}
+
+/// What `Deserialize` no longer refuses, a typed `save` still does, where the value is written.
+#[tokio::test]
+async fn gaps8_116_a_typed_save_refuses_a_bad_file_value_as_it_is_written() {
+    boot().await;
+    let saved = LinkDoc::objects()
+        .create(doc("typed save", None, None))
+        .await
+        .expect("create");
+
+    for bad in [
+        "../x.png",
+        "http://example.com/a.png",
+        "javascript:alert(1)",
+    ] {
+        let mut changed = saved.clone();
+        changed.attachment = Some(FileField::from(bad));
+        match LinkDoc::objects().save(changed).await {
+            Err(umbral::orm::write::SaveError::Write(err)) => assert_eq!(
+                refusals(&err).first().map(|(field, _)| field.as_str()),
+                Some("attachment"),
+                "{bad:?}: {err}"
+            ),
+            other => panic!("{bad:?} was not refused by a typed save: {other:?}"),
+        }
+    }
+    assert!(
+        read(saved.id).await.attachment.is_none(),
+        "nothing was written"
+    );
+
+    // A usable value is still taken.
+    let mut ok = saved.clone();
+    ok.attachment = Some(FileField::from("posts/a.png"));
+    LinkDoc::objects().save(ok).await.expect("a key is taken");
+    assert_eq!(
+        read(saved.id).await.attachment.as_ref().map(FileField::key),
+        Some("posts/a.png")
+    );
+}
+
+/// A row read back with a value written before the rules, edited elsewhere and saved, keeps the
+/// value it held; a different bad value is judged in full, so a legacy one never makes a new
+/// one acceptable.
+#[tokio::test]
+async fn gaps8_116_a_typed_save_takes_back_the_legacy_value_a_row_already_holds() {
+    boot().await;
+    let id = doc_holding_a_raw_attachment("keeps", "/static/x.png").await;
+
+    let mut edited = read(id).await;
+    edited.name = "kept, renamed".to_string();
+    LinkDoc::objects()
+        .save(edited)
+        .await
+        .expect("the legacy value it holds is not a new value");
+    let after = read(id).await;
+    assert_eq!(after.name, "kept, renamed");
+    assert_eq!(
+        after.attachment.as_ref().map(FileField::key),
+        Some("/static/x.png")
+    );
+
+    let mut another = read(id).await;
+    another.attachment = Some(FileField::from("/static/y.png"));
+    match LinkDoc::objects().save(another).await {
+        Err(umbral::orm::write::SaveError::Write(_)) => {}
+        other => panic!("a different bad value must still be refused: {other:?}"),
+    }
+}
+
+/// `bulk_update` runs the same rule on every instance.
+#[tokio::test]
+async fn gaps8_116_bulk_update_runs_the_file_rule_on_every_instance() {
+    boot().await;
+    let held = doc_holding_a_raw_attachment("bulk held", "/static/x.png").await;
+    let plain = LinkDoc::objects()
+        .create(doc("bulk plain", None, None))
+        .await
+        .expect("create");
+
+    // The unchanged legacy value and a usable key: taken.
+    let mut a = read(held).await;
+    a.name = "bulk held, renamed".to_string();
+    let mut b = plain.clone();
+    b.attachment = Some(FileField::from("posts/b.png"));
+    LinkDoc::objects()
+        .bulk_update(vec![a, b])
+        .await
+        .expect("both are writable");
+    assert_eq!(read(held).await.name, "bulk held, renamed");
+    assert_eq!(
+        read(plain.id).await.attachment.as_ref().map(FileField::key),
+        Some("posts/b.png")
+    );
+
+    // One bad value refuses the call, and nothing of it is written.
+    let mut fine = read(held).await;
+    fine.name = "should not land".to_string();
+    let mut bad = read(plain.id).await;
+    bad.attachment = Some(FileField::from("../x.png"));
+    let refused = LinkDoc::objects().bulk_update(vec![fine, bad]).await;
+    assert!(refused.is_err(), "a bad value must refuse the call");
+    assert_eq!(read(held).await.name, "bulk held, renamed");
+    assert_eq!(
+        read(plain.id).await.attachment.as_ref().map(FileField::key),
+        Some("posts/b.png")
     );
 }
 

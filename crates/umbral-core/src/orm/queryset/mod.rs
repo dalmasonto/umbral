@@ -1923,6 +1923,52 @@ pub(super) async fn validate_typed_create_map<T: Model>(
     Ok(())
 }
 
+/// The write rules for the file and image columns of a typed UPDATE (`save` on an
+/// existing row, `bulk_update`), gaps8 #116.
+///
+/// `FileField`'s `Deserialize` reads any stored string, so it no longer refuses a bad
+/// value on the way in: a typed instance built from a client's JSON meets
+/// [`FileField::value_problem`] here, where it is written, as it does on a create. A
+/// value the rules refuse is taken only when the row already holds exactly it (a row
+/// read back with a value written before the rules and saved with the rest of it), and
+/// the stored row is read only then, so an update whose file values are all usable
+/// costs nothing extra.
+pub(super) async fn validate_typed_update_files<T: Model>(
+    map: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), crate::orm::write::WriteError> {
+    use crate::orm::dynamic::{DynError, DynQuerySet};
+    let meta = crate::migrate::ModelMeta::for_::<T>();
+    if !crate::orm::validation::file_values_need_stored_rows(&meta, map) {
+        return Ok(());
+    }
+    let Some(pk) = pk_field::<T>() else {
+        return Ok(());
+    };
+    let pk_value = match map.get(pk.name) {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    let stored = if pk_value.is_empty() {
+        Vec::new()
+    } else {
+        DynQuerySet::for_meta(&meta)
+            .filter_eq_string(pk.name, &pk_value)
+            .fetch_as_json()
+            .await
+            .map_err(|e| match e {
+                DynError::Write(w) => w,
+                DynError::Sqlx(e) => crate::orm::write::WriteError::Sqlx(e),
+            })?
+    };
+    let errors = crate::orm::validation::validate_file_values(&meta, map, Some(&stored));
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(crate::orm::write::WriteError::Multiple { errors })
+    }
+}
+
 /// Transaction-aware sibling of [`validate_typed_create_map`] (gaps7 #39).
 pub(super) async fn validate_typed_create_map_in_tx<T: Model>(
     map: &serde_json::Map<String, serde_json::Value>,
@@ -6515,6 +6561,10 @@ impl<T: Model> Manager<T> {
         if serialized.is_empty() {
             return Ok(0);
         }
+        // gaps8 #116: the file-column rules run where the value is written.
+        for (_, map) in &serialized {
+            validate_typed_update_files::<T>(map).await?;
+        }
 
         // Collect non-PK, non-insert-only columns to update (gaps7 #40:
         // freeze `auto_now_add` / `auto_user_add`, refresh `auto_now` /
@@ -6967,6 +7017,11 @@ impl<T: Model> Manager<T> {
         } else {
             // UPDATE path: UPDATE ... WHERE <pk> = <value> RETURNING *.
             use sea_query::{Alias, Expr, Query};
+
+            // gaps8 #116: the file-column rules run where the value is written.
+            validate_typed_update_files::<T>(&map)
+                .await
+                .map_err(SaveError::Write)?;
 
             // gaps2 #92 — snapshot the pre-UPDATE row for `pre_update` /
             // `post_update` subscribers, but ONLY when one exists. The

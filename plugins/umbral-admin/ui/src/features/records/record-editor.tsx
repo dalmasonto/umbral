@@ -28,15 +28,17 @@ interface Props {
   /** The saved record, or `null` to create a new one. */
   doc: RecordDoc | null;
   nav: RecordNav;
+  /** For a new record: the columns it starts filled in (a list filtered by one value of a link column). */
+  prefill?: FormValues;
 }
 
 /** "3 fields", "1 field and its child rows", "its child rows": what an edit touched, for the question about throwing it away. */
 const describeChanges = (fields: number, childRows: boolean) =>
   [fields > 0 && `${fields} ${fields === 1 ? "field" : "fields"}`, childRows && "its child rows"].filter(Boolean).join(" and ");
 
-function baselineFor(schema: ModelSchema, doc: RecordDoc | null) {
+function baselineFor(schema: ModelSchema, doc: RecordDoc | null, prefill?: FormValues) {
   const specs = (doc ? (doc.inlines ?? []) : (schema.inlines ?? [])).filter((spec) => spec.perms.add || spec.perms.change || spec.perms.delete || (spec.rows?.length ?? 0) > 0);
-  return { values: initialValues(schema, doc), specs, inline: initialInlines(specs) };
+  return { values: initialValues(schema, doc, prefill), specs, inline: initialInlines(specs) };
 }
 
 const idOf = (answer: RecordWriteAnswer) => String(isFullRecord(answer) ? answer.record[answer.pk] : answer.id);
@@ -46,7 +48,7 @@ const idOf = (answer: RecordWriteAnswer) => String(isFullRecord(answer) ? answer
  * (which arms the leave guard, the "Unsaved changes" mark and Save), sends only what changed, and puts the server's
  * validation errors under the fields they belong to. Rendered as a scrolling body and a sticky footer.
  */
-export function RecordEditor({ schema, doc, nav }: Props) {
+export function RecordEditor({ schema, doc, nav, prefill }: Props) {
   const creating = doc === null;
   const formId = useId();
   const fields = useMemo(() => editableFields(schema, creating ? "create" : "edit"), [schema, creating]);
@@ -66,7 +68,7 @@ export function RecordEditor({ schema, doc, nav }: Props) {
   // what is sent is only the fields that differ from this baseline, so a change someone else made in the meantime is
   // never written back as a stale copy. Child rows are edited with the record; a new record's descriptors come with
   // the schema, without rows.
-  const [baseline, setBaseline] = useState(() => baselineFor(schema, doc));
+  const [baseline, setBaseline] = useState(() => baselineFor(schema, doc, prefill));
   const { values: initial, specs, inline: initialInline } = baseline;
   const [values, setValues] = useState<FormValues>(initial);
   const [inlines, setInlines] = useState<InlineValues>(initialInline);
