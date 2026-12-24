@@ -561,6 +561,8 @@ mod tests {
             "/etc/passwd",
             "a\\b",
             "a\u{0}b",
+            " javascript:alert(1)",
+            "a.png ",
         ] {
             assert!(check_key(bad).is_err(), "{bad:?}");
         }

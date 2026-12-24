@@ -600,3 +600,24 @@ async fn a_form_update_judges_a_link_for_a_no_link_column_like_a_json_update() {
         "neither refused write changed the link"
     );
 }
+
+/// A value shaped like a URL that is not a valid link has no URL, with a storage
+/// backend registered as without one: asking the backend would build a path out of
+/// `javascript:...`, and handing the value back would put it in an `href`.
+#[tokio::test]
+async fn a_url_shaped_value_that_is_not_a_valid_link_has_no_url_even_with_a_backend() {
+    boot().await;
+    for value in [
+        "http://example.com/a.png",
+        "javascript:alert(1)",
+        "https://example.com/a b.png",
+    ] {
+        let id = doc_holding_a_raw_attachment("no url", value).await;
+        let held = read(id).await.attachment.expect("the attachment");
+        assert_eq!(held.key(), value, "it is still read as stored");
+        assert_eq!(held.url(), "", "{value:?} has no URL");
+    }
+    // A key still resolves through the backend, and a link is its own URL.
+    let id = doc_holding_a_raw_attachment("a key", "uploads/ok.pdf").await;
+    assert_ne!(read(id).await.attachment.expect("key").url(), "");
+}
