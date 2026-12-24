@@ -481,3 +481,13 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
     - Test: a schema test that the column carries the target model, a list and sheet test of the link and of the no-permission fallback, a NULL owner, and a no-churn test for the attribute.
 
     *(src: Builder #19011, Designer #19012; post-0.0.14)*
+
+130. [x] **[MEDIUM] umbral-storage — an app upgrading from 0.0.13 has `media_file` rows for files that are gone, and since the Media files table became read-only the admin cannot remove them** — archived in `planning/archive/gaps8-done.md` (2026-12-24)
+
+131. [ ] **[LOW] umbral-cli (scaffold) — `RESERVED_PLUGIN_COMMAND_NAMES` is a hand-kept list of the built-in plugins' commands, it had already lost two when `prune-media` was added, and nothing fails when a plugin gains a command and the list is not updated**
+    - Where: `crates/umbral-cli/src/scaffold.rs` (`RESERVED_PLUGIN_COMMAND_NAMES`, whose doc says "Adding a command to a built-in plugin? Add its name here"); the commands themselves are contributed by each built-in plugin's `Plugin::commands()` (`umbral-auth`, `umbral-sessions`, `umbral-tasks`, `umbral-storage`, `umbral-rest`, `umbral-tenants`).
+    - Why: `startcommand <name>` refuses a name on the list because dispatch tries plugin commands before the built-in parser, so a user command named like a plugin's would quietly take it over. The list cannot be read off a parser (those commands exist only on a built `App`), so it is typed by hand, and a hand list drifts: `prune-tokens` (gaps6 #26) and `resetforeignpasswords` were not on it until the commit that added them beside `prune-media`.
+    - Close when: a test builds an `App` with every built-in plugin, collects the names their `commands()` return, and asserts each is reserved, so a new command fails the build until it is listed; and the reverse (a reserved name no plugin contributes fails it), so the list cannot keep a name that is gone.
+    - Test: that test, with one mutation that removes a name from the list and one that adds a command to a plugin without listing it.
+
+    *(src: Codex, found while adding `prune-media`, 2026-12-24)*
