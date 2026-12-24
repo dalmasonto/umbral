@@ -61,7 +61,7 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/dalmasonto/umbral"
 authors = ["Dalmas Ogembo <dalmasogembo@gmail.com>"]
-rust-version = "1.85"
+rust-version = "1.94"
 
 # Disk: keep `target/` small. The workspace has dozens of integration-test
 # binaries (one per `tests/*.rs`), and the default `debug = 2` embeds full

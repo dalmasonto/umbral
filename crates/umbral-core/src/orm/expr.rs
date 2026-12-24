@@ -47,7 +47,9 @@
 //!     .await?;
 //! ```
 
-use sea_query::{Alias, ColumnRef, Expr as SqExpr, Func, IntoIden, SimpleExpr};
+use sea_query::{
+    Alias, ColumnName, ColumnRef, Expr as SqExpr, ExprTrait, Func, IntoIden, SimpleExpr, TableName,
+};
 
 use super::{Predicate, Subquery};
 
@@ -168,9 +170,9 @@ impl FExpr {
     /// UPDATE's SET clause or a WHERE condition.
     pub(crate) fn to_simple_expr(&self) -> SimpleExpr {
         match &self.inner {
-            FExprInner::Column(name) => SqExpr::col(Alias::new(name.as_str())).into(),
+            FExprInner::Column(name) => SqExpr::col(Alias::new(name.as_str())),
             FExprInner::Qualified(table, col) => {
-                SqExpr::col((Alias::new(table.as_str()), Alias::new(col.as_str()))).into()
+                SqExpr::col((Alias::new(table.as_str()), Alias::new(col.as_str())))
             }
             FExprInner::Subquery(stmt) => SimpleExpr::SubQuery(
                 None,
@@ -264,14 +266,19 @@ impl FExpr {
 // ===========================================================================
 
 /// Qualify bare `ColumnRef::Column(col)` references in `expr` with `table`,
-/// leaving already-qualified `TableColumn` references and inner `SubQuery`
+/// leaving already-qualified column references and inner `SubQuery`
 /// statements untouched. Used when a `QuerySet` carries an explicit
 /// `join_model` so base-table filters like `id > COALESCE(cursor.last, 0)`
 /// never collide with identically-named columns on the joined table.
 pub(crate) fn qualify_unqualified_columns(expr: SimpleExpr, table: &str) -> SimpleExpr {
     match expr {
-        SimpleExpr::Column(ColumnRef::Column(col)) => {
-            SimpleExpr::Column(ColumnRef::TableColumn(Alias::new(table).into_iden(), col))
+        // sea-query 1.0 folded `TableColumn` into `ColumnName(Option<TableName>, column)`:
+        // a column with no table in front of it is the bare one to qualify.
+        SimpleExpr::Column(ColumnRef::Column(ColumnName(None, col))) => {
+            SimpleExpr::Column(ColumnRef::Column(ColumnName(
+                Some(TableName(None, Alias::new(table).into_iden())),
+                col,
+            )))
         }
         SimpleExpr::Unary(op, inner) => {
             SimpleExpr::Unary(op, Box::new(qualify_unqualified_columns(*inner, table)))

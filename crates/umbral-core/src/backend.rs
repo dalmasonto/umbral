@@ -105,6 +105,20 @@ pub struct SqliteBackend;
 // Trait impls — methods filled in by the M4 fan-out subagent A.
 // =========================================================================
 
+/// SQLite's 64-bit integer column type, declared as `bigint`.
+///
+/// sea-query 0.32 rendered `ColumnType::BigInteger` as `bigint` in SQLite (and as `integer`
+/// only for an auto-increment key); sea-query 1.0 renders it as plain `integer`. SQLite stores
+/// both the same way (INTEGER affinity), but the declared type is what `inspectdb` reads back:
+/// `integer` maps to a 32-bit `Integer` and `bigint` to `BigInt`, so a new table would
+/// round-trip an `i64` column as `i32`. The DDL the engine emits is part of what the
+/// framework promises, so the declaration is kept as it was (the `foreign_keys` test pins
+/// "FK column should be BIGINT") and not left to a renderer upgrade. Auto-increment integer
+/// primary keys are not affected: the engine declares those as `ColumnType::Integer` itself.
+pub(crate) fn sqlite_bigint() -> sea_query::ColumnType {
+    sea_query::ColumnType::custom("bigint")
+}
+
 impl DatabaseBackend for PostgresBackend {
     fn name(&self) -> &'static str {
         "postgres"
@@ -279,7 +293,7 @@ impl DatabaseBackend for SqliteBackend {
         match ty {
             SqlType::SmallInt => ColumnType::SmallInteger,
             SqlType::Integer => ColumnType::Integer,
-            SqlType::BigInt => ColumnType::BigInteger,
+            SqlType::BigInt => sqlite_bigint(),
             SqlType::Real => ColumnType::Float,
             SqlType::Double => ColumnType::Double,
             SqlType::Boolean => ColumnType::Boolean,
@@ -302,7 +316,7 @@ impl DatabaseBackend for SqliteBackend {
             SqlType::Uuid => ColumnType::Blob,
             // ForeignKey stored as BIGINT; the REFERENCES clause is
             // appended by the migration engine separately.
-            SqlType::ForeignKey => ColumnType::BigInteger,
+            SqlType::ForeignKey => sqlite_bigint(),
             // SQLite has no native JSON column type — the JSON1 extension
             // operates on TEXT values. Storing the document as TEXT keeps
             // the round-trip portable through sqlx's `json` feature (which

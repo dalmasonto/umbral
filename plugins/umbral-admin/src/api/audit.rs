@@ -273,15 +273,15 @@ async fn resolve_search(
     // Actors, only when the viewer may view users (the list names them anyway).
     let user_table = <umbral_auth::AuthUser as Model>::TABLE;
     let mut actors = Vec::new();
-    if let Some((plugin, user_meta)) = find_model(user_table) {
-        if AdminPerms::for_viewer(reader.codenames.as_ref(), &plugin, user_table).can_view {
-            actors = matching_keys(
-                &user_meta,
-                &["username", "email", "first_name", "last_name"],
-                term,
-            )
-            .await;
-        }
+    if let Some((plugin, user_meta)) = find_model(user_table)
+        && AdminPerms::for_viewer(reader.codenames.as_ref(), &plugin, user_table).can_view
+    {
+        actors = matching_keys(
+            &user_meta,
+            &["username", "email", "first_name", "last_name"],
+            term,
+        )
+        .await;
     }
 
     // Records of audited models, by the fields their own list searches.

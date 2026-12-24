@@ -43,10 +43,10 @@
 // unrelated to how the JOIN SQL itself is built.
 
 use sea_query::{
-    Alias, Expr, JoinType, PostgresQueryBuilder, Query, SelectStatement, SimpleExpr,
+    Alias, Expr, ExprTrait, JoinType, PostgresQueryBuilder, Query, SelectStatement, SimpleExpr,
     SqliteQueryBuilder,
 };
-use sea_query_binder::SqlxBinder;
+use sea_query_sqlx::SqlxBinder;
 
 use crate::db::DbPool;
 use crate::migrate::{ModelMeta, registered_models_opt};
@@ -343,13 +343,13 @@ where
     match pool {
         DbPool::Sqlite(p) => {
             let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-            sqlx::query_as_with::<sqlx::Sqlite, Leaf, _>(&sql, values)
+            sqlx::query_as_with::<sqlx::Sqlite, Leaf, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                 .fetch_optional(p)
                 .await
         }
         DbPool::Postgres(p) => {
             let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-            sqlx::query_as_with::<sqlx::Postgres, Leaf, _>(&sql, values)
+            sqlx::query_as_with::<sqlx::Postgres, Leaf, _>(sqlx::AssertSqlSafe(sql), values)
                 .fetch_optional(p)
                 .await
         }

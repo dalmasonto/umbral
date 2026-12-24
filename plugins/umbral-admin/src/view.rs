@@ -43,10 +43,10 @@ pub(crate) async fn view_groups(
         if v.hidden() {
             continue;
         }
-        if let Some(code) = v.permission() {
-            if !crate::permcheck::has_codename(user, code).await {
-                continue;
-            }
+        if let Some(code) = v.permission()
+            && !crate::permcheck::has_codename(user, code).await
+        {
+            continue;
         }
         let group = v.group().unwrap_or("Pages").to_string();
         if !groups.contains_key(&group) {
@@ -279,10 +279,10 @@ pub(crate) fn form_fields_in(
             if c.auto_now || c.auto_now_add {
                 return false;
             }
-            if let Some(c2) = cfg.and_then(|cfg| cfg.password_field.as_deref()) {
-                if c.name == c2 {
-                    return false;
-                }
+            if let Some(c2) = cfg.and_then(|cfg| cfg.password_field.as_deref())
+                && c.name == c2
+            {
+                return false;
             }
             true
         })
@@ -331,24 +331,23 @@ pub(crate) fn form_fields_in(
         })
         .collect();
 
-    if let Some(c) = cfg {
-        if let Some(ref pw_col) = c.password_field {
-            if prefill.is_none() {
-                result.push(FormField {
-                    name: pw_col.clone(),
-                    kind: "password",
-                    value: String::new(),
-                    nullable: false,
-                    readonly: false,
-                    fk_table: String::new(),
-                    is_password: true,
-                    choices: Vec::new(),
-                    help: String::new(),
-                    widget: String::new(),
-                    error: String::new(),
-                });
-            }
-        }
+    if let Some(c) = cfg
+        && let Some(ref pw_col) = c.password_field
+        && prefill.is_none()
+    {
+        result.push(FormField {
+            name: pw_col.clone(),
+            kind: "password",
+            value: String::new(),
+            nullable: false,
+            readonly: false,
+            fk_table: String::new(),
+            is_password: true,
+            choices: Vec::new(),
+            help: String::new(),
+            widget: String::new(),
+            error: String::new(),
+        });
     }
 
     result
@@ -455,15 +454,16 @@ pub(crate) fn validate_form_in(
         }
 
         // --- max_length ------------------------------------------------
-        if let Some(c) = col {
-            if c.max_length > 0 && value.chars().count() > c.max_length as usize {
-                // A type-shape error already populated this field — the
-                // length error is secondary; only set it if nothing else
-                // claimed the slot.
-                errors
-                    .entry(field.name.clone())
-                    .or_insert_with(|| format!("Must be at most {} characters.", c.max_length));
-            }
+        if let Some(c) = col
+            && c.max_length > 0
+            && value.chars().count() > c.max_length as usize
+        {
+            // A type-shape error already populated this field — the
+            // length error is secondary; only set it if nothing else
+            // claimed the slot.
+            errors
+                .entry(field.name.clone())
+                .or_insert_with(|| format!("Must be at most {} characters.", c.max_length));
         }
     }
     errors

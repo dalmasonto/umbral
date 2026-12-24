@@ -27,6 +27,7 @@
 //!
 //! See `arch.md` and `plugins/umbral-rest/src/lib.rs` (the REST wrappers).
 
+use sea_query::ExprTrait;
 use std::collections::HashMap;
 
 use serde_json::{Map, Value};
@@ -1462,19 +1463,19 @@ async fn get_or_create_object_in_tx<G: NestedWriteGate>(
     gate.scope_create(&target.table, obj).await?;
 
     const SAVEPOINT: &str = "umbral_nested_goc";
-    exec_tx_sql(tx, &format!("SAVEPOINT {SAVEPOINT}")).await?;
+    exec_tx_sql(tx, format!("SAVEPOINT {SAVEPOINT}")).await?;
     let insert_res = DynQuerySet::for_meta(target)
         .insert_json_in_tx(obj, tx)
         .await;
     let created_row = match insert_res {
         Ok(row) => {
-            exec_tx_sql(tx, &format!("RELEASE SAVEPOINT {SAVEPOINT}")).await?;
+            exec_tx_sql(tx, format!("RELEASE SAVEPOINT {SAVEPOINT}")).await?;
             row
         }
         Err(w) => {
             let is_unique = matches!(&w, WriteError::UniqueViolation { .. });
-            exec_tx_sql(tx, &format!("ROLLBACK TO SAVEPOINT {SAVEPOINT}")).await?;
-            exec_tx_sql(tx, &format!("RELEASE SAVEPOINT {SAVEPOINT}")).await?;
+            exec_tx_sql(tx, format!("ROLLBACK TO SAVEPOINT {SAVEPOINT}")).await?;
+            exec_tx_sql(tx, format!("RELEASE SAVEPOINT {SAVEPOINT}")).await?;
             if is_unique {
                 // Concurrent race winner — re-read under the SAME scope. If the
                 // conflicting row belongs to another tenant, lookup returns None
@@ -1550,18 +1551,18 @@ async fn get_or_create_object_in_tx<G: NestedWriteGate>(
 }
 
 /// Run a plain control statement (SAVEPOINT / RELEASE / ROLLBACK TO) on `tx`.
-async fn exec_tx_sql(tx: &mut Transaction, sql: &str) -> Result<(), NestedError> {
+async fn exec_tx_sql(tx: &mut Transaction, sql: String) -> Result<(), NestedError> {
     match tx.backend_name() {
         "sqlite" => {
             let inner = tx.as_sqlite_mut().expect("sqlite backend_name");
-            sqlx::query(sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql))
                 .execute(&mut **inner)
                 .await
                 .map_err(|e| NestedError::Write(WriteError::Sqlx(e)))?;
         }
         _ => {
             let inner = tx.as_pg_mut().expect("postgres backend_name");
-            sqlx::query(sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql))
                 .execute(&mut **inner)
                 .await
                 .map_err(|e| NestedError::Write(WriteError::Sqlx(e)))?;
@@ -1578,7 +1579,7 @@ async fn query_lookup_pk_in_tx(
     tx: &mut Transaction,
 ) -> Result<Option<Value>, NestedError> {
     use sea_query::{Alias, Expr, PostgresQueryBuilder, Query, SqliteQueryBuilder};
-    use sea_query_binder::SqlxBinder;
+    use sea_query_sqlx::SqlxBinder;
 
     if matches!(scope, LookupScope::DenyAll) {
         return Ok(None);
@@ -1601,7 +1602,7 @@ async fn query_lookup_pk_in_tx(
         "sqlite" => {
             let inner = tx.as_sqlite_mut().expect("sqlite backend_name");
             let (sql, vals) = q.build_sqlx(SqliteQueryBuilder);
-            let row = sqlx::query_with(&sql, vals)
+            let row = sqlx::query_with(sqlx::AssertSqlSafe(sql.as_str()), vals)
                 .fetch_optional(&mut **inner)
                 .await
                 .map_err(|e| NestedError::Write(WriteError::Sqlx(e)))?;
@@ -1610,7 +1611,7 @@ async fn query_lookup_pk_in_tx(
         _ => {
             let inner = tx.as_pg_mut().expect("postgres backend_name");
             let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
-            let row = sqlx::query_with(&sql, vals)
+            let row = sqlx::query_with(sqlx::AssertSqlSafe(sql), vals)
                 .fetch_optional(&mut **inner)
                 .await
                 .map_err(|e| NestedError::Write(WriteError::Sqlx(e)))?;

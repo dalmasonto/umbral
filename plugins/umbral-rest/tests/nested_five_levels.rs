@@ -179,7 +179,7 @@ async fn post_json(uri: &str, body: Value) -> (StatusCode, Value) {
 
 async fn count_all(table: &str) -> i64 {
     let sql = format!("SELECT COUNT(*) FROM {table}");
-    sqlx::query_scalar::<_, i64>(&sql)
+    sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql.as_str()))
         .fetch_one(&umbral::db::pool())
         .await
         .expect("count")
@@ -187,7 +187,7 @@ async fn count_all(table: &str) -> i64 {
 
 async fn count_where(table: &str, col: &str, val: &str) -> i64 {
     let sql = format!("SELECT COUNT(*) FROM {table} WHERE {col} = ?");
-    sqlx::query_scalar::<_, i64>(&sql)
+    sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(val)
         .fetch_one(&umbral::db::pool())
         .await

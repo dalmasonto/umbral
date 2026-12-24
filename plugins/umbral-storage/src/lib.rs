@@ -1380,15 +1380,14 @@ impl Plugin for StoragePlugin {
         // put("css/app.css", …) writes <static_root>/css/app.css and the
         // unified static handler can read it back. Skip for an embedded
         // side (nothing to collect) or when there's no static side.
-        if let Some(side) = &self.static_side {
-            if side.dir().is_some() {
-                let static_root = umbral::settings::get_opt()
-                    .map(|s| s.static_root.clone())
-                    .unwrap_or_else(|| "staticfiles".to_string());
-                let backend: Arc<dyn Storage> =
-                    Arc::new(FsStorage::new(String::new(), &static_root));
-                umbral::storage::set_storage_named(STATICFILES, backend);
-            }
+        if let Some(side) = &self.static_side
+            && side.dir().is_some()
+        {
+            let static_root = umbral::settings::get_opt()
+                .map(|s| s.static_root.clone())
+                .unwrap_or_else(|| "staticfiles".to_string());
+            let backend: Arc<dyn Storage> = Arc::new(FsStorage::new(String::new(), &static_root));
+            umbral::storage::set_storage_named(STATICFILES, backend);
         }
 
         // media_invalidate_on: bust the tags a source row's change maps to

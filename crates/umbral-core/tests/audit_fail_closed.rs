@@ -166,11 +166,13 @@ fn tag(what: &str) -> String {
 
 /// A row inserted with RAW SQL (so it has no audit row of its own), by label.
 async fn seed(table: &str, label: &str) -> i64 {
-    sqlx::query(&format!("INSERT INTO {table} (label) VALUES (?)"))
-        .bind(label)
-        .execute(&umbral::db::pool())
-        .await
-        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO {table} (label) VALUES (?)"
+    )))
+    .bind(label)
+    .execute(&umbral::db::pool())
+    .await
+    .unwrap();
     id_of(table, label).await
 }
 
@@ -195,26 +197,30 @@ async fn seed_trig(label: &str) -> i64 {
 }
 
 async fn id_of(table: &str, label: &str) -> i64 {
-    sqlx::query_scalar(&format!("SELECT id FROM {table} WHERE label = ?"))
-        .bind(label)
-        .fetch_one(&umbral::db::pool())
-        .await
-        .unwrap_or_else(|e| panic!("no {table} row labelled {label:?}: {e}"))
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT id FROM {table} WHERE label = ?"
+    )))
+    .bind(label)
+    .fetch_one(&umbral::db::pool())
+    .await
+    .unwrap_or_else(|e| panic!("no {table} row labelled {label:?}: {e}"))
 }
 
 /// The row's label, or `None` when the row is gone.
 async fn label_of(table: &str, id: i64) -> Option<String> {
-    sqlx::query_scalar(&format!("SELECT label FROM {table} WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(&umbral::db::pool())
-        .await
-        .unwrap()
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT label FROM {table} WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(&umbral::db::pool())
+    .await
+    .unwrap()
 }
 
 async fn audit_count(table: &str, id: i64) -> i64 {
-    sqlx::query_scalar(&format!(
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM {AUDIT_TABLE} WHERE table_name = ? AND row_pk = ?"
-    ))
+    )))
     .bind(table)
     .bind(id.to_string())
     .fetch_one(&umbral::db::pool())
@@ -264,9 +270,9 @@ async fn expect_refused<T, E: std::fmt::Display>(
         )),
     }
     if opts.soft {
-        let live: Option<bool> = sqlx::query_scalar(&format!(
+        let live: Option<bool> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT deleted_at IS NULL FROM {table} WHERE id = ?"
-        ))
+        )))
         .bind(id)
         .fetch_optional(&umbral::db::pool())
         .await
@@ -276,12 +282,13 @@ async fn expect_refused<T, E: std::fmt::Display>(
         }
     }
     if opts.junk_n {
-        let ty: Option<String> =
-            sqlx::query_scalar(&format!("SELECT typeof(n) FROM {table} WHERE id = ?"))
-                .bind(id)
-                .fetch_optional(&umbral::db::pool())
-                .await
-                .unwrap();
+        let ty: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT typeof(n) FROM {table} WHERE id = ?"
+        )))
+        .bind(id)
+        .fetch_optional(&umbral::db::pool())
+        .await
+        .unwrap();
         if ty.as_deref() != Some("text") {
             wrong.push(format!("column n was overwritten (typeof is {ty:?})"));
         }
@@ -327,9 +334,9 @@ async fn expect_unavailable(
             label_of(table, id).await
         ));
     }
-    let rows: Vec<(String, String)> = sqlx::query_as(&format!(
+    let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT action, changes FROM {AUDIT_TABLE} WHERE table_name = ? AND row_pk = ? ORDER BY id"
-    ))
+    )))
     .bind(table)
     .bind(id.to_string())
     .fetch_all(&umbral::db::pool())

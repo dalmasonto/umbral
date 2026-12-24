@@ -398,9 +398,10 @@ fn unique_model_tables(_ctx: &CheckContext<'_>) -> Vec<SystemCheckFinding> {
     let mut seen: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
     let mut out = Vec::new();
     for m in &models {
-        if let Some(prev) = seen.insert(m.table.as_str(), m.name.as_str()) {
-            if prev != m.name.as_str() {
-                out.push(SystemCheckFinding {
+        if let Some(prev) = seen.insert(m.table.as_str(), m.name.as_str())
+            && prev != m.name.as_str()
+        {
+            out.push(SystemCheckFinding {
                     check_id: "model.table.unique",
                     severity: Severity::Error,
                     location: CheckLocation::Settings,
@@ -413,7 +414,6 @@ fn unique_model_tables(_ctx: &CheckContext<'_>) -> Vec<SystemCheckFinding> {
                         m.name
                     )),
                 });
-            }
         }
     }
     out

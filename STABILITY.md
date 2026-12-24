@@ -25,7 +25,7 @@ Not every public item carries the same promise.
 
 ## MSRV (Minimum Supported Rust Version)
 
-- MSRV is **Rust 1.85** (Rust edition 2024), declared as `rust-version` in the workspace `Cargo.toml`. CI (`.github/workflows/ci.yml`) enforces `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and slim feature checks on stable Rust; dedicated MSRV-toolchain pinning in CI is tracked for the 1.0 gate below.
+- MSRV is **Rust 1.94** (Rust edition 2024), declared as `rust-version` in the workspace `Cargo.toml`. CI (`.github/workflows/ci.yml`) enforces `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and slim feature checks on stable Rust; dedicated MSRV-toolchain pinning in CI is tracked for the 1.0 gate below.
 - MSRV is raised only in a MINOR release, with a changelog note. A PATCH never raises MSRV.
 
 ## Plugin compatibility

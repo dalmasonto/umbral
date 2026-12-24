@@ -186,7 +186,7 @@ async fn restrict_expr_binds_numeric_uuid_and_string_pks_by_column_type() {
     let expr = typed_restrict_expr(Some(&meta), "owner_uuid", raw_uuid).expect("valid uuid");
     assert_eq!(
         rendered_values(expr),
-        vec![SeaValue::Uuid(Some(Box::new(expected_uuid)))]
+        vec![SeaValue::Uuid(Some(expected_uuid))]
     );
     assert!(typed_restrict_expr(Some(&meta), "owner_uuid", "not-a-uuid").is_none());
 
@@ -194,12 +194,12 @@ async fn restrict_expr_binds_numeric_uuid_and_string_pks_by_column_type() {
     let expr = typed_restrict_expr(Some(&meta), "owner_str", "001").expect("valid text");
     assert_eq!(
         rendered_values(expr),
-        vec![SeaValue::String(Some(Box::new("001".to_string())))]
+        vec![SeaValue::String(Some("001".to_string()))]
     );
     let expr = typed_restrict_expr(Some(&meta), "owner_str", "usr_alice").expect("valid text");
     assert_eq!(
         rendered_values(expr),
-        vec![SeaValue::String(Some(Box::new("usr_alice".to_string())))]
+        vec![SeaValue::String(Some("usr_alice".to_string()))]
     );
 
     // ForeignKey columns resolve to their TARGET model's PK type!
@@ -210,18 +210,18 @@ async fn restrict_expr_binds_numeric_uuid_and_string_pks_by_column_type() {
     let expr = typed_restrict_expr(Some(&meta), "fk_str", "007").expect("fk -> String");
     assert_eq!(
         rendered_values(expr),
-        vec![SeaValue::String(Some(Box::new("007".to_string())))]
+        vec![SeaValue::String(Some("007".to_string()))]
     );
     let expr = typed_restrict_expr(Some(&meta), "fk_str", "usr_bob").expect("fk -> String");
     assert_eq!(
         rendered_values(expr),
-        vec![SeaValue::String(Some(Box::new("usr_bob".to_string())))]
+        vec![SeaValue::String(Some("usr_bob".to_string()))]
     );
 
     let expr = typed_restrict_expr(Some(&meta), "fk_uuid", raw_uuid).expect("fk -> Uuid");
     assert_eq!(
         rendered_values(expr),
-        vec![SeaValue::Uuid(Some(Box::new(expected_uuid)))]
+        vec![SeaValue::Uuid(Some(expected_uuid))]
     );
     assert!(typed_restrict_expr(Some(&meta), "fk_uuid", "bad").is_none());
 
@@ -229,11 +229,11 @@ async fn restrict_expr_binds_numeric_uuid_and_string_pks_by_column_type() {
     let expr = typed_restrict_expr(Some(&meta), "computed_col", "42").expect("fallback");
     assert_eq!(
         rendered_values(expr),
-        vec![SeaValue::String(Some(Box::new("42".to_string())))]
+        vec![SeaValue::String(Some("42".to_string()))]
     );
     let expr = typed_restrict_expr(None, "owner_bigint", "42").expect("fallback");
     assert_eq!(
         rendered_values(expr),
-        vec![SeaValue::String(Some(Box::new("42".to_string())))]
+        vec![SeaValue::String(Some("42".to_string()))]
     );
 }

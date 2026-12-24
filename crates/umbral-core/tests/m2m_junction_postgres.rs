@@ -53,10 +53,12 @@ async fn dynamic_m2m_string_child_ids_bind_bigint_on_postgres() {
 
     // Clean slate — drop the junction first (FKs), then the parents.
     for t in ["m2mpg_post_tags", "m2mpg_post", "m2mpg_tag"] {
-        sqlx::query(&format!("DROP TABLE IF EXISTS {t} CASCADE"))
-            .execute(&pool)
-            .await
-            .expect("drop prior table");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP TABLE IF EXISTS {t} CASCADE"
+        )))
+        .execute(&pool)
+        .await
+        .expect("drop prior table");
     }
 
     let mut settings = umbral::Settings::from_env().expect("settings");

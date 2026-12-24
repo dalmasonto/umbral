@@ -467,10 +467,10 @@ fn humanize_error_body(raw: &str) -> String {
     };
     // `error` is ApiError's message key; `detail` is the throttling / DRF-style one.
     for key in ["error", "detail", "message"] {
-        if let Some(msg) = v.get(key).and_then(|m| m.as_str()) {
-            if !msg.is_empty() {
-                return msg.to_string();
-            }
+        if let Some(msg) = v.get(key).and_then(|m| m.as_str())
+            && !msg.is_empty()
+        {
+            return msg.to_string();
         }
     }
     // A validation failure has no single message — flatten the field errors into

@@ -58,11 +58,13 @@ async fn boot() {
             ("sd_post", "c"),
             ("hard_post", "x"),
         ] {
-            sqlx::query(&format!("INSERT INTO {table} (title) VALUES (?)"))
-                .bind(*label)
-                .execute(&pool)
-                .await
-                .expect("seed");
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO {table} (title) VALUES (?)"
+            )))
+            .bind(*label)
+            .execute(&pool)
+            .await
+            .expect("seed");
         }
     })
     .await;

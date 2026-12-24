@@ -56,9 +56,9 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 
 use sea_query::{
-    Alias, Expr, Func, IntoIden, Order, PostgresQueryBuilder, Query, SqliteQueryBuilder,
+    Alias, Expr, ExprTrait, Func, Order, PostgresQueryBuilder, Query, SqliteQueryBuilder,
 };
-use sea_query_binder::SqlxBinder;
+use sea_query_sqlx::SqlxBinder;
 use serde_json::Value as JsonValue;
 
 use crate::db::DbPool;
@@ -1888,7 +1888,7 @@ pub(crate) fn typed_column_expr(col: Expr, ty: crate::orm::SqlType) -> sea_query
     if crate::orm::write::is_text_backed_pg_type(ty) {
         col.cast_as(Alias::new("text"))
     } else {
-        col.into()
+        col
     }
 }
 
@@ -2434,14 +2434,20 @@ impl<T: Model> QuerySet<T> {
                 self.apply_join_related(&mut q);
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
                 if join_fields.is_empty() {
-                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
-                        .fetch_all(&pool)
-                        .await?
+                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_all(&pool)
+                    .await?
                 } else if !has_m2m_join {
                     // FK-only JOIN path: one row in → one T out.
-                    let raw_rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
-                        .fetch_all(&pool)
-                        .await?;
+                    let raw_rows = sqlx::query_with::<sqlx::Sqlite, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_all(&pool)
+                    .await?;
                     let mut typed = Vec::with_capacity(raw_rows.len());
                     for row in &raw_rows {
                         let mut t = <T as sqlx::FromRow<_>>::from_row(row)?;
@@ -2453,9 +2459,12 @@ impl<T: Model> QuerySet<T> {
                     // Mixed (FK + M2M) or pure M2M JOIN path:
                     // dedup parents, collect M2M children per
                     // (parent_pk, field).
-                    let raw_rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
-                        .fetch_all(&pool)
-                        .await?;
+                    let raw_rows = sqlx::query_with::<sqlx::Sqlite, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_all(&pool)
+                    .await?;
                     dedup_decode_sqlite::<T>(&raw_rows, &fk_join_fields, &m2m_join_fields)?
                 }
             }
@@ -2464,13 +2473,19 @@ impl<T: Model> QuerySet<T> {
                 self.apply_join_related(&mut q);
                 let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
                 if join_fields.is_empty() {
-                    sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
-                        .fetch_all(&pool)
-                        .await?
+                    sqlx::query_as_with::<sqlx::Postgres, T, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_all(&pool)
+                    .await?
                 } else if !has_m2m_join {
-                    let raw_rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
-                        .fetch_all(&pool)
-                        .await?;
+                    let raw_rows = sqlx::query_with::<sqlx::Postgres, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_all(&pool)
+                    .await?;
                     let mut typed = Vec::with_capacity(raw_rows.len());
                     for row in &raw_rows {
                         let mut t = <T as sqlx::FromRow<_>>::from_row(row)?;
@@ -2479,9 +2494,12 @@ impl<T: Model> QuerySet<T> {
                     }
                     typed
                 } else {
-                    let raw_rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
-                        .fetch_all(&pool)
-                        .await?;
+                    let raw_rows = sqlx::query_with::<sqlx::Postgres, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_all(&pool)
+                    .await?;
                     dedup_decode_pg::<T>(&raw_rows, &fk_join_fields, &m2m_join_fields)?
                 }
             }
@@ -2570,7 +2588,8 @@ impl<T: Model> QuerySet<T> {
         loop {
             // Never fetch more than the remaining cap allows.
             let this_chunk = match total_cap {
-                Some(cap) => (chunk_size as u64).min(cap.saturating_sub(seen)),
+                // `std::cmp::min`, not `.min(..)`: `ExprTrait` is in scope here and also has a `min`.
+                Some(cap) => std::cmp::min(chunk_size as u64, cap.saturating_sub(seen)),
                 None => chunk_size as u64,
             };
             if this_chunk == 0 {
@@ -2581,16 +2600,19 @@ impl<T: Model> QuerySet<T> {
                     let mut q = self.build_query_for("sqlite");
                     q.limit(this_chunk).offset(offset);
                     let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
-                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
-                        .fetch_all(pg)
-                        .await
-                        .map_err(TryForEachError::Sqlx)?
+                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_all(pg)
+                    .await
+                    .map_err(TryForEachError::Sqlx)?
                 }
                 DbPool::Postgres(pg) => {
                     let mut q = self.build_query_for("postgres");
                     q.limit(this_chunk).offset(offset);
                     let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-                    sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
+                    sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), values)
                         .fetch_all(pg)
                         .await
                         .map_err(TryForEachError::Sqlx)?
@@ -2741,9 +2763,12 @@ impl<T: Model> QuerySet<T> {
             DbPool::Sqlite(pool) => {
                 let (sql, vals) = q.build_sqlx(SqliteQueryBuilder);
                 let explain_sql = format!("EXPLAIN QUERY PLAN {sql}");
-                let rows = sqlx::query_with::<sqlx::Sqlite, _>(&explain_sql, vals)
-                    .fetch_all(&pool)
-                    .await?;
+                let rows = sqlx::query_with::<sqlx::Sqlite, _>(
+                    sqlx::AssertSqlSafe(explain_sql.as_str()),
+                    vals,
+                )
+                .fetch_all(&pool)
+                .await?;
                 let mut out = String::new();
                 for row in &rows {
                     use sqlx::Row;
@@ -2760,9 +2785,10 @@ impl<T: Model> QuerySet<T> {
             DbPool::Postgres(pool) => {
                 let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
                 let explain_sql = format!("EXPLAIN {sql}");
-                let rows = sqlx::query_with::<sqlx::Postgres, _>(&explain_sql, vals)
-                    .fetch_all(&pool)
-                    .await?;
+                let rows =
+                    sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(explain_sql), vals)
+                        .fetch_all(&pool)
+                        .await?;
                 let mut out = String::new();
                 for row in &rows {
                     use sqlx::Row;
@@ -2827,16 +2853,22 @@ impl<T: Model> QuerySet<T> {
         match pool {
             DbPool::Sqlite(pool) => {
                 let (sql, values) = rebuilt.build_sqlx(SqliteQueryBuilder);
-                let (n,): (i64,) = sqlx::query_as_with::<sqlx::Sqlite, (i64,), _>(&sql, values)
-                    .fetch_one(&pool)
-                    .await?;
+                let (n,): (i64,) = sqlx::query_as_with::<sqlx::Sqlite, (i64,), _>(
+                    sqlx::AssertSqlSafe(sql.as_str()),
+                    values,
+                )
+                .fetch_one(&pool)
+                .await?;
                 Ok(n)
             }
             DbPool::Postgres(pool) => {
                 let (sql, values) = rebuilt.build_sqlx(PostgresQueryBuilder);
-                let (n,): (i64,) = sqlx::query_as_with::<sqlx::Postgres, (i64,), _>(&sql, values)
-                    .fetch_one(&pool)
-                    .await?;
+                let (n,): (i64,) = sqlx::query_as_with::<sqlx::Postgres, (i64,), _>(
+                    sqlx::AssertSqlSafe(sql.as_str()),
+                    values,
+                )
+                .fetch_one(&pool)
+                .await?;
                 Ok(n)
             }
         }
@@ -3006,9 +3038,10 @@ impl<T: Model> QuerySet<T> {
         match pool {
             DbPool::Sqlite(pool) => {
                 let (sql, vals) = q.build_sqlx(SqliteQueryBuilder);
-                let rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, vals)
-                    .fetch_all(&pool)
-                    .await?;
+                let rows =
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), vals)
+                        .fetch_all(&pool)
+                        .await?;
                 let mut out: Vec<JsonValue> = Vec::with_capacity(rows.len());
                 for row in &rows {
                     let mut obj = serde_json::Map::with_capacity(chosen.len());
@@ -3022,7 +3055,7 @@ impl<T: Model> QuerySet<T> {
             }
             DbPool::Postgres(pool) => {
                 let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
-                let rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, vals)
+                let rows = sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), vals)
                     .fetch_all(&pool)
                     .await?;
                 let mut out: Vec<JsonValue> = Vec::with_capacity(rows.len());
@@ -3220,9 +3253,10 @@ impl<T: Model> QuerySet<T> {
         match pool {
             DbPool::Sqlite(pool) => {
                 let (sql, vals) = outer.build_sqlx(SqliteQueryBuilder);
-                let rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, vals)
-                    .fetch_all(&pool)
-                    .await?;
+                let rows =
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), vals)
+                        .fetch_all(&pool)
+                        .await?;
                 let mut out: Vec<JsonValue> = Vec::with_capacity(rows.len());
                 for row in &rows {
                     let mut obj = serde_json::Map::new();
@@ -3256,7 +3290,7 @@ impl<T: Model> QuerySet<T> {
             }
             DbPool::Postgres(pool) => {
                 let (sql, vals) = outer.build_sqlx(PostgresQueryBuilder);
-                let rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, vals)
+                let rows = sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), vals)
                     .fetch_all(&pool)
                     .await?;
                 let mut out: Vec<JsonValue> = Vec::with_capacity(rows.len());
@@ -3347,9 +3381,10 @@ impl<T: Model> QuerySet<T> {
         match pool {
             DbPool::Sqlite(pool) => {
                 let (sql, vals) = q.build_sqlx(SqliteQueryBuilder);
-                let row = sqlx::query_with::<sqlx::Sqlite, _>(&sql, vals)
-                    .fetch_one(&pool)
-                    .await?;
+                let row =
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), vals)
+                        .fetch_one(&pool)
+                        .await?;
                 let mut obj = serde_json::Map::with_capacity(aggs.len());
                 for (name, agg) in aggs {
                     let source_ty = agg
@@ -3364,7 +3399,7 @@ impl<T: Model> QuerySet<T> {
             }
             DbPool::Postgres(pool) => {
                 let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
-                let row = sqlx::query_with::<sqlx::Postgres, _>(&sql, vals)
+                let row = sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), vals)
                     .fetch_one(&pool)
                     .await?;
                 let mut obj = serde_json::Map::with_capacity(aggs.len());
@@ -3573,17 +3608,10 @@ impl<T: Model> QuerySet<T> {
         for col in &chosen_groups {
             if let Some(tbl) = qualify_base {
                 q.column((Alias::new(tbl), Alias::new(col.name.as_str())));
-                q.add_group_by([sea_query::SimpleExpr::Column(
-                    sea_query::ColumnRef::TableColumn(
-                        Alias::new(tbl).into_iden(),
-                        Alias::new(col.name.as_str()).into_iden(),
-                    ),
-                )]);
+                q.add_group_by([Expr::col((Alias::new(tbl), Alias::new(col.name.as_str())))]);
             } else {
                 q.column(Alias::new(col.name.as_str()));
-                q.add_group_by([sea_query::SimpleExpr::Column(sea_query::ColumnRef::Column(
-                    Alias::new(col.name.as_str()).into_iden(),
-                ))]);
+                q.add_group_by([Expr::col(Alias::new(col.name.as_str()))]);
             }
         }
         for (name, agg) in aggs {
@@ -3595,9 +3623,10 @@ impl<T: Model> QuerySet<T> {
         match pool {
             DbPool::Sqlite(pool) => {
                 let (sql, vals) = q.build_sqlx(SqliteQueryBuilder);
-                let rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, vals)
-                    .fetch_all(&pool)
-                    .await?;
+                let rows =
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), vals)
+                        .fetch_all(&pool)
+                        .await?;
                 let mut out: Vec<JsonValue> = Vec::with_capacity(rows.len());
                 for row in &rows {
                     let mut obj = serde_json::Map::with_capacity(chosen_groups.len() + aggs.len());
@@ -3622,7 +3651,7 @@ impl<T: Model> QuerySet<T> {
             }
             DbPool::Postgres(pool) => {
                 let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
-                let rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, vals)
+                let rows = sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), vals)
                     .fetch_all(&pool)
                     .await?;
                 let mut out: Vec<JsonValue> = Vec::with_capacity(rows.len());
@@ -4187,9 +4216,10 @@ impl<T: Model> QuerySet<T> {
             DbPool::Sqlite(pool) => {
                 let q = self.build_query_for("sqlite");
                 let (sql, vals) = q.build_sqlx(SqliteQueryBuilder);
-                let rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, vals)
-                    .fetch_all(&pool)
-                    .await?;
+                let rows =
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), vals)
+                        .fetch_all(&pool)
+                        .await?;
                 let mut models = Vec::with_capacity(rows.len());
                 for row in &rows {
                     models.push(<T as sqlx::FromRow<_>>::from_row(row)?);
@@ -4224,7 +4254,7 @@ impl<T: Model> QuerySet<T> {
             DbPool::Postgres(pool) => {
                 let q = self.build_query_for("postgres");
                 let (sql, vals) = q.build_sqlx(PostgresQueryBuilder);
-                let rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, vals)
+                let rows = sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), vals)
                     .fetch_all(&pool)
                     .await?;
                 let mut models = Vec::with_capacity(rows.len());
@@ -4324,9 +4354,12 @@ impl<T: Model> QuerySet<T> {
                 let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
                 let rows = if atomic {
                     let mut tx = pool.begin().await?;
-                    let r = sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
-                        .fetch_all(&mut *tx)
-                        .await;
+                    let r = sqlx::query_with::<sqlx::Sqlite, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_all(&mut *tx)
+                    .await;
                     match r {
                         Ok(rows) => {
                             tx.commit().await?;
@@ -4338,7 +4371,7 @@ impl<T: Model> QuerySet<T> {
                         }
                     }
                 } else {
-                    sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                         .fetch_all(&pool)
                         .await?
                 };
@@ -4368,9 +4401,12 @@ impl<T: Model> QuerySet<T> {
                 let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
                 let rows = if atomic {
                     let mut tx = pool.begin().await?;
-                    let r = sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
-                        .fetch_all(&mut *tx)
-                        .await;
+                    let r = sqlx::query_with::<sqlx::Postgres, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_all(&mut *tx)
+                    .await;
                     match r {
                         Ok(rows) => {
                             tx.commit().await?;
@@ -4382,7 +4418,7 @@ impl<T: Model> QuerySet<T> {
                         }
                     }
                 } else {
-                    sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
+                    sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), values)
                         .fetch_all(&pool)
                         .await?
                 };
@@ -4527,9 +4563,10 @@ impl<T: Model> QuerySet<T> {
         let ids: Vec<JsonValue> = match pool {
             DbPool::Sqlite(pool) => {
                 let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-                let rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
-                    .fetch_all(&pool)
-                    .await?;
+                let rows =
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
+                        .fetch_all(&pool)
+                        .await?;
                 match pk {
                     Some(pkf) => rows
                         .iter()
@@ -4541,7 +4578,7 @@ impl<T: Model> QuerySet<T> {
             }
             DbPool::Postgres(pool) => {
                 let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-                let rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
+                let rows = sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), values)
                     .fetch_all(&pool)
                     .await?;
                 match pk {
@@ -4640,9 +4677,12 @@ impl<T: Model> QuerySet<T> {
                         .begin()
                         .await
                         .map_err(crate::orm::write::WriteError::Sqlx)?;
-                    let res = sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, vals)
-                        .fetch_all(&mut *tx)
-                        .await;
+                    let res = sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        vals,
+                    )
+                    .fetch_all(&mut *tx)
+                    .await;
                     match res {
                         Ok(rows) => {
                             tx.commit()
@@ -4660,13 +4700,16 @@ impl<T: Model> QuerySet<T> {
                         }
                     }
                 } else {
-                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, vals)
-                        .fetch_all(&pool)
-                        .await
-                        .map_err(|e| {
-                            crate::orm::validation::classify_sql_error(&e, &input_values)
-                                .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e))
-                        })?
+                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        vals,
+                    )
+                    .fetch_all(&pool)
+                    .await
+                    .map_err(|e| {
+                        crate::orm::validation::classify_sql_error(&e, &input_values)
+                            .unwrap_or_else(|| crate::orm::write::WriteError::Sqlx(e))
+                    })?
                 }
             }
             DbPool::Postgres(pool) => {
@@ -4676,9 +4719,12 @@ impl<T: Model> QuerySet<T> {
                         .begin()
                         .await
                         .map_err(crate::orm::write::WriteError::Sqlx)?;
-                    let res = sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, vals)
-                        .fetch_all(&mut *tx)
-                        .await;
+                    let res = sqlx::query_as_with::<sqlx::Postgres, T, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        vals,
+                    )
+                    .fetch_all(&mut *tx)
+                    .await;
                     match res {
                         Ok(rows) => {
                             tx.commit()
@@ -4696,7 +4742,7 @@ impl<T: Model> QuerySet<T> {
                         }
                     }
                 } else {
-                    sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, vals)
+                    sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), vals)
                         .fetch_all(&pool)
                         .await
                         .map_err(|e| {
@@ -4770,9 +4816,12 @@ impl<T: Model> QuerySet<T> {
                         .begin()
                         .await
                         .map_err(crate::orm::write::WriteError::Sqlx)?;
-                    let r = sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
-                        .fetch_all(&mut *tx)
-                        .await;
+                    let r = sqlx::query_with::<sqlx::Sqlite, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_all(&mut *tx)
+                    .await;
                     match r {
                         Ok(rows) => {
                             tx.commit()
@@ -4790,7 +4839,7 @@ impl<T: Model> QuerySet<T> {
                         }
                     }
                 } else {
-                    sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                         .fetch_all(&pool)
                         .await
                         .map_err(|e| {
@@ -4814,9 +4863,12 @@ impl<T: Model> QuerySet<T> {
                         .begin()
                         .await
                         .map_err(crate::orm::write::WriteError::Sqlx)?;
-                    let r = sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
-                        .fetch_all(&mut *tx)
-                        .await;
+                    let r = sqlx::query_with::<sqlx::Postgres, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_all(&mut *tx)
+                    .await;
                     match r {
                         Ok(rows) => {
                             tx.commit()
@@ -4834,7 +4886,7 @@ impl<T: Model> QuerySet<T> {
                         }
                     }
                 } else {
-                    sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
+                    sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), values)
                         .fetch_all(&pool)
                         .await
                         .map_err(|e| {
@@ -4895,7 +4947,7 @@ impl<T: Model> QuerySet<T> {
         stmt.table(crate::db::router::schema_qualified_table(T::TABLE));
         stmt.value(
             Alias::new("deleted_at"),
-            sea_query::Value::ChronoDateTimeUtc(Some(Box::new(now))),
+            sea_query::Value::ChronoDateTimeUtc(Some(now)),
         );
         for p in &self.predicates {
             stmt.and_where(p.cond_for(backend));
@@ -4935,9 +4987,10 @@ impl<T: Model> QuerySet<T> {
                     )
                     .await?;
                 }
-                let rows = sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
-                    .fetch_all(&mut *tx)
-                    .await?;
+                let rows =
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
+                        .fetch_all(&mut *tx)
+                        .await?;
                 tx.commit().await?;
                 match pk {
                     Some(field) => rows
@@ -4957,7 +5010,7 @@ impl<T: Model> QuerySet<T> {
                     )
                     .await?;
                 }
-                let rows = sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
+                let rows = sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), values)
                     .fetch_all(&mut *tx)
                     .await?;
                 tx.commit().await?;
@@ -5063,7 +5116,7 @@ impl<T: Model> QuerySet<T> {
         )?;
         let q = self.build_query_for("postgres");
         let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-        sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
+        sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), values)
             .fetch_all(pool)
             .await
     }
@@ -5086,7 +5139,7 @@ impl<T: Model> QuerySet<T> {
         self.user_limit = Some(1);
         let q = self.build_query_for("postgres");
         let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-        sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
+        sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), values)
             .fetch_optional(pool)
             .await
     }
@@ -5114,9 +5167,12 @@ impl<T: Model> QuerySet<T> {
         rebuilt.reset_limit();
         rebuilt.reset_offset();
         let (sql, values) = rebuilt.build_sqlx(PostgresQueryBuilder);
-        let (n,): (i64,) = sqlx::query_as_with::<sqlx::Postgres, (i64,), _>(&sql, values)
-            .fetch_one(pool)
-            .await?;
+        let (n,): (i64,) = sqlx::query_as_with::<sqlx::Postgres, (i64,), _>(
+            sqlx::AssertSqlSafe(sql.as_str()),
+            values,
+        )
+        .fetch_one(pool)
+        .await?;
         Ok(n)
     }
 
@@ -5628,16 +5684,22 @@ impl<T: Model> Manager<T> {
                 DbPool::Sqlite(_) => {
                     let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
                     let t = tx.as_sqlite_mut().expect("sqlite tx just begun");
-                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
-                        .fetch_one(&mut **t)
-                        .await
+                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_one(&mut **t)
+                    .await
                 }
                 DbPool::Postgres(_) => {
                     let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
                     let t = tx.as_pg_mut().expect("postgres tx just begun");
-                    sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
-                        .fetch_one(&mut **t)
-                        .await
+                    sqlx::query_as_with::<sqlx::Postgres, T, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_one(&mut **t)
+                    .await
                 }
             };
             let mut row = insert_res.map_err(|e| {
@@ -5694,9 +5756,12 @@ impl<T: Model> Manager<T> {
                 let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
                 let row_result = if atomic {
                     let mut tx = pool.begin().await.map_err(WriteError::Sqlx)?;
-                    let r = sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
-                        .fetch_one(&mut *tx)
-                        .await;
+                    let r = sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_one(&mut *tx)
+                    .await;
                     match r {
                         Ok(row) => {
                             tx.commit().await.map_err(WriteError::Sqlx)?;
@@ -5708,9 +5773,12 @@ impl<T: Model> Manager<T> {
                         }
                     }
                 } else {
-                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
-                        .fetch_one(&pool)
-                        .await
+                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_one(&pool)
+                    .await
                 };
                 let mut row = row_result.map_err(|e| {
                     crate::orm::validation::classify_sql_error(&e, &map)
@@ -5758,9 +5826,12 @@ impl<T: Model> Manager<T> {
                 let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
                 let row_result = if atomic {
                     let mut tx = pool.begin().await.map_err(WriteError::Sqlx)?;
-                    let r = sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
-                        .fetch_one(&mut *tx)
-                        .await;
+                    let r = sqlx::query_as_with::<sqlx::Postgres, T, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_one(&mut *tx)
+                    .await;
                     match r {
                         Ok(row) => {
                             tx.commit().await.map_err(WriteError::Sqlx)?;
@@ -5772,7 +5843,7 @@ impl<T: Model> Manager<T> {
                         }
                     }
                 } else {
-                    sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
+                    sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), values)
                         .fetch_one(&pool)
                         .await
                 };
@@ -5881,9 +5952,12 @@ impl<T: Model> Manager<T> {
                 let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
                 let rows = if atomic {
                     let mut tx = pool.begin().await.map_err(WriteError::Sqlx)?;
-                    let r = sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
-                        .fetch_all(&mut *tx)
-                        .await;
+                    let r = sqlx::query_with::<sqlx::Sqlite, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_all(&mut *tx)
+                    .await;
                     match r {
                         Ok(rows) => {
                             tx.commit().await.map_err(WriteError::Sqlx)?;
@@ -5896,7 +5970,7 @@ impl<T: Model> Manager<T> {
                         }
                     }
                 } else {
-                    sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                         .fetch_all(&pool)
                         .await
                         .map_err(|e| {
@@ -5917,9 +5991,12 @@ impl<T: Model> Manager<T> {
                 let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
                 let rows = if atomic {
                     let mut tx = pool.begin().await.map_err(WriteError::Sqlx)?;
-                    let r = sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
-                        .fetch_all(&mut *tx)
-                        .await;
+                    let r = sqlx::query_with::<sqlx::Postgres, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_all(&mut *tx)
+                    .await;
                     match r {
                         Ok(rows) => {
                             tx.commit().await.map_err(WriteError::Sqlx)?;
@@ -5932,7 +6009,7 @@ impl<T: Model> Manager<T> {
                         }
                     }
                 } else {
-                    sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
+                    sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), values)
                         .fetch_all(&pool)
                         .await
                         .map_err(|e| {
@@ -6408,15 +6485,21 @@ impl<T: Model> Manager<T> {
                     let prev_row: Option<T> = match pool {
                         DbPool::Sqlite(ref p) => {
                             let (sql, values) = sel.build_sqlx(SqliteQueryBuilder);
-                            sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
-                                .fetch_optional(p)
-                                .await?
+                            sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                                sqlx::AssertSqlSafe(sql.as_str()),
+                                values,
+                            )
+                            .fetch_optional(p)
+                            .await?
                         }
                         DbPool::Postgres(ref p) => {
                             let (sql, values) = sel.build_sqlx(PostgresQueryBuilder);
-                            sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
-                                .fetch_optional(p)
-                                .await?
+                            sqlx::query_as_with::<sqlx::Postgres, T, _>(
+                                sqlx::AssertSqlSafe(sql.as_str()),
+                                values,
+                            )
+                            .fetch_optional(p)
+                            .await?
                         }
                     };
                     prev_row.and_then(|r| {
@@ -6437,13 +6520,13 @@ impl<T: Model> Manager<T> {
         let mut row = match pool {
             DbPool::Sqlite(pool) => {
                 let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-                sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
+                sqlx::query_as_with::<sqlx::Sqlite, T, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                     .fetch_one(&pool)
                     .await?
             }
             DbPool::Postgres(pool) => {
                 let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
+                sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), values)
                     .fetch_one(&pool)
                     .await?
             }
@@ -6500,7 +6583,7 @@ impl<T: Model> Manager<T> {
         let map = serialize_to_map(&instance)?;
         let stmt = build_insert_one_for::<T>("postgres", &map)?;
         let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-        let row = sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
+        let row = sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), values)
             .fetch_one(pool)
             .await?;
         Ok(row)
@@ -6648,7 +6731,7 @@ impl<T: Model> Manager<T> {
         let affected = match pool {
             DbPool::Sqlite(pool) => {
                 let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-                sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
+                sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                     .execute(&pool)
                     .await
                     .map_err(WriteError::Sqlx)?
@@ -6656,7 +6739,7 @@ impl<T: Model> Manager<T> {
             }
             DbPool::Postgres(pool) => {
                 let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
+                sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), values)
                     .execute(&pool)
                     .await
                     .map_err(WriteError::Sqlx)?
@@ -6684,9 +6767,14 @@ impl<T: Model> Manager<T> {
     /// `Predicate` / the typed query path for parameterised
     /// queries). Inject input only after manual sanitisation.
     ///
+    /// `sql` is sqlx's `SqlSafeStr`: a string literal is accepted as it is, and any other
+    /// string must be wrapped in `sqlx::AssertSqlSafe(..)` by the caller. That is the point
+    /// of the type. It makes the person who built the SQL text say, at the call site, that
+    /// it carries no unsanitised input, so the framework does not assert it for them.
+    ///
     /// Skips the `select_related` / `prefetch_related` chain — those
     /// only apply to the typed QuerySet build path.
-    pub async fn raw(&self, sql: &str) -> Result<Vec<T>, sqlx::Error>
+    pub async fn raw(&self, sql: impl sqlx::SqlSafeStr) -> Result<Vec<T>, sqlx::Error>
     where
         T: for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>
             + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>,
@@ -6736,14 +6824,14 @@ impl<T: Model> Manager<T> {
     /// with `.on(&pool)` / `.on_pg(&pool)`.
     pub async fn raw_with(
         &self,
-        sql: &str,
+        sql: impl sqlx::SqlSafeStr,
         values: Vec<sea_query::Value>,
     ) -> Result<Vec<T>, sqlx::Error>
     where
         T: for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>
             + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>,
     {
-        let bound = sea_query_binder::SqlxValues(sea_query::Values(values));
+        let bound = sea_query_sqlx::SqlxValues(sea_query::Values(values));
         let pool = resolve_pool::<T>(None, crate::db::RouteOp::Read);
         match pool {
             DbPool::Sqlite(pool) => {
@@ -6775,7 +6863,7 @@ impl<T: Model> Manager<T> {
         let maps = maps?;
         let stmt = build_insert_many_for::<T>("postgres", &maps)?;
         let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-        let result = sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
+        let result = sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), values)
             .execute(pool)
             .await?;
         Ok(result.rows_affected())
@@ -6831,18 +6919,22 @@ impl<T: Model> Manager<T> {
             "sqlite" => {
                 let inner = tx.as_sqlite_mut().unwrap();
                 let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-                let mut row = sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
-                    .fetch_one(&mut **inner)
-                    .await?;
+                let mut row = sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                    sqlx::AssertSqlSafe(sql.as_str()),
+                    values,
+                )
+                .fetch_one(&mut **inner)
+                .await?;
                 row.set_m2m_parent_ids();
                 Ok(row)
             }
             _ => {
                 let inner = tx.as_pg_mut().unwrap();
                 let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-                let mut row = sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
-                    .fetch_one(&mut **inner)
-                    .await?;
+                let mut row =
+                    sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), values)
+                        .fetch_one(&mut **inner)
+                        .await?;
                 row.set_m2m_parent_ids();
                 Ok(row)
             }
@@ -6874,17 +6966,19 @@ impl<T: Model> Manager<T> {
             "sqlite" => {
                 let inner = tx.as_sqlite_mut().unwrap();
                 let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-                let result = sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
-                    .execute(&mut **inner)
-                    .await?;
+                let result =
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
+                        .execute(&mut **inner)
+                        .await?;
                 Ok(result.rows_affected())
             }
             _ => {
                 let inner = tx.as_pg_mut().unwrap();
                 let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-                let result = sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
-                    .execute(&mut **inner)
-                    .await?;
+                let result =
+                    sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), values)
+                        .execute(&mut **inner)
+                        .await?;
                 Ok(result.rows_affected())
             }
         }
@@ -6975,17 +7069,23 @@ impl<T: Model> Manager<T> {
             let mut row = match pool {
                 DbPool::Sqlite(pool) => {
                     let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
-                        .fetch_one(&pool)
-                        .await
-                        .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
+                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_one(&pool)
+                    .await
+                    .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
                 }
                 DbPool::Postgres(pool) => {
                     let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-                    sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
-                        .fetch_one(&pool)
-                        .await
-                        .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
+                    sqlx::query_as_with::<sqlx::Postgres, T, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_one(&pool)
+                    .await
+                    .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
                 }
             };
             // gaps7 #3 / CORE-2: seed M2M/reverse handles and flush staged
@@ -7051,17 +7151,23 @@ impl<T: Model> Manager<T> {
                 match pool {
                     DbPool::Sqlite(ref pool) => {
                         let (sql, values) = sel.build_sqlx(SqliteQueryBuilder);
-                        sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
-                            .fetch_optional(pool)
-                            .await
-                            .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
+                        sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                            sqlx::AssertSqlSafe(sql.as_str()),
+                            values,
+                        )
+                        .fetch_optional(pool)
+                        .await
+                        .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
                     }
                     DbPool::Postgres(ref pool) => {
                         let (sql, values) = sel.build_sqlx(PostgresQueryBuilder);
-                        sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
-                            .fetch_optional(pool)
-                            .await
-                            .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
+                        sqlx::query_as_with::<sqlx::Postgres, T, _>(
+                            sqlx::AssertSqlSafe(sql.as_str()),
+                            values,
+                        )
+                        .fetch_optional(pool)
+                        .await
+                        .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
                     }
                 }
             } else {
@@ -7069,10 +7175,8 @@ impl<T: Model> Manager<T> {
             };
             // Fire pre_update before the UPDATE when both a snapshot exists
             // and a subscriber wants it.
-            if want_pre {
-                if let Some(prev) = &previous {
-                    crate::signals::emit_pre_update::<T>(prev, &instance).await;
-                }
+            if want_pre && let Some(prev) = &previous {
+                crate::signals::emit_pre_update::<T>(prev, &instance).await;
             }
 
             let mut stmt = Query::update();
@@ -7114,14 +7218,17 @@ impl<T: Model> Manager<T> {
             let mut row = match pool {
                 DbPool::Sqlite(pool) => {
                     let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(&sql, values)
-                        .fetch_one(&pool)
-                        .await
-                        .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
+                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                        sqlx::AssertSqlSafe(sql.as_str()),
+                        values,
+                    )
+                    .fetch_one(&pool)
+                    .await
+                    .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
                 }
                 DbPool::Postgres(pool) => {
                     let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-                    sqlx::query_as_with::<sqlx::Postgres, T, _>(&sql, values)
+                    sqlx::query_as_with::<sqlx::Postgres, T, _>(sqlx::AssertSqlSafe(sql), values)
                         .fetch_one(&pool)
                         .await
                         .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
@@ -7160,10 +7267,8 @@ impl<T: Model> Manager<T> {
             // gaps2 #92 — post_update carries the pre-UPDATE snapshot (old)
             // and the freshly-written row (new). Only when a subscriber
             // exists and the snapshot was captured.
-            if want_post {
-                if let Some(prev) = &previous {
-                    crate::signals::emit_post_update::<T>(prev, &row).await;
-                }
+            if want_post && let Some(prev) = &previous {
+                crate::signals::emit_post_update::<T>(prev, &row).await;
             }
             Ok(row)
         }
@@ -7233,7 +7338,7 @@ impl<T: Model> Manager<T> {
             up.table(crate::db::router::schema_qualified_table(T::TABLE));
             up.value(
                 Alias::new("deleted_at"),
-                sea_query::Value::ChronoDateTimeUtc(Some(Box::new(now))),
+                sea_query::Value::ChronoDateTimeUtc(Some(now)),
             );
             up.and_where(Expr::col(Alias::new(pk_field.name)).eq(pk_sea));
             // Idempotency guard — don't bump an already-set timestamp.
@@ -7250,7 +7355,7 @@ impl<T: Model> Manager<T> {
         let affected = match (&pool, stmt_sql) {
             (DbPool::Sqlite(pool), SoftOrHardStatement::Delete(stmt)) => {
                 let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-                sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
+                sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                     .execute(pool)
                     .await
                     .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
@@ -7258,7 +7363,7 @@ impl<T: Model> Manager<T> {
             }
             (DbPool::Postgres(pool), SoftOrHardStatement::Delete(stmt)) => {
                 let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
+                sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                     .execute(pool)
                     .await
                     .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
@@ -7266,7 +7371,7 @@ impl<T: Model> Manager<T> {
             }
             (DbPool::Sqlite(pool), SoftOrHardStatement::Update(stmt)) => {
                 let (sql, values) = stmt.build_sqlx(SqliteQueryBuilder);
-                sqlx::query_with::<sqlx::Sqlite, _>(&sql, values)
+                sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
                     .execute(pool)
                     .await
                     .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?
@@ -7274,7 +7379,7 @@ impl<T: Model> Manager<T> {
             }
             (DbPool::Postgres(pool), SoftOrHardStatement::Update(stmt)) => {
                 let (sql, values) = stmt.build_sqlx(PostgresQueryBuilder);
-                sqlx::query_with::<sqlx::Postgres, _>(&sql, values)
+                sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), values)
                     .execute(pool)
                     .await
                     .map_err(|e| SaveError::Write(crate::orm::write::WriteError::Sqlx(e)))?

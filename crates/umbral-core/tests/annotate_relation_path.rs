@@ -586,7 +586,7 @@ async fn filter_annotation_first_applies_limit_1_after_the_wrap() {
     let anno_pos = sql
         .find("__anno")
         .expect("first() must ride the filter_annotation wrap");
-    // The bound value renders as `?` (sea_query_binder parameterizes it), not
+    // The bound value renders as `?` (sea_query_sqlx parameterizes it), not
     // the literal `1` — presence of a LIMIT clause at all on the outer query
     // is exactly what the bug dropped (the wrap only re-applied the TRACKED
     // `user_limit`, which `first()` never set).

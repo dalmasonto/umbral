@@ -202,7 +202,7 @@ async fn send_json(
 
 async fn count_rows(table: &str, col: &str, val: &str) -> i64 {
     let sql = format!("SELECT COUNT(*) FROM {table} WHERE {col} = ?");
-    sqlx::query_scalar::<_, i64>(&sql)
+    sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(val)
         .fetch_one(&umbral::db::pool())
         .await

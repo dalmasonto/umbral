@@ -64,7 +64,7 @@ async fn boot() -> &'static axum::Router {
             indexes: Vec::new(),
         };
         for stmt in umbral::migrate::render_operation_for(&op, "sqlite") {
-            sqlx::query(&stmt)
+            sqlx::query(sqlx::AssertSqlSafe(stmt.as_str()))
                 .execute(&pool)
                 .await
                 .expect("apply create item");

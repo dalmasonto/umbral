@@ -334,7 +334,7 @@ async fn right_join_related_m2m_keeps_far_rows_without_leaking_other_parents() {
     // ever participates; the RIGHT target join then adds any genuinely
     // UNMATCHED tag (web, db) exactly once each, never a second, spurious
     // `rust`, and never a row whose parent title is anything but `beta`.
-    let raw_rows = sqlx::query(&sql)
+    let raw_rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind("beta")
         .fetch_all(&db::pool())
         .await

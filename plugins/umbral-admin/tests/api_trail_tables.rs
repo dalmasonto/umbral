@@ -179,7 +179,7 @@ async fn trail_rows() -> (Vec<String>, Vec<String>) {
 /// The id of the first row of a trail table.
 async fn first_row_id(table: &str) -> i64 {
     boot().await;
-    sqlx::query_scalar(&format!("SELECT MIN(id) FROM {table}"))
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT MIN(id) FROM {table}")))
         .fetch_one(&umbral::db::pool())
         .await
         .unwrap_or_else(|e| panic!("first row of {table}: {e}"))

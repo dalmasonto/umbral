@@ -67,7 +67,7 @@ fn actions(table: &'static str, key_column: &'static str, kind: KeyKind) -> Vec<
         Action::new("mark", "Mark", "check", move |inv| async move {
             for id in &inv.ids {
                 let sql = format!("UPDATE {table} SET title = 'marked' WHERE {key_column} = ?");
-                let query = sqlx::query(&sql);
+                let query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
                 let query = match kind {
                     KeyKind::Text => query.bind(id.clone()),
                     KeyKind::Uuid => query.bind(Uuid::parse_str(id).map_err(|e| e.to_string())?),
@@ -161,11 +161,13 @@ async fn seed_uid(title: &str) -> String {
 /// The title of the row keyed `key`, `None` if there is no such row.
 async fn title_of(table: &str, key_column: &str, key: &str) -> Option<String> {
     boot().await;
-    sqlx::query_scalar(&format!("SELECT title FROM {table} WHERE {key_column} = ?"))
-        .bind(key)
-        .fetch_optional(&umbral::db::pool())
-        .await
-        .expect("read title")
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT title FROM {table} WHERE {key_column} = ?"
+    )))
+    .bind(key)
+    .fetch_optional(&umbral::db::pool())
+    .await
+    .expect("read title")
 }
 
 /// The title of the `actuid` row with this key, `None` if there is none. The key

@@ -81,12 +81,12 @@ pub(crate) async fn view(
     let Some(view) = state.custom_views.iter().find(|v| v.slug() == slug) else {
         return Err(ApiError::NotFound(format!("There is no view `{slug}`.")));
     };
-    if let Some(code) = view.permission() {
-        if !permcheck::has_codename(&user, code).await {
-            return Err(ApiError::Forbidden(
-                "You do not have permission to open this page.",
-            ));
-        }
+    if let Some(code) = view.permission()
+        && !permcheck::has_codename(&user, code).await
+    {
+        return Err(ApiError::Forbidden(
+            "You do not have permission to open this page.",
+        ));
     }
 
     let mut sections: Vec<Value> = Vec::new();

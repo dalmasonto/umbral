@@ -450,12 +450,12 @@ macro_rules! impl_masked_sqlx {
 impl_masked_sqlx!(
     sqlx::Sqlite,
     sqlx::sqlite::SqliteValueRef<'r>,
-    <sqlx::Sqlite as sqlx::Database>::ArgumentBuffer<'q>
+    <sqlx::Sqlite as sqlx::Database>::ArgumentBuffer
 );
 impl_masked_sqlx!(
     sqlx::Postgres,
     sqlx::postgres::PgValueRef<'r>,
-    <sqlx::Postgres as sqlx::Database>::ArgumentBuffer<'q>
+    <sqlx::Postgres as sqlx::Database>::ArgumentBuffer
 );
 
 #[cfg(test)]

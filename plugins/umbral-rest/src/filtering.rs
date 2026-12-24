@@ -47,7 +47,7 @@
 //! let rows = qs.fetch_as_json().await?;
 //! ```
 
-use sea_query::{Alias, Condition, Expr, Func, SimpleExpr};
+use sea_query::{Alias, Condition, Expr, ExprTrait, Func, SimpleExpr};
 use umbral::migrate::Column;
 use umbral::orm::SqlType;
 
@@ -512,10 +512,10 @@ pub(crate) fn parse_search(
     let mut any = false;
 
     for col in columns {
-        if let Some(allow) = restrict_to {
-            if !allow.iter().any(|n| n == &col.name) {
-                continue;
-            }
+        if let Some(allow) = restrict_to
+            && !allow.iter().any(|n| n == &col.name)
+        {
+            continue;
         }
 
         // Match on the column's effective type: a FK to a String/Uuid-PK
@@ -839,7 +839,7 @@ fn validate_choices(col: &Column, lookup: &str, value: &str) -> Result<(), ApiEr
 
 /// Build a typed `sea_query::SimpleExpr` predicate for one
 /// (column, lookup, raw_value) triple. The expression carries its
-/// bindings inline — the queryset binds them through `sea_query_binder`
+/// bindings inline — the queryset binds them through `sea_query_sqlx`
 /// at terminal time so the dialect choice (SqliteQueryBuilder vs
 /// PostgresQueryBuilder) drives the placeholder rendering.
 fn build_predicate(col: &Column, lookup: &str, value: &str) -> Result<SimpleExpr, ApiError> {
@@ -953,7 +953,7 @@ fn coerce_value(col: &Column, value: &str) -> Result<sea_query::Value, ApiError>
                     col.name
                 ))
             })?;
-            sea_query::Value::ChronoDate(Some(Box::new(d)))
+            sea_query::Value::ChronoDate(Some(d))
         }
         SqlType::Timestamptz => {
             let dt = chrono::DateTime::parse_from_rfc3339(value)
@@ -964,7 +964,7 @@ fn coerce_value(col: &Column, value: &str) -> Result<sea_query::Value, ApiError>
                     ))
                 })?
                 .with_timezone(&chrono::Utc);
-            sea_query::Value::ChronoDateTimeUtc(Some(Box::new(dt)))
+            sea_query::Value::ChronoDateTimeUtc(Some(dt))
         }
         // Naive TIMESTAMP (no time zone): bind as ChronoDateTime so Postgres
         // compares `timestamp without time zone` directly (gaps6 #32).
@@ -980,7 +980,7 @@ fn coerce_value(col: &Column, value: &str) -> Result<sea_query::Value, ApiError>
                         col.name
                     ))
                 })?;
-            sea_query::Value::ChronoDateTime(Some(Box::new(ndt)))
+            sea_query::Value::ChronoDateTime(Some(ndt))
         }
         SqlType::Time => {
             let t = value.parse::<chrono::NaiveTime>().map_err(|_| {
@@ -989,7 +989,7 @@ fn coerce_value(col: &Column, value: &str) -> Result<sea_query::Value, ApiError>
                     col.name
                 ))
             })?;
-            sea_query::Value::ChronoTime(Some(Box::new(t)))
+            sea_query::Value::ChronoTime(Some(t))
         }
         SqlType::Uuid => {
             let u = uuid::Uuid::parse_str(value).map_err(|_| {
@@ -998,10 +998,10 @@ fn coerce_value(col: &Column, value: &str) -> Result<sea_query::Value, ApiError>
                     col.name
                 ))
             })?;
-            sea_query::Value::Uuid(Some(Box::new(u)))
+            sea_query::Value::Uuid(Some(u))
         }
-        SqlType::Text => sea_query::Value::String(Some(Box::new(value.to_string()))),
-        SqlType::Json => sea_query::Value::String(Some(Box::new(value.to_string()))),
+        SqlType::Text => sea_query::Value::String(Some(value.to_string())),
+        SqlType::Json => sea_query::Value::String(Some(value.to_string())),
         SqlType::Array(_)
         | SqlType::Inet
         | SqlType::Cidr

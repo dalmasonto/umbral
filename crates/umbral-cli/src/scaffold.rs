@@ -559,7 +559,7 @@ mimalloc = "0.1"
 # with the version pinned HERE and members writing `sqlx.workspace = true`, it can't
 # diverge. If you ever see a mysterious unsatisfied `FromRow<PgRow>` bound anyway,
 # run `umbral doctor`; it scans Cargo.lock for exactly this divergence.
-sqlx = {{ version = "0.8", features = ["macros", "sqlite", "postgres", "chrono", "runtime-tokio"] }}
+sqlx = {{ version = "0.9", features = ["macros", "sqlite", "postgres", "chrono", "runtime-tokio"] }}
 
 [package]
 name = "{name}"
@@ -1472,7 +1472,7 @@ serde = {{ version = "1", features = ["derive"] }}
 # dependency no matter what (its expansion hardcodes `::sqlx::...` paths with
 # no crate-path override), so the one thing to keep right is this VERSION.
 # `umbral doctor` scans Cargo.lock for exactly this drift if it ever happens.
-sqlx = {{ version = "0.8", default-features = false, features = ["macros", "runtime-tokio"] }}
+sqlx = {{ version = "0.9", default-features = false, features = ["macros", "runtime-tokio"] }}
 chrono = {{ version = "0.4", features = ["serde"] }}
 async-trait = "0.1"
 "#
@@ -2347,13 +2347,14 @@ pub fn register_workspace_member(cargo_toml_path: &Path, name: &str) -> io::Resu
             in_workspace = trimmed == "[workspace]";
             continue;
         }
-        if in_workspace && trimmed.starts_with("members") {
-            if let Some((_, rhs)) = trimmed.split_once('=') {
-                let rhs = rhs.trim();
-                if rhs.starts_with('[') && rhs.ends_with(']') {
-                    members_line = Some(idx);
-                    break;
-                }
+        if in_workspace
+            && trimmed.starts_with("members")
+            && let Some((_, rhs)) = trimmed.split_once('=')
+        {
+            let rhs = rhs.trim();
+            if rhs.starts_with('[') && rhs.ends_with(']') {
+                members_line = Some(idx);
+                break;
             }
         }
     }

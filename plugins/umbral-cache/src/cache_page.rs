@@ -198,14 +198,13 @@ where
             };
 
             // Cache hit — return the stored response bytes
-            if let Some(cache) = cache {
-                if let Some(stored) = cache.get_bytes_raw(&cache_key).await {
-                    if let Ok(resp) = deserialise_cached_response(stored) {
-                        return Ok(resp);
-                    }
-                    // Deserialisation failure → treat as a miss and re-run the handler
-                }
+            if let Some(cache) = cache
+                && let Some(stored) = cache.get_bytes_raw(&cache_key).await
+                && let Ok(resp) = deserialise_cached_response(stored)
+            {
+                return Ok(resp);
             }
+            // Deserialisation failure → treat as a miss and re-run the handler
 
             // Cache miss — call through to the handler
             let resp = inner.call(req).await?;
@@ -253,11 +252,12 @@ where
                     "cache_page: response exceeds the cacheable size cap; serving but not storing"
                 );
             }
-            if !should_skip && !too_large {
-                if let Some(cache) = explicit_cache.as_deref().or_else(|| crate::ambient()) {
-                    let serialised = serialise_cached_response(&parts, &body_bytes);
-                    cache.set_bytes_raw(&cache_key, serialised, Some(ttl)).await;
-                }
+            if !should_skip
+                && !too_large
+                && let Some(cache) = explicit_cache.as_deref().or_else(|| crate::ambient())
+            {
+                let serialised = serialise_cached_response(&parts, &body_bytes);
+                cache.set_bytes_raw(&cache_key, serialised, Some(ttl)).await;
             }
 
             let resp = Response::from_parts(parts, Body::from(body_bytes));
@@ -311,15 +311,15 @@ fn response_bypasses_cache<B>(resp: &Response<B>) -> bool {
 
     // Cache-Control: no-store / private / no-cache all forbid a SHARED cache
     // from storing + replaying the response to other users (audit_2 H26).
-    if let Some(cc) = headers.get(header::CACHE_CONTROL) {
-        if cc.to_str().unwrap_or("").split(',').any(|d| {
+    if let Some(cc) = headers.get(header::CACHE_CONTROL)
+        && cc.to_str().unwrap_or("").split(',').any(|d| {
             let d = d.trim();
             d.eq_ignore_ascii_case("no-store")
                 || d.eq_ignore_ascii_case("private")
                 || d.eq_ignore_ascii_case("no-cache")
-        }) {
-            return true;
-        }
+        })
+    {
+        return true;
     }
 
     // Any Set-Cookie header means the response is personalised
@@ -330,15 +330,15 @@ fn response_bypasses_cache<B>(resp: &Response<B>) -> bool {
     // audit_2 realtime #1: a `Vary` on `Cookie` / `Authorization` (or `*`) means
     // the response body depends on the caller's identity — a shared cache keyed
     // only on the URL would replay one user's response to another. Bypass.
-    if let Some(vary) = headers.get(header::VARY) {
-        if vary.to_str().unwrap_or("").split(',').any(|field| {
+    if let Some(vary) = headers.get(header::VARY)
+        && vary.to_str().unwrap_or("").split(',').any(|field| {
             let field = field.trim();
             field == "*"
                 || field.eq_ignore_ascii_case("cookie")
                 || field.eq_ignore_ascii_case("authorization")
-        }) {
-            return true;
-        }
+        })
+    {
+        return true;
     }
 
     false

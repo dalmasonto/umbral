@@ -457,7 +457,7 @@ fn build_leaf_cond(col: &str, lookup: Lookup, value: Value) -> Result<SimpleExpr
 /// when a text lookup is handed a non-text value.
 fn string_value(col: &str, value: Value) -> Result<String, sqlx::Error> {
     match value {
-        Value::String(Some(s)) => Ok(*s),
+        Value::String(Some(s)) => Ok(s),
         Value::Char(Some(ch)) => Ok(ch.to_string()),
         other => Err(protocol(&format!(
             "umbral::orm::related: a text lookup on `{col}` needs a string value, got {other:?}"

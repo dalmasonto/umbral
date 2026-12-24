@@ -11,7 +11,7 @@ use axum::body::Body;
 use chrono::{DateTime, Duration, Utc};
 use http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
-use sea_query::{Alias, Condition, Expr};
+use sea_query::{Alias, Condition, Expr, ExprTrait};
 use serde::{Deserialize, Serialize};
 use tower::ServiceExt;
 use umbral::auth::{Authentication, Identity};

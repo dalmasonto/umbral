@@ -116,10 +116,12 @@ async fn every_dynamic_read_path_returns_stored_xml_ltree_and_bit_values() {
         .await
         .expect("ltree extension");
     for t in ["umbral_f4_dyn_note", "umbral_f4_dyn_doc"] {
-        sqlx::query(&format!("DROP TABLE IF EXISTS {t} CASCADE"))
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP TABLE IF EXISTS {t} CASCADE"
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
     }
 
     let mut settings = umbral::Settings::from_env().expect("settings");

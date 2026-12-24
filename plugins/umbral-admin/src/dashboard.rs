@@ -171,15 +171,15 @@ pub(crate) async fn can_view_widget(
     user: &umbral_auth::AuthUser,
     widget: &Widget,
 ) -> bool {
-    if let Some(code) = state.widget_gates.get(widget.key) {
-        if !crate::permcheck::has_codename(user, code).await {
-            return false;
-        }
+    if let Some(code) = state.widget_gates.get(widget.key)
+        && !crate::permcheck::has_codename(user, code).await
+    {
+        return false;
     }
-    if let Some(code) = widget.permission {
-        if !crate::permcheck::has_codename(user, code).await {
-            return false;
-        }
+    if let Some(code) = widget.permission
+        && !crate::permcheck::has_codename(user, code).await
+    {
+        return false;
     }
     true
 }

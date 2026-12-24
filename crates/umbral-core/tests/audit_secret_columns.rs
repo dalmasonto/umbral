@@ -98,11 +98,11 @@ fn meta() -> ModelMeta {
 
 /// The newest audit row for this record and action: `(raw JSON text, parsed)`.
 async fn audit_changes(id: i64, action: &str) -> (String, Value) {
-    let raw: String = sqlx::query_scalar(&format!(
+    let raw: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT changes FROM {AUDIT_TABLE} \
          WHERE table_name = 'audit_secret_account' AND row_pk = ? AND action = ? \
          ORDER BY id DESC LIMIT 1"
-    ))
+    )))
     .bind(id.to_string())
     .bind(action)
     .fetch_one(&umbral::db::pool())

@@ -2597,8 +2597,14 @@ pub async fn create_tables_for_tests_on(alias: &str) -> Result<u64, MigrateError
     for op in &ops {
         for sql in render_operation_for(op, backend) {
             let res = match crate::db::pool_for_dispatched(alias) {
-                crate::db::DbPool::Sqlite(p) => sqlx::query(&sql).execute(p).await.map(|_| ()),
-                crate::db::DbPool::Postgres(p) => sqlx::query(&sql).execute(p).await.map(|_| ()),
+                crate::db::DbPool::Sqlite(p) => sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .execute(p)
+                    .await
+                    .map(|_| ()),
+                crate::db::DbPool::Postgres(p) => sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .execute(p)
+                    .await
+                    .map(|_| ()),
             };
             match res {
                 Ok(()) => executed += 1,
@@ -2771,10 +2777,10 @@ async fn run_in_sqlite_for_alias(
 
     let mut applied_count: u64 = 0;
     for plugin in plugin_order() {
-        if let Some(shared) = shared_only {
-            if !shared.contains(&plugin) {
-                continue;
-            }
+        if let Some(shared) = shared_only
+            && !shared.contains(&plugin)
+        {
+            continue;
         }
         let plugin_dir = dir.join(&plugin);
         let paths = list_migration_files(&plugin_dir)?;
@@ -2880,7 +2886,9 @@ async fn apply_sqlite_migration_tx(
         let mut tx = conn.begin().await?;
         for op in ops {
             for sql in render_operation_for(op, "sqlite") {
-                sqlx::query(&sql).execute(&mut *tx).await?;
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .execute(&mut *tx)
+                    .await?;
             }
         }
         if needs_fk_off {
@@ -3067,10 +3075,10 @@ async fn run_in_postgres_for_alias_locked(
         // app's tables (and its M2M junctions) are NOT created in `public` —
         // they belong only in each tenant schema. `None` = migrate everything
         // (the default single-DB behaviour, byte-identical to before).
-        if let Some(shared) = shared_only {
-            if !shared.contains(&plugin) {
-                continue;
-            }
+        if let Some(shared) = shared_only
+            && !shared.contains(&plugin)
+        {
+            continue;
         }
         let plugin_dir = dir.join(&plugin);
         let paths = list_migration_files(&plugin_dir)?;
@@ -3103,7 +3111,9 @@ async fn run_in_postgres_for_alias_locked(
             if decision != ApplyDecision::RecordOnly {
                 for op in &ops_for_this_db {
                     for sql in render_operation(op) {
-                        sqlx::query(&sql).execute(&mut *tx).await?;
+                        sqlx::query(sqlx::AssertSqlSafe(sql))
+                            .execute(&mut *tx)
+                            .await?;
                     }
                 }
             }
@@ -3194,9 +3204,11 @@ async fn run_tenant_apps_in_postgres_schema(
 
     // Create the schema once, outside the per-file loop. IF NOT EXISTS makes
     // the whole call idempotent.
-    sqlx::query(&format!("CREATE SCHEMA IF NOT EXISTS {quoted}"))
-        .execute(pool)
-        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE SCHEMA IF NOT EXISTS {quoted}"
+    )))
+    .execute(pool)
+    .await?;
 
     // Ensure + read the ledger INSIDE the schema. Each block runs in its own
     // transaction with `SET LOCAL search_path` so the tracking table is created
@@ -3209,17 +3221,21 @@ async fn run_tenant_apps_in_postgres_schema(
     // exist") — a real cross-tenant bug, caught only against live Postgres.
     {
         let mut tx = pool.begin().await?;
-        sqlx::query(&format!("SET LOCAL search_path TO {quoted}"))
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SET LOCAL search_path TO {quoted}"
+        )))
+        .execute(&mut *tx)
+        .await?;
         ensure_tracking_table_pg_conn(&mut tx).await?;
         tx.commit().await?;
     }
     let applied = {
         let mut tx = pool.begin().await?;
-        sqlx::query(&format!("SET LOCAL search_path TO {quoted}"))
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SET LOCAL search_path TO {quoted}"
+        )))
+        .execute(&mut *tx)
+        .await?;
         let rows: Vec<(String, String)> =
             sqlx::query_as("SELECT plugin, name FROM umbral_migrations")
                 .fetch_all(&mut *tx)
@@ -3266,15 +3282,19 @@ async fn run_tenant_apps_in_postgres_schema(
             // The tenant-first ordering means a tenant table still shadows a
             // same-named public table, so no behaviour changes for the common
             // case where tenant and shared table names are distinct.
-            sqlx::query(&format!("SET LOCAL search_path TO {quoted}, public"))
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "SET LOCAL search_path TO {quoted}, public"
+            )))
+            .execute(&mut *tx)
+            .await?;
             // RecordOnly: schema already built by the replaced originals — run
             // no DDL, just record the squash.
             if decision != ApplyDecision::RecordOnly {
                 for op in &file.operations {
                     for sql in render_operation_for(op, "postgres") {
-                        sqlx::query(&sql).execute(&mut *tx).await?;
+                        sqlx::query(sqlx::AssertSqlSafe(sql))
+                            .execute(&mut *tx)
+                            .await?;
                     }
                 }
             }
@@ -3374,7 +3394,9 @@ async fn migrate_tenant_apps_into_pg_pool(
             if decision != ApplyDecision::RecordOnly {
                 for op in &file.operations {
                     for sql in render_operation_for(op, "postgres") {
-                        sqlx::query(&sql).execute(&mut *tx).await?;
+                        sqlx::query(sqlx::AssertSqlSafe(sql))
+                            .execute(&mut *tx)
+                            .await?;
                     }
                 }
             }
@@ -7308,6 +7330,11 @@ fn build_column_def_sqlite(col: &Column) -> sea_query::ColumnDef {
             .unwrap_or("_unknown_")
             .replace('"', "\"\"");
         let (pk_col_name, pk_col_type) = fk_target_pk(&fk_target);
+        // SQLite declares a 64-bit key as `bigint`; see `backend::sqlite_bigint`.
+        let pk_col_type = match pk_col_type {
+            ColumnType::BigInteger => crate::backend::sqlite_bigint(),
+            other => other,
+        };
         let mut def = ColumnDef::new_with_type(Alias::new(&col.name), pk_col_type);
         if !col.nullable {
             def.not_null();
@@ -8925,8 +8952,10 @@ mod tests {
             );
             let p = &pstmts[0];
             assert!(
-                p.to_lowercase().contains("default now()"),
-                "{label} Postgres: expected DEFAULT now() in ALTER, got: {p}",
+                // sea-query 1.0 parenthesises a default that is an expression; Postgres reads
+                // `DEFAULT (now())` and `DEFAULT now()` as the same thing.
+                p.to_lowercase().contains("default (now())"),
+                "{label} Postgres: expected DEFAULT (now()) in ALTER, got: {p}",
             );
             assert!(
                 p.to_uppercase().contains("NOT NULL"),

@@ -54,7 +54,7 @@ async fn pg_ranks_title_match_above_body_match() {
         .expect("build");
 
     for t in ["spg_plugin", "spg_post"] {
-        sqlx::query(&format!("DROP TABLE IF EXISTS {t}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {t}")))
             .execute(&pool)
             .await
             .unwrap();
@@ -90,7 +90,7 @@ async fn pg_ranks_title_match_above_body_match() {
     );
 
     for t in ["spg_plugin", "spg_post"] {
-        sqlx::query(&format!("DROP TABLE IF EXISTS {t}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {t}")))
             .execute(&pool)
             .await
             .unwrap();

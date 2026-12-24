@@ -24,7 +24,7 @@ serde_json = "1"
 # extractor, so the built-in auth endpoints serve an HTML <form> POST as well
 # as a JSON REST client.
 serde_urlencoded = "0.7"
-sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio", "chrono"] }
+sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio", "chrono"] }
 # tokio's rt for spawn_blocking: the argon2 hash/verify helpers
 # (hash_password_async / verify_password_async) offload their CPU-bound
 # work to the blocking pool so a login burst can't starve the async

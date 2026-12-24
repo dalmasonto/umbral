@@ -77,10 +77,10 @@ type AuditRow = (String, Option<String>, Option<String>, String);
 
 /// `(action, actor, source, changes)` of every audit row for this record, oldest first.
 async fn audit_rows(pool: &sqlx::PgPool, id: i64) -> Result<Vec<AuditRow>, String> {
-    sqlx::query_as::<_, AuditRow>(&format!(
+    sqlx::query_as::<_, AuditRow>(sqlx::AssertSqlSafe(format!(
         "SELECT action, actor, source, changes FROM {AUDIT_TABLE} \
          WHERE table_name = $1 AND row_pk = $2 ORDER BY id"
-    ))
+    )))
     .bind(TABLE)
     .bind(id.to_string())
     .fetch_all(pool)

@@ -13,7 +13,7 @@ rust-version.workspace = true
 umbral = { path = "../../crates/umbral", version = "0.0.13" }
 serde = { version = "1", features = ["derive"] }
 chrono = { version = "0.4", features = ["serde"] }
-sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio", "chrono"] }
+sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio", "chrono"] }
 # axum for the resolution middleware (wrap_router + from_fn) and the Router.
 axum = "0.8"
 # http for the Host header read in the resolver.

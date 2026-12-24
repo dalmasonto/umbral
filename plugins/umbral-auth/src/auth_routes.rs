@@ -862,13 +862,13 @@ async fn register(headers: HeaderMap, JsonOrForm(body): JsonOrForm<RegisterIn>) 
             // Auto-send a verification code when the gate is active. Best-effort:
             // a mail failure must NOT fail the registration — the user account is
             // already created and the code can be re-issued via /resend-verification.
-            if crate::verified_email_required() {
-                if let Err(e) = crate::start_email_verification(&user).await {
-                    tracing::warn!(
-                        user_id = user.id,
-                        "umbral-auth: require_verified_email: auto-send on register failed: {e}"
-                    );
-                }
+            if crate::verified_email_required()
+                && let Err(e) = crate::start_email_verification(&user).await
+            {
+                tracing::warn!(
+                    user_id = user.id,
+                    "umbral-auth: require_verified_email: auto-send on register failed: {e}"
+                );
             }
             (StatusCode::CREATED, Json(UserOut::from(&user))).into_response()
         }

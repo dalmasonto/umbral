@@ -45,9 +45,8 @@ use umbral_auth::SessionAuthentication;
 /// Decode pair so `Article::create(.. status: ArticleStatus::Draft ..)`
 /// round-trips through the database as `'draft'`. The admin renders a
 /// `<select>` with the variant labels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Choices)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
 #[choices(rename_all = "lowercase")]
-#[serde(rename_all = "lowercase")]
 pub enum ArticleStatus {
     Draft,
     Review,

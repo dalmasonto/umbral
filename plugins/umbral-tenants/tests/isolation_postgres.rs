@@ -61,16 +61,20 @@ async fn schema_per_tenant_isolation() {
     // public registry/migration tables this test owns. (Allowed: a test bypasses
     // make/run and owns its fixtures; we are NOT wiping a user DB.)
     for s in ["tenant_a", "tenant_b"] {
-        sqlx::query(&format!("DROP SCHEMA IF EXISTS {s} CASCADE"))
-            .execute(&pool)
-            .await
-            .expect("drop tenant schema");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP SCHEMA IF EXISTS {s} CASCADE"
+        )))
+        .execute(&pool)
+        .await
+        .expect("drop tenant schema");
     }
     for t in ["tpost", "tenant", "umbral_migrations"] {
-        sqlx::query(&format!("DROP TABLE IF EXISTS public.{t} CASCADE"))
-            .execute(&pool)
-            .await
-            .ok();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP TABLE IF EXISTS public.{t} CASCADE"
+        )))
+        .execute(&pool)
+        .await
+        .ok();
     }
 
     let mut settings = umbral::Settings::from_env().expect("settings");
@@ -186,11 +190,12 @@ async fn schema_per_tenant_isolation() {
 
     // Direct SQL cross-check: each schema's tpost has exactly one row.
     for (s, want) in [("tenant_a", "A's post"), ("tenant_b", "B's post")] {
-        let titles: Vec<String> =
-            sqlx::query_scalar(&format!("SELECT title FROM {s}.tpost ORDER BY id"))
-                .fetch_all(&pool)
-                .await
-                .expect("direct select");
+        let titles: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT title FROM {s}.tpost ORDER BY id"
+        )))
+        .fetch_all(&pool)
+        .await
+        .expect("direct select");
         assert_eq!(titles, vec![want.to_string()], "schema {s} isolated");
     }
 

@@ -192,12 +192,11 @@ async fn table_exists(pool: &SqlitePool, table: &str) -> bool {
 
 /// The columns a SQLite index is built over, in order.
 async fn index_columns(pool: &SqlitePool, index: &str) -> Vec<String> {
-    sqlx::query_scalar::<_, String>(&format!(
-        "SELECT name FROM pragma_index_info('{index}') ORDER BY seqno"
-    ))
-    .fetch_all(pool)
-    .await
-    .expect("pragma index_info")
+    sqlx::query_scalar::<_, String>("SELECT name FROM pragma_index_info(?) ORDER BY seqno")
+        .bind(index)
+        .fetch_all(pool)
+        .await
+        .expect("pragma index_info")
 }
 
 // ------------------------------------------------------------------------- //

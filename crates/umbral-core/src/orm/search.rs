@@ -323,7 +323,7 @@ impl Search {
                         "{} ORDER BY rank DESC LIMIT $2",
                         branches.join("\nUNION ALL\n")
                     );
-                    sqlx::query_as::<_, SearchHit>(&sql)
+                    sqlx::query_as::<_, SearchHit>(sqlx::AssertSqlSafe(sql.as_str()))
                         .bind(q)
                         .bind(limit as i64)
                         .fetch_all(pg)
@@ -336,7 +336,7 @@ impl Search {
                     );
                     let like = format!("%{}%", escape_like(q));
                     let prefix = format!("{}%", escape_like(q));
-                    sqlx::query_as::<_, SearchHit>(&sql)
+                    sqlx::query_as::<_, SearchHit>(sqlx::AssertSqlSafe(sql))
                         .bind(like) // ?1
                         .bind(prefix) // ?2
                         .bind(limit as i64) // ?3

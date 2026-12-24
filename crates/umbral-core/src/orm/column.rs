@@ -1692,7 +1692,7 @@ impl<T> JsonPathText<T> {
         let values: Vec<sea_query::Value> = self
             .path
             .iter()
-            .map(|k| sea_query::Value::String(Some(Box::new(k.clone()))))
+            .map(|k| sea_query::Value::String(Some(k.clone())))
             .collect();
         (sql, values)
     }
@@ -1716,16 +1716,16 @@ impl<T> JsonPathText<T> {
         let (extract_pg, mut pg_values) = self.extract_template_pg(1);
         let pg_placeholder = pg_values.len() + 1;
         let pg_sql = format!("{extract_pg} = ${pg_placeholder}");
-        pg_values.push(sea_query::Value::String(Some(Box::new(val.to_string()))));
-        let pg_cond = Expr::cust_with_values(&pg_sql, pg_values);
+        pg_values.push(sea_query::Value::String(Some(val.to_string())));
+        let pg_cond = Expr::cust_with_values(pg_sql, pg_values);
 
         let col = self.column.replace('"', "\"\"");
         let sqlite_sql = format!("json_extract(\"{col}\", ?) = ?");
         let sqlite_values = vec![
-            sea_query::Value::String(Some(Box::new(self.sqlite_json_path()))),
-            sea_query::Value::String(Some(Box::new(val.to_string()))),
+            sea_query::Value::String(Some(self.sqlite_json_path())),
+            sea_query::Value::String(Some(val.to_string())),
         ];
-        let sqlite_cond = Expr::cust_with_values(&sqlite_sql, sqlite_values);
+        let sqlite_cond = Expr::cust_with_values(sqlite_sql, sqlite_values);
 
         Predicate::new_with_sqlite(pg_cond, sqlite_cond)
     }
@@ -1735,16 +1735,16 @@ impl<T> JsonPathText<T> {
         let (extract_pg, mut pg_values) = self.extract_template_pg(1);
         let pg_placeholder = pg_values.len() + 1;
         let pg_sql = format!("{extract_pg} <> ${pg_placeholder}");
-        pg_values.push(sea_query::Value::String(Some(Box::new(val.to_string()))));
-        let pg_cond = Expr::cust_with_values(&pg_sql, pg_values);
+        pg_values.push(sea_query::Value::String(Some(val.to_string())));
+        let pg_cond = Expr::cust_with_values(pg_sql, pg_values);
 
         let col = self.column.replace('"', "\"\"");
         let sqlite_sql = format!("json_extract(\"{col}\", ?) <> ?");
         let sqlite_values = vec![
-            sea_query::Value::String(Some(Box::new(self.sqlite_json_path()))),
-            sea_query::Value::String(Some(Box::new(val.to_string()))),
+            sea_query::Value::String(Some(self.sqlite_json_path())),
+            sea_query::Value::String(Some(val.to_string())),
         ];
-        let sqlite_cond = Expr::cust_with_values(&sqlite_sql, sqlite_values);
+        let sqlite_cond = Expr::cust_with_values(sqlite_sql, sqlite_values);
 
         Predicate::new_with_sqlite(pg_cond, sqlite_cond)
     }
@@ -1758,10 +1758,8 @@ impl<T> JsonPathText<T> {
 
         let col = self.column.replace('"', "\"\"");
         let sqlite_sql = format!("json_extract(\"{col}\", ?) IS NULL");
-        let sqlite_values = vec![sea_query::Value::String(Some(Box::new(
-            self.sqlite_json_path(),
-        )))];
-        let sqlite_cond = Expr::cust_with_values(&sqlite_sql, sqlite_values);
+        let sqlite_values = vec![sea_query::Value::String(Some(self.sqlite_json_path()))];
+        let sqlite_cond = Expr::cust_with_values(sqlite_sql, sqlite_values);
 
         Predicate::new_with_sqlite(pg_cond, sqlite_cond)
     }
@@ -1774,10 +1772,8 @@ impl<T> JsonPathText<T> {
 
         let col = self.column.replace('"', "\"\"");
         let sqlite_sql = format!("json_extract(\"{col}\", ?) IS NOT NULL");
-        let sqlite_values = vec![sea_query::Value::String(Some(Box::new(
-            self.sqlite_json_path(),
-        )))];
-        let sqlite_cond = Expr::cust_with_values(&sqlite_sql, sqlite_values);
+        let sqlite_values = vec![sea_query::Value::String(Some(self.sqlite_json_path()))];
+        let sqlite_cond = Expr::cust_with_values(sqlite_sql, sqlite_values);
 
         Predicate::new_with_sqlite(pg_cond, sqlite_cond)
     }
@@ -1801,7 +1797,7 @@ fn json_has_key_predicate<T>(col: &'static str, key: &str) -> Predicate<T> {
     // shipped an invalid `??` operator to Postgres (`operator does not
     // exist: jsonb ?? unknown`). The key is inline single-quoted (no bind).
     let pg_sql = format!("\"{col_escaped}\" ? '{key_escaped}'");
-    let pg_cond = Expr::cust(&pg_sql);
+    let pg_cond = Expr::cust(pg_sql);
 
     // SQLite JSON1: there's no native has-key operator. The closest
     // semantic match is `json_extract(col, '$.key') IS NOT NULL` —
@@ -1812,8 +1808,8 @@ fn json_has_key_predicate<T>(col: &'static str, key: &str) -> Predicate<T> {
     // strict "key present even if value is null" needs hand-roll the
     // SQLite SQL.
     let sqlite_sql = format!("json_extract(\"{col_escaped}\", ?) IS NOT NULL");
-    let sqlite_values = vec![sea_query::Value::String(Some(Box::new(format!("$.{key}"))))];
-    let sqlite_cond = Expr::cust_with_values(&sqlite_sql, sqlite_values);
+    let sqlite_values = vec![sea_query::Value::String(Some(format!("$.{key}")))];
+    let sqlite_cond = Expr::cust_with_values(sqlite_sql, sqlite_values);
 
     Predicate::new_with_sqlite(pg_cond, sqlite_cond)
 }
@@ -2017,7 +2013,7 @@ fn array_op_predicate<T>(
     // Postgres answered `bind message supplies 0 parameters, but prepared statement requires 1`.
     // A single `$1` typed as an array also keeps the GIN-indexable `@>` / `<@` / `&&` operators.
     let sql = format!("\"{}\" {op} $1", col.replace('"', "\"\""));
-    Predicate::new(Expr::cust_with_values(&sql, [array_value_of(values)]))
+    Predicate::new(Expr::cust_with_values(sql, [array_value_of(values)]))
 }
 
 /// Fold the element values into one `Value::Array`, typed from the first element's variant.
@@ -2140,13 +2136,13 @@ impl<T> InetCol<T> {
         // sea_query::Value carries an IpNetwork variant when its
         // `with-ipnetwork` feature is enabled; cast through the
         // `Into` impl.
-        Predicate::new(Expr::cust_with_values(&sql, vec![val]))
+        Predicate::new(Expr::cust_with_values(sql, vec![val]))
     }
 
     /// SQL `<>`.
     pub fn ne(&self, val: ipnetwork::IpNetwork) -> Predicate<T> {
         let sql = format!("\"{}\" <> $1", self.name.replace('"', "\"\""));
-        Predicate::new(Expr::cust_with_values(&sql, vec![val]))
+        Predicate::new(Expr::cust_with_values(sql, vec![val]))
     }
 
     /// SQL `ORDER BY ... ASC`.
@@ -2177,13 +2173,13 @@ impl<T> NullableInetCol<T> {
     /// SQL `=`. NULL rows are excluded by SQL's three-valued logic.
     pub fn eq(&self, val: ipnetwork::IpNetwork) -> Predicate<T> {
         let sql = format!("\"{}\" = $1", self.name.replace('"', "\"\""));
-        Predicate::new(Expr::cust_with_values(&sql, vec![val]))
+        Predicate::new(Expr::cust_with_values(sql, vec![val]))
     }
 
     /// SQL `<>`.
     pub fn ne(&self, val: ipnetwork::IpNetwork) -> Predicate<T> {
         let sql = format!("\"{}\" <> $1", self.name.replace('"', "\"\""));
-        Predicate::new(Expr::cust_with_values(&sql, vec![val]))
+        Predicate::new(Expr::cust_with_values(sql, vec![val]))
     }
 
     /// SQL `IS NULL`.
@@ -2227,12 +2223,12 @@ impl<T> CidrCol<T> {
 
     pub fn eq(&self, val: ipnetwork::IpNetwork) -> Predicate<T> {
         let sql = format!("\"{}\" = $1", self.name.replace('"', "\"\""));
-        Predicate::new(Expr::cust_with_values(&sql, vec![val]))
+        Predicate::new(Expr::cust_with_values(sql, vec![val]))
     }
 
     pub fn ne(&self, val: ipnetwork::IpNetwork) -> Predicate<T> {
         let sql = format!("\"{}\" <> $1", self.name.replace('"', "\"\""));
-        Predicate::new(Expr::cust_with_values(&sql, vec![val]))
+        Predicate::new(Expr::cust_with_values(sql, vec![val]))
     }
 
     pub fn asc(&self) -> OrderExpr<T> {
@@ -2260,12 +2256,12 @@ impl<T> NullableCidrCol<T> {
 
     pub fn eq(&self, val: ipnetwork::IpNetwork) -> Predicate<T> {
         let sql = format!("\"{}\" = $1", self.name.replace('"', "\"\""));
-        Predicate::new(Expr::cust_with_values(&sql, vec![val]))
+        Predicate::new(Expr::cust_with_values(sql, vec![val]))
     }
 
     pub fn ne(&self, val: ipnetwork::IpNetwork) -> Predicate<T> {
         let sql = format!("\"{}\" <> $1", self.name.replace('"', "\"\""));
-        Predicate::new(Expr::cust_with_values(&sql, vec![val]))
+        Predicate::new(Expr::cust_with_values(sql, vec![val]))
     }
 
     pub fn is_null(&self) -> Predicate<T> {
@@ -2301,12 +2297,12 @@ impl<T> MacAddrCol<T> {
 
     pub fn eq(&self, val: mac_address::MacAddress) -> Predicate<T> {
         let sql = format!("\"{}\" = $1", self.name.replace('"', "\"\""));
-        Predicate::new(Expr::cust_with_values(&sql, vec![val]))
+        Predicate::new(Expr::cust_with_values(sql, vec![val]))
     }
 
     pub fn ne(&self, val: mac_address::MacAddress) -> Predicate<T> {
         let sql = format!("\"{}\" <> $1", self.name.replace('"', "\"\""));
-        Predicate::new(Expr::cust_with_values(&sql, vec![val]))
+        Predicate::new(Expr::cust_with_values(sql, vec![val]))
     }
 
     pub fn asc(&self) -> OrderExpr<T> {
@@ -2352,8 +2348,8 @@ impl<T> FullTextCol<T> {
     pub fn matches(&self, query: &str) -> Predicate<T> {
         let col = self.name.replace('"', "\"\"");
         let sql = format!("\"{col}\" @@ to_tsquery($1)");
-        let values = vec![sea_query::Value::String(Some(Box::new(query.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(query.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     /// SQL `col @@ websearch_to_tsquery($1)`. The query string follows
@@ -2363,8 +2359,8 @@ impl<T> FullTextCol<T> {
     pub fn matches_websearch(&self, query: &str) -> Predicate<T> {
         let col = self.name.replace('"', "\"\"");
         let sql = format!("\"{col}\" @@ websearch_to_tsquery($1)");
-        let values = vec![sea_query::Value::String(Some(Box::new(query.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(query.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     pub fn asc(&self) -> OrderExpr<T> {
@@ -2393,15 +2389,15 @@ impl<T> NullableFullTextCol<T> {
     pub fn matches(&self, query: &str) -> Predicate<T> {
         let col = self.name.replace('"', "\"\"");
         let sql = format!("\"{col}\" @@ to_tsquery($1)");
-        let values = vec![sea_query::Value::String(Some(Box::new(query.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(query.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     pub fn matches_websearch(&self, query: &str) -> Predicate<T> {
         let col = self.name.replace('"', "\"\"");
         let sql = format!("\"{col}\" @@ websearch_to_tsquery($1)");
-        let values = vec![sea_query::Value::String(Some(Box::new(query.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(query.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     pub fn is_null(&self) -> Predicate<T> {
@@ -2437,12 +2433,12 @@ impl<T> NullableMacAddrCol<T> {
 
     pub fn eq(&self, val: mac_address::MacAddress) -> Predicate<T> {
         let sql = format!("\"{}\" = $1", self.name.replace('"', "\"\""));
-        Predicate::new(Expr::cust_with_values(&sql, vec![val]))
+        Predicate::new(Expr::cust_with_values(sql, vec![val]))
     }
 
     pub fn ne(&self, val: mac_address::MacAddress) -> Predicate<T> {
         let sql = format!("\"{}\" <> $1", self.name.replace('"', "\"\""));
-        Predicate::new(Expr::cust_with_values(&sql, vec![val]))
+        Predicate::new(Expr::cust_with_values(sql, vec![val]))
     }
 
     pub fn is_null(&self) -> Predicate<T> {
@@ -2498,14 +2494,14 @@ impl<T> XmlCol<T> {
 
     pub fn eq(&self, val: &str) -> Predicate<T> {
         let sql = format!("\"{}\"::text = $1", self.name.replace('"', "\"\""));
-        let values = vec![sea_query::Value::String(Some(Box::new(val.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(val.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     pub fn ne(&self, val: &str) -> Predicate<T> {
         let sql = format!("\"{}\"::text <> $1", self.name.replace('"', "\"\""));
-        let values = vec![sea_query::Value::String(Some(Box::new(val.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(val.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     pub fn asc(&self) -> OrderExpr<T> {
@@ -2533,14 +2529,14 @@ impl<T> NullableXmlCol<T> {
 
     pub fn eq(&self, val: &str) -> Predicate<T> {
         let sql = format!("\"{}\"::text = $1", self.name.replace('"', "\"\""));
-        let values = vec![sea_query::Value::String(Some(Box::new(val.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(val.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     pub fn ne(&self, val: &str) -> Predicate<T> {
         let sql = format!("\"{}\"::text <> $1", self.name.replace('"', "\"\""));
-        let values = vec![sea_query::Value::String(Some(Box::new(val.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(val.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     pub fn is_null(&self) -> Predicate<T> {
@@ -2576,14 +2572,14 @@ impl<T> LtreeCol<T> {
 
     pub fn eq(&self, val: &str) -> Predicate<T> {
         let sql = format!("\"{}\" = $1::ltree", self.name.replace('"', "\"\""));
-        let values = vec![sea_query::Value::String(Some(Box::new(val.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(val.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     pub fn ne(&self, val: &str) -> Predicate<T> {
         let sql = format!("\"{}\" <> $1::ltree", self.name.replace('"', "\"\""));
-        let values = vec![sea_query::Value::String(Some(Box::new(val.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(val.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     pub fn asc(&self) -> OrderExpr<T> {
@@ -2611,14 +2607,14 @@ impl<T> NullableLtreeCol<T> {
 
     pub fn eq(&self, val: &str) -> Predicate<T> {
         let sql = format!("\"{}\" = $1::ltree", self.name.replace('"', "\"\""));
-        let values = vec![sea_query::Value::String(Some(Box::new(val.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(val.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     pub fn ne(&self, val: &str) -> Predicate<T> {
         let sql = format!("\"{}\" <> $1::ltree", self.name.replace('"', "\"\""));
-        let values = vec![sea_query::Value::String(Some(Box::new(val.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(val.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     pub fn is_null(&self) -> Predicate<T> {
@@ -2654,14 +2650,14 @@ impl<T> BitCol<T> {
 
     pub fn eq(&self, val: &str) -> Predicate<T> {
         let sql = format!("\"{}\" = $1::bit varying", self.name.replace('"', "\"\""));
-        let values = vec![sea_query::Value::String(Some(Box::new(val.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(val.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     pub fn ne(&self, val: &str) -> Predicate<T> {
         let sql = format!("\"{}\" <> $1::bit varying", self.name.replace('"', "\"\""));
-        let values = vec![sea_query::Value::String(Some(Box::new(val.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(val.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     pub fn asc(&self) -> OrderExpr<T> {
@@ -2689,14 +2685,14 @@ impl<T> NullableBitCol<T> {
 
     pub fn eq(&self, val: &str) -> Predicate<T> {
         let sql = format!("\"{}\" = $1::bit varying", self.name.replace('"', "\"\""));
-        let values = vec![sea_query::Value::String(Some(Box::new(val.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(val.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     pub fn ne(&self, val: &str) -> Predicate<T> {
         let sql = format!("\"{}\" <> $1::bit varying", self.name.replace('"', "\"\""));
-        let values = vec![sea_query::Value::String(Some(Box::new(val.to_string())))];
-        Predicate::new(Expr::cust_with_values(&sql, values))
+        let values = vec![sea_query::Value::String(Some(val.to_string()))];
+        Predicate::new(Expr::cust_with_values(sql, values))
     }
 
     pub fn is_null(&self) -> Predicate<T> {
@@ -3574,8 +3570,8 @@ fn str_trim_expr(name: &'static str) -> sea_query::SimpleExpr {
 /// sea-query itself (mixing `cust_with_values`' embedded params with a
 /// builder-added `.eq` value swaps their bind order).
 fn str_coalesce_expr(name: &'static str, default: sea_query::Value) -> sea_query::SimpleExpr {
-    let col: sea_query::SimpleExpr = Expr::col(Alias::new(name)).into();
-    let def: sea_query::SimpleExpr = Expr::val(default).into();
+    let col: sea_query::SimpleExpr = Expr::col(Alias::new(name));
+    let def: sea_query::SimpleExpr = Expr::val(default);
     Func::coalesce([col, def]).into()
 }
 
@@ -3664,10 +3660,10 @@ fn date_part_exprs(
     part_pg: &'static str,
     fmt_sqlite: &'static str,
 ) -> (sea_query::SimpleExpr, sea_query::SimpleExpr) {
-    let pg = sea_query::SimpleExpr::Custom(format!(
+    let pg = sea_query::Expr::cust(format!(
         "CAST(EXTRACT({part_pg} FROM \"{col_name}\") AS INTEGER)"
     ));
-    let sqlite = sea_query::SimpleExpr::Custom(format!(
+    let sqlite = sea_query::Expr::cust(format!(
         "CAST(strftime('{fmt_sqlite}', \"{col_name}\") AS INTEGER)"
     ));
     (pg, sqlite)
@@ -3842,7 +3838,7 @@ mod array_predicate_values {
     fn strings(items: &[&str]) -> Value {
         let elems = items
             .iter()
-            .map(|s| Value::String(Some(Box::new((*s).to_string()))))
+            .map(|s| Value::String(Some((*s).to_string())))
             .collect();
         Value::Array(ArrayType::String, Some(Box::new(elems)))
     }

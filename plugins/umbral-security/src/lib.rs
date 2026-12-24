@@ -734,17 +734,17 @@ fn sign(secret: &str, raw: &str, session: Option<&str>) -> String {
 /// is available, raw otherwise.
 fn mint_token(state: &CsrfState, session_value: Option<&str>) -> String {
     let raw = generate_token();
-    if state.signed {
-        if let Some(secret) = state.resolve_secret() {
-            let sig = sign(secret, &raw, state.session_bind(session_value));
-            // Build the signed token in one buffer instead of two hex Strings
-            // plus a `format!` allocation.
-            let mut token = String::with_capacity(raw.len() + 1 + sig.len());
-            token.push_str(&raw);
-            token.push('.');
-            token.push_str(&sig);
-            return token;
-        }
+    if state.signed
+        && let Some(secret) = state.resolve_secret()
+    {
+        let sig = sign(secret, &raw, state.session_bind(session_value));
+        // Build the signed token in one buffer instead of two hex Strings
+        // plus a `format!` allocation.
+        let mut token = String::with_capacity(raw.len() + 1 + sig.len());
+        token.push_str(&raw);
+        token.push('.');
+        token.push_str(&sig);
+        return token;
     }
     raw
 }
@@ -782,10 +782,10 @@ fn csrf_valid(
 fn cookie_value<'a>(header: &'a str, name: &str) -> Option<&'a str> {
     for part in header.split(';') {
         let part = part.trim();
-        if let Some((k, v)) = part.split_once('=') {
-            if k == name {
-                return Some(v);
-            }
+        if let Some((k, v)) = part.split_once('=')
+            && k == name
+        {
+            return Some(v);
         }
     }
     None
@@ -912,11 +912,11 @@ async fn csrf_middleware(
     let header_token = req.headers().get(CSRF_HEADER).and_then(|h| h.to_str().ok());
 
     if let Some(c) = cookie_token {
-        if let Some(h) = header_token {
-            if csrf_valid(&state, c, h, session_value) {
-                let token = c.to_string();
-                return Ok(umbral::templates::with_current_csrf(Some(token), next.run(req)).await);
-            }
+        if let Some(h) = header_token
+            && csrf_valid(&state, c, h, session_value)
+        {
+            let token = c.to_string();
+            return Ok(umbral::templates::with_current_csrf(Some(token), next.run(req)).await);
         }
         // Form-field path: peek the urlencoded body, then rebuild the request.
         let is_form = req
@@ -934,15 +934,13 @@ async fn csrf_middleware(
                 Ok(b) => b,
                 Err(_) => return Ok(forbidden(json_client)),
             };
-            if let Some(s) = form_field_token(&bytes) {
-                if csrf_valid(&state, &cookie_owned, &s, session_owned.as_deref()) {
-                    let req = Request::from_parts(parts, Body::from(bytes));
-                    return Ok(umbral::templates::with_current_csrf(
-                        Some(cookie_owned),
-                        next.run(req),
-                    )
-                    .await);
-                }
+            if let Some(s) = form_field_token(&bytes)
+                && csrf_valid(&state, &cookie_owned, &s, session_owned.as_deref())
+            {
+                let req = Request::from_parts(parts, Body::from(bytes));
+                return Ok(
+                    umbral::templates::with_current_csrf(Some(cookie_owned), next.run(req)).await,
+                );
             }
         }
     }

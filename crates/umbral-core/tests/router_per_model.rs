@@ -44,9 +44,9 @@ async fn pool_with_table(table: &str) -> sqlx::SqlitePool {
     let pool = umbral_core::db::connect_sqlite("sqlite::memory:")
         .await
         .unwrap();
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TABLE {table} (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)"
-    ))
+    )))
     .execute(&pool)
     .await
     .unwrap();

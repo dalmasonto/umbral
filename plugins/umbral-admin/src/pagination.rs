@@ -94,12 +94,12 @@ fn parse_active_filters(params: &HashMap<String, String>) -> Vec<(String, String
         .collect();
     // Legacy single-filter fallback (`?filter=field=value`). Only kicks
     // in when no named filter was supplied so the canonical shape wins.
-    if active.is_empty() {
-        if let Some(s) = params.get("filter").filter(|s| !s.is_empty()) {
-            let mut parts = s.splitn(2, '=');
-            if let (Some(field), Some(value)) = (parts.next(), parts.next()) {
-                active.push((field.to_string(), value.to_string()));
-            }
+    if active.is_empty()
+        && let Some(s) = params.get("filter").filter(|s| !s.is_empty())
+    {
+        let mut parts = s.splitn(2, '=');
+        if let (Some(field), Some(value)) = (parts.next(), parts.next()) {
+            active.push((field.to_string(), value.to_string()));
         }
     }
     active.sort_by(|a, b| a.0.cmp(&b.0));
@@ -152,14 +152,13 @@ pub(crate) fn parse_column_filters(pairs: &[(String, String)]) -> Vec<ColumnFilt
         }
     }
 
-    if out.is_empty() {
-        if let Some((_, legacy)) = pairs.iter().find(|(k, v)| k == "filter" && !v.is_empty()) {
-            if let Some((field, value)) = legacy.split_once('=') {
-                let filter = ColumnFilter::from_comma_list(field, value);
-                if !filter.values.is_empty() {
-                    out.push(filter);
-                }
-            }
+    if out.is_empty()
+        && let Some((_, legacy)) = pairs.iter().find(|(k, v)| k == "filter" && !v.is_empty())
+        && let Some((field, value)) = legacy.split_once('=')
+    {
+        let filter = ColumnFilter::from_comma_list(field, value);
+        if !filter.values.is_empty() {
+            out.push(filter);
         }
     }
     out
