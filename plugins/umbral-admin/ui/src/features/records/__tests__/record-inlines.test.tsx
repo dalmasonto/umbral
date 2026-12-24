@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { InlineSpec, RecordDoc } from "@/lib/api-types";
+import type { FileDescriptor, InlineSpec, RecordDoc } from "@/lib/api-types";
 import { envelope, json, modelSchema, postServer, recordDoc, renderApp, schemaField } from "@/__tests__/harness";
 
 const DOC = "/staff/api/models/post/1";
@@ -45,6 +45,8 @@ const sentence = (text: string) => screen.getByText((_, element) => element?.tag
 
 beforeEach(() => window.localStorage.clear());
 
+const picture: FileDescriptor = { key: "uploads/ada.png", filename: "ada.png", size: 212 * 1024, mime: "image/png", preview_kind: "image", url: "/media/uploads/ada.png", thumbnail_url: "/media/uploads/ada.thumb.png", language: null, width: null, height: null };
+
 describe("inline rows in the preview", () => {
   it("are a table under Related, each row a link, with a way to open them as a list; the same relation is not listed twice", async () => {
     renderApp({ api: server(), entries: ["/staff/app/models/post?record=1"] });
@@ -57,6 +59,56 @@ describe("inline rows in the preview", () => {
     // Comments is a plain reverse relation; Contacts is already the table above, so it is not also a link row.
     expect(within(dialog).getByRole("link", { name: /Comments/ })).toBeInTheDocument();
     expect(within(dialog).queryAllByRole("link", { name: /Contacts/ })).toHaveLength(0);
+  });
+
+  /** Product images: a picture first, then the text that names the row. */
+  const pictures = (over: Partial<InlineSpec> = {}): InlineSpec =>
+    contacts({
+      model: "post_image",
+      label: "Post images",
+      label_singular: "Post image",
+      fields: [
+        schemaField("id", "integer", "number", { primary_key: true, readonly: true }),
+        schemaField("post", "fk", "fk", { relation: { kind: "fk", table: "post" } }),
+        schemaField("image", "image", "image", { required: true }),
+        schemaField("alt", "text", "text", { nullable: true }),
+        schemaField("position", "integer", "number"),
+      ],
+      rows: [
+        { id: 5, image: picture, alt: "Front view", position: 1 },
+        { id: 6, image: null, alt: "", position: 2 },
+      ],
+      ...over,
+    });
+
+  it("draws a picture column as its list cell, never \"[object Object]\", and names the row by the first column that is not a file (IN3)", async () => {
+    renderApp({ api: server({ inline: pictures() }), entries: ["/staff/app/models/post?record=1"] });
+    const dialog = await screen.findByRole("dialog");
+    const table = await within(dialog).findByRole("table", { name: "Post images" });
+    expect(table.textContent).not.toContain("[object Object]");
+    // The stored picture is its thumbnail, in its own column.
+    expect(table.querySelector("img")).toHaveAttribute("src", expect.stringContaining("ada.thumb.png"));
+    // The link to the row is the text next to it, not the picture.
+    expect(within(table).getByRole("link", { name: "Front view" })).toHaveAttribute("href", "/staff/app/models/post_image?record=5");
+    // A row with no text and no picture is named by its own id, and a missing picture is a dash.
+    expect(within(table).getByRole("link", { name: "#6" })).toHaveAttribute("href", "/staff/app/models/post_image?record=6");
+  });
+
+  it("a table of nothing but files starts with a link on the record's own name", async () => {
+    const onlyFiles = pictures({
+      fields: [
+        schemaField("id", "integer", "number", { primary_key: true, readonly: true }),
+        schemaField("post", "fk", "fk", { relation: { kind: "fk", table: "post" } }),
+        schemaField("image", "image", "image", { required: true }),
+        schemaField("scan", "file", "file", { nullable: true }),
+      ],
+      rows: [{ id: 5, image: picture, scan: null }],
+    });
+    renderApp({ api: server({ inline: onlyFiles }), entries: ["/staff/app/models/post?record=1"] });
+    const table = await within(await screen.findByRole("dialog")).findByRole("table", { name: "Post images" });
+    expect(table.textContent).not.toContain("[object Object]");
+    expect(within(table).getByRole("link", { name: "#5" })).toHaveAttribute("href", "/staff/app/models/post_image?record=5");
+    expect(table.querySelector("img")).toHaveAttribute("src", expect.stringContaining("ada.thumb.png"));
   });
 });
 
