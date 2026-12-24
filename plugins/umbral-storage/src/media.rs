@@ -409,27 +409,53 @@ fn collect_all_variants(extra: &[String]) -> Vec<String> {
     set.into_iter().collect()
 }
 
-/// Best-effort blob delete for one storage key. A missing blob
-/// ([`StorageError::NotFound`]) is success. Any other backend error is
-/// `tracing::warn!`-logged and swallowed: file cleanup must never fail the
-/// row delete that triggered it.
+/// Best-effort delete for one storage key: the blob, and then its row in the `media_file`
+/// ledger. A missing blob ([`StorageError::NotFound`]) is success. Any other backend error is
+/// `tracing::warn!`-logged and swallowed: file cleanup must never fail the row delete that
+/// triggered it.
+///
+/// The ledger row goes only when the blob is gone (deleted, or already absent), so the ledger
+/// never says "ready" about a file that is not there, and never forgets one that still is. The
+/// admin's own release of a replaced or removed file (`umbral-admin`'s `uploads::release`) ends
+/// in the same state, so a file deleted with its record and a file taken off its field agree
+/// (gaps8 #128).
 async fn delete_blob_best_effort(storage: &Arc<dyn Storage>, key: &str) {
     if key.is_empty() {
         return;
     }
-    match storage.delete(key).await {
+    let gone = match storage.delete(key).await {
         Ok(()) => {
             tracing::debug!(key = %key, "umbral-storage: deleted orphaned blob on row delete");
+            true
         }
-        Err(StorageError::NotFound) => {
-            // Already absent — the desired end state. Not an error.
-        }
+        // Already absent — the desired end state. Not an error.
+        Err(StorageError::NotFound) => true,
         Err(e) => {
             tracing::warn!(
                 key = %key,
                 "umbral-storage: failed to delete blob on row delete (orphan may remain): {e}"
             );
+            false
         }
+    };
+    if gone {
+        forget_ledger_row(key).await;
+    }
+}
+
+/// Delete the `media_file` row that names `key`, if there is one (a key written outside the
+/// tracked upload path has none). Best effort, logged: a ledger row left behind costs a stale
+/// entry in the admin's Media files table, never correctness.
+async fn forget_ledger_row(key: &str) {
+    if let Err(e) = MediaFile::objects()
+        .filter(media_file::KEY.eq(key))
+        .delete()
+        .await
+    {
+        tracing::warn!(
+            key = %key,
+            "umbral-storage: deleted the blob but could not delete its media_file row: {e}"
+        );
     }
 }
 
