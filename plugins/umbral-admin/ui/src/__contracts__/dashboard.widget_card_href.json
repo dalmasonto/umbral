@@ -1,0 +1,22 @@
+{
+  "body": {
+    "exportable": false,
+    "filters": [],
+    "key": "card_href",
+    "kind": "card",
+    "payload": {
+      "delta_label": null,
+      "delta_percent": null,
+      "href": "/admin/models/session",
+      "icon": "monitor-smartphone",
+      "kind": "card",
+      "sparkline": null,
+      "subtitle": "Active sessions",
+      "unit": null,
+      "value": "38"
+    },
+    "title": "card_href"
+  },
+  "request": "GET /admin/api/dashboard/widgets/card_href/data",
+  "status": 200
+}

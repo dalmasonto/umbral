@@ -1,0 +1,24 @@
+{
+  "body": {
+    "exportable": true,
+    "filters": [],
+    "key": "radial_warning",
+    "kind": "radial",
+    "payload": {
+      "kind": "radial",
+      "status": {
+        "text": "2 waiting",
+        "tone": "warning"
+      },
+      "tracks": [
+        {
+          "label": "22 of 24 applied",
+          "value": 91.66666666666666
+        }
+      ]
+    },
+    "title": "radial_warning"
+  },
+  "request": "GET /admin/api/dashboard/widgets/radial_warning/data",
+  "status": 200
+}
