@@ -6,6 +6,11 @@
 //! record page's reverse relations and the System plugins page cannot name the
 //! same thing differently. Registering a model to configure it does not rename
 //! it, and an explicit `label` always wins.
+//!
+//! What ONE record is called ("User", "New user", "Deleted the user.") comes from the same
+//! registration (`AdminRegistry::label_singular_for`), so the plural and the singular cannot
+//! disagree: the developer's `label_singular(..)`, else the singular of the plural they
+//! declared with `label(..)`, else the model's display name.
 
 #![allow(dead_code)]
 
@@ -74,6 +79,25 @@ struct NlPinned {
     name: String,
 }
 
+/// A plural the developer declared and a singular they left to us.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "nlteam")]
+struct NlTeam {
+    id: i64,
+    #[umbral(string)]
+    name: String,
+}
+
+/// A plural and a singular the developer both declared, and which are not each other's
+/// inflection.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "nlbook")]
+struct NlBook {
+    id: i64,
+    #[umbral(string)]
+    name: String,
+}
+
 struct Fixture {
     router: axum::Router,
     staff: Browser,
@@ -93,7 +117,13 @@ async fn boot() -> &'static Fixture {
             .plugin(
                 AdminPlugin::default()
                     .register(AdminModel::new("nlorderline").list_display(&["note"]))
-                    .register(AdminModel::new("nlthing").label("Things I track")),
+                    .register(AdminModel::new("nlthing").label("Things I track"))
+                    .register(AdminModel::new("nlteam").label("Team members"))
+                    .register(
+                        AdminModel::new("nlbook")
+                            .label("Library")
+                            .label_singular("Volume"),
+                    ),
             )
             .model::<NlCouponCategory>()
             .model::<NlOrderLine>()
@@ -101,6 +131,8 @@ async fn boot() -> &'static Fixture {
             .model::<NlStaff>()
             .model::<NlThing>()
             .model::<NlPinned>()
+            .model::<NlTeam>()
+            .model::<NlBook>()
             .build()
             .expect("App::build");
         umbral::migrate::create_tables_for_tests()
@@ -118,6 +150,17 @@ async fn nav() -> Value {
     let r = f.staff.get(&f.router, "/admin/api/nav").await;
     assert_eq!(r.status.as_u16(), 200, "body: {}", r.raw);
     r.body
+}
+
+/// The `label` and `label_singular` the model's schema reports.
+async fn labels_of(table: &str) -> (Value, Value) {
+    let f = boot().await;
+    let r = f
+        .staff
+        .get(&f.router, &format!("/admin/api/models/{table}/schema"))
+        .await;
+    assert_eq!(r.status.as_u16(), 200, "{table}: {}", r.raw);
+    (r.body["label"].clone(), r.body["label_singular"].clone())
 }
 
 fn model<'a>(nav: &'a Value, table: &str) -> &'a Value {
@@ -185,4 +228,57 @@ async fn a_plugins_group_is_titled_from_its_key() {
     assert_eq!(group(&nav, "auth")["label"], "Auth");
     // The key stays the key: it is what a client matches on.
     assert_eq!(group(&nav, "app")["plugin"], "app");
+}
+
+#[tokio::test]
+async fn the_user_model_is_users_in_the_sidebar_and_a_user_for_one_record() {
+    let nav = nav().await;
+
+    // The table is `auth_user`; the word a person uses is "user", and neither the sidebar nor
+    // "New user" is the table name or the struct name (`AuthUser`) said in words.
+    assert_eq!(model(&nav, "auth_user")["label"], "Users");
+    assert_eq!(
+        labels_of("auth_user").await,
+        (Value::from("Users"), Value::from("User"))
+    );
+}
+
+#[tokio::test]
+async fn a_model_nobody_labelled_names_one_record_in_sentence_case() {
+    // Registered or discovered, with no `label(..)`: the display name, as it was for the
+    // plural, so "Nl order line" and "Nl order lines" are one word's two forms.
+    assert_eq!(
+        labels_of("nlorderline").await,
+        (Value::from("Nl order lines"), Value::from("Nl order line"))
+    );
+    assert_eq!(
+        labels_of("nlcouponcategory").await,
+        (
+            Value::from("Nl coupon categories"),
+            Value::from("Nl coupon category")
+        )
+    );
+    // A display name the developer chose is the singular, written as it was given.
+    assert_eq!(
+        labels_of("nlperson").await,
+        (Value::from("Customers"), Value::from("Customer"))
+    );
+}
+
+#[tokio::test]
+async fn a_plural_the_developer_declared_makes_its_own_singular() {
+    // `label("Team members")` and nothing else: one record is "Team member", never the struct
+    // name's words ("Nl team") that the plural does not mention.
+    assert_eq!(
+        labels_of("nlteam").await,
+        (Value::from("Team members"), Value::from("Team member"))
+    );
+}
+
+#[tokio::test]
+async fn an_explicit_singular_wins_and_leaves_the_plural_alone() {
+    assert_eq!(
+        labels_of("nlbook").await,
+        (Value::from("Library"), Value::from("Volume"))
+    );
 }

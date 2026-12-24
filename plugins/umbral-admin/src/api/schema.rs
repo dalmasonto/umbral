@@ -113,7 +113,7 @@ pub(crate) async fn schema(
         "table": meta.table,
         "plugin": cx.plugin,
         "label": label,
-        "label_singular": labels::display_words(&meta.display),
+        "label_singular": state.registry.label_singular_for(meta),
         "icon": icon,
         "pk": pk.name,
         "soft_delete": meta.soft_delete,

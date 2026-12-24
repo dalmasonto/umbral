@@ -31,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 use umbral_auth::AuthUser;
 
 use crate::AdminModel;
-use crate::api::labels::{model_label, plugin_title};
+use crate::api::labels::{model_label, model_label_singular, plugin_title, singularize_label};
 
 /// One registered model entry: the display config plus metadata.
 #[derive(Debug, Clone)]
@@ -245,6 +245,24 @@ impl AdminRegistry {
             Some(reg) if reg.model.label.is_some() => reg.label.clone(),
             _ => model_label(&meta.display),
         }
+    }
+
+    /// What ONE record of `meta` is called ("User"), from the same registration as
+    /// [`Self::label_for`], so the plural and the singular always come from one
+    /// source: the developer's `label_singular(..)`; else the singular of the
+    /// plural they declared with `label(..)` ("Users" is "User"); else the model's
+    /// display name in sentence case. It is never derived from the table name.
+    pub(crate) fn label_singular_for(&self, meta: &umbral::migrate::ModelMeta) -> String {
+        let Some(reg) = self.entries.get(&meta.table) else {
+            return model_label_singular(&meta.display);
+        };
+        if let Some(singular) = &reg.model.label_singular {
+            return singular.clone();
+        }
+        if reg.model.label.is_some() {
+            return singularize_label(&reg.label);
+        }
+        model_label_singular(&meta.display)
     }
 
     /// Iterate all registrations. Used when building the legacy

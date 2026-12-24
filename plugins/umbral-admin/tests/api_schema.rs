@@ -170,8 +170,9 @@ async fn schema_identifies_the_model_and_what_the_viewer_may_do() {
     assert_eq!(s["plugin"], "app");
     assert_eq!(s["label"], "Posts", "the registered AdminModel label wins");
     assert_eq!(
-        s["label_singular"], "Schema Posts",
-        "the model's own display name as words, never a singularized plural"
+        s["label_singular"], "Post",
+        "the registration declared the plural \"Posts\", so one record is its singular and the \
+         two cannot disagree (the model's display name, \"Schema posts\", is not consulted)"
     );
     assert_eq!(s["pk"], "id");
     assert_eq!(s["soft_delete"], false);
@@ -352,7 +353,7 @@ async fn schema_lists_inlines_and_actions() {
     // The heading is the plural the sidebar and the reverse relation use for
     // this model; the singular rides alongside for "Add another ..." copy.
     assert_eq!(inlines[0]["label"], "Sch comments", "{s}");
-    assert_eq!(inlines[0]["label_singular"], "Sch Comment");
+    assert_eq!(inlines[0]["label_singular"], "Sch comment");
     assert_eq!(
         inlines[0]["perms"],
         serde_json::json!({ "add": true, "change": true, "delete": true })

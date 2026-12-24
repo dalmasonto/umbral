@@ -149,7 +149,7 @@ pub(crate) async fn run(
                 Ok(deleted) => Ok(ActionResult::Toast {
                     message: deleted_message(
                         deleted,
-                        &labels::model_label_singular(&cx.meta.display),
+                        &state.registry.label_singular_for(&cx.meta),
                         &state.registry.label_for(&cx.meta),
                     ),
                     level: crate::config::ToastLevel::Success,

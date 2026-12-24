@@ -155,7 +155,7 @@ Everything a client needs to draw a model's list and its create or edit form, de
 
 An inline is a child model's rows edited on the parent (see [Inline rows](#inline-rows)). Its `fields` are full entries in the shape of `fields` above, so a client draws a child row with the same renderers as the parent without fetching the child's own schema, which the viewer may not be allowed to read. An inline whose child model the viewer may not view is left out.
 
-`label_singular` is the model's own display name as words (`OrderLine` becomes "Order Line"), for a button such as "New Order Line"; it is never produced by singularizing the plural label.
+`label` is what the sidebar and the model's pages call the model, in the plural; `label_singular` is what ONE record is called ("User"), for a button such as "New user" and a sentence such as "Deleted the user.". Both come from the one registration, so they cannot disagree: the `label_singular(..)` the developer wrote, else the singular of the plural they declared with `label(..)` ("Users" is "User", "Request logs" is "Request log"), else the model's display name in sentence case (`OrderLine` is "Order line", and its `label` is "Order lines"). Neither is ever taken from the table name: the user model's table is `auth_user`, and the admin says "Users" and "User".
 
 `audited` is `true` for a model declared `#[umbral(audited)]`: only then does the audit log hold entries for it, so a client offers "Open in audit log" for it and for no other (every model still has its own admin history).
 

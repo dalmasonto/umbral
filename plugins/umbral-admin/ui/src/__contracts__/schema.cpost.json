@@ -374,7 +374,7 @@
       }
     ],
     "label": "Posts",
-    "label_singular": "Posts",
+    "label_singular": "Post",
     "list": {
       "column_widths": {},
       "display": [

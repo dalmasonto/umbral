@@ -45,7 +45,7 @@
           },
           {
             "icon": "table",
-            "label": "Auth users",
+            "label": "Users",
             "perms": {
               "add": true,
               "change": true,

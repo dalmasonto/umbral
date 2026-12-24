@@ -145,6 +145,31 @@ pub(crate) fn plural(word: &str) -> String {
     pluralizer::pluralize(word, 2, false)
 }
 
+/// The singular of one English word, in the case it was given ("Users" is "User"). Like
+/// [`plural`], the one place the `pluralizer` crate is asked for it; an acronym's plural
+/// is the one thing its rules do not know ("SKUs" is "SKU").
+pub(crate) fn singular(word: &str) -> String {
+    if word.is_empty() {
+        return String::new();
+    }
+    if let Some(stem) = word.strip_suffix('s')
+        && is_acronym(stem)
+    {
+        return stem.to_string();
+    }
+    pluralizer::pluralize(word, 1, false)
+}
+
+/// A plural label made singular: its last word ("Request logs" is "Request log",
+/// "Order SKUs" is "Order SKU"). For a model whose developer declared the plural and
+/// left the singular to us.
+pub(crate) fn singularize_label(label: &str) -> String {
+    match label.rsplit_once(' ') {
+        Some((head, last)) => format!("{head} {}", singular(last)),
+        None => singular(label),
+    }
+}
+
 /// What the sidebar and the page headings call a model nobody gave a label:
 /// its display name as a plural in sentence case, so `CouponCategory` is
 /// `"Coupon categories"` and `OrderSKU` is `"Order SKUs"`. The display name
@@ -352,6 +377,19 @@ mod tests {
         assert_eq!(display_words("order_line"), "Order Line");
         assert_eq!(display_words("Address2Line"), "Address2 Line");
         assert_eq!(display_words(""), "");
+    }
+
+    #[test]
+    fn a_plural_label_is_made_singular_by_its_last_word() {
+        assert_eq!(singularize_label("Users"), "User");
+        assert_eq!(singularize_label("Request logs"), "Request log");
+        assert_eq!(singularize_label("Order SKUs"), "Order SKU");
+        assert_eq!(singularize_label("Categories"), "Category");
+        assert_eq!(singularize_label("People"), "Person");
+        // Already singular, or no singular at all.
+        assert_eq!(singularize_label("Settings"), "Setting");
+        assert_eq!(singularize_label("Media"), "Media");
+        assert_eq!(singularize_label(""), "");
     }
 
     #[test]

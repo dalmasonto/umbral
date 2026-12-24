@@ -143,7 +143,7 @@ fn descriptor(state: &AdminState, r: &Resolved<'_>) -> Value {
         "model": child.table,
         "fk_field": r.inline.fk_field,
         "label": state.registry.label_for(child),
-        "label_singular": labels::display_words(&child.display),
+        "label_singular": state.registry.label_singular_for(child),
         "kind": r.inline.kind.as_str(),
         "extra": r.inline.extra,
         "can_delete": r.inline.can_delete,
