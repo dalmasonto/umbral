@@ -64,6 +64,7 @@ pub(crate) mod password;
 mod prefs;
 mod records;
 mod schema;
+mod schema_model;
 mod session;
 mod system;
 pub(crate) mod uploads;
@@ -147,6 +148,7 @@ pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState
     // The read-only schema, audit and system endpoints mount from their own
     // modules, one line each.
     let router = catalog::mount(router, base);
+    let router = schema_model::mount(router, base);
     let router = audit::mount(router, base);
     let router = palette::mount(router, base);
     let router = custom_views::mount(router, base);
@@ -195,6 +197,7 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
         RouteSpec::new(at("/models/{table}/{id}"), vec!["GET", "PATCH", "DELETE"]),
     ];
     specs.extend(catalog::route_specs(base));
+    specs.extend(schema_model::route_specs(base));
     specs.extend(audit::route_specs(base));
     specs.extend(palette::route_specs(base));
     specs.extend(custom_views::route_specs(base));

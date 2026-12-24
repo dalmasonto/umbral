@@ -1054,7 +1054,7 @@ fn plugin_security_missing(ctx: &CheckContext<'_>) -> Vec<SystemCheckFinding> {
 /// added `Array(_)`; Phase 4.4 adds `Inet`, `Cidr`, `MacAddr`. Future
 /// Postgres-only types (HStore, FullTextSearch) get added to this
 /// match.
-fn is_postgres_only(ty: crate::orm::SqlType) -> bool {
+pub(crate) fn is_postgres_only(ty: crate::orm::SqlType) -> bool {
     use crate::orm::SqlType;
     matches!(
         ty,

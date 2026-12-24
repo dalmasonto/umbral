@@ -357,3 +357,90 @@ fn typescript_resolving_emits_the_subset_and_types_keys_from_the_context() {
     let same = umbral::typegen::typescript_resolving(&context, &context, |_, _| false);
     assert_eq!(same, typescript_for(&context));
 }
+
+// ---------------------------------------------------------------------------
+// A screen that draws one model's interface a field at a time (the admin's schema map) is built
+// from the same functions the generator is, so its rows cannot say anything the file does not.
+// ---------------------------------------------------------------------------
+
+/// Every line of every interface is `  <name>: <type>;` with the type `ts_field_type` (a column)
+/// or `ts_m2m_type` (a many-to-many field) answers, and every interface opens with
+/// `ts_interface_open`. Checked against the whole generated file, over models that carry a
+/// nullable column, a foreign key to a `String` key, a choices column and a many-to-many field.
+#[test]
+fn the_generated_interface_is_made_of_the_per_field_types() {
+    let models = vec![
+        ModelMeta::for_::<TgAuthor>(),
+        ModelMeta::for_::<TgPost>(),
+        ModelMeta::for_::<TgTag>(),
+    ];
+    let ts = typescript_for(&models);
+    let mut fields = 0;
+    for model in &models {
+        assert_contains(
+            &ts,
+            &format!("\n{}\n", umbral::typegen::ts_interface_open(model)),
+        );
+        for column in &model.fields {
+            let ty = umbral::typegen::ts_field_type(&models, model, column);
+            assert_contains(&ts, &format!("  {}: {ty};", column.name));
+            fields += 1;
+        }
+        for relation in &model.m2m_relations {
+            let ty = umbral::typegen::ts_m2m_type(&models, relation);
+            assert_contains(&ts, &format!("  {}: {ty};", relation.field_name));
+            fields += 1;
+        }
+    }
+    assert!(fields >= 12, "the models carry more fields than {fields}");
+}
+
+/// A choices column is written as an alias in the interface and, for a screen with no room for
+/// the declaration, as the union itself.
+#[test]
+fn a_choices_column_is_an_alias_in_the_file_and_the_union_when_written_out() {
+    let models = vec![
+        ModelMeta::for_::<TgAuthor>(),
+        ModelMeta::for_::<TgPost>(),
+        ModelMeta::for_::<TgTag>(),
+    ];
+    let post = &models[1];
+    let status = post
+        .fields
+        .iter()
+        .find(|c| c.name == "status")
+        .expect("status column");
+
+    assert_eq!(
+        umbral::typegen::ts_field_type(&models, post, status),
+        "TgPostStatus"
+    );
+    let union = "\"draft\" | \"published\" | \"archived\"";
+    assert_eq!(
+        umbral::typegen::ts_field_type_inline(&models, post, status),
+        union
+    );
+    assert_contains(
+        &typescript_for(&models),
+        &format!("export type TgPostStatus = {union};"),
+    );
+
+    // Only a choices column changes; the rest write the same either way, `| null` included.
+    for column in post.fields.iter().filter(|c| c.name != "status") {
+        assert_eq!(
+            umbral::typegen::ts_field_type(&models, post, column),
+            umbral::typegen::ts_field_type_inline(&models, post, column),
+            "{}",
+            column.name
+        );
+    }
+    let score = post
+        .fields
+        .iter()
+        .find(|c| c.name == "score")
+        .expect("score");
+    assert_eq!(
+        umbral::typegen::ts_field_type_inline(&models, post, score),
+        "number | null"
+    );
+}
