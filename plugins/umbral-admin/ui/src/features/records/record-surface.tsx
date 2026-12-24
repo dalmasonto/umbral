@@ -69,7 +69,7 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col"
+      className="@container flex min-h-0 flex-1 flex-col"
       onKeyDown={(event) => {
         // `e` edits the record being previewed, as long as nothing is being typed into.
         if (mode === "preview" && id && canChange && event.key === "e" && !event.metaKey && !event.ctrlKey && !event.altKey && !isTyping(event.target)) {
@@ -78,8 +78,9 @@ export function RecordSurface({ schema, mode, id, nav, fullPageLink, Heading, De
         }
       }}
     >
-      {/* On a phone the name has the whole row and the controls take a second one; from `sm` up they share it (the name was cut to "Mecha…" beside them at 390px). */}
-      <header className="flex flex-col gap-2 border-b border-border px-6 py-4 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+      {/* The name has the whole row and the controls take a second one until the surface itself is wide enough for both (36rem). The rule follows the sheet's own
+          width, not the window's: a 768px window gives the sheet 461px, where the name was cut to 150 of the 227px it needs beside the controls. */}
+      <header className="flex flex-col gap-2 border-b border-border px-6 py-4 @xl:flex-row @xl:items-start @xl:justify-between @xl:gap-3">
         <div className="min-w-0 space-y-0.5">
           <Heading>{title}</Heading>
           <Description>

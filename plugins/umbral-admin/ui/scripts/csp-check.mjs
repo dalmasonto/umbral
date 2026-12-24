@@ -564,7 +564,10 @@ const SHEET_TITLE_NOT_CUT = `(() => {
   return problems;
 })()`;
 
-/** A record's History (HS2): every time is one line. A fixed 144px column broke "Dec 24, 2026, 12:09 PM" before the "PM". */
+/**
+ * A record's History (HS2): every time is one line, and every name after it starts at the same place. A fixed 144px column broke "Dec 24, 2026,
+ * 12:09 PM" before the "PM", and a column that is only as wide as its text puts the names 9px apart from row to row.
+ */
 const HISTORY_TIMES_ONE_LINE = `(() => {
   const times = [...document.querySelectorAll("[role=dialog] time")];
   if (times.length === 0) return ["no times in the history"];
@@ -634,15 +637,15 @@ const SCREENS = [
   { name: "saved links in the edit sheet at 390px", path: "/admin/app/models/cprofile?record=2&mode=edit", viewport: [390, 900], steps: [wait(2800)], checks: [LINK_ROW_FITS] },
   // `cpost` record 2 is the contract's record with a long name and times a person reads in a column ("12:09 PM", the widest case).
   { name: "the record sheet's header on a phone (SH1)", path: "/admin/app/models/cpost?record=2", viewport: [390, 900], steps: [wait(2800)], checks: [SHEET_TITLE_NOT_CUT] },
-  { name: "a record's history times stay on one line (HS2)", path: "/admin/app/models/cpost?record=2&mode=history", steps: [wait(2800)], checks: [HISTORY_TIMES_ONE_LINE] },
-  { name: "values that are neither a file nor a link", path: "/admin/app/models/cprofile?record=3&mode=edit", steps: [wait(2800)], checks: [INVALID_VALUE_IS_TEXT] },
-  { name: "Paste a link opens the box with the focus", path: "/admin/app/models/cprofile?record=2&mode=edit", steps: [wait(2800), realClickText("Replace"), wait(700), realClickText("Paste a link"), wait(700)], checks: [LINK_BOX_OPEN] },
   // The sheet is 461px wide in a 768px window: too narrow for the name beside four controls, though the window is not a phone's.
   { name: "the record sheet's header at 768px (SH1, the sheet's own width)", path: "/admin/app/models/cpost?record=2", viewport: [768, 900], steps: [wait(2800)], checks: [SHEET_TITLE_NOT_CUT] },
   // `cpost` record 3 carries an inline (the contract's `cfolderfile`: a caption, a file) with a number column added, edited on a phone.
   // The pager of a list with several pages (rows per page, then the page buttons) did not wrap: 427px of content in a 380px window at 390px.
   { name: "a list's pager on a phone", path: "/admin/app/models/cpost", viewport: [390, 900], steps: [wait(2500)], checks: [PAGE_NO_SIDEWAYS] },
   { name: "an inline's inputs on a phone (IN4)", path: "/admin/app/models/cpost?record=3&mode=edit", viewport: [390, 900], steps: [wait(2800)], checks: [PAGE_NO_SIDEWAYS, INLINE_INPUTS_KEEP_WIDTH] },
+  { name: "a record's history times stay on one line (HS2)", path: "/admin/app/models/cpost?record=2&mode=history", steps: [wait(2800)], checks: [HISTORY_TIMES_ONE_LINE] },
+  { name: "values that are neither a file nor a link", path: "/admin/app/models/cprofile?record=3&mode=edit", steps: [wait(2800)], checks: [INVALID_VALUE_IS_TEXT] },
+  { name: "Paste a link opens the box with the focus", path: "/admin/app/models/cprofile?record=2&mode=edit", steps: [wait(2800), realClickText("Replace"), wait(700), realClickText("Paste a link"), wait(700)], checks: [LINK_BOX_OPEN] },
   { name: "Escape in the link box keeps the sheet open", path: "/admin/app/models/cprofile?record=2&mode=edit", steps: [wait(2800), realClickText("Replace"), wait(700), realClickText("Paste a link"), wait(700), realKey("Escape"), wait(700)], checks: [LINK_BOX_ESCAPE] },
   { name: "file row, an image chosen", path: "/admin/app/models/cprofile?record=1", steps: [wait(3000), clickText("Edit"), wait(1500), chooseFile("input[type=file]"), wait(2000)], checks: [FILE_PICK_DRAWN, STORED_PICTURE_FAILED] },
 ];
@@ -695,9 +698,6 @@ function serve(dist) {
       }
       if (api === "/models/cpost/1") return json(res, 200, fixture("record.detail"));
       if (api === "/models/cpost/1/history") return json(res, 200, fixture("history"));
-      if (api === "/models/cpost/2") {
-        const doc = fixture("record.detail");
-        return json(res, 200, { ...doc, label: "Mechanical Dev Keyboard", record: { ...doc.record, id: 2 } });
       if (api === "/models/cpost/3") {
         const doc = fixture("record.detail");
         const inline = fixture("record.inline_files").inlines[0];
@@ -705,6 +705,9 @@ function serve(dist) {
         const position = { ...caption, name: "position", label: "Position", kind: "number", type: "integer", max_length: null, required: false };
         return json(res, 200, { ...doc, label: "Post 03", record: { ...doc.record, id: 3 }, inlines: [{ ...inline, fields: [...inline.fields, position], rows: inline.rows.map((row, i) => ({ ...row, position: i + 1 })) }] });
       }
+      if (api === "/models/cpost/2") {
+        const doc = fixture("record.detail");
+        return json(res, 200, { ...doc, label: "Mechanical Dev Keyboard", record: { ...doc.record, id: 2 } });
       }
       if (api === "/models/cpost/2/history") {
         const history = fixture("history");
