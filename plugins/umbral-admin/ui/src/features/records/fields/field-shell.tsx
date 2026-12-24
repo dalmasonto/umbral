@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { Label } from "@/components/ui/label";
+import { NEEDS_ATTENTION } from "@/features/records/focus-attention";
 import type { SchemaField } from "@/lib/api-types";
 import { cn } from "@/lib/utils";
 
@@ -21,7 +22,7 @@ interface Props {
 export function FieldShell({ field, id, errors, hint, readOnly = false, children }: Props) {
   const help = [field.help, hint].filter(Boolean).join(" ");
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-1.5" {...(errors.length > 0 && { [NEEDS_ATTENTION]: "" })}>
       <Label htmlFor={id} className="flex items-center gap-1.5">
         {field.label}
         {field.required && !readOnly && (

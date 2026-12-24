@@ -1,3 +1,4 @@
+import { useChooseTheme } from "@/app/prefs";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -12,7 +13,8 @@ import { useTheme } from "@/lib/theme-provider";
 
 /** Light, Dark or System. Shown on the login screen and in the app's top bar. */
 export function ThemeMenu() {
-  const { theme, appearance, choices, setTheme } = useTheme();
+  const { theme, appearance, choices } = useTheme();
+  const choose = useChooseTheme();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -24,7 +26,7 @@ export function ThemeMenu() {
         <DropdownMenuRadioGroup
           value={theme}
           onValueChange={(value) => {
-            if (isThemeChoice(value)) setTheme(value);
+            if (isThemeChoice(value)) choose(value);
           }}
         >
           {choices.map((choice) => (

@@ -10,7 +10,7 @@ import { ActionBadge, changeCount, ChangesTable } from "@/features/audit/audit-v
 import { auditForRecord } from "@/features/audit/audit-params";
 import { useAuditEntry } from "@/features/audit/api";
 import { useModelSchema } from "@/features/models/api";
-import { formatDate, formatRelative, parseTemporal } from "@/lib/format";
+import { formatExact, formatRelative, parseTemporal } from "@/lib/format";
 import type { AuditEntry, AuditRow, SchemaField } from "@/lib/api-types";
 import { paths } from "@/lib/links";
 
@@ -114,7 +114,7 @@ function EntryDetail({ row, onClose }: { row: AuditEntry; onClose: () => void })
             <dd className="tabular-nums">
               {when ? (
                 <time dateTime={when.toISOString()} title={formatRelative(when, new Date())}>
-                  {formatDate(when, "datetime")}
+                  {formatExact(when)}
                 </time>
               ) : (
                 row.at

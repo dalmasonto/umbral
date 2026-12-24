@@ -209,7 +209,7 @@ function HistoryView({ schema, doc, nav }: { schema: ModelSchema; doc: RecordDoc
 
 function PreviewPane({ schema, doc, nav }: { schema: ModelSchema; doc: RecordDoc; nav: RecordNav }) {
   const id = String(doc.record[doc.pk]);
-  const actions = useRecordActions({ schema, id, subject: doc.label, onDeleted: nav.close });
+  const actions = useRecordActions({ schema, id, subject: doc.label, onDeleted: () => nav.deleted(id) });
   const custom = rowActionsFor(schema.actions, doc.row_actions).filter((action) => action.key !== "view" && action.key !== "edit");
   return (
     <>

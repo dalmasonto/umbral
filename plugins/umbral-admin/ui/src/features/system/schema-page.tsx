@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useNav } from "@/app/nav";
 import { useBootstrapData } from "@/app/session";
 import { useSchemaGraph, useSchemaModel } from "@/features/system/api";
+import { NotFoundPage } from "@/features/not-found/not-found-page";
 import { humanize } from "@/features/system/plugins-page";
 import { SchemaMap } from "@/features/system/schema-map";
 import { incomingKind, incomingOf, modelsInScope, mostRelated, onDeleteWords, outgoingKind, outgoingOf, pluginsOf, relationsInScope } from "@/features/system/schema-relations";
@@ -295,15 +296,25 @@ function Relations(props: {
   );
 }
 
-export function SchemaPage() {
-  const query = useSchemaGraph();
+function SchemaScreen({ graph }: { graph: SchemaGraph }) {
+  const [search] = useSearchParams();
+  const asked = search.get("model");
+  // An address that names a model the app does not have is the Not found screen, as for an unknown model anywhere else;
+  // never another model shown in its place. (A model that exists but has no schema view of its own, such as an audit
+  // trail, still falls back to one that does: see `SchemaBody`.)
+  if (asked && !graph.nodes.some((node) => node.table === asked)) return <NotFoundPage />;
   return (
     <div className="space-y-6">
       <header className="space-y-1">
         <h1 className="text-xl font-semibold tracking-tight">Schema</h1>
         <p className="max-w-2xl text-sm text-muted-foreground">What each model is in Rust, in the database and in TypeScript, and how the models link to each other.</p>
       </header>
-      <QueryBoundary query={query}>{(graph) => <SchemaBody graph={graph} />}</QueryBoundary>
+      <SchemaBody graph={graph} />
     </div>
   );
+}
+
+export function SchemaPage() {
+  const query = useSchemaGraph();
+  return <QueryBoundary query={query}>{(graph) => <SchemaScreen graph={graph} />}</QueryBoundary>;
 }

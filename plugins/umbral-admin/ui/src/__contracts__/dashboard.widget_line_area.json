@@ -1,0 +1,57 @@
+{
+  "body": {
+    "exportable": true,
+    "filters": [
+      {
+        "active": "30d",
+        "default": "30d",
+        "key": "period",
+        "kind": "period",
+        "label": "Period",
+        "presets": [
+          {
+            "label": "7d",
+            "value": "7d"
+          },
+          {
+            "label": "30d",
+            "value": "30d"
+          },
+          {
+            "label": "90d",
+            "value": "90d"
+          }
+        ]
+      }
+    ],
+    "key": "line_area",
+    "kind": "line",
+    "payload": {
+      "area": true,
+      "kind": "line",
+      "series": [
+        {
+          "name": "New users per day",
+          "points": [
+            {
+              "x": "2026-12-21",
+              "y": 2.0
+            },
+            {
+              "x": "2026-12-22",
+              "y": 0.0
+            },
+            {
+              "x": "2026-12-23",
+              "y": 5.0
+            }
+          ]
+        }
+      ],
+      "x_type": "date"
+    },
+    "title": "line_area"
+  },
+  "request": "GET /admin/api/dashboard/widgets/line_area/data",
+  "status": 200
+}

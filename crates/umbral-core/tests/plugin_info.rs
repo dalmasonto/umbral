@@ -119,10 +119,7 @@ async fn boot() {
 }
 
 fn cmd(name: &str, about: &str) -> PluginCommandInfo {
-    PluginCommandInfo {
-        name: name.to_string(),
-        about: about.to_string(),
-    }
+    PluginCommandInfo::new(name, about)
 }
 
 /// The migration engine's walk order is unchanged by widening the cell:
@@ -240,4 +237,14 @@ fn a_plugin_info_is_built_with_new_and_its_setters() {
         full.clone().title("Rest API").dependencies,
         full.dependencies
     );
+}
+
+/// `PluginCommandInfo` is `#[non_exhaustive]` like `PluginInfo`: built with `new`, read by field.
+#[test]
+fn a_plugin_command_info_is_built_with_new() {
+    let command = PluginCommandInfo::new("clearsessions", "Delete expired sessions.");
+    assert_eq!(command.name, "clearsessions");
+    assert_eq!(command.about, "Delete expired sessions.");
+    // A command that declared no description has an empty one.
+    assert_eq!(PluginCommandInfo::new("bare", "").about, "");
 }

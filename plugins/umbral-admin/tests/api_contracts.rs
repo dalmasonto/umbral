@@ -96,6 +96,7 @@ fn bar(name: &str) -> WidgetPayload {
             }],
         }],
         x_type: "t".to_string(),
+        ..Default::default()
     })
 }
 
@@ -183,6 +184,9 @@ async fn the_contract_fixtures_match_the_api() {
         .plugin(PermissionsPlugin)
         .plugin(
             AdminPlugin::default()
+                // These tests pin the exact widgets they register, so the default "At a glance"
+                // section stays out of them (it has its own tests in `default_widgets*.rs`).
+                .no_default_widgets()
                 .register_for("app", posts)
                 // Two sections, so the catalog's `section` has a heading to carry and
                 // the saved layout is arranged per section.

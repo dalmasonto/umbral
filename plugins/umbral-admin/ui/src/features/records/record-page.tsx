@@ -39,6 +39,7 @@ function RecordPageBody({ schema, id }: { schema: ModelSchema; id: string }) {
       toHistory: (to) => void navigate(`${paths.recordPage(table, to)}?mode=history`),
       toCreate: () => void navigate(paths.create(table)),
       close: () => void navigate(paths.model(table)),
+      deleted: () => void navigate(paths.model(table)),
     }),
     [navigate, table],
   );

@@ -1,0 +1,26 @@
+{
+  "body": {
+    "exportable": true,
+    "filters": [],
+    "key": "radial_ok",
+    "kind": "radial",
+    "payload": {
+      "kind": "radial",
+      "status": {
+        "text": "All caught up",
+        "tone": "ok"
+      },
+      "tracks": [
+        {
+          "label": "24 of 24 applied",
+          "value": 100.0
+        }
+      ],
+      "view_all_label": "Open databases",
+      "view_all_url": "/admin/system/databases"
+    },
+    "title": "radial_ok"
+  },
+  "request": "GET /admin/api/dashboard/widgets/radial_ok/data",
+  "status": 200
+}

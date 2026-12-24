@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/sidebar";
 import { UserAvatar } from "@/components/user-avatar";
 import { useNav } from "@/app/nav";
+import { useChooseTheme } from "@/app/prefs";
 import { useBootstrapData, useLogout } from "@/app/session";
 import type { NavApp, NavModel, NavViewGroup } from "@/lib/api-types";
 import { paths } from "@/lib/links";
@@ -229,7 +230,8 @@ function NavBody({ pathname, term }: { pathname: string; term: string }) {
 function UserMenu() {
   const { user } = useBootstrapData();
   const logout = useLogout();
-  const { theme, choices, setTheme } = useTheme();
+  const { theme, choices } = useTheme();
+  const chooseTheme = useChooseTheme();
   const { isMobile } = useSidebar();
   const role = user.is_superuser ? "Superuser" : user.is_staff ? "Staff" : "User";
 
@@ -259,7 +261,7 @@ function UserMenu() {
                 Appearance
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
-                <DropdownMenuRadioGroup value={theme} onValueChange={(value) => isThemeChoice(value) && setTheme(value)}>
+                <DropdownMenuRadioGroup value={theme} onValueChange={(value) => isThemeChoice(value) && chooseTheme(value)}>
                   {choices.map((choice) => (
                     <DropdownMenuRadioItem key={choice.value} value={choice.value}>
                       <Icon name={choice.icon} className="size-4 text-muted-foreground" />
