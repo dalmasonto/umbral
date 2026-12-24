@@ -1392,6 +1392,7 @@ mod tests {
             metas: HashMap::new(),
             records: HashMap::new(),
             actors: HashMap::new(),
+            source_labels: HashMap::new(),
         };
         let event_on = |table: &str, with_changes: bool| {
             let row: Map<String, Value> = serde_json::from_value(json!({
