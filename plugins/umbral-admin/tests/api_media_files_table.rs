@@ -217,6 +217,11 @@ async fn a_change_a_delete_and_a_bulk_delete_are_refused_with_the_reason_and_wri
     )
     .await;
     assert_eq!(bulk.status.as_u16(), 403, "{}", bulk.raw);
+    assert_eq!(
+        bulk.body["error"]["message"], sentence,
+        "the route that deletes a selection says what the one that deletes a record says: {}",
+        bulk.raw
+    );
 
     assert_eq!(row(f.owned).await, before, "nothing was written");
     row(f.public).await;
