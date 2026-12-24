@@ -14,6 +14,11 @@ const KEY_LABEL = { primary: "Primary key", unique: "Unique", foreign: "Foreign 
 const RUST = "lg:col-span-5";
 const SQL = "lg:col-span-4";
 const TS = "lg:col-span-3";
+// The heading row is only drawn from lg, so it uses the plain spans. Written out in full: Tailwind emits only the class
+// names that appear literally in the source, so a span derived at runtime (`RUST.replace("lg:", "")`) would not exist.
+const HEAD_RUST = "col-span-5";
+const HEAD_SQL = "col-span-4";
+const HEAD_TS = "col-span-3";
 const CODE = "block whitespace-pre-wrap break-words font-mono text-xs leading-5 text-foreground";
 const LABEL = "mb-0.5 block font-sans text-xs text-muted-foreground lg:hidden";
 
@@ -100,7 +105,7 @@ export function SchemaMap({ schema, href }: { schema: SchemaModel; href: (table:
     </div>
   );
   const head = (span: string, title: string, sub: string, tools: ReactNode) => (
-    <div className={cn("flex min-w-0 items-center gap-2", span.replace("lg:", ""))}>
+    <div className={cn("flex min-w-0 items-center gap-2", span)}>
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium text-foreground">{title}</div>
         <div className="truncate text-xs text-muted-foreground">{sub}</div>
@@ -114,9 +119,9 @@ export function SchemaMap({ schema, href }: { schema: SchemaModel; href: (table:
     <div className="space-y-6">
       <section aria-label="Type mapping" className="rounded-lg border border-border bg-card">
         <div className="hidden grid-cols-12 gap-x-6 px-4 py-3 lg:grid">
-          {head(RUST, "Rust", "The model as umbral sees it", <CopyButton what="Rust struct" text={rustText(schema)} />)}
+          {head(HEAD_RUST, "Rust", "The model as umbral sees it", <CopyButton what="Rust struct" text={rustText(schema)} />)}
           {head(
-            SQL,
+            HEAD_SQL,
             "SQL",
             usedHere,
             <>
@@ -124,7 +129,7 @@ export function SchemaMap({ schema, href }: { schema: SchemaModel; href: (table:
               {statement && <CopyButton what="CREATE TABLE statement" text={statement} />}
             </>,
           )}
-          {head(TS, "TypeScript", "What typegen writes", <CopyButton what="TypeScript type" text={tsText(schema)} />)}
+          {head(HEAD_TS, "TypeScript", "What typegen writes", <CopyButton what="TypeScript type" text={tsText(schema)} />)}
         </div>
         <div className="flex items-center justify-between gap-3 px-4 py-3 lg:hidden">
           <div className="min-w-0">
@@ -180,7 +185,9 @@ export function SchemaMap({ schema, href }: { schema: SchemaModel; href: (table:
         <h2 id="schema-columns" className="text-sm font-medium text-foreground">
           Columns <span className="font-normal tabular-nums text-muted-foreground">{schema.fields.length}</span>
         </h2>
-        <div className="overflow-x-auto rounded-lg border border-border bg-card">
+        {/* `relative`: the sr-only labels in the cells are absolutely positioned, and without an anchor here they size the
+            page instead of this box, so a phone scrolled the whole screen sideways. */}
+        <div className="relative overflow-x-auto rounded-lg border border-border bg-card">
           <table className="w-full text-left text-sm">
             <caption className="sr-only">Columns of {schema.model.label}</caption>
             <thead className="bg-muted/40 text-xs font-medium text-muted-foreground">
@@ -196,8 +203,10 @@ export function SchemaMap({ schema, href }: { schema: SchemaModel; href: (table:
               {schema.fields.map((field) => (
                 <tr key={field.name} className="border-t border-border align-top">
                   <td className="px-3 py-2 font-mono text-xs font-medium text-foreground">{field.name}</td>
-                  <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-foreground">{field.rust.type}</td>
-                  <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-foreground">{field.sql_type?.[backend] ?? <Dash title="No column" />}</td>
+                  {/* Real type names are long (`timestamp_with_timezone_text`, `Option<ForeignKey<Address>>`): they break anywhere,
+                      so the table fits its card at 1280px with the sidebar open. */}
+                  <td className="break-all px-3 py-2 font-mono text-xs text-foreground">{field.rust.type}</td>
+                  <td className="break-all px-3 py-2 font-mono text-xs text-foreground">{field.sql_type?.[backend] ?? <Dash title="No column" />}</td>
                   <td className="px-3 py-2">
                     {field.nullable ? (
                       <>
