@@ -409,6 +409,45 @@ async fn a_delete_reads_as_deleting_this_record() {
     );
 }
 
+/// A plugin outside the admin that showed `diff_summary` gets the sentence from one call, the same
+/// one History uses, for an entry written now and for one an older version wrote.
+#[tokio::test]
+async fn the_public_composer_gives_the_sentence_history_shows_for_a_new_entry_and_an_old_one() {
+    let f = boot().await;
+
+    for (id, expect_new) in [
+        (f.sentenced.to_string(), true),
+        (f.legacy.to_string(), false),
+    ] {
+        let shown = history(&f.root, &id, "").await;
+        let sentences = summaries(&shown);
+        let entries = umbral_admin::models::audit_for_object("histnote", &id, 20)
+            .await
+            .expect("audit lookup");
+        let composed: Vec<String> = entries.iter().map(|e| e.description("Note")).collect();
+        assert_eq!(composed, sentences, "{id}: {}", shown.raw);
+        // The stored text of a new entry is JSON, which is why a plugin needs the call.
+        let stored = &entries[0].diff_summary;
+        assert_eq!(stored.starts_with('{'), expect_new, "{id}: {stored}");
+    }
+    // A new entry, in words.
+    let entries = umbral_admin::models::audit_for_object("histnote", &f.sentenced.to_string(), 20)
+        .await
+        .expect("audit lookup");
+    assert_eq!(
+        entries
+            .iter()
+            .map(|e| e.description("Note"))
+            .collect::<Vec<_>>(),
+        [
+            "saved this note with no changes",
+            "changed title and payment status",
+            "changed title",
+            "created this note",
+        ]
+    );
+}
+
 /// Entries already in a database were written by older versions with a sentence that names the
 /// table, the id and "(via api)", and a failed action with the cause. They read in the same
 /// words, and nothing of the old text reaches the client.
