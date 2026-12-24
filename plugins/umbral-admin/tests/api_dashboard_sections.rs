@@ -43,17 +43,10 @@ fn widget(key: &'static str) -> Widget {
         key,
         WidgetKind::Bar,
         WidgetDataFn::with_params(|_user, _params| async move {
-            WidgetPayload::Bar(BarPayload {
-                series: vec![Series {
-                    name: "x".to_string(),
-                    points: vec![ChartPoint {
-                        x: "x".to_string(),
-                        y: 1.0,
-                    }],
-                }],
-                x_type: "t".to_string(),
-                ..Default::default()
-            })
+            WidgetPayload::Bar(
+                BarPayload::new(vec![Series::new("x", vec![ChartPoint::new("x", 1.0)])])
+                    .x_type("t"),
+            )
         }),
     )
     .with_span(4, 1)

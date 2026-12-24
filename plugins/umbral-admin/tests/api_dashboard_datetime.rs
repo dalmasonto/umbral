@@ -41,17 +41,9 @@ use umbral_sessions::SessionsPlugin;
 static BOOT: OnceCell<axum::Router> = OnceCell::const_new();
 
 fn one_bar(name: String) -> WidgetPayload {
-    WidgetPayload::Bar(BarPayload {
-        series: vec![Series {
-            name,
-            points: vec![ChartPoint {
-                x: "x".to_string(),
-                y: 1.0,
-            }],
-        }],
-        x_type: "t".to_string(),
-        ..Default::default()
-    })
+    WidgetPayload::Bar(
+        BarPayload::new(vec![Series::new(name, vec![ChartPoint::new("x", 1.0)])]).x_type("t"),
+    )
 }
 
 /// Reports the window its closure was handed, as the series name.

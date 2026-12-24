@@ -87,17 +87,13 @@ fn quiet() -> Action {
 }
 
 fn bar(name: &str) -> WidgetPayload {
-    WidgetPayload::Bar(BarPayload {
-        series: vec![Series {
-            name: name.to_string(),
-            points: vec![ChartPoint {
-                x: "Mon".to_string(),
-                y: 3.0,
-            }],
-        }],
-        x_type: "t".to_string(),
-        ..Default::default()
-    })
+    WidgetPayload::Bar(
+        BarPayload::new(vec![Series::new(
+            name.to_string(),
+            vec![ChartPoint::new("Mon", 3.0)],
+        )])
+        .x_type("t"),
+    )
 }
 
 /// A widget with a period strip and a choice.

@@ -41,10 +41,7 @@ fn fixed(key: &'static str, kind: WidgetKind, payload: WidgetPayload) -> Widget 
 fn points(pairs: &[(&str, f64)]) -> Vec<ChartPoint> {
     pairs
         .iter()
-        .map(|(x, y)| ChartPoint {
-            x: (*x).to_string(),
-            y: *y,
-        })
+        .map(|(x, y)| ChartPoint::new((*x).to_string(), *y))
         .collect()
 }
 
@@ -113,14 +110,11 @@ fn widgets() -> Vec<Widget> {
             "bar_horizontal",
             WidgetKind::Bar,
             WidgetPayload::Bar(
-                BarPayload {
-                    series: vec![Series {
-                        name: "models".to_string(),
-                        points: points(&[("auth", 3.0), ("sessions", 1.0), ("app", 2.0)]),
-                    }],
-                    x_type: "plugin".to_string(),
-                    ..Default::default()
-                }
+                BarPayload::new(vec![Series::new(
+                    "models",
+                    points(&[("auth", 3.0), ("sessions", 1.0), ("app", 2.0)]),
+                )])
+                .x_type("plugin")
                 .horizontal()
                 .view_all_url(admin_system_url("plugins"))
                 .view_all_label("Open plugins"),
@@ -131,18 +125,15 @@ fn widgets() -> Vec<Widget> {
             "line_area",
             WidgetKind::Line,
             WidgetPayload::Line(
-                LinePayload {
-                    series: vec![Series {
-                        name: "New users per day".to_string(),
-                        points: points(&[
-                            ("2026-12-21", 2.0),
-                            ("2026-12-22", 0.0),
-                            ("2026-12-23", 5.0),
-                        ]),
-                    }],
-                    x_type: "date".to_string(),
-                    ..Default::default()
-                }
+                LinePayload::new(vec![Series::new(
+                    "New users per day",
+                    points(&[
+                        ("2026-12-21", 2.0),
+                        ("2026-12-22", 0.0),
+                        ("2026-12-23", 5.0),
+                    ]),
+                )])
+                .x_type("date")
                 .area(),
             ),
         ),
@@ -152,20 +143,9 @@ fn widgets() -> Vec<Widget> {
             WidgetKind::Feed,
             WidgetPayload::Feed(
                 FeedPayload::new(vec![
-                    FeedItem {
-                        actor: String::new(),
-                        verb: "created".to_string(),
-                        object: "note #2".to_string(),
-                        object_link: Some(admin_model_url("note", Some("2"))),
-                        at: "2026-12-23T10:00:00Z".to_string(),
-                    },
-                    FeedItem {
-                        actor: "ada".to_string(),
-                        verb: "deleted".to_string(),
-                        object: "note #1".to_string(),
-                        object_link: None,
-                        at: "2026-12-23T09:00:00Z".to_string(),
-                    },
+                    FeedItem::new(String::new(), "created", "note #2", "2026-12-23T10:00:00Z")
+                        .object_link(admin_model_url("note", Some("2"))),
+                    FeedItem::new("ada", "deleted", "note #1", "2026-12-23T09:00:00Z"),
                 ])
                 .view_all_url(admin_system_url("audit"))
                 .view_all_label("Open audit log"),
