@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { useFocusReturn } from "@/components/use-focus-return";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -17,8 +17,25 @@ const Description = ({ children }: { children: ReactNode }) => <SheetDescription
  * its search, filters, sort and page. Esc, a click outside and Close all leave through the URL, where the unsaved-
  * changes guard can ask first.
  */
-export function RecordSheet({ schema, state }: { schema: ModelSchema; state: SheetState }) {
+export function RecordSheet({
+  schema,
+  state,
+  onDeleted,
+  focusAfterClose,
+}: {
+  schema: ModelSchema;
+  state: SheetState;
+  /** The record shown was deleted here: the list behind says where focus goes. */
+  onDeleted?: (id: string) => void;
+  /** Where focus goes when the sheet closes and no row on this page opened it (see `useFocusReturn`). */
+  focusAfterClose?: () => HTMLElement | null;
+}) {
   const [, setSearch] = useSearchParams();
+  // The list passes a new function on every render; `nav` is handed down the whole surface and stays one object, so it reads the latest through a ref.
+  const deleted = useRef(onDeleted);
+  useEffect(() => {
+    deleted.current = onDeleted;
+  });
   const nav = useMemo<RecordNav>(
     () => ({
       toPreview: (id) => setSearch((current) => withSheet(current, { mode: "preview", record: id })),
@@ -26,11 +43,15 @@ export function RecordSheet({ schema, state }: { schema: ModelSchema; state: She
       toHistory: (id) => setSearch((current) => withSheet(current, { mode: "history", record: id })),
       toCreate: () => setSearch((current) => withSheet(current, { mode: "create" })),
       close: () => setSearch((current) => withSheet(current, null)),
+      deleted: (id) => {
+        deleted.current?.(id);
+        setSearch((current) => withSheet(current, null));
+      },
     }),
     [setSearch],
   );
 
-  const focusReturn = useFocusReturn();
+  const focusReturn = useFocusReturn(focusAfterClose);
 
   return (
     <Sheet open onOpenChange={(open) => !open && nav.close()}>

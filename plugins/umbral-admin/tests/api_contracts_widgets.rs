@@ -181,8 +181,9 @@ fn widgets() -> Vec<Widget> {
                         TableColumn::new("username", "User"),
                         TableColumn::new("joined", "Joined").kind(ColumnKind::Date),
                     ],
+                    // A `date` column carries an RFC 3339 instant; the browser shows it in the viewer's zone.
                     vec![
-                        serde_json::json!({ "username": "ada", "joined": "2026-12-23 10:00 UTC" }),
+                        serde_json::json!({ "username": "ada", "joined": "2026-12-23T10:00:00Z" }),
                     ],
                 )
                 .view_all_url(admin_model_url("auth_user", None))

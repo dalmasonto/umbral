@@ -830,7 +830,9 @@ pub enum ColumnKind {
     Number,
     /// A short state ("paid", "draft"): never wraps, never cut.
     Status,
-    /// A date or a time: never wraps, never cut.
+    /// A date or a time: never wraps, never cut. Send a moment as an RFC 3339 instant
+    /// (`2026-12-23T13:16:01Z`), not as text already formatted: the admin writes it in the
+    /// viewer's own time zone, which only the browser knows.
     Date,
     /// An amount of money: aligned to the right like a number.
     Money,

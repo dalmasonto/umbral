@@ -42,10 +42,10 @@ AdminPlugin::default().default_widgets([
 | `defaults::sessions()` | Sessions that have not expired | `session` | `view` on sessions |
 | `defaults::audit_today()` | Audit events today against yesterday, the week as a trend | an `#[umbral(audited)]` model | `view` on the audit log |
 | `defaults::signups()` | New users per day for 7, 30 or 90 days, drawn as an area | `auth_user` | `view` on users |
-| `defaults::models_by_plugin()` | How the models you can open divide between plugins | always | any staff |
-| `defaults::migrations()` | Applied against waiting migrations, "All caught up" or "2 waiting" | always | superusers |
-| `defaults::recent_signups()` | The newest accounts | `auth_user` | `view` on users |
-| `defaults::recent_changes()` | The newest audit events, each linked to its record | an audited model | `view` on the audit log |
+| `defaults::models_by_plugin()` | How the models you can open divide between plugins, each bar named by the plugin's title ("Auth", "App") | always | any staff |
+| `defaults::migrations()` | A ring for the share applied, with the count under it: "26 of 26 applied", "24 of 26 applied, 2 waiting" or "…, 1 missing on disk" | always | superusers |
+| `defaults::recent_signups()` | The newest accounts, each with when it joined in the viewer's own time zone | `auth_user` | `view` on users |
+| `defaults::recent_changes()` | The newest audit events, each naming its record the way the audit log does ("created order CANCEL-005") and linking to it | an audited model | `view` on the audit log |
 | `defaults::active_staff()` | Staff accounts, and how many signed in this week | `auth_user` | `view` on users |
 | `defaults::database()` | The backend and its version | always | superusers |
 | `defaults::storage_files()` | Files `umbral-storage` tracks, and how many arrived this week | `media_file` | `view` on files |

@@ -311,6 +311,16 @@ describe("one entry", () => {
     expect(within(cell.parentElement!).queryByText("—")).not.toBeInTheDocument();
   });
 
+  it("When names the second and the zone it is shown in (AU10)", async () => {
+    renderApp({ api: server(), entries: open });
+    await detail();
+    // `row()` happened at 06:14:07 UTC. Whatever zone this machine is in, the seconds are there and a zone name closes the line.
+    const when = within(await screen.findByRole("dialog")).getByText("When").parentElement!.querySelector("time")!;
+    expect(when.textContent).toMatch(/:\d{2}:07\b/);
+    expect(when.textContent).toMatch(/\s(UTC|GMT[+-]?[\d:]*|[A-Z]{2,5})$/);
+    expect(when).toHaveAttribute("datetime", "2026-12-20T06:14:07.000Z");
+  });
+
   it("an erased entry says its values were erased, and an entry with no fields says so", async () => {
     const erased = server([row()], { "1": entry({ erased: true, changes: [] }) });
     const first = renderApp({ api: erased, entries: ["/staff/app/system/audit?entry=1"] });

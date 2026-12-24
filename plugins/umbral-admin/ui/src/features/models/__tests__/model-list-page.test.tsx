@@ -364,8 +364,9 @@ describe("display preferences", () => {
     return screen.findByRole("menu");
   };
 
-  it("hiding a column removes it, and the choice is remembered per table", async () => {
-    renderApp({ api: postServer(), entries: [open()] });
+  it("hiding a column removes it and saves it to the account: a fresh load, from anywhere, starts with it hidden", async () => {
+    const api = postServer();
+    const first = renderApp({ api, entries: [open()] });
     const table = await findTable();
     expect(within(table).getByRole("columnheader", { name: /Views/ })).toBeInTheDocument();
 
@@ -373,20 +374,36 @@ describe("display preferences", () => {
     await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Views" }));
 
     expect(within(table).queryByRole("columnheader", { name: /Views/ })).not.toBeInTheDocument();
-    expect(JSON.parse(window.localStorage.getItem("umbral-admin:table:post")!).hidden).toEqual(["views"]);
+    await waitFor(() => expect(api.account.patches).toEqual([{ hidden_columns: { post: ["views"] } }]));
+    expect(window.localStorage.getItem("umbral-admin:table:post")).toBeNull();
+    first.unmount();
+
+    // Another browser, no memory of this one: the account is what remembers.
+    window.localStorage.clear();
+    renderApp({ api, entries: [open()] });
+    expect(within(await findTable()).queryByRole("columnheader", { name: /Views/ })).not.toBeInTheDocument();
   });
 
-  it("starts with what was chosen last time", async () => {
-    window.localStorage.setItem("umbral-admin:table:post", JSON.stringify({ hidden: ["views"], density: "compact" }));
-    renderApp({ api: postServer(), entries: [open()] });
+  it("each list has its own hidden columns", async () => {
+    const api = postServer();
+    api.account.prefs = { ...api.account.prefs, hidden_columns: { comment: ["views"] } };
+    renderApp({ api, entries: [open()] });
+    expect(within(await findTable()).getByRole("columnheader", { name: /Views/ })).toBeInTheDocument();
+  });
+
+  it("starts with the columns and the density the account holds", async () => {
+    const api = postServer();
+    api.account.prefs = { ...api.account.prefs, hidden_columns: { post: ["views"] }, density: "comfortable" };
+    renderApp({ api, entries: [open()] });
     const table = await findTable();
     expect(within(table).queryByRole("columnheader", { name: /Views/ })).not.toBeInTheDocument();
     await openView();
-    expect(screen.getByRole("menuitemradio", { name: "Compact" })).toBeChecked();
+    expect(screen.getByRole("menuitemradio", { name: "Comfortable" })).toBeChecked();
   });
 
-  it("opens compact until someone picks otherwise, and then keeps their choice", async () => {
-    const first = renderApp({ api: postServer(), entries: [open()] });
+  it("opens compact until someone picks otherwise, and then the account keeps their choice", async () => {
+    const api = postServer();
+    const first = renderApp({ api, entries: [open()] });
     const table = await findTable();
     await openView();
     expect(screen.getByRole("menuitemradio", { name: "Compact" })).toBeChecked();
@@ -398,20 +415,43 @@ describe("display preferences", () => {
     expect(cell()).toHaveClass("py-3");
     // Choosing keeps the menu open, so a column can be ticked in the same visit.
     expect(screen.getByRole("menu")).toBeInTheDocument();
+    await waitFor(() => expect(api.account.patches).toEqual([{ density: "comfortable" }]));
     first.unmount();
 
-    renderApp({ api: postServer(), entries: [open()] });
+    renderApp({ api, entries: [open()] });
     await findTable();
     await openView();
     expect(screen.getByRole("menuitemradio", { name: "Comfortable" })).toBeChecked();
   });
 
+  it("a column the list no longer has is not sent back: the server would refuse it, and the whole change with it", async () => {
+    const api = postServer();
+    api.account.prefs = { ...api.account.prefs, hidden_columns: { post: ["views", "renamed_long_ago"] } };
+    renderApp({ api, entries: [open()] });
+    await findTable();
+    await openView();
+    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Status" }));
+    await waitFor(() => expect(api.account.patches).toEqual([{ hidden_columns: { post: ["views", "status"] } }]));
+  });
+
   it("never lets the last column be hidden", async () => {
-    window.localStorage.setItem("umbral-admin:table:post", JSON.stringify({ hidden: ["status", "views", "author", "published_at"], density: "comfortable" }));
-    renderApp({ api: postServer(), entries: [open()] });
+    const api = postServer();
+    api.account.prefs = { ...api.account.prefs, hidden_columns: { post: ["status", "views", "author", "published_at"] } };
+    renderApp({ api, entries: [open()] });
     await findTable();
     await openView();
     expect(await screen.findByRole("menuitemcheckbox", { name: "Title" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("a refused save puts the list back as it was, and says why", async () => {
+    const api = postServer();
+    api.account.refuseWith(() => envelope(422, "validation_failed", "Some fields need attention.", { fields: { "hidden_columns.post": ["Unknown column `views`."] } }));
+    renderApp({ api, entries: [open()] });
+    const table = await findTable();
+    await openView();
+    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Views" }));
+    expect(await screen.findByText("Could not save that setting: Unknown column `views`.")).toBeInTheDocument();
+    await waitFor(() => expect(within(table).getByRole("columnheader", { name: /Views/, hidden: true })).toBeInTheDocument());
   });
 });
 

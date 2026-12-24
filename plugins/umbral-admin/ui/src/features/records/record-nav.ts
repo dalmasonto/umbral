@@ -9,4 +9,6 @@ export interface RecordNav {
   toCreate: () => void;
   /** Leave the record: close the Sheet, or go back to the model's list from the full page. */
   close: () => void;
+  /** Leave the record because it no longer exists (it was deleted): the same as `close`, and the list behind the Sheet is told which record went. */
+  deleted: (id: string) => void;
 }

@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { body } from "@/__tests__/fixtures";
 import { json, renderApp, signedInServer } from "@/__tests__/harness";
 import type { WidgetData } from "@/lib/api-types";
+import { formatDate } from "@/lib/format";
 
 vi.mock("react-apexcharts", () => ({
   default: (props: { type: string; series: unknown; options: unknown }) => (
@@ -22,9 +23,10 @@ type Key = (typeof KEYS)[number];
 const data = (key: Key) => body<WidgetData>(`dashboard.widget_${key}`);
 const entry = (key: Key) => ({ key, title: data(key).title, kind: data(key).kind, default_span: { cols: 4, rows: 1 }, span: { cols: 4, rows: 1 }, filters: [], section: null });
 
-function dashboard() {
+/** The dashboard serving each fixture as it is, except the widgets in `served`, which are answered with those payloads instead. */
+function dashboard(served: Partial<Record<Key, WidgetData>> = {}) {
   const handlers: Record<string, () => Response> = { "GET /staff/api/dashboard/catalog": () => json(200, KEYS.map(entry)) };
-  for (const key of KEYS) handlers[`GET /staff/api/dashboard/widgets/${key}/data`] = () => json(200, data(key));
+  for (const key of KEYS) handlers[`GET /staff/api/dashboard/widgets/${key}/data`] = () => json(200, served[key] ?? data(key));
   return signedInServer(handlers);
 }
 /** The tile once its data has arrived: the region is there at once, with a skeleton in it until the answer comes. */
@@ -109,18 +111,27 @@ describe("the default section's widgets, on the server's real payloads", () => {
     expect(feed.queryByRole("link", { name: ada!.object })).not.toBeInTheDocument();
   });
 
-  it("a table's columns are laid out by the kind the server gave each: a text column is cut, a date keeps its whole width and is shown as the server wrote it", async () => {
-    renderApp({ api: dashboard() });
+  it("a table's columns are laid out by the kind the server gave each: a text column is cut, a date holding a moment reads relative and keeps its whole width", async () => {
+    const served = data("table_label");
+    const payload = served.payload as unknown as { columns: Array<{ label: string; kind: string }>; rows: Array<{ username: string; joined: string }>; view_all_label: string; view_all_url: string };
+    // The server writes a `date` cell as an RFC 3339 instant; the contract harness records any instant as `<timestamp>` so the fixture does not change
+    // with the clock. A moment that is not a moment would not be read as one, so the screen is served a real one, three hours old, in its place.
+    expect(payload.rows[0]!.joined).toBe("<timestamp>");
+    const instant = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+    payload.rows[0] = { ...payload.rows[0]!, joined: instant };
+    renderApp({ api: dashboard({ table_label: served }) });
     const table = await tile("table_label");
-    const payload = data("table_label").payload as unknown as { columns: Array<{ label: string; kind: string }>; rows: Array<{ username: string; joined: string }>; view_all_label: string; view_all_url: string };
     expect(payload.columns.map((column) => column.kind)).toEqual(["text", "date"]);
     expect(table.getByRole("columnheader", { name: "User" })).toHaveAttribute("data-kind", "text");
     expect(table.getByRole("columnheader", { name: "Joined" })).toHaveAttribute("data-kind", "date");
     const row = payload.rows[0]!;
     expect(table.getByText(row.username)).toHaveClass("line-clamp-1", "break-all", "min-w-16");
-    const joined = table.getByText(row.joined);
+    const joined = table.getByText("3 hours ago");
+    expect(joined.tagName).toBe("TIME");
+    expect(joined).toHaveAttribute("datetime", instant);
+    expect(joined).toHaveAttribute("title", formatDate(new Date(instant), "datetime"));
     expect(joined.closest("td")).toHaveClass("w-px", "whitespace-nowrap");
-    // A date is as the server wrote it and is not right aligned (only a number or an amount is).
+    // A date is left aligned (only a number or an amount is right aligned).
     expect(joined.closest("td")).not.toHaveClass("text-right");
     expect(table.getByRole("link", { name: payload.view_all_label })).toHaveAttribute("href", payload.view_all_url);
   });
