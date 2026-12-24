@@ -7,6 +7,7 @@ import type { ModelSchema, RecordDoc, SchemaField } from "@/lib/api-types";
 import { paths } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { inProse } from "@/lib/text";
+import { columnOverride } from "@/features/models/column-overrides";
 
 /** Everything on a record the viewer can see, in declared order: the key is the record's name, not a field. */
 export function previewFields(schema: ModelSchema, doc: RecordDoc): SchemaField[] {
@@ -34,7 +35,9 @@ export function RecordPreview({ schema, doc, onViewHistory }: { schema: ModelSch
             <div key={field.name} className={cn("min-w-0", wide && "sm:col-span-2")}>
               <dt className="text-muted-foreground">{field.label}</dt>
               <dd className="mt-0.5 min-w-0 text-foreground">
-                <Display field={field} value={field.kind === "m2m" ? doc.m2m[field.name] : doc.record[field.name]} badges={schema.badges[field.name]} />
+                {columnOverride(schema.table, field.name, doc.record[field.name]) ?? (
+                  <Display field={field} value={field.kind === "m2m" ? doc.m2m[field.name] : doc.record[field.name]} badges={schema.badges[field.name]} />
+                )}
               </dd>
             </div>
           );

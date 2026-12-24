@@ -319,4 +319,20 @@ describe("editing inline rows", () => {
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Close" }));
     expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
   });
+
+  it("Keep editing, and Escape, put the focus back on the Close that asked (FC1)", async () => {
+    renderApp({ api: server(), entries: edit });
+    await userEvent.type(await screen.findByLabelText("Phone, Contact 1"), "5");
+    const close = () => within(screen.getByRole("dialog")).getByRole("button", { name: "Close" });
+    await userEvent.click(close());
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(close()).toHaveFocus());
+
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("alertdialog");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(close()).toHaveFocus());
+  });
 });

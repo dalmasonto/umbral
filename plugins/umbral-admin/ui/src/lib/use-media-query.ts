@@ -13,5 +13,8 @@ export function useMediaQuery(query: string): boolean {
   );
 }
 
+/** The design's `sm` breakpoint: at and above it the pager shows page numbers, below it only "Page 1 of 8" between Previous and Next. */
+export const SM_UP = "(min-width: 640px)";
+
 /** The design's `md` breakpoint: at and above it a list is a table, below it each row is a card. */
 export const MD_UP = "(min-width: 768px)";

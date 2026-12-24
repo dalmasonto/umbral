@@ -13,6 +13,7 @@ import type { ModelAction } from "@/lib/api-types";
 import { cn } from "@/lib/utils";
 import { countOf, defaultWording } from "@/features/models/actions";
 import type { BulkTarget } from "@/features/models/selection";
+import { useFocusReturn } from "@/components/use-focus-return";
 
 export interface PendingAction {
   action: ModelAction;
@@ -47,9 +48,10 @@ export function ConfirmActionDialog({
   onConfirm: () => void;
 }) {
   const destructive = pending?.action.variant === "danger";
+  const returnFocus = useFocusReturn();
   return (
     <AlertDialog open={pending !== null} onOpenChange={(open) => !open && onCancel()}>
-      <AlertDialogContent>
+      <AlertDialogContent {...returnFocus}>
         {pending && (
           <>
             <AlertDialogHeader>
