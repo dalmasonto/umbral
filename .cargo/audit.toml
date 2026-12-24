@@ -29,4 +29,24 @@ ignore = [
     # which pins `curve25519-dalek ^4`; the >=5.1.0 fix cannot resolve until
     # `crypto_box` ships a stable release on curve25519-dalek 5.
     "RUSTSEC-2026-0620",
+
+    # lru 0.16.4 — `LruCache::pop()` is not panic-safe (unsound, informational;
+    # fixed in lru >=0.18.2). Pulled only by `async-graphql 7.2.1` (the latest
+    # release), which requires `lru ^0.16.2`, so no lock bump can reach the fix.
+    # The unsoundness needs unwinding plus `catch_unwind` plus a key type whose
+    # `Drop` panics. umbral builds no `lru::LruCache`: umbral-graphql's DataLoaders
+    # use `DataLoader::new` (the `NoCache` default) and it mounts no Apollo
+    # persisted-queries extension, async-graphql's only other user of the type
+    # (String keys, whose drop cannot panic). Drop when async-graphql moves to
+    # lru >=0.18.2.
+    "RUSTSEC-2026-0253",
+
+    # chrono and chrono-tz — "unmaintained" notices (2026-09-14), not
+    # vulnerabilities; all versions are affected and there is no patched release.
+    # chrono is the date/time type of the ORM and of sqlx's feature surface, so
+    # replacing it (the advisory suggests jiff or time) is a breaking redesign,
+    # not a dependency bump. Re-review when a maintained fork or a replacement
+    # decision lands.
+    "RUSTSEC-2026-0543",
+    "RUSTSEC-2026-0555",
 ]
