@@ -286,7 +286,7 @@ describe("what the server says about a file", () => {
     renderApp({ api, entries: create });
     await screen.findAllByText("No file");
     const row = rowOf(/^Agreement/);
-    expect(within(row).getByText("PDF or PNG, up to 10 MB. Drop one here or choose it.")).toBeInTheDocument();
+    expect(within(row).getByText("PDF or PNG, up to 10 MB. Drop one here, choose it, or paste a link.")).toBeInTheDocument();
     expect(row).toHaveClass("border-dashed");
 
     await userEvent.type(screen.getByLabelText(/^Title/), "x");

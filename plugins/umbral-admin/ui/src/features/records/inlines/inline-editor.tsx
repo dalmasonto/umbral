@@ -4,6 +4,7 @@ import { TextLink } from "@/components/entity-link";
 import { Button } from "@/components/ui/button";
 import { describedByFor, errorId } from "@/features/records/fields/field-shell";
 import { rendererFor } from "@/features/records/fields/registry";
+import { InlineCell } from "@/features/records/inlines/inline-cell";
 import { blankRow, editableInlineColumns, inlineColumns, type InlineErrors, type InlineRow } from "@/features/records/inlines/inline-state";
 import type { FormValue } from "@/features/records/field-codecs";
 import type { InlineSpec } from "@/lib/api-types";
@@ -95,7 +96,7 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId 
               return [
                 <tr key={row.key} className="border-t border-border align-top">
                   {columns.map((field) => {
-                    const { Edit, Display } = rendererFor(field);
+                    const { Edit } = rendererFor(field);
                     const id = `${uid}-${row.key}-${field.name}`;
                     const cellErrors = rowErrors?.byField[field.name] ?? [];
                     return (
@@ -124,7 +125,7 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId 
                           </>
                         ) : (
                           <span className="block px-1 py-1.5">
-                            <Display field={field} value={row.raw[field.name]} badges={undefined} />
+                            <InlineCell field={field} value={row.raw[field.name]} />
                           </span>
                         )}
                       </td>

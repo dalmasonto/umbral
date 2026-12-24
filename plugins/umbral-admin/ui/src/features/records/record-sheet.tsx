@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { useFocusReturn } from "@/components/use-focus-return";
+import { keepsEscape } from "@/components/keeps-escape";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import type { RecordNav } from "@/features/records/record-nav";
 import { RecordSurface } from "@/features/records/record-surface";
@@ -34,7 +35,7 @@ export function RecordSheet({ schema, state }: { schema: ModelSchema; state: She
 
   return (
     <Sheet open onOpenChange={(open) => !open && nav.close()}>
-      <SheetContent side="right" showCloseButton={false} className="w-full gap-0 p-0 sm:max-w-none md:w-[60vw] md:max-w-5xl" {...focusReturn}>
+      <SheetContent side="right" showCloseButton={false} className="w-full gap-0 p-0 sm:max-w-none md:w-[60vw] md:max-w-5xl" onEscapeKeyDown={(event) => keepsEscape(event) && event.preventDefault()} {...focusReturn}>
         <RecordSurface
           schema={schema}
           mode={state.mode}

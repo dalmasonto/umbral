@@ -1,5 +1,5 @@
 import { EntityLink, TextLink } from "@/components/entity-link";
-import { rendererFor } from "@/features/records/fields/registry";
+import { InlineCell } from "@/features/records/inlines/inline-cell";
 import { inlineColumns } from "@/features/records/inlines/inline-state";
 import type { InlineSpec } from "@/lib/api-types";
 import { paths } from "@/lib/links";
@@ -34,14 +34,11 @@ export function InlinePreview({ spec, parentId }: { spec: InlineSpec; parentId: 
                     </EntityLink>
                   </td>
                 )}
-                {rest.map((field) => {
-                  const { Display } = rendererFor(field);
-                  return (
-                    <td key={field.name} className="px-3 py-2">
-                      <Display field={field} value={row[field.name]} badges={undefined} />
-                    </td>
-                  );
-                })}
+                {rest.map((field) => (
+                  <td key={field.name} className="px-3 py-2">
+                    <InlineCell field={field} value={row[field.name]} />
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>

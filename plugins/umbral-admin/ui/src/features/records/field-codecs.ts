@@ -1,5 +1,6 @@
-import type { FileDescriptor, RecordRef, SchemaField } from "@/lib/api-types";
+import type { FileDescriptor, FileValue, RecordRef, SchemaField } from "@/lib/api-types";
 import { parseTemporal } from "@/lib/format";
+import { isFileLink, isInvalidFile } from "@/lib/file-value";
 import { isRecordRef } from "@/lib/record-ref";
 
 /**
@@ -11,22 +12,31 @@ import { isRecordRef } from "@/lib/record-ref";
 
 /**
  * A file chosen in the form and not sent yet (it goes with the record, on Save). `replaces` is what the field held
- * before it was chosen, so "Remove" on the chosen file puts that back. `problem` is why it cannot be saved, worked out
- * when it was chosen (too large, the wrong type), or null.
+ * before it was chosen (a stored file, a link, or a value that was neither), so "Remove" on the chosen file puts that
+ * back. `problem` is why it cannot be saved, worked out when it was chosen (too large, the wrong type), or null.
  */
 export interface PickedFile {
   picked: File;
-  replaces: FileDescriptor | null;
+  replaces: FileValue | null;
   problem: string | null;
 }
 
-/** A stored file the person removed. It stays on the record until Save; Undo puts `removed` back. */
+/** A stored file, a link or a value that is neither, which the person removed. It stays on the record until Save; Undo puts `removed` back. */
 export interface RemovedFile {
-  removed: FileDescriptor;
+  removed: FileValue;
+}
+
+/**
+ * A link given in the form and not saved yet (it goes with the record, on Save, like a chosen file). `link` is the text exactly as typed: the
+ * record keeps it as it is. `replaces` is what the field held before, so removing the given link puts that back.
+ */
+export interface GivenLink {
+  link: string;
+  replaces: FileValue | null;
 }
 
 /** A field's value as the form holds it. */
-export type FormValue = string | boolean | null | RecordRef | RecordRef[] | Array<string | number | boolean> | FileDescriptor | PickedFile | RemovedFile;
+export type FormValue = string | boolean | null | RecordRef | RecordRef[] | Array<string | number | boolean> | FileValue | PickedFile | RemovedFile | GivenLink;
 
 export const isPickedFile = (value: unknown): value is PickedFile =>
   typeof value === "object" && value !== null && (value as PickedFile).picked instanceof File;
@@ -34,9 +44,17 @@ export const isPickedFile = (value: unknown): value is PickedFile =>
 export const isRemovedFile = (value: unknown): value is RemovedFile =>
   typeof value === "object" && value !== null && !isPickedFile(value) && typeof (value as RemovedFile).removed === "object" && (value as RemovedFile).removed !== null;
 
+export const isGivenLink = (value: unknown): value is GivenLink =>
+  typeof value === "object" && value !== null && !isPickedFile(value) && typeof (value as GivenLink).link === "string";
+
 /** A stored file, as the server describes it. */
 export const isStoredFile = (value: unknown): value is FileDescriptor =>
   typeof value === "object" && value !== null && typeof (value as FileDescriptor).key === "string" && typeof (value as FileDescriptor).filename === "string" && typeof (value as FileDescriptor).url === "string";
+
+export { isFileLink, isInvalidFile };
+
+/** What identifies a value a file column held, so "the same one" does not depend on the object it arrived in. */
+const fileIdentity = (value: FileValue): string => (isFileLink(value) ? `link:${value.url}` : isInvalidFile(value) ? `invalid:${value.value}` : `file:${(value as FileDescriptor).key}`);
 
 /**
  * `value: undefined` means "leave this field out of the request" (an empty field the server should default).
@@ -80,7 +98,8 @@ export function toFormValue(field: SchemaField, api: unknown, m2m?: RecordRef[])
       return api === null || api === undefined ? "" : JSON.stringify(api, null, 2);
     case "file":
     case "image":
-      return api !== null && typeof api === "object" ? (api as FileDescriptor) : null;
+      // A stored file, a link, or a value that is neither: each is what the server sent, kept as it came.
+      return api !== null && typeof api === "object" ? (api as FileValue) : null;
     case "password":
       // Write-only: there is never a value to load, whatever the record happens to hold under the name.
       return "";
@@ -137,7 +156,10 @@ export function toApiValue(field: SchemaField, form: FormValue | undefined): Con
     case "image":
       // A chosen file travels as its own part of the request; a removed one is `null` in the body, which the server
       // reads as "clear it". A stored file that was not touched is left out, so it is never rewritten.
+      // A link given is the plain string in the body, in place of a file part; the record keeps it as typed. Anything else untouched (a stored
+      // file, a link, a value that is neither) is left out, so it is never rewritten: saving without touching the field leaves the value alone.
       if (isPickedFile(form)) return { ok: true, value: undefined, file: form.picked };
+      if (isGivenLink(form)) return { ok: true, value: form.link };
       if (isRemovedFile(form)) return { ok: true, value: null };
       return { ok: true, value: undefined };
     case "password":
@@ -153,8 +175,11 @@ export function toApiValue(field: SchemaField, form: FormValue | undefined): Con
 export function sameFormValue(a: FormValue | undefined, b: FormValue | undefined): boolean {
   if (a === b) return true;
   if (isPickedFile(a) || isPickedFile(b)) return isPickedFile(a) && isPickedFile(b) && a.picked === b.picked;
-  if (isRemovedFile(a) || isRemovedFile(b)) return isRemovedFile(a) && isRemovedFile(b) && a.removed.key === b.removed.key;
+  if (isGivenLink(a) || isGivenLink(b)) return isGivenLink(a) && isGivenLink(b) && a.link === b.link;
+  if (isRemovedFile(a) || isRemovedFile(b)) return isRemovedFile(a) && isRemovedFile(b) && fileIdentity(a.removed) === fileIdentity(b.removed);
   if (isStoredFile(a) && isStoredFile(b)) return a.key === b.key;
+  if (isFileLink(a) && isFileLink(b)) return a.url === b.url;
+  if (isInvalidFile(a) && isInvalidFile(b)) return a.value === b.value;
   if (Array.isArray(a) && Array.isArray(b)) {
     return a.length === b.length && a.every((item, i) => sameFormValue(item as FormValue, b[i] as FormValue));
   }

@@ -11,6 +11,7 @@ import { StoredPicture } from "@/components/stored-picture";
 import { Truncated } from "@/components/truncated";
 import { Badge } from "@/components/ui/badge";
 import type { BadgeSpec, FileDescriptor, ListColumn, SchemaField } from "@/lib/api-types";
+import { isFileLink, isInvalidFile } from "@/lib/file-value";
 import { isRecordRef } from "@/lib/record-ref";
 import { formatBytes, formatDate, formatNumber, formatRelative, parseTemporal, type FormatOptions } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -88,6 +89,25 @@ function Chips({ items, render }: { items: unknown[]; render: (item: unknown) =>
 }
 
 function File({ value }: { value: unknown }) {
+  // A link is the site's name (`host`, as the server read it) with the outside mark, with the whole link in its title: no room in a cell for the rest,
+  // and in an image column too, because the admin loads nothing from other sites, so a link is never a thumbnail. It opens in a new tab and the other
+  // site is not told which page the click came from.
+  if (isFileLink(value)) {
+    return (
+      <a href={value.url} target="_blank" rel="noopener noreferrer" title={value.url} className="inline-flex items-center gap-1 text-foreground underline-offset-4 hover:underline">
+        {value.host}
+        <Icon name="external-link" className="size-3 shrink-0 text-muted-foreground" />
+      </a>
+    );
+  }
+  // Neither a file nor a link (a value written while the column was plain text): its own text, muted and cut, never a link, whatever it looks like.
+  if (isInvalidFile(value)) {
+    return (
+      <span className="block max-w-[28ch] truncate text-muted-foreground" title={`${value.value}. Not a valid file or link.`}>
+        {value.value}
+      </span>
+    );
+  }
   if (!isFileDescriptor(value)) return <Truncated text={String(value)} />;
   const title = value.size === null ? value.filename : `${value.filename} (${formatBytes(value.size)})`;
   // An image is its thumbnail, 24px; any other file is its name as a link. Both open the file in a new tab.
