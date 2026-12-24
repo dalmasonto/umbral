@@ -572,7 +572,31 @@ const HISTORY_TIMES_ONE_LINE = `(() => {
     const tall = time.getBoundingClientRect().height;
     const line = parseFloat(getComputedStyle(time).fontSize) * 2;
     return tall > line ? [JSON.stringify(time.textContent) + " wraps: " + Math.round(tall) + "px tall"] : [];
-  });
+  }).concat((() => {
+    const starts = times.map((time) => time.nextElementSibling?.getBoundingClientRect().left ?? -1);
+    return Math.max(...starts) - Math.min(...starts) > 1 ? ["the names start at different places: " + starts.map((x) => Math.round(x)).join(", ") + "px"] : [];
+  })());
+})()`;
+
+/**
+ * An inline's editor on a phone (IN4): a text box keeps 144px and a number box 80px, the table scrolls inside its own box (which is positioned, so the labels
+ * only a screen reader sees stay inside it), and the page does not scroll sideways. A text box was 41px ("Front view" read "Fr").
+ */
+const INLINE_INPUTS_KEEP_WIDTH = `(() => {
+  const table = [...document.querySelectorAll("[role=dialog] table")].find((t) => t.querySelector("caption")?.textContent === "CFolder files");
+  if (!table) return ["the inline's table was not found in the sheet"];
+  const problems = [];
+  const inputs = [...table.querySelectorAll("input")].filter((input) => input.type === "text" || input.type === "number");
+  if (inputs.length === 0) problems.push("no text or number box in the inline's rows");
+  for (const input of inputs) {
+    const wide = input.getBoundingClientRect().width;
+    const least = input.type === "number" ? 80 : 144;
+    if (wide < least - 1) problems.push("a " + input.type + " box is " + Math.round(wide) + "px wide, " + least + "px is the least (" + JSON.stringify(input.getAttribute("aria-label") ?? input.id) + ")");
+  }
+  const box = table.parentElement;
+  if (getComputedStyle(box).position !== "relative") problems.push("the table's scroll box is not positioned: its screen-reader labels would sit outside it");
+  if (box.scrollWidth <= box.clientWidth) problems.push("the table fits without scrolling at 390px: the screen no longer shows the case this check is for");
+  return problems;
 })()`;
 
 const SCREENS = [
@@ -613,6 +637,12 @@ const SCREENS = [
   { name: "a record's history times stay on one line (HS2)", path: "/admin/app/models/cpost?record=2&mode=history", steps: [wait(2800)], checks: [HISTORY_TIMES_ONE_LINE] },
   { name: "values that are neither a file nor a link", path: "/admin/app/models/cprofile?record=3&mode=edit", steps: [wait(2800)], checks: [INVALID_VALUE_IS_TEXT] },
   { name: "Paste a link opens the box with the focus", path: "/admin/app/models/cprofile?record=2&mode=edit", steps: [wait(2800), realClickText("Replace"), wait(700), realClickText("Paste a link"), wait(700)], checks: [LINK_BOX_OPEN] },
+  // The sheet is 461px wide in a 768px window: too narrow for the name beside four controls, though the window is not a phone's.
+  { name: "the record sheet's header at 768px (SH1, the sheet's own width)", path: "/admin/app/models/cpost?record=2", viewport: [768, 900], steps: [wait(2800)], checks: [SHEET_TITLE_NOT_CUT] },
+  // `cpost` record 3 carries an inline (the contract's `cfolderfile`: a caption, a file) with a number column added, edited on a phone.
+  // The pager of a list with several pages (rows per page, then the page buttons) did not wrap: 427px of content in a 380px window at 390px.
+  { name: "a list's pager on a phone", path: "/admin/app/models/cpost", viewport: [390, 900], steps: [wait(2500)], checks: [PAGE_NO_SIDEWAYS] },
+  { name: "an inline's inputs on a phone (IN4)", path: "/admin/app/models/cpost?record=3&mode=edit", viewport: [390, 900], steps: [wait(2800)], checks: [PAGE_NO_SIDEWAYS, INLINE_INPUTS_KEEP_WIDTH] },
   { name: "Escape in the link box keeps the sheet open", path: "/admin/app/models/cprofile?record=2&mode=edit", steps: [wait(2800), realClickText("Replace"), wait(700), realClickText("Paste a link"), wait(700), realKey("Escape"), wait(700)], checks: [LINK_BOX_ESCAPE] },
   { name: "file row, an image chosen", path: "/admin/app/models/cprofile?record=1", steps: [wait(3000), clickText("Edit"), wait(1500), chooseFile("input[type=file]"), wait(2000)], checks: [FILE_PICK_DRAWN, STORED_PICTURE_FAILED] },
 ];
@@ -668,6 +698,13 @@ function serve(dist) {
       if (api === "/models/cpost/2") {
         const doc = fixture("record.detail");
         return json(res, 200, { ...doc, label: "Mechanical Dev Keyboard", record: { ...doc.record, id: 2 } });
+      if (api === "/models/cpost/3") {
+        const doc = fixture("record.detail");
+        const inline = fixture("record.inline_files").inlines[0];
+        const caption = inline.fields.find((field) => field.name === "caption");
+        const position = { ...caption, name: "position", label: "Position", kind: "number", type: "integer", max_length: null, required: false };
+        return json(res, 200, { ...doc, label: "Post 03", record: { ...doc.record, id: 3 }, inlines: [{ ...inline, fields: [...inline.fields, position], rows: inline.rows.map((row, i) => ({ ...row, position: i + 1 })) }] });
+      }
       }
       if (api === "/models/cpost/2/history") {
         const history = fixture("history");

@@ -49,7 +49,7 @@ export function Pager({
       <p className="text-muted-foreground" aria-live="polite">
         Showing {formatNumber(from)}–{formatNumber(to)} of {formatNumber(total)}
       </p>
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <label className="flex items-center gap-2 text-muted-foreground">
           Rows per page
           <Select value={String(pageSize)} onValueChange={(value) => onPageSize(Number(value))}>

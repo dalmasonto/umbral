@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useRef } from "react";
 import { Icon } from "@/components/icon";
 import { TextLink } from "@/components/entity-link";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,7 @@ import { InlineCell } from "@/features/records/inlines/inline-cell";
 import { NEEDS_ATTENTION } from "@/features/records/focus-attention";
 import { blankRow, canAddInlineRows, editableInlineColumns, inlineColumns, requiredFileColumns, undrawnFieldErrors, type InlineErrors, type InlineRow } from "@/features/records/inlines/inline-state";
 import type { FormValue } from "@/features/records/field-codecs";
-import type { InlineSpec } from "@/lib/api-types";
+import type { FieldKind, InlineSpec } from "@/lib/api-types";
 import { paths } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { inProse } from "@/lib/text";
@@ -25,6 +25,12 @@ interface Props {
   parentLabel: string;
 }
 
+/**
+ * The least a cell may be squeezed to: a text box keeps 144px and a number box 80px (the cell's 8px padding on both sides is the other 16), so on a phone the table scrolls inside its box rather than
+ * leaving "Front view" as "Fr" (every other column kept its width and the text box took what was left, 41px).
+ */
+const MIN_WIDTH: Partial<Record<FieldKind, string>> = { text: "min-w-40", textarea: "min-w-40", number: "min-w-24" };
+
 /** What a new row of this inline needs and cannot be given here: "a picture" when every such column is an image, else "a file". */
 function needsLine(spec: InlineSpec): string {
   return requiredFileColumns(spec).every((field) => field.kind === "image") ? "a picture" : "a file";
@@ -37,6 +43,7 @@ function needsLine(spec: InlineSpec): string {
  */
 export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId, parentLabel }: Props) {
   const uid = useId();
+  const box = useRef<HTMLDivElement>(null);
   const columns = inlineColumns(spec);
   // A saved row edits what an update may change; a new row is a create, where a `noedit` column is an input too.
   const editableOnSaved = new Set(editableInlineColumns(spec, "edit").map((field) => field.name));
@@ -44,6 +51,8 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId,
   const visible = rows.filter((row) => !(row.id === null && row.deleted));
   const canRemoveSaved = spec.can_delete && spec.perms.delete;
   const setRow = (key: string, patch: Partial<InlineRow>) => onChange(rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+  /** Focus a control of a row once the row has been redrawn: a microtask runs after React has drawn it (the pressed button is gone with the row's old controls). */
+  const focusLater = (attribute: string, key: string) => queueMicrotask(() => [...(box.current?.querySelectorAll<HTMLElement>(`[${attribute}]`) ?? [])].find((element) => element.getAttribute(attribute) === key)?.focus());
   const setValue = (key: string, name: string, value: FormValue) =>
     onChange(rows.map((row) => (row.key === key ? { ...row, values: { ...row.values, [name]: value } } : row)));
 
@@ -60,7 +69,8 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId,
         )}
       </div>
 
-      <div className="overflow-x-auto rounded-md border border-border">
+      {/* `relative`: the labels that only a screen reader sees are absolutely placed, and without a positioned box they sit outside this scroll box and widen the page. */}
+      <div ref={box} className="relative overflow-x-auto rounded-md border border-border">
         <table className="w-full text-left text-sm">
           <caption className="sr-only">{spec.label}</caption>
           <thead className="bg-muted/40 text-xs font-medium text-muted-foreground">
@@ -99,7 +109,18 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId,
                       {name} will be removed when you save.
                     </td>
                     <td className="px-2 py-1.5">
-                      <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => setRow(row.key, { deleted: false })}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={disabled}
+                        data-inline-undo={row.key}
+                        onClick={() => {
+                          setRow(row.key, { deleted: false });
+                          // Back to the row it was: the focus goes to that row's Remove, as Remove gave it to Undo.
+                          focusLater("data-inline-remove", row.key);
+                        }}
+                      >
                         Undo
                       </Button>
                     </td>
@@ -113,7 +134,7 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId,
                     const id = `${uid}-${row.key}-${field.name}`;
                     const cellErrors = rowErrors?.byField[field.name] ?? [];
                     return (
-                      <td key={field.name} className="px-2 py-1.5" {...(hasInput(field) && cellErrors.length > 0 && { [NEEDS_ATTENTION]: "" })}>
+                      <td key={field.name} className={cn("px-2 py-1.5", MIN_WIDTH[field.kind])} {...(hasInput(field) && cellErrors.length > 0 && { [NEEDS_ATTENTION]: "" })}>
                         {hasInput(field) ? (
                           <>
                             <label htmlFor={id} className="sr-only">
@@ -154,7 +175,12 @@ export function InlineEditor({ spec, rows, onChange, errors, disabled, parentId,
                         disabled={disabled}
                         aria-label={`Remove ${name}`}
                         title="Remove"
-                        onClick={() => setRow(row.key, { deleted: true })}
+                        data-inline-remove={row.key}
+                        onClick={() => {
+                          setRow(row.key, { deleted: true });
+                          // The row turns into its "will be removed" line, and this button goes with it: Undo takes the focus.
+                          focusLater("data-inline-undo", row.key);
+                        }}
                       >
                         <Icon name="trash-2" className="size-3.5" />
                       </Button>

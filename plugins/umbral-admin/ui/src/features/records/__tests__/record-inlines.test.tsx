@@ -146,6 +146,22 @@ describe("editing inline rows", () => {
     expect(await patches(api)[0]!.json()).toEqual({ inlines: { contact: [{ id: 9, _delete: true }, { name: "Carol", phone: null }] } });
   });
 
+  it("Remove hands the focus to that row's Undo and Undo hands it back to that row's Remove: never to the sheet (IN5)", async () => {
+    renderApp({ api: server(), entries: edit });
+    await screen.findByLabelText("Name, Contact 1");
+    await userEvent.click(screen.getByRole("button", { name: "Remove Contact 2" }));
+    // Contact 2 is the row removed, and its Undo is the one that takes the focus.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Undo" })).toHaveFocus());
+    expect(screen.getByRole("button", { name: "Undo" }).closest("tr")).toHaveTextContent("Contact 2 will be removed when you save.");
+
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Remove Contact 2" })).toHaveFocus());
+    // The keyboard does the same on the first row.
+    screen.getByRole("button", { name: "Remove Contact 1" }).focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Undo" })[0]).toHaveFocus());
+  });
+
   it("puts the server's error on the cell it names, and on the row when it is about the row", async () => {
     const api = server({
       patch: () =>
