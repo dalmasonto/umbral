@@ -525,6 +525,22 @@ describe("the System screens on the server's real answers", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("a table with no screen says its own sentence: the server's `target_note`, each beside its own name, and no model carries one", async () => {
+    const plugins = body<{ plugins: Array<{ name: string; title: string; models: Array<{ table: string; label: string; target?: string; target_note?: string }> }> }>("system.plugins").plugins;
+    const withNone = plugins.find((plugin) => plugin.models.filter((model) => model.target === "none").length >= 2)!;
+    const none = withNone.models.filter((model) => model.target === "none");
+    // The fixture is only worth reading if two tables with no screen say different things.
+    expect(new Set(none.map((model) => model.target_note)).size).toBe(none.length);
+    renderApp({ api: system(), entries: [`/staff/app/system/plugins?plugin=${withNone.name}`] });
+    const models = (await screen.findByRole("heading", { name: /^Models/ })).closest("section")!;
+    for (const model of none) {
+      const item = within(models).getByText(model.label).closest("li")!;
+      expect(within(item).queryByRole("link")).not.toBeInTheDocument();
+      expect(within(item).getByText(model.target_note!)).toBeInTheDocument();
+      for (const other of none.filter((o) => o !== model)) expect(within(item).queryByText(other.target_note!)).not.toBeInTheDocument();
+    }
+  });
+
   it("Databases shows the database the server reports, its version as the server wrote it, and its pool", async () => {
     renderApp({ api: system(), entries: ["/staff/app/system/databases"] });
     const database = body<{ databases: Array<{ alias: string; version: string; backend: string }> }>("system.databases").databases[0]!;

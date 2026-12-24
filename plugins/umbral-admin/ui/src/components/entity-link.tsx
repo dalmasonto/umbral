@@ -33,13 +33,15 @@ export function EntityLink({ to, deleted = false, className, children, ...props 
     );
   }
   // A model the server lists but gives no screen (`target: "none"`): its name in the same ink and weight as its
-  // neighbours, no underline, and a caption saying where its content lives so the missing link is not a puzzle.
+  // neighbours, no underline, and the server's own sentence (`target_note`) saying where its content lives, so the missing link
+  // is not a puzzle. The sentence is each table's own (the History for the audit table, the account's settings for preferences),
+  // so it is never written here; with none given, no caption is drawn rather than a guessed one.
   // Plain text, not a disabled link: the table is real, it just has no page.
   if (to.kind === "model" && to.target === "none") {
     return (
       <>
         <span className={className}>{children}</span>
-        <span className="ml-2 text-xs text-muted-foreground">Read through each record's History.</span>
+        {to.note && <span className="ml-2 text-xs text-muted-foreground">{to.note}</span>}
       </>
     );
   }

@@ -85,6 +85,27 @@ const recordId = either(str, num);
 const page = obj<{ page: number; page_size: number; total: number; total_pages: number }>({ page: num, page_size: num, total: num, total_pages: num });
 const target = members<ModelTarget>({ model: true, audit: true, none: true });
 
+/**
+ * `note` is present exactly when `tag` is `"none"`, and then it is a sentence: a table with no screen says where its content lives, and no other
+ * table carries a note (a server that forgets one, or sends one beside "model", is a problem).
+ */
+const notedWhenNone =
+  (tag: string, note: string): Check =>
+  (value, path, out) => {
+    const record = value as Record<string, unknown>;
+    if (typeof record !== "object" || record === null) return;
+    const none = record[tag] === "none";
+    if (none && !(note in record)) out.push(`${path}.${note}: missing (${tag} is "none", so the SPA has nothing to say about where its content lives)`);
+    if (!none && note in record) out.push(`${path}.${note}: present beside ${tag} ${JSON.stringify(record[tag] ?? null)}: only a "none" table has one`);
+    if (note in record && !(typeof record[note] === "string" && /\S.*\.$/.test(record[note] as string))) out.push(`${path}.${note}: expected a sentence ending in a full stop, got ${JSON.stringify(record[note])}`);
+  };
+/** Both checks, in order. */
+const allOf =
+  (...checks: Check[]): Check =>
+  (value, path, out) => {
+    for (const check of checks) check(value, path, out);
+  };
+
 // ---- the error envelope (every non-2xx answer) ---------------------------------------------------------------
 
 /** `{ error: { code, message, fields?, non_field?, login_url?, csrf? } }`. */
@@ -486,7 +507,10 @@ export { nul };
 
 // ---- the audit log -------------------------------------------------------------------------------------------
 
-const modelRefOf = obj<{ table: string; label: string; target?: ModelTarget }>({ table: str, label: str, target }, ["target"]);
+const modelRefOf = allOf(
+  obj<{ table: string; label: string; target?: ModelTarget; target_note?: string }>({ table: str, label: str, target, target_note: str }, ["target", "target_note"]),
+  notedWhenNone("target", "target_note"),
+);
 const auditRecord = obj<AuditRow["record"]>({ table: str, id: recordId, label: nullable(str), exists: nullable(bool), target }, ["target"]);
 
 const auditRowShape = {
@@ -529,7 +553,12 @@ export const systemPlugins: Check = obj<PluginsPayload>({
       title: str,
       order: num,
       depends_on: arr(str),
-      models: arr(obj<{ table: string; label: string; target?: ModelTarget }>({ table: str, label: str, target }, ["target"])),
+      models: arr(
+        allOf(
+          obj<{ table: string; label: string; target?: ModelTarget; target_note?: string }>({ table: str, label: str, target, target_note: str }, ["target", "target_note"]),
+          notedWhenNone("target", "target_note"),
+        ),
+      ),
       commands: arr(obj<{ name: string; about: string }>({ name: str, about: str })),
       migrations: nullable(obj<{ counts: MigrationCounts; entries: Array<{ name: string; status: MigrationStatus }> }>({ counts: migrationCounts, entries: migrationEntries })),
     }),
@@ -562,21 +591,30 @@ export const systemDatabases: Check = obj<DatabasesPayload>({
 
 export const schemaGraph: Check = obj<SchemaGraph>({
   nodes: arr(
-    obj<SchemaGraph["nodes"][number]>({ table: str, label: str, plugin: str, database: str, view: bool, primary_key: str, target }, ["target"]),
+    allOf(
+      obj<SchemaGraph["nodes"][number]>({ table: str, label: str, plugin: str, database: str, view: bool, primary_key: str, target, target_note: str }, ["target", "target_note"]),
+      notedWhenNone("target", "target_note"),
+    ),
   ),
   edges: arr(
-    obj<SchemaGraph["edges"][number]>(
-      {
-        from: str,
-        from_target: target,
-        field: str,
-        to: str,
-        to_target: target,
-        kind: lit("fk", "o2o", "m2m"),
-        nullable: nullable(bool),
-        on_delete: nullable(lit("no_action", "cascade", "restrict", "set_null")),
-      },
-      ["from_target", "to_target"],
+    allOf(
+      obj<SchemaGraph["edges"][number]>(
+        {
+          from: str,
+          from_target: target,
+          from_target_note: str,
+          field: str,
+          to: str,
+          to_target: target,
+          to_target_note: str,
+          kind: lit("fk", "o2o", "m2m"),
+          nullable: nullable(bool),
+          on_delete: nullable(lit("no_action", "cascade", "restrict", "set_null")),
+        },
+        ["from_target", "from_target_note", "to_target", "to_target_note"],
+      ),
+      notedWhenNone("from_target", "from_target_note"),
+      notedWhenNone("to_target", "to_target_note"),
     ),
   ),
 });
@@ -611,16 +649,20 @@ export const schemaModel: Check = obj<SchemaModel>({
 
 export const schemaViews: Check = obj<SchemaViews>({
   views: arr(
+    allOf(
     obj<SchemaViews["views"][number]>({
       table: str,
       target,
+      target_note: str,
       label: str,
       plugin: str,
       database: str,
       materialized: bool,
       definition: str,
       fields: arr(obj<{ name: string; type: string; nullable: boolean }>({ name: str, type: str, nullable: bool })),
-    }, ["target"]),
+    }, ["target", "target_note"]),
+    notedWhenNone("target", "target_note"),
+    ),
   ),
 });
 
