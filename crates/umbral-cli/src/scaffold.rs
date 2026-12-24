@@ -105,6 +105,8 @@ pub const RESERVED_PLUGIN_COMMAND_NAMES: &[&str] = &[
     "gen-client",
     "migrate_schemas",
     "prune-media",
+    "prune-tokens",
+    "resetforeignpasswords",
     "startauthentication",
     "startpagination",
     "startpermission",
@@ -3003,7 +3005,13 @@ mod tests {
     fn startcommand_rejects_a_builtin_plugin_command_name() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let root = project(&tmp);
-        for taken in ["createsuperuser", "tasks-worker", "prune-media"] {
+        for taken in [
+            "createsuperuser",
+            "tasks-worker",
+            "prune-media",
+            "prune-tokens",
+            "resetforeignpasswords",
+        ] {
             assert!(
                 matches!(
                     scaffold_command(taken, &CommandTarget::Root, &root),
