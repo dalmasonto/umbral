@@ -539,7 +539,7 @@ async fn validate_rows(w: &Work<'_, '_>, plan: &mut WritePlan) -> Result<(), Api
         // the file it has by omitting the column), but a NEW row has no file to keep: one that
         // leaves a required file column empty is refused on that column, by name, here, rather
         // than failing in the write as one anonymous "validation error".
-        if false && row.intent == Intent::Insert {
+        if row.intent == Intent::Insert {
             let readonly = w.r.readonly(WriteMode::Create);
             for col in &child.fields {
                 if required_file(col)
