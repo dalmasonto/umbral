@@ -454,11 +454,7 @@ Conventions (same as gaps7): `[ ]` = open. Numbers are stable identifiers; never
 
     *(src: Builder, gaps8 #115 close-out, 2026-12-24)*
 
-122. [ ] **[LOW] umbral-core (orm) — on the JSON write path a number sent as a string skips the `min` / `max` check, so a bound is enforced only by the database's CHECK, with no field named**
-    - Where: `orm/validation.rs::validate_numeric_bounds` reads only JSON numbers (`value.as_f64()`); `{"qty": "11"}` on a column declared `max = 10` passes it and fails at the database as `CheckViolation { constraint: None }`, while `{"qty": 11}` gets the field error "Must be at most 10". Seen while writing `crates/umbral-core/tests/form_write_validators.rs` (the form path types a numeric field before the check, so it does name the field).
-    - Close when: the bound check reads a numeric string on a numeric column the way the coercion will (or runs after coercion), and a test sends the bound-breaking value both as a number and as a string and gets the same field error.
-
-    *(src: Builder, gaps8 #115 close-out, 2026-12-24)*
+122. [x] **[LOW] umbral-core (orm) — on the JSON write path a number sent as a string skips the `min` / `max` check, so a bound is enforced only by the database's CHECK, with no field named** — archived in `planning/archive/gaps8-done.md` (2026-12-24)
 
 123. [x] **[HIGH] umbral-storage — the filesystem backend joined a stored key to its root unchecked, so with file cleanup on, deleting a record or replacing its file deleted any file the server could delete** — archived in `planning/archive/gaps8-done.md` (2026-12-24)
 
