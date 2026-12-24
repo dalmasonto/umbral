@@ -2088,7 +2088,7 @@ impl<'a> DynQuerySet<'a> {
         // only when the form carries such a link.
         if matches!(write, FormWrite::Update) {
             let stored = if v::links_need_stored_rows(self.meta, checked) {
-                Some(match tx.as_deref_mut() {
+                Some(match tx {
                     Some(tx) => {
                         audit_snapshot_in_tx(self.meta, &self.live_where_clauses(), tx).await?
                     }
@@ -2097,7 +2097,11 @@ impl<'a> DynQuerySet<'a> {
             } else {
                 None
             };
-            value_errors.extend(v::validate_file_links(self.meta, checked, stored.as_deref()));
+            value_errors.extend(v::validate_file_links(
+                self.meta,
+                checked,
+                stored.as_deref(),
+            ));
         }
         // As on the JSON path: a field the checks above already named keeps
         // their message; a value that only fails to parse reports that.

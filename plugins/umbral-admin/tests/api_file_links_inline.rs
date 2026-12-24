@@ -527,11 +527,7 @@ async fn an_inline_column_that_turned_links_off_takes_its_stored_link_echoed_as_
     assert_eq!(saved.status.as_u16(), 200, "body: {}", saved.raw);
     assert_eq!(
         doc(id).await,
-        Some((
-            "held, renamed".to_string(),
-            None,
-            Some(held.to_string())
-        )),
+        Some(("held, renamed".to_string(), None, Some(held.to_string()))),
         "the stored link echoed as text is unchanged"
     );
 

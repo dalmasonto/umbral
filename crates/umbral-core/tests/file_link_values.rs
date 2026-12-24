@@ -578,7 +578,11 @@ async fn a_form_update_judges_a_link_for_a_no_link_column_like_a_json_update() {
     // Transaction: the same two answers.
     let mut tx = umbral::db::begin().await.expect("begin");
     which()
-        .update_form_in_tx(&mut tx, &form(&[("name", "renamed in tx"), ("cover", held)]), &[])
+        .update_form_in_tx(
+            &mut tx,
+            &form(&[("name", "renamed in tx"), ("cover", held)]),
+            &[],
+        )
         .await
         .expect("the stored link, sent back unchanged, is accepted in a transaction");
     let refused = which()
