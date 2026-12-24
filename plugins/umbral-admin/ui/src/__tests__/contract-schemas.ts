@@ -486,6 +486,7 @@ export const systemPlugins: Check = obj<PluginsPayload>({
   plugins: arr(
     obj<PluginInfo>({
       name: str,
+      title: str,
       order: num,
       depends_on: arr(str),
       models: arr(obj<{ table: string; label: string; target?: ModelTarget }>({ table: str, label: str, target }, ["target"])),

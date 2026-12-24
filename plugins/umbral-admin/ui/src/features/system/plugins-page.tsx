@@ -1,11 +1,10 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { EntityLink } from "@/components/entity-link";
 import { Icon } from "@/components/icon";
 import { QueryBoundary } from "@/components/query-boundary";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePlugins } from "@/features/system/api";
-import { useNav } from "@/app/nav";
 import type { MigrationStatus, PluginInfo } from "@/lib/api-types";
 import { cn } from "@/lib/utils";
 
@@ -167,11 +166,8 @@ function ordinal(n: number): string {
  */
 export function PluginsPage() {
   const query = usePlugins();
-  const nav = useNav();
   const [search, setSearch] = useSearchParams();
   const [filter, setFilter] = useState("");
-  const labels = useMemo(() => new Map((nav.data?.apps ?? []).map((app) => [app.plugin, app.label])), [nav.data]);
-  const labelOf = (name: string) => labels.get(name) ?? humanize(name);
   const term = filter.trim().toLowerCase();
 
   return (
@@ -183,6 +179,11 @@ export function PluginsPage() {
 
       <QueryBoundary query={query} isEmpty={(data) => data.plugins.length === 0} empty={<p className="text-sm text-muted-foreground">No plugins are loaded.</p>}>
         {(data) => {
+          // A plugin is named by the registry's own title (`PluginInfo.title`: "REST", "OAuth", "Row-level security"), which is sent for EVERY
+          // plugin: the sidebar's labels exist only for plugins that own a model, and a title derived from the key spells "Rest" and "Oauth".
+          // A name the registry does not list (a dependency that was never registered) is shown as the key it was given.
+          const titles = new Map(data.plugins.map((plugin) => [plugin.name, plugin.title]));
+          const labelOf = (name: string) => titles.get(name) ?? name;
           const shown = data.plugins.filter((plugin) => !term || plugin.name.toLowerCase().includes(term) || labelOf(plugin.name).toLowerCase().includes(term));
           // The one the address names, else the first: the detail pane is never an empty box with an instruction in it.
           const selected = data.plugins.find((plugin) => plugin.name === search.get("plugin")) ?? data.plugins[0];
