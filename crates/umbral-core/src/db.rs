@@ -194,27 +194,21 @@ pub struct PoolStats {
 /// The idle count to report, from sqlx's raw idle counter and the pool size that was
 /// read just before it.
 ///
-/// sqlx keeps the idle queue and its idle counter in two steps. In sqlx 0.8.6
-/// (`pool/inner.rs`) a connection that is returned is pushed to the queue (line 205)
-/// and only then counted (line 213), while a task that pops it counts it out at once
-/// (line 193). A read between those steps sees the counter one below zero, which as a
-/// `usize` is `usize::MAX`. Reported through `u32::try_from(..).unwrap_or(u32::MAX)` that
-/// was `4294967295` idle connections out of 5 (gaps8 #94). sqlx fixed it in 0.9.1
-/// (PR #4289: count before pushing, and `saturating_sub` when popping).
-///
 /// `size` is a separate atomic read before the counter, so even on a fixed sqlx the
 /// counter can be one higher than the `size` it is paired with, when a connection is
-/// opened and returned between the two reads.
+/// opened and returned between the two reads. A pool cannot have more idle connections
+/// than open ones, so the count is capped at `size`; a count too large for a `u32` is
+/// capped the same way and is never turned into `u32::MAX`. No `as` cast is involved.
 ///
-/// A counter that went below zero is reported as no idle connections, the nearest true
-/// answer to a read taken one step before a push was counted; any other count is capped
-/// at `size`, because a pool cannot have more idle connections than open ones. The
-/// threshold is half the range of a `usize`, far above any real count, so no cast is
-/// needed to tell the two cases apart.
+/// History (gaps8 #94): sqlx 0.8.6 (`pool/inner.rs`) pushed a returned connection to the
+/// queue (line 205) and only then counted it (line 213), while a task that popped it
+/// counted it out at once (line 193), so a read between the two steps saw the counter
+/// one below zero, which as a `usize` is `usize::MAX`: `stats()` once reported
+/// `4294967295` idle connections out of 5. This function used to report such a read as
+/// no idle connections. sqlx 0.9.1 (PR #4289) counts before pushing and uses
+/// `saturating_sub` when popping, so that read cannot happen any more and the branch
+/// went with the upgrade.
 fn settled_idle(raw_idle: usize, size: u32) -> u32 {
-    if raw_idle > usize::MAX / 2 {
-        return 0;
-    }
     u32::try_from(raw_idle).map_or(size, |idle| idle.min(size))
 }
 
@@ -835,8 +829,8 @@ pub fn connect_postgres_lazy(url: &str) -> Result<PgPool, sqlx::Error> {
 /// Apply the current task's `RouteContext` Postgres session variables (GUCs)
 /// to a connection, resetting only umbral-owned GUCs that a prior request set
 /// and this request does not re-set. Called from both `after_connect` (fresh
-/// connections) and `before_acquire` (reused pooled connections) — sqlx 0.8
-/// skips `before_acquire` on newly opened connections (gaps8 #6 / A1).
+/// connections) and `before_acquire` (reused pooled connections) — sqlx 0.8 and 0.9
+/// skip `before_acquire` on newly opened connections (gaps8 #6 / A1).
 async fn apply_session_vars(conn: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
     let ctx = route_context::current();
     let vars = ctx.session_vars();
@@ -885,7 +879,7 @@ fn pg_pool_options() -> sqlx::postgres::PgPoolOptions {
         .test_before_acquire(cfg.test_before_acquire)
         // audit_2 C2/R2 + gaps8 #6 / A1 — apply request-scoped Postgres GUCs
         // on both newly opened (`after_connect`) and reused (`before_acquire`)
-        // connections; sqlx 0.8 skips `before_acquire` on new connections.
+        // connections; sqlx 0.8 and 0.9 skip `before_acquire` on new connections.
         .after_connect(|conn, _meta| Box::pin(async move { apply_session_vars(conn).await }))
         .before_acquire(|conn, _meta| {
             Box::pin(async move {
@@ -902,10 +896,11 @@ fn pg_pool_options() -> sqlx::postgres::PgPoolOptions {
 /// The `Option` goes to sqlx AS IT IS. sqlx's own defaults are `Some(10 min)` and
 /// `Some(30 min)`, so a `None` that is not passed on (the operator's `0` or empty
 /// `UMBRAL_DB_*_SECS`) leaves the reaper running with those defaults: the pool the operator
-/// believed they had turned off. `None` is also what sqlx 0.8.6 needs to start no
-/// maintenance task at all (`pool/inner.rs`, `spawn_maintenance_tasks`: both `None` with
-/// `min_connections == 0` spawns nothing), which is the workaround for the idle-counter
-/// underflow that sqlx fixed in 0.9.1.
+/// believed they had turned off. `None` is also what makes sqlx start no maintenance
+/// task at all (`pool/inner.rs`, `spawn_maintenance_tasks`: both `None` with
+/// `min_connections == 0` spawns nothing, on 0.8.6 and on 0.9.1). On 0.8.6 that was also
+/// the only way to avoid the idle-counter underflow (gaps8 #94); sqlx 0.9.1 fixed it, so
+/// that is no longer a reason to switch recycling off.
 fn apply_recycling<DB: sqlx::Database>(
     opts: sqlx::pool::PoolOptions<DB>,
     cfg: &PoolConfig,
@@ -1566,18 +1561,6 @@ mod tests {
     }
 
     #[test]
-    fn a_wrapped_idle_counter_reports_no_idle_connections() {
-        // The value behind `api_system::databases_report_each_registered_database`
-        // failing once: sqlx 0.8.6 had counted a connection out before counting it in,
-        // so the counter read `usize::MAX` and `stats()` said 4294967295 idle of 5.
-        assert_eq!(settled_idle(usize::MAX, 5), 0);
-        // Two such steps in flight read the same.
-        assert_eq!(settled_idle(usize::MAX - 1, 5), 0);
-        // The threshold itself: one past half the range of a usize is a wrapped counter.
-        assert_eq!(settled_idle(usize::MAX / 2 + 1, 5), 0);
-    }
-
-    #[test]
     fn an_idle_count_within_the_size_is_reported_as_it_is() {
         for idle in 0..=5_u32 {
             assert_eq!(settled_idle(usize::try_from(idle).unwrap(), 5), idle);
@@ -1589,8 +1572,8 @@ mod tests {
         // `size` and the idle counter are read one after the other: a connection opened
         // and returned in between makes the counter one higher than that size.
         assert_eq!(settled_idle(6, 5), 5);
-        // A count too large for a u32, but not wrapped, is capped the same way and is
-        // not turned into `u32::MAX`.
+        // A count too large for a u32 is capped the same way and is not turned into
+        // `u32::MAX`.
         assert_eq!(settled_idle(usize::MAX / 2, 5), 5);
     }
 }
