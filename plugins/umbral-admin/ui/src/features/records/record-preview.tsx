@@ -72,7 +72,7 @@ export function RecordPreview({ schema, doc, onViewHistory }: { schema: ModelSch
       )}
 
       {/* What was done to this record, newest first: read through the record's own History, which needs only `view`. */}
-      {doc.perms.view && <HistoryBlock table={schema.table} id={String(doc.record[doc.pk])} onViewAll={onViewHistory} />}
+      {doc.perms.view && <HistoryBlock table={schema.table} id={String(doc.record[doc.pk])} audited={schema.audited} onViewAll={onViewHistory} />}
     </div>
   );
 }

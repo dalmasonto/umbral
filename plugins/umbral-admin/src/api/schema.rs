@@ -113,10 +113,13 @@ pub(crate) async fn schema(
         "table": meta.table,
         "plugin": cx.plugin,
         "label": label,
-        "label_singular": labels::display_words(&meta.display),
+        "label_singular": state.registry.label_singular_for(meta),
         "icon": icon,
         "pk": pk.name,
         "soft_delete": meta.soft_delete,
+        // Whether the model is `#[umbral(audited)]`: only then does the audit log hold
+        // entries for it, so a client offers "Open in audit log" for it and no other.
+        "audited": meta.audited,
         // Whether a search can find anything: a model with no searchable column
         // refuses a `search`, so a client leaves the search box out.
         "searchable": !crate::rows::effective_search_fields_owned(cfg, meta).is_empty(),
@@ -212,6 +215,9 @@ pub(super) fn field_json(
         "type": sql_type_name(col.ty),
         "kind": kind,
         "widget": col.widget,
+        // A file or image field takes an `https://` link as well as an upload unless
+        // the model says `#[umbral(nolink)]`; no other field takes one.
+        "takes_link": uploads::is_file_column(col) && !col.nolink,
         "nullable": col.nullable,
         "readonly": is_readonly,
         "readonly_on_create": is_readonly_on_create,
@@ -240,6 +246,7 @@ fn m2m_field_json(rel: &M2MRelation, filters: &[String]) -> Value {
         "type": "m2m",
         "kind": "m2m",
         "widget": null,
+        "takes_link": false,
         "nullable": true,
         "readonly": false,
         "readonly_on_create": false,

@@ -39,6 +39,16 @@ struct BdListed {
     title: String,
 }
 
+/// Its own table for the toast test: `BdPlain`'s test reads the whole table back, so a second
+/// test seeding and deleting there at the same time would change what that one sees.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[umbral(table = "bdtoast")]
+struct BdToast {
+    id: i64,
+    #[umbral(string)]
+    title: String,
+}
+
 struct Fixture {
     router: axum::Router,
     staff: Browser,
@@ -58,10 +68,12 @@ async fn boot() -> &'static Fixture {
             .plugin(
                 AdminPlugin::default()
                     .register(AdminModel::new("bdplain"))
+                    .register(AdminModel::new("bdtoast"))
                     .register(AdminModel::new("bdlisted").actions(vec![Action::delete_selected()])),
             )
             .model::<BdPlain>()
             .model::<BdListed>()
+            .model::<BdToast>()
             .build()
             .expect("App::build");
         umbral::migrate::create_tables_for_tests()
@@ -145,6 +157,35 @@ async fn the_built_in_delete_removes_the_selected_rows_and_only_those() {
         remaining("bdplain").await,
         vec![ids[1]],
         "the two selected rows are gone and the third stays"
+    );
+}
+
+#[tokio::test]
+async fn the_delete_toast_names_what_was_deleted_in_the_models_own_words() {
+    let ids = seed("bdtoast", &["solo", "pair a", "pair b"]).await;
+
+    // One row: "the <thing>".
+    let one = run_delete("bdtoast", &[ids[0]]).await;
+    assert_eq!(one.status.as_u16(), 200, "body: {}", one.raw);
+    assert_eq!(
+        one.body["result"]["message"], "Deleted the bd toast.",
+        "{}",
+        one.raw
+    );
+    assert_eq!(one.body["result"]["level"], "success", "{}", one.raw);
+
+    // Several: the count and the plural, the nouns the confirm dialog uses.
+    let two = run_delete("bdtoast", &[ids[1], ids[2]]).await;
+    assert_eq!(two.status.as_u16(), 200, "body: {}", two.raw);
+    assert_eq!(
+        two.body["result"]["message"], "Deleted 2 bd toasts.",
+        "{}",
+        two.raw
+    );
+    assert!(
+        !two.raw.contains("record(s)"),
+        "the old count-of-records wording is gone: {}",
+        two.raw
     );
 }
 

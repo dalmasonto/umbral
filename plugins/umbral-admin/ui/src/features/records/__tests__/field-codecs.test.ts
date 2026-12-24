@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { schemaField } from "@/__tests__/harness";
 import type { FieldKind, RecordRef, SchemaField } from "@/lib/api-types";
-import { emptyFormValue, sameFormValue, toApiValue, toFormValue } from "@/features/records/field-codecs";
+import { emptyFormValue, isGivenLink, sameFormValue, toApiValue, toFormValue } from "@/features/records/field-codecs";
+import type { FileDescriptor, FileInvalid, FileLink } from "@/lib/api-types";
 
 const field = (kind: FieldKind, extra: Partial<SchemaField> = {}) => schemaField("f", "text", kind, extra);
 const ok = (value: unknown) => ({ ok: true, value });
@@ -116,6 +117,59 @@ describe("json", () => {
 describe("files", () => {
   it("are shown but never rewritten by a save", () => {
     expect(toApiValue(field("file"), null)).toEqual(ok(undefined));
+  });
+});
+
+describe("a link in a file or image field", () => {
+  const link: FileLink = { kind: "link", url: "https://files.club.example/agreements/a.pdf", host: "files.club.example" };
+  const invalid: FileInvalid = { kind: "invalid", value: "/static/old.png" };
+  const stored: FileDescriptor = { key: "uploads/ada.png", filename: "ada.png", size: 1, mime: "image/png", preview_kind: "image", url: "/media/ada.png", thumbnail_url: null, language: null, width: null, height: null };
+
+  it("is read as the server sent it, a stored file, a link or a value that is neither, for a file and an image alike", () => {
+    for (const kind of ["file", "image"] as const) {
+      expect(toFormValue(field(kind), link)).toBe(link);
+      expect(toFormValue(field(kind), invalid)).toBe(invalid);
+      expect(toFormValue(field(kind), stored)).toBe(stored);
+      expect(toFormValue(field(kind), null)).toBeNull();
+    }
+  });
+
+  it("a link given is the plain string in the body, in place of a file part: the record keeps it as typed", () => {
+    expect(toApiValue(field("file"), { link: "https://files.club.example/a.pdf", replaces: null })).toEqual(ok("https://files.club.example/a.pdf"));
+    expect(toApiValue(field("image"), { link: "https://cdn.club.example/p.png", replaces: stored })).toEqual(ok("https://cdn.club.example/p.png"));
+  });
+
+  it("a saved link, a value that is neither and a stored file are left out of a save: untouched means unchanged", () => {
+    expect(toApiValue(field("file"), link)).toEqual(ok(undefined));
+    expect(toApiValue(field("file"), invalid)).toEqual(ok(undefined));
+    expect(toApiValue(field("file"), stored)).toEqual(ok(undefined));
+  });
+
+  it("removing a link, or a value that is neither, clears it: null in the body", () => {
+    expect(toApiValue(field("file"), { removed: link })).toEqual(ok(null));
+    expect(toApiValue(field("file"), { removed: invalid })).toEqual(ok(null));
+  });
+
+  it("is told apart from a chosen file and from a removed one", () => {
+    const given = { link: "https://x.example/a", replaces: null };
+    expect(isGivenLink(given)).toBe(true);
+    expect(isGivenLink(link)).toBe(false);
+    expect(isGivenLink({ removed: link })).toBe(false);
+    expect(isGivenLink(null)).toBe(false);
+  });
+
+  it("is the same thing to the person when it is the same link, value or file, not the same object", () => {
+    expect(sameFormValue({ ...link }, link)).toBe(true);
+    expect(sameFormValue({ ...link, url: "https://other.example/x" }, link)).toBe(false);
+    expect(sameFormValue({ ...invalid }, invalid)).toBe(true);
+    expect(sameFormValue({ kind: "invalid", value: "/static/else.png" }, invalid)).toBe(false);
+    expect(sameFormValue({ link: "https://a.example/x", replaces: null }, { link: "https://a.example/x", replaces: stored })).toBe(true);
+    expect(sameFormValue({ link: "https://a.example/x", replaces: null }, { link: "https://a.example/y", replaces: null })).toBe(false);
+    expect(sameFormValue({ removed: link }, { removed: { ...link } })).toBe(true);
+    expect(sameFormValue({ removed: link }, { removed: invalid })).toBe(false);
+    // A link and a stored file are never the same value, nor is a link the same as one given for the same address that has not been saved.
+    expect(sameFormValue(link, stored)).toBe(false);
+    expect(sameFormValue(link, { link: link.url, replaces: link })).toBe(false);
   });
 });
 

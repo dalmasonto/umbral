@@ -45,10 +45,10 @@ use super::error::ApiError;
 use super::list::link_foreign_keys;
 use super::model::ModelCx;
 use super::records::{
-    NOEDIT_CHANGED, WritePlan, changed_noedit, dangling_foreign_keys, form_string,
-    is_rfc3339_instant, scalar_id, server_managed,
+    NO_LINK_TAKEN, NOEDIT_CHANGED, WritePlan, changed_noedit, dangling_foreign_keys, file_text,
+    form_string, is_rfc3339_instant, scalar_id, server_managed,
 };
-use super::{labels, schema};
+use super::{labels, schema, uploads};
 use crate::AdminState;
 use crate::config::{AdminConfig, InlineModel};
 use crate::discovery::{find_model, pk_column};
@@ -143,7 +143,7 @@ fn descriptor(state: &AdminState, r: &Resolved<'_>) -> Value {
         "model": child.table,
         "fk_field": r.inline.fk_field,
         "label": state.registry.label_for(child),
-        "label_singular": labels::display_words(&child.display),
+        "label_singular": state.registry.label_singular_for(child),
         "kind": r.inline.kind.as_str(),
         "extra": r.inline.extra,
         "can_delete": r.inline.can_delete,
@@ -211,6 +211,10 @@ async fn rows(
         })?;
     let truncated = rows.len() > ROW_CAP;
     rows.truncate(ROW_CAP);
+    // A file column is described the way it is on the record itself (a descriptor, a
+    // link, or an invalid value as stored), so the value a client sends back is the same
+    // shape it read and the write can tell it from a new one.
+    uploads::describe_in_place(&r.child, &mut rows, cx.user.id).await;
     // A foreign key inside a row is a link target, exactly as on the parent.
     for col in r
         .child
@@ -247,6 +251,9 @@ struct Row {
     /// The `noedit` columns an EXISTING row names, with what it says they are, to be compared
     /// with the stored row (gaps8 #104).
     noedit: Vec<(String, Value)>,
+    /// The links an EXISTING row gives a column that turned links off, to be compared with
+    /// the stored row: the link it already holds, sent back as text, is not a new link.
+    nolink: Vec<(String, Value)>,
 }
 
 struct Work<'r, 'c> {
@@ -396,6 +403,7 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
             intent: Intent::Delete,
             values: HashMap::new(),
             noedit: Vec::new(),
+            nolink: Vec::new(),
         });
     }
 
@@ -406,6 +414,7 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
     });
     let mut values = HashMap::new();
     let mut noedit: Vec<(String, Value)> = Vec::new();
+    let mut nolink: Vec<(String, Value)> = Vec::new();
     for (name, value) in map {
         if name == "id" || name == "_delete" {
             continue;
@@ -425,7 +434,15 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
         // row's value is a CHANGE is decided against the stored row (`validate_rows`). (A new
         // row is a create, where it is writable.)
         if id.is_some() && col.refuses_update() && name != &r.inline.fk_field {
-            noedit.push((name.clone(), value.clone()));
+            // A file column's echoed descriptor is not a value to judge, and a link a read
+            // returned is compared by its text, as it is on the record itself.
+            if uploads::is_file_column(col) {
+                if !uploads::is_echoed_descriptor(value) {
+                    noedit.push((name.clone(), uploads::stands_for(value).clone()));
+                }
+            } else {
+                noedit.push((name.clone(), value.clone()));
+            }
             continue;
         }
         // Echoed back by a client, never written: the key, the link back to
@@ -439,6 +456,30 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
         }
         if !r.columns.contains(name) {
             plan.reject(&field_key, "Unknown field.");
+            continue;
+        }
+        // A file column takes the same values here as on the record itself: a link,
+        // `null`, or the descriptor a read returned (unchanged). Never a bare key: the
+        // form path below refuses a malformed key and a bad link, but it takes any
+        // well-formed key, which would point this row at somebody else's stored file.
+        if uploads::is_file_column(col) {
+            match file_text(col, value) {
+                Ok(Some(text)) => {
+                    // A link for a column that turned links off: a new row takes none, and
+                    // an existing row takes only the link it already holds, which
+                    // `validate_rows` finds out from the stored row.
+                    if col.nolink && umbral::orm::FileField::looks_like_link(&text) {
+                        if id.is_none() {
+                            plan.reject(&field_key, NO_LINK_TAKEN);
+                            continue;
+                        }
+                        nolink.push((name.clone(), Value::String(text.clone())));
+                    }
+                    values.insert(name.clone(), text);
+                }
+                Ok(None) => {}
+                Err(message) => plan.reject(&field_key, &message),
+            }
             continue;
         }
         match form_string(col, value) {
@@ -458,6 +499,7 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
             intent: Intent::Insert,
             values,
             noedit: Vec::new(),
+            nolink: Vec::new(),
         }),
         Some(_) => Some(Row {
             index,
@@ -465,6 +507,7 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
             intent: Intent::Update,
             values,
             noedit,
+            nolink,
         }),
     }
 }
@@ -513,6 +556,21 @@ async fn validate_rows(w: &Work<'_, '_>, plan: &mut WritePlan) -> Result<(), Api
                 plan.reject(
                     &key(&child.table, row.index, Some(name.as_str())),
                     NOEDIT_CHANGED,
+                );
+            }
+            // A link a column that turned links off already holds, sent back as text, is not
+            // a new link; any other link is.
+            let links: Vec<(&Column, &Value)> = row
+                .nolink
+                .iter()
+                .filter_map(|(name, value)| {
+                    Some((child.fields.iter().find(|c| &c.name == name)?, value))
+                })
+                .collect();
+            for name in changed_noedit(child, child_pk, id, &links).await? {
+                plan.reject(
+                    &key(&child.table, row.index, Some(name.as_str())),
+                    NO_LINK_TAKEN,
                 );
             }
         }

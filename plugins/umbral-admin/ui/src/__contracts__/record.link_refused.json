@@ -1,0 +1,16 @@
+{
+  "body": {
+    "error": {
+      "code": "validation_failed",
+      "fields": {
+        "avatar": [
+          "The link must start with https://"
+        ]
+      },
+      "message": "Some fields need attention.",
+      "non_field": []
+    }
+  },
+  "request": "PATCH /admin/api/models/cprofile/2 (JSON: an avatar link that is not https)",
+  "status": 422
+}

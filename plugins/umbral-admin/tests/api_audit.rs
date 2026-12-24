@@ -1098,6 +1098,21 @@ async fn no_actor_is_decided_after_permission() {
 // cannot reach a response by ANY path.
 // ---------------------------------------------------------------------------
 
+/// The schema says whether a model is audited, so a client offers "Open in audit log" only
+/// for a model whose entries the audit log holds. `auditnote` is `#[umbral(audited)]`.
+#[tokio::test]
+async fn the_schema_says_whether_the_model_is_audited() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/models/auditnote/schema",
+        Some(&f.superuser),
+    )
+    .await;
+    assert_eq!(r.status.as_u16(), 200, "body: {}", r.raw);
+    assert_eq!(r.body["audited"], true, "{}", r.raw);
+}
+
 #[tokio::test]
 async fn the_audit_endpoint_serves_the_table_the_generic_routes_refuse() {
     let f = boot().await;
@@ -1233,6 +1248,35 @@ fn change_of<'a>(detail: &'a Value, field: &str) -> &'a Value {
         .iter()
         .find(|c| c["field"] == field)
         .unwrap_or_else(|| panic!("no change for `{field}` in {detail}"))
+}
+
+/// An event nobody tagged with a source has none to put in words: `source_label`
+/// is `null` beside a `null` source, never an empty string or a guess.
+#[tokio::test]
+async fn an_event_with_no_source_has_no_source_label_either() {
+    let f = boot().await;
+    let r = get(
+        &f.router,
+        "/admin/api/audit?model=auditshelf&row=1",
+        Some(&f.superuser),
+    )
+    .await;
+    let events = rows(&r);
+    assert!(!events.is_empty(), "{}", r.raw);
+    for event in events {
+        assert!(event["source"].is_null(), "{event}");
+        assert!(event["source_label"].is_null(), "{event}");
+        assert!(
+            event
+                .as_object()
+                .expect("object")
+                .contains_key("source_label"),
+            "the key is always there: {event}"
+        );
+    }
+    let one = detail(f, events[0]["id"].as_i64().expect("id"), &f.superuser).await;
+    assert!(one.body["source"].is_null(), "{}", one.raw);
+    assert!(one.body["source_label"].is_null(), "{}", one.raw);
 }
 
 #[tokio::test]

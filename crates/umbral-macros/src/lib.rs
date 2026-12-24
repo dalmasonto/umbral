@@ -112,7 +112,7 @@ use umbral_casing::to_snake_case;
 ///   `audited`, `internal`, `admin_create`, `view`, `materialized_view`,
 ///   `unique_together`, `indexes`, and `ordering`. Field-level attributes cover `primary_key`, `max_length`,
 ///   `index`, `unique`, `default`, `choices`, `on_delete`, `on_update`,
-///   `noform`, `noedit`, `privileged`, `private`, `secret`, `signal_skip`,
+///   `noform`, `noedit`, `nolink`, `privileged`, `private`, `secret`, `signal_skip`,
 ///   `auto_now`, `auto_now_add`, `auto_uuid`, `auto_user`, `auto_user_add`,
 ///   and more. Foreign derive attributes (`#[serde(...)]`, `#[sqlx(...)]`, …)
 ///   are ignored.
@@ -682,6 +682,9 @@ struct UmbralFieldAttr {
     /// shown read-only on the edit form afterwards (an account's `email` or
     /// `username`). See `Column::noedit`.
     noedit: bool,
+    /// `#[umbral(nolink)]` — a `FileField` / `ImageField` that takes an upload only:
+    /// a link written to it is refused. See `Column::nolink`.
+    nolink: bool,
     /// `#[umbral(primary_key)]` — explicitly nominate this field as the
     /// model's primary key. Used when the PK field isn't named `id`
     /// (the macro's historical convention). Example: a `Permission`
@@ -938,6 +941,7 @@ fn parse_umbral_field_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralFieldA
         secret: false,
         db_constraint: true,
         noedit: false,
+        nolink: false,
         primary_key: false,
         no_reverse: false,
         is_string_repr: false,
@@ -1063,6 +1067,9 @@ fn parse_umbral_field_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralFieldA
                 Ok(())
             } else if meta.path.is_ident("noedit") {
                 parsed.noedit = true;
+                Ok(())
+            } else if meta.path.is_ident("nolink") {
+                parsed.nolink = true;
                 Ok(())
             } else if meta.path.is_ident("primary_key") {
                 parsed.primary_key = true;
@@ -1290,7 +1297,7 @@ fn parse_umbral_field_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralFieldA
                      `geometry = \"...\"`, `geography = \"...\"`, `srid = N`, \
                      `precision = N`, `scale = M`, `flatten`, \
                      `noform`, `signal_skip`, `privileged`, `private`, `secret`, \
-                     `db_constraint = false`, `noedit`, \
+                     `db_constraint = false`, `noedit`, `nolink`, \
                      `primary_key`, `no_reverse`, \
                      `string` (or `string = true`), \
                      `list_display`, `search`, `list_filter`, `inline_edit`, `readonly`, \
@@ -1590,7 +1597,7 @@ fn parse_umbral_struct_attr(attrs: &[syn::Attribute]) -> syn::Result<UmbralStruc
                      `display = \"...\"`, `str = \"{field} …\"`, `icon = \"...\"`, `database = \"...\"`, `singleton`, `soft_delete`, `audited`, `internal`, `admin_create = false`, \
                      `view = \"SELECT ...\"`, `materialized_view = \"SELECT ...\"`, \
                      `unique_together = [[...]]`, `indexes = [[...]]`, `ordering = [\"-col\", \"col\"]` \
-                     (field-level attributes such as `max_length`, `index`, `default`, `choices`, `on_delete`, `noform`, `noedit` belong on individual fields)",
+                     (field-level attributes such as `max_length`, `index`, `default`, `choices`, `on_delete`, `noform`, `noedit`, `nolink` belong on individual fields)",
                 ))
             }
         })?;
@@ -2259,6 +2266,26 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
         } else {
             quote!(false)
         };
+        if field_attr.nolink
+            && !matches!(
+                kind,
+                FieldKind::FileField
+                    | FieldKind::NullableFileField
+                    | FieldKind::ImageField
+                    | FieldKind::NullableImageField
+            )
+        {
+            return Err(syn::Error::new_spanned(
+                field,
+                "#[umbral(nolink)] is only valid on a `FileField`, `ImageField` or an \
+                 `Option` of one: it refuses a link, and no other column takes one",
+            ));
+        }
+        let nolink_lit = if field_attr.nolink {
+            quote!(true)
+        } else {
+            quote!(false)
+        };
         let is_string_repr_lit = if field_attr.is_string_repr {
             quote!(true)
         } else {
@@ -2539,6 +2566,7 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
                 secret: #secret_lit,
                 db_constraint: #db_constraint_lit,
                 noedit: #noedit_lit,
+                nolink: #nolink_lit,
                 is_string_repr: #is_string_repr_lit,
                 max_length: #max_length_lit,
                 choices: #choices_tokens,

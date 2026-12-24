@@ -242,7 +242,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // static/css/shop.css via build.rs) instead of the CDN. The
         // wrapper.html template references /static/css/shop.css.
         // Self-hosted Inter woff2 files live alongside the CSS.
-        .plugin(StoragePlugin::new().static_files("/static", "./static"))
+        //
+        // The media side is what a file or image field stores into
+        // (`Product.thumbnail`, `Post.attachment`): without it the boot check
+        // refuses any model that declares one. Product pictures and post
+        // downloads are public storefront content, so the mount is public on
+        // purpose (`media_public` records that decision; it changes no serving).
+        .plugin(
+            StoragePlugin::new()
+                .static_files("/static", "./static")
+                .media("/media", "./media")
+                .media_public(),
+        )
         // CSRF + hardening headers across the whole app (gaps4 #41's
         // shorthand). `/api` is exempt because the REST surface
         // authenticates by token (no session cookie, so the double-submit

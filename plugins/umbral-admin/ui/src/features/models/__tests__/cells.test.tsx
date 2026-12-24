@@ -207,3 +207,44 @@ describe("files", () => {
     expect(picture.closest("a")).toHaveClass("size-6");
   });
 });
+
+describe("links and values that are neither, in a file or image column", () => {
+  const link = { kind: "link" as const, url: "https://files.club.example/agreements/agreement-mbr-01043.pdf", host: "files.club.example" };
+
+  it("a link is the site's name with the outside mark, opens in a new tab and tells the other site nothing, with the whole link on hover", () => {
+    cell({ value: link, column: col("file") });
+    const anchor = screen.getByRole("link", { name: "files.club.example" });
+    expect(anchor).toHaveAttribute("href", link.url);
+    expect(anchor).toHaveAttribute("target", "_blank");
+    expect(anchor.getAttribute("rel")).toContain("noopener");
+    expect(anchor.getAttribute("rel")).toContain("noreferrer");
+    expect(anchor).toHaveAttribute("title", link.url);
+    expect(anchor.querySelector("svg.lucide-external-link")).not.toBeNull();
+  });
+
+  it("is never a picture, in an image column too: the admin loads nothing from other sites", () => {
+    const { container } = cell({ value: { ...link, url: "https://cdn.club.example/members/amina.png", host: "cdn.club.example" }, column: col("image") });
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByRole("link", { name: "cdn.club.example" })).toHaveAttribute("href", "https://cdn.club.example/members/amina.png");
+  });
+
+  it("a value that is neither is its own text, muted and cut, and never a link, whatever it looks like", () => {
+    const { container } = cell({ value: { kind: "invalid", value: "/static/members/old/wanjiru-kamau.png" }, column: col("image") });
+    const text = screen.getByText("/static/members/old/wanjiru-kamau.png");
+    expect(text).toHaveClass("truncate", "text-muted-foreground");
+    expect(text).toHaveAttribute("title", "/static/members/old/wanjiru-kamau.png. Not a valid file or link.");
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(container.querySelector("img, a")).toBeNull();
+  });
+
+  it("an address-shaped value that is neither is still only text", () => {
+    cell({ value: { kind: "invalid", value: "http://img.example.com/hedy.png" }, column: col("file") });
+    expect(screen.getByText("http://img.example.com/hedy.png")).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("no value is the muted dash, as in any other cell", () => {
+    cell({ value: null, column: col("file") });
+    expect(screen.getByLabelText("No value")).toHaveTextContent("—");
+  });
+});
