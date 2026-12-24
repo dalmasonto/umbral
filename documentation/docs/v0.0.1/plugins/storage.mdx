@@ -640,6 +640,10 @@ This rides the `post_update:<table>` signal the ORM fires on UPDATE (carrying bo
 - **Only the changed key is removed.** Saving with the **same** key deletes nothing (the file wasn't replaced). A non-file-column update deletes nothing. An INSERT (`create`) deletes nothing.
 - **Per-row updates only.** `M::objects().save(row)` fires `post_update`; the filter-chain bulk `QuerySet::update_values()` fires only a bulk-PK signal, so it does **not** trigger replace-cleanup.
 
+### Rows left behind by earlier versions
+
+Before 0.0.14, deleting a record deleted its files but left their `media_file` rows, still saying `ready`. New deletes no longer do that; the old rows are removed with `prune-media`, a dry run that lists them and, with `--apply`, removes them. A row goes only when the backend says its file is absent, never when the backend merely fails to answer. See [`prune-media`](/docs/v0.0.1/cli/management-commands#prune-media---umbral-storage).
+
 ## Media configuration knobs
 
 | Method                          | Default | What it does                                                                      |
