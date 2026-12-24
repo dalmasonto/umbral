@@ -49,11 +49,6 @@ use crate::rows::effective_search_fields_owned;
 const DEFAULT_PAGE_SIZE: usize = 25;
 const MAX_PAGE_SIZE: usize = 200;
 
-/// Which of a set of primary keys still exist in a table, each with the label
-/// the record would show (when one can be derived). `None` when the lookup
-/// could not be made, so a caller can say "unknown" instead of guessing.
-type Existing = Option<HashMap<String, Option<String>>>;
-
 /// Mount the audit endpoints under `<base>/api/`.
 pub(crate) fn mount(router: Router<AdminState>, base: &str) -> Router<AdminState> {
     router
@@ -512,7 +507,7 @@ struct Context {
     /// `table -> (pk -> label)` for the records that still exist. `None` for a
     /// table whose lookup failed (existence is then reported as unknown, never
     /// guessed), and no entry for a model that no longer exists.
-    records: HashMap<String, Existing>,
+    records: HashMap<String, labels::RecordLabels>,
     /// `user id -> username` for the actors the viewer may name.
     actors: HashMap<String, Option<String>>,
 }
@@ -545,7 +540,7 @@ impl Context {
                 continue;
             }
             let ids: Vec<String> = ids.into_iter().collect();
-            records.insert(table, existing(meta, &ids).await);
+            records.insert(table, labels::existing_labels(meta, &ids).await);
         }
 
         // Actors are named only if the viewer may view users.
@@ -556,7 +551,9 @@ impl Context {
                 AdminPerms::for_viewer(reader.codenames.as_ref(), &plugin, user_table).can_view;
             if may_view_users && !actor_ids.is_empty() {
                 let ids: Vec<String> = actor_ids.into_iter().collect();
-                actors = existing(&user_meta, &ids).await.unwrap_or_default();
+                actors = labels::existing_labels(&user_meta, &ids)
+                    .await
+                    .unwrap_or_default();
             }
         }
 
@@ -571,34 +568,6 @@ impl Context {
             metas,
             records,
             actors,
-        }
-    }
-}
-
-/// `pk -> label` for those of `ids` that exist in `meta`'s table (a row whose
-/// label cannot be derived maps to `None`), or `None` when the lookup failed.
-async fn existing(meta: &ModelMeta, ids: &[String]) -> Existing {
-    let pk = pk_column(meta)?;
-    let found = DynQuerySet::for_meta(meta)
-        .filter_in_strings(&pk.name, ids)
-        .fetch_as_json()
-        .await;
-    match found {
-        Ok(rows) => Some(
-            rows.iter()
-                .filter_map(|row| {
-                    let key = row.get(&pk.name).and_then(labels::value_key)?;
-                    Some((key, labels::label_for_row(meta, row)))
-                })
-                .collect(),
-        ),
-        Err(e) => {
-            tracing::warn!(
-                table = %meta.table,
-                error = %e,
-                "umbral-admin: api audit: record lookup failed"
-            );
-            None
         }
     }
 }

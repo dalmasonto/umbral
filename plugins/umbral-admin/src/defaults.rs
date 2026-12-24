@@ -33,7 +33,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use chrono::{
+    DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, TimeZone, Utc,
+};
 use serde_json::{Value, json};
 use umbral::migrate::{MigrationStatus, ModelMeta};
 use umbral::orm::audit::AUDIT_TABLE;
@@ -470,7 +472,15 @@ pub fn models_by_plugin() -> DefaultWidget {
             WidgetKind::Bar,
             WidgetDataFn::new(|user| async move {
                 let models = viewable_models(&user).await;
-                let points = plugin_points(models.iter().map(|(owner, _)| owner.as_str()));
+                // A bar is labelled the way the plugins screen and the sidebar name the plugin: by
+                // its title ("Auth"), not its key ("auth").
+                let points = plugin_points(models.iter().map(|(owner, _)| owner.as_str()))
+                    .into_iter()
+                    .map(|point| ChartPoint {
+                        x: umbral::migrate::plugin_title(&point.x),
+                        ..point
+                    })
+                    .collect();
                 let mut bars = BarPayload {
                     series: vec![Series {
                         name: "models".to_string(),
@@ -877,7 +887,7 @@ async fn recent_signup_rows() -> Result<Vec<Value>, sqlx::Error> {
             json!({
                 "username": row.get("username").cloned().unwrap_or(Value::Null),
                 "email": row.get("email").cloned().unwrap_or(Value::Null),
-                "joined": display_instant(joined),
+                "joined": wire_instant(joined),
             })
         })
         .collect())
@@ -1007,6 +1017,8 @@ async fn recent_change_items(user: &AuthUser) -> Result<Vec<FeedItem>, String> {
         }
     }
 
+    let record_labels = record_labels(&rows).await;
+
     Ok(rows
         .iter()
         .map(|row| {
@@ -1026,12 +1038,49 @@ async fn recent_change_items(user: &AuthUser) -> Result<Vec<FeedItem>, String> {
             FeedItem {
                 actor,
                 verb: audit_verb(action),
-                object: format!("{table} #{pk}"),
+                object: match record_labels.get(&(table.to_string(), pk.to_string())) {
+                    Some(label) => format!("{table} {label}"),
+                    None => format!("{table} #{pk}"),
+                },
                 object_link: linkable.then(|| crate::urls::admin_model_url(table, Some(pk))),
                 at: field("at").to_string(),
             }
         })
         .collect())
+}
+
+/// `(table, pk) -> label` for the records the feed's events are about, so an event reads "created
+/// order CANCEL-005" and not "created order #17". It is the label the audit log shows, read the same
+/// way, one query per table.
+///
+/// A record has no entry, and the feed names it by its number, when it has no label to show, when
+/// the admin does not serve its table, or when the event is a delete: that row is gone, and a new
+/// row may since have taken its number, so a label found there would name the wrong record.
+async fn record_labels(rows: &[HashMap<String, String>]) -> HashMap<(String, String), String> {
+    let mut wanted: HashMap<&str, HashSet<String>> = HashMap::new();
+    for row in rows {
+        let field = |name: &str| row.get(name).map(String::as_str).unwrap_or("");
+        if field("action") != "delete" {
+            wanted
+                .entry(field("table_name"))
+                .or_default()
+                .insert(field("row_pk").to_string());
+        }
+    }
+    let mut found = HashMap::new();
+    for (table, ids) in wanted {
+        let Some((_, meta)) = find_model(table) else {
+            continue;
+        };
+        let ids: Vec<String> = ids.into_iter().collect();
+        let existing = crate::api::labels::existing_labels(&meta, &ids).await;
+        for (pk, label) in existing.into_iter().flatten() {
+            if let Some(label) = label {
+                found.insert((table.to_string(), pk), label);
+            }
+        }
+    }
+    found
 }
 
 // =========================================================================
@@ -1100,10 +1149,12 @@ fn parse_instants(rows: &[Value], column: &str) -> Vec<DateTime<Utc>> {
     out
 }
 
-/// A timestamp for a table cell: `2026-12-23 13:16 UTC`. Text that is not a timestamp is shown as it is.
-fn display_instant(text: &str) -> String {
+/// A timestamp for a `date` table cell, as RFC 3339 in UTC: `2026-12-23T13:16:01Z`. The browser
+/// shows it in the viewer's own zone; the server only keeps it exact. Text that is not a timestamp
+/// is passed through as it is.
+fn wire_instant(text: &str) -> String {
     match parse_instant(text) {
-        Some(time) => time.format("%Y-%m-%d %H:%M UTC").to_string(),
+        Some(time) => time.to_rfc3339_opts(SecondsFormat::Secs, true),
         None => text.to_string(),
     }
 }
@@ -1179,27 +1230,30 @@ fn plugin_points<'a>(owners: impl IntoIterator<Item = &'a str>) -> Vec<ChartPoin
     points
 }
 
-/// The migrations gauge: how much is applied, and one line that says what it means.
+/// The migrations gauge: the ring says what it measures ("Applied"), and the line under it, which
+/// carries the state's tone, says how much: the same `N of M applied` the databases screen shows,
+/// with what is waiting or missing after it.
 fn migration_gauge(applied: usize, pending: usize, missing: usize) -> RadialPayload {
     let total = applied + pending;
-    let (label, percent) = if total == 0 {
-        ("No migrations yet".to_string(), 0.0)
+    let percent = if total == 0 {
+        0.0
     } else {
-        (
-            format!("{applied} of {total} applied"),
-            applied as f64 / total as f64 * 100.0,
-        )
+        applied as f64 / total as f64 * 100.0
     };
-    let gauge = RadialPayload::single(label, percent);
+    let gauge = RadialPayload::single("Applied", percent);
+    let count = format!("{applied} of {total} applied");
     if missing > 0 {
-        gauge.status(StatusTone::Error, format!("{missing} missing on disk"))
+        gauge.status(
+            StatusTone::Error,
+            format!("{count}, {missing} missing on disk"),
+        )
     } else if pending > 0 {
-        gauge.status(StatusTone::Warning, format!("{pending} waiting"))
+        gauge.status(StatusTone::Warning, format!("{count}, {pending} waiting"))
     } else if total == 0 {
         // Nothing to apply is not a warning, and not a success worth a check either.
         gauge.status(StatusTone::Ok, "Nothing to apply")
     } else {
-        gauge.status(StatusTone::Ok, "All caught up")
+        gauge.status(StatusTone::Ok, count)
     }
 }
 
@@ -1493,12 +1547,15 @@ mod tests {
     }
 
     #[test]
-    fn a_table_cell_shows_the_time_plainly_and_other_text_untouched() {
+    fn a_date_cell_carries_the_instant_as_rfc_3339_and_other_text_untouched() {
+        // The browser formats it in the viewer's own zone; the server only has to keep it exact.
+        assert_eq!(wire_instant("2026-12-23T13:16:01Z"), "2026-12-23T13:16:01Z");
         assert_eq!(
-            display_instant("2026-12-23T13:16:01Z"),
-            "2026-12-23 13:16 UTC"
+            wire_instant("2026-12-23T16:16:01+03:00"),
+            "2026-12-23T13:16:01Z",
+            "an offset is folded into UTC"
         );
-        assert_eq!(display_instant("whenever"), "whenever");
+        assert_eq!(wire_instant("whenever"), "whenever");
     }
 
     #[test]
@@ -1535,24 +1592,26 @@ mod tests {
 
     #[test]
     fn the_migrations_gauge_says_caught_up_waiting_or_missing() {
+        // The ring is always labelled by what it measures; the count is the sentence under it, the
+        // same "N of M applied" the databases screen shows.
         let caught_up = migration_gauge(24, 0, 0);
-        assert_eq!(caught_up.tracks[0].label, "24 of 24 applied");
+        assert_eq!(caught_up.tracks[0].label, "Applied");
         assert_eq!(caught_up.tracks[0].value, 100.0);
         assert_eq!(
             caught_up.status,
             Some(WidgetStatus {
                 tone: StatusTone::Ok,
-                text: "All caught up".to_string()
+                text: "24 of 24 applied".to_string()
             })
         );
 
         let waiting = migration_gauge(22, 2, 0);
-        assert_eq!(waiting.tracks[0].label, "22 of 24 applied");
+        assert_eq!(waiting.tracks[0].label, "Applied");
         assert_eq!(
             waiting.status,
             Some(WidgetStatus {
                 tone: StatusTone::Warning,
-                text: "2 waiting".to_string()
+                text: "22 of 24 applied, 2 waiting".to_string()
             })
         );
 
@@ -1561,12 +1620,22 @@ mod tests {
             missing.status,
             Some(WidgetStatus {
                 tone: StatusTone::Error,
-                text: "1 missing on disk".to_string()
+                text: "5 of 5 applied, 1 missing on disk".to_string()
+            })
+        );
+
+        // A file gone from disk outranks a waiting one: the error tone and the missing count win.
+        let both = migration_gauge(3, 2, 1);
+        assert_eq!(
+            both.status,
+            Some(WidgetStatus {
+                tone: StatusTone::Error,
+                text: "3 of 5 applied, 1 missing on disk".to_string()
             })
         );
 
         let none = migration_gauge(0, 0, 0);
-        assert_eq!(none.tracks[0].label, "No migrations yet");
+        assert_eq!(none.tracks[0].label, "Applied");
         assert_eq!(none.tracks[0].value, 0.0);
         assert_eq!(
             none.status,
