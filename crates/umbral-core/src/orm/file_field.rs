@@ -327,7 +327,9 @@ impl FileField {
         // raw value would come back verbatim to be put in an `href`. It is judged the
         // way a browser will judge it, so a value stored with a leading space or a tab
         // inside the scheme (which no write allows now, but an older one did) is caught.
-        if is_link_shaped(&as_a_browser_reads_it(&self.0)) {
+        // A value with no `:` cannot be link-shaped, however it is read, so the common case
+        // (a plain key on a REST list) skips the normalising copy.
+        if self.0.contains(':') && is_link_shaped(&as_a_browser_reads_it(&self.0)) {
             return String::new();
         }
         crate::storage::storage_opt()
