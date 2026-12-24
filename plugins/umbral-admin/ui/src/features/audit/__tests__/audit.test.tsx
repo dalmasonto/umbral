@@ -6,8 +6,11 @@ import { bootstrapPayload, superuserBootstrap, envelope, json, modelSchema, rend
 
 /** The label the server gives a column: its name in sentence case, with an acronym kept (what the real `field_labels` carry). */
 const labelOf = (field: string) => field.replace(/^id$/, "ID").replace(/^api_/, "API ").replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+/** What the server calls a source tag in words (`source_label`): the tag built like a field label, with "API" kept. */
+const sourceLabelOf = (tag: string) => (tag === "api" ? "API" : labelOf(tag));
 const row = (over: Partial<AuditRow> = {}): AuditRow => {
   const fields = over.fields ?? ["tier", "seats", "api_token"];
+  const source = over.source === undefined ? "admin" : over.source;
   return {
     id: 1,
     at: "2026-12-20T06:14:07Z",
@@ -15,11 +18,12 @@ const row = (over: Partial<AuditRow> = {}): AuditRow => {
     actor: { id: 3, table: "auth_user", label: "Dalmas Ogembo" },
     model: { table: "membership", label: "Memberships" },
     record: { table: "membership", id: 1042, label: "MBR-01042", exists: true },
-    source: "admin",
     scope: null,
     erased: false,
     after_unavailable: false,
     ...over,
+    source,
+    source_label: over.source_label !== undefined ? over.source_label : source === null ? null : sourceLabelOf(source),
     fields,
     field_labels: over.field_labels ?? fields.map(labelOf),
   };
@@ -31,7 +35,8 @@ const list = (rows: AuditRow[], over: Partial<AuditList> = {}): AuditList => ({
   ...over,
 });
 const entry = (over: Partial<AuditEntry> = {}): AuditEntry => ({
-  ...row(),
+  // The entry's own source says its words too, so a test that changes `source` here changes `source_label` with it.
+  ...row(over),
   changes: [
     { field: "tier", label: labelOf("tier"), before: "Pro", after: "Premium" },
     { field: "seats", label: labelOf("seats"), before: 10, after: 14 },
@@ -161,21 +166,22 @@ describe("the audit list", () => {
 
   it("an entry with no user shows where it came from as its own chip, and no chip when that is not recorded", async () => {
     const rows = [
-      row({ id: 5, action: "create", actor: null, source: "cli", model: { table: "invite", label: "Invites" }, record: { table: "invite", id: 5, label: "a@x.test", exists: true } }),
+      row({ id: 5, action: "create", actor: null, source: "nightly_job", model: { table: "invite", label: "Invites" }, record: { table: "invite", id: 5, label: "a@x.test", exists: true } }),
       row({ id: 6, action: "delete", actor: null, source: null, model: { table: "ticket", label: "Tickets" }, record: { table: "ticket", id: 6, label: "T-6", exists: true } }),
     ];
     renderApp({ api: server(rows), entries: open });
     const table = await screen.findByRole("table", { name: "Audit log" });
 
-    const fromCli = within(within(table).getByRole("row", { name: /create Invites/ }));
-    expect(fromCli.getByText("No user")).toBeInTheDocument();
-    // Who and how are two facts: the source is a chip of its own, not "No user · cli".
-    expect(fromCli.getByText("cli")).toHaveAttribute("data-slot", "badge");
-    expect(fromCli.queryByText(/No user\s*·/)).not.toBeInTheDocument();
+    const fromJob = within(within(table).getByRole("row", { name: /create Invites/ }));
+    expect(fromJob.getByText("No user")).toBeInTheDocument();
+    // Who and how are two facts: the source is a chip of its own, not "No user · Nightly job". It reads in words (`source_label`), never as the stored tag.
+    expect(fromJob.getByText("Nightly job")).toHaveAttribute("data-slot", "badge");
+    expect(fromJob.queryByText("nightly_job")).not.toBeInTheDocument();
+    expect(fromJob.queryByText(/No user\s*·/)).not.toBeInTheDocument();
 
     const unrecorded = within(within(table).getByRole("row", { name: /delete Tickets/ }));
     expect(unrecorded.getByText("No user")).toBeInTheDocument();
-    expect(unrecorded.queryByText("cli")).not.toBeInTheDocument();
+    expect(unrecorded.queryByText("Nightly job")).not.toBeInTheDocument();
     expect(unrecorded.queryByRole("link", { name: "No user" })).not.toBeInTheDocument();
   });
 
@@ -223,7 +229,7 @@ describe("one entry", () => {
     expect(within(changes).getByText("Premium")).toBeInTheDocument();
     expect(within(changes).getByText("14")).toBeInTheDocument();
     expect(screen.getByText("Through")).toBeInTheDocument();
-    expect(screen.getByText("admin")).toBeInTheDocument();
+    expect(screen.getByText("Admin")).toBeInTheDocument();
   });
 
   describe("in the wide right sheet the records open in", () => {
@@ -280,14 +286,16 @@ describe("one entry", () => {
     });
   });
 
-  it("an entry with no user reads 'No user' in By, and 'Through' says the source or, when there is none, a muted 'Not recorded'", async () => {
+  it("an entry with no user reads 'No user' in By, and 'Through' says the source in words or, when there is none, a muted 'Not recorded'", async () => {
     const first = renderApp({
-      api: server([row({ actor: null, source: "cli" })], { "1": entry({ actor: null, source: "cli" }) }),
+      api: server([row({ actor: null, source: "nightly_job" })], { "1": entry({ actor: null, source: "nightly_job" }) }),
       entries: open,
     });
     await detail();
     expect(screen.getByText("By").nextElementSibling).toHaveTextContent("No user");
-    expect(screen.getByText("Through").nextElementSibling).toHaveTextContent("cli");
+    // The stored tag ("nightly_job") is what the Through filter takes; the sheet reads the words.
+    expect(screen.getByText("Through").nextElementSibling).toHaveTextContent("Nightly job");
+    expect(screen.getByText("Through").nextElementSibling).not.toHaveTextContent("nightly_job");
     first.unmount();
 
     renderApp({ api: server([row({ actor: null, source: null })], { "1": entry({ actor: null, source: null }) }), entries: open });

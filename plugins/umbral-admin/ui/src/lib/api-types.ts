@@ -711,8 +711,10 @@ export interface AuditRow {
   model: { table: string; label: string; target?: ModelTarget };
   /** `exists` is false for a record that was deleted and null when the server could not tell. */
   record: { table: string; id: RecordId; label: string | null; exists: boolean | null; target?: ModelTarget };
-  /** What the change came through ("admin", "rest", ...). */
+  /** The stored tag of what the change came through ("admin", "rest", ...): what the `source` filter takes, not what a person reads. */
   source: string | null;
+  /** `source` in words ("Admin", "API", a plugin's own title, "Nightly job"). Null exactly when `source` is, never an empty string. */
+  source_label: string | null;
   scope: string | null;
   /** The values were erased on request (privacy): the entry is kept, its before/after are gone. */
   erased: boolean;

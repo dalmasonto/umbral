@@ -458,6 +458,7 @@ const auditRowShape = {
   model: modelRefOf,
   record: auditRecord,
   source: nullable(str),
+  source_label: nullable(str),
   scope: nullable(str),
   erased: bool,
   after_unavailable: bool,

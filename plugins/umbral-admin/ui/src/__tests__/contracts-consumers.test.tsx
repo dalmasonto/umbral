@@ -324,6 +324,45 @@ describe("the audit log on the server's real events", () => {
     expect(screen.getByText("By").nextElementSibling).toHaveTextContent("No user");
   });
 
+  it("'Through' reads the source in words (AU11): the server's `source_label`, never the stored tag, and 'Not recorded' beside a null source", async () => {
+    const through = async (entry: number) => {
+      const view = renderApp({ api: audit(), entries: [`/staff/app/system/audit?entry=${entry}`] });
+      const dd = (await screen.findByText("Through")).nextElementSibling!;
+      return { dd, view };
+    };
+    const admin = fixture("audit.detail").body as { source: string; source_label: string };
+    // The fixture is only worth reading if the tag and the words differ.
+    expect(admin.source_label).not.toBe(admin.source);
+    const first = await through(2);
+    expect(first.dd).toHaveTextContent(admin.source_label);
+    expect(first.dd.textContent).not.toContain(admin.source);
+    first.view.unmount();
+
+    const unattributed = fixture("audit.detail_unattributed").body as { source: string | null; source_label: string | null };
+    expect(unattributed.source_label).toBeNull();
+    const second = await through(3);
+    expect(second.dd).toHaveTextContent("Not recorded");
+  });
+
+  it("the changes of an event come in the order the model declares its columns, not alphabetically (AU9): in the sheet and in the list's Changes cell", async () => {
+    const detail = fixture("audit.detail_after_unavailable").body as { changes: Array<{ label: string }>; field_labels: string[] };
+    const labels = detail.changes.map((change) => change.label);
+    // The fixture is only worth reading if the model's order is not the alphabetical one.
+    expect(labels).not.toEqual([...labels].sort());
+    expect(detail.field_labels).toEqual(labels);
+
+    renderApp({ api: audit(), entries: ["/staff/app/system/audit?entry=4"] });
+    const sheet = await screen.findByRole("dialog");
+    const table = await within(sheet).findByRole("table", { name: "" });
+    const rowsInOrder = labels.map((label) => within(table).getByText(label).closest("tr")!);
+    for (let i = 1; i < rowsInOrder.length; i++) {
+      expect(rowsInOrder[i - 1]!.compareDocumentPosition(rowsInOrder[i]!) & Node.DOCUMENT_POSITION_FOLLOWING, `"${labels[i]}" follows "${labels[i - 1]}"`).toBeTruthy();
+    }
+    // The list names the same fields in the same order: in the cell and in its title.
+    expect(screen.getAllByText(labels.join(", ")).length).toBeGreaterThan(0);
+    expect(screen.getAllByTitle(labels.join(", ")).length).toBeGreaterThan(0);
+  });
+
   it("an erased event says so and shows no note", async () => {
     renderApp({ api: audit(), entries: ["/staff/app/system/audit?entry=6"] });
     expect(await screen.findByText("The values of this entry were erased for privacy.")).toBeInTheDocument();
