@@ -9,6 +9,7 @@ import { formatDate, formatNumber, formatRelative, parseTemporal } from "@/lib/f
 import type {
   BarPayload,
   CardPayload,
+  ColumnKind,
   DonutPayload,
   FeedPayload,
   HeatmapPayload,
@@ -16,6 +17,7 @@ import type {
   LinePayload,
   ProgressPayload,
   RadialPayload,
+  TableColumn,
   TablePayload,
   WidgetPayload,
 } from "@/lib/api-types";
@@ -201,27 +203,50 @@ function ProgressBody({ payload }: { payload: ProgressPayload }) {
   );
 }
 
-const isNumeric = (value: unknown) => typeof value === "number";
+const COLUMN_KINDS: readonly string[] = ["text", "number", "status", "date", "money"];
 
+/** A column's kind as the payload says it. One this build does not know is text, as `ColumnKind` promises: more kinds may follow. */
+const declaredKind = (kind: string | undefined): ColumnKind => (kind !== undefined && COLUMN_KINDS.includes(kind) ? (kind as ColumnKind) : "text");
+
+/**
+ * What a column is laid out as: the kind it declares, except that a text column holding nothing but JSON numbers is a number column. The
+ * kind adds what a string cannot say (a status, a date, an amount); it does not turn a number into text, so a widget that never sets kinds
+ * still gets its numbers right-aligned, in tabular figures and never cut. It reads the value's type and does not guess its meaning.
+ */
+function effectiveKind(column: TableColumn, rows: Array<Record<string, unknown>>): ColumnKind {
+  const declared = declaredKind(column.kind);
+  if (declared !== "text") return declared;
+  const values = rows.map((row) => row[column.key]).filter((value) => value !== null && value !== undefined);
+  return values.length > 0 && values.every((value) => typeof value === "number") ? "number" : "text";
+}
+
+const alignsRight = (kind: ColumnKind) => kind === "number" || kind === "money";
+
+/**
+ * A table that fits its tile at any width (D7, D8). Every row is one line, and nothing is measured in script:
+ * - A text column has no width of its own. The block inside its cell is one line that may break anywhere (`line-clamp-1 break-all`) and
+ *   is never under 4rem (`min-w-16`), so the browser's own table layout shrinks the text columns by what each can spare: a short value
+ *   (a username) stays whole and a long one (an email) gets the rest, and what does not fit ends in an ellipsis, the whole value in `title`.
+ *   With one text column it takes all the width the others leave.
+ * - Every other column (number, money, status, date) is as wide as its content (`w-px whitespace-nowrap`): never wrapped, never cut.
+ *   Numbers and amounts are right aligned in tabular figures. A heading is never wrapped either, so no column is narrower than its heading.
+ * - When the floors alone are wider than the tile, the wrapper scrolls sideways inside the tile. The tile never grows.
+ * - Padding is 16px at the table's two edges and 8px between columns, which returns room to a narrow tile.
+ * The rules are the design's `admin-widget` (v9) and `/admin/widgets` "Tables in a tile".
+ */
 function TableBody({ payload }: { payload: TablePayload }) {
-  const right = new Set(payload.columns.filter((column) => payload.rows.length > 0 && payload.rows.every((row) => row[column.key] == null || isNumeric(row[column.key]))).map((column) => column.key));
-  // The first column that is not numeric is the text column. It takes what the card leaves and is cut to it: its cell is `w-full max-w-0`
-  // (a table cell ignores `overflow` until it has a width to be cut to) with `block truncate` content and the full value in `title`. Every
-  // other column keeps its content's width, so a status or a number is never cut. There is no width in characters or pixels, so the table
-  // is never wider than its card, at any width (D7: a 32-character cap could not shrink, and pushed the Total column out of a 304px card).
-  const textColumn = payload.columns.find((column) => !right.has(column.key))?.key;
-  // 16px on the table's outer edges, so the first column lines up with the tile's title, and 8px between columns: that returns 32px to a
-  // three-column table, which is what "CANCEL-005" needs to fit a 304px tile (D8). A one-column table has no inner edge.
+  const kinds = payload.columns.map((column) => effectiveKind(column, payload.rows));
   const padding = (index: number) => (payload.columns.length === 1 ? "px-4" : index === 0 ? "pl-4 pr-2" : index === payload.columns.length - 1 ? "pl-2 pr-4" : "px-2");
-  const cell = (value: unknown, flexes: boolean) => {
+  const cell = (value: unknown, kind: ColumnKind) => {
     if (value === null || value === undefined) return <span className="text-muted-foreground">—</span>;
-    const text = typeof value === "number" ? formatNumber(value) : typeof value === "object" ? JSON.stringify(value) : String(value);
-    return flexes ? (
-      <span className="block truncate" title={text}>
+    // A number is drawn as a number whatever its column says (a number among strings in a text column included).
+    if (typeof value === "number") return kind === "text" ? <span className="block whitespace-nowrap text-right tabular-nums">{formatNumber(value)}</span> : formatNumber(value);
+    const text = typeof value === "object" ? JSON.stringify(value) : String(value);
+    if (kind !== "text") return text;
+    return (
+      <span className="line-clamp-1 min-w-16 break-all" title={text}>
         {text}
       </span>
-    ) : (
-      text
     );
   };
   return (
@@ -230,18 +255,23 @@ function TableBody({ payload }: { payload: TablePayload }) {
         <thead>
           <tr className="border-y border-border bg-muted/40 text-xs text-muted-foreground">
             {payload.columns.map((column, index) => (
-              <th key={column.key} scope="col" className={cn("h-9 font-medium", padding(index), right.has(column.key) && "text-right")}>
+              <th
+                key={column.key}
+                scope="col"
+                data-kind={kinds[index]}
+                className={cn("h-9 whitespace-nowrap font-medium", padding(index), kinds[index] !== "text" && "w-px", alignsRight(kinds[index]!) && "text-right")}
+              >
                 {column.label}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {payload.rows.map((row, index) => (
-            <tr key={index} className="border-b border-border last:border-0">
+          {payload.rows.map((row, rowIndex) => (
+            <tr key={rowIndex} className="border-b border-border last:border-0">
               {payload.columns.map((column, index) => (
-                <td key={column.key} className={cn("py-2", padding(index), right.has(column.key) && "text-right tabular-nums", column.key === textColumn ? "w-full max-w-0" : "whitespace-nowrap")}>
-                  {cell(row[column.key], column.key === textColumn)}
+                <td key={column.key} className={cn("py-2", padding(index), kinds[index] !== "text" && "w-px whitespace-nowrap", alignsRight(kinds[index]!) && "text-right tabular-nums")}>
+                  {cell(row[column.key], kinds[index]!)}
                 </td>
               ))}
             </tr>

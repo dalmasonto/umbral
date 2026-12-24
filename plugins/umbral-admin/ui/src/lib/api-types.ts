@@ -558,9 +558,20 @@ export interface ProgressPayload {
   kind: "progress";
   items: Array<{ label: string; display: string; percent: number; color?: string | null }>;
 }
+/**
+ * What a table widget's column holds (`ColumnKind` in `widgets.rs`), so a cell is laid out without guessing from its values: a status
+ * or a date keeps its whole width, a number or an amount is aligned right, text takes what is left and is cut. Always sent; "text" when
+ * the widget says nothing. More kinds may follow, so a reader draws one it does not know as text.
+ */
+export type ColumnKind = "text" | "number" | "status" | "date" | "money";
+export interface TableColumn {
+  key: string;
+  label: string;
+  kind: ColumnKind;
+}
 export interface TablePayload {
   kind: "table";
-  columns: Array<{ key: string; label: string }>;
+  columns: TableColumn[];
   rows: Array<Record<string, unknown>>;
   view_all_url?: string | null;
   /** The link's words ("View all users"); "View all" when absent. */

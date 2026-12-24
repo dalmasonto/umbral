@@ -76,6 +76,8 @@ const CATALOG = [
   entry("posts", "Recent posts", "table", 4),
   // Half width, shaped like Designer's "Recent orders": a long order and a Total (87px of the Total column was hidden at 1024px).
   entry("orders", "Recent orders", "table", 6),
+  // Two text columns and a date, at half width: the lab case where equal shares cut two of three emails with half the User column empty.
+  entry("signups", "Recent signups", "table", 6),
   // The "At a glance" variants: a card whose title is its link, two cards that could not be read or counted, a line as an area, a bar
   // running sideways, a gauge with a status line, and a feed with one change nobody made.
   entry("linked", "Users", "card", 3),
@@ -95,9 +97,11 @@ const PAYLOADS = {
   radial: { kind: "radial", tracks: [{ label: "Goal", value: 73 }] },
   heat: { kind: "heatmap", rows: [{ name: "Mon", cells: [{ x: "00", y: 1 }, { x: "06", y: 5 }, { x: "12", y: 3 }] }, { name: "Tue", cells: [{ x: "00", y: 2 }, { x: "06", y: 4 }, { x: "12", y: 6 }] }] },
   // Two long values: an order number that breaks at its hyphen, and a title that is longer than the tile (both wrapped, and made their row taller than the rest).
-  table: { kind: "table", columns: [{ key: "a", label: "Name" }, { key: "b", label: "Total" }], rows: [{ a: "Alpha", b: "12" }, { a: "CANCEL-005", b: "7" }, { a: "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest of them, then keep going well past the end of any card this dashboard can draw so that it has to be cut", b: "3" }, { a: "Beta", b: "7" }], view_all_url: null },
-  posts: { kind: "table", columns: [{ key: "title", label: "Title" }, { key: "status", label: "Status" }, { key: "views", label: "Views" }], rows: [{ title: "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest of them, then keep going well past the end of any card this dashboard can draw so that it has to be cut", status: "Published", views: 1204 }, { title: "Launch day", status: "Draft", views: 12 }, { title: "CANCEL-005", status: "Scheduled", views: 87 }, { title: "Hello", status: "Published", views: 3 }], view_all_url: null },
-  orders: { kind: "table", columns: [{ key: "order", label: "Order" }, { key: "total", label: "Total" }], rows: [{ order: "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest of them, then keep going well past the end of any card this dashboard can draw so that it has to be cut", total: 326.84 }, { order: "CANCEL-005", total: 12 }, { order: "INV-2026-0412", total: 1204.5 }, { order: "Hello", total: 3 }], view_all_url: null },
+  table: { kind: "table", columns: [{ key: "a", label: "Name", kind: "text" }, { key: "b", label: "Total", kind: "number" }], rows: [{ a: "Alpha", b: 12 }, { a: "CANCEL-005", b: 7 }, { a: "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest of them, then keep going well past the end of any card this dashboard can draw so that it has to be cut", b: 3 }, { a: "Beta", b: 7 }], view_all_url: null },
+  posts: { kind: "table", columns: [{ key: "title", label: "Title", kind: "text" }, { key: "status", label: "Status", kind: "status" }, { key: "views", label: "Views", kind: "number" }], rows: [{ title: "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest of them, then keep going well past the end of any card this dashboard can draw so that it has to be cut", status: "Published", views: 1204 }, { title: "Launch day", status: "Draft", views: 12 }, { title: "CANCEL-005", status: "Scheduled", views: 87 }, { title: "Hello", status: "Published", views: 3 }], view_all_url: null },
+  orders: { kind: "table", columns: [{ key: "order", label: "Order", kind: "text" }, { key: "total", label: "Total", kind: "money" }], rows: [{ order: "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest of them, then keep going well past the end of any card this dashboard can draw so that it has to be cut", total: 326.84 }, { order: "CANCEL-005", total: 12 }, { order: "INV-2026-0412", total: 1204.5 }, { order: "Hello", total: 3 }], view_all_url: null },
+  // Designer's "Recent signups": two text columns (a short username, a longer email) and a date. The username stays whole and the email gives way.
+  signups: { kind: "table", columns: [{ key: "user", label: "User", kind: "text" }, { key: "email", label: "Email", kind: "text" }, { key: "joined", label: "Joined", kind: "date" }], rows: [{ user: "wanjiru", email: "wanjiru@club.example", joined: "Dec 20, 2026" }, { user: "otieno", email: "otieno@lakeside.example", joined: "Dec 20, 2026" }, { user: "brian.k", email: "brian@riftvalley.example", joined: "Dec 19, 2026" }], view_all_url: null },
   linked: { kind: "card", value: "1,204", subtitle: "Last 30 days", delta_percent: 8.4, delta_label: "vs previous 30 days", sparkline: [1, 3, 2, 5, 4, 6], href: "/admin/app/models/cpost" },
   unread: { kind: "card", value: "—", state: "unreadable" },
   uncount: { kind: "card", value: "—", state: "uncountable" },
@@ -258,43 +262,77 @@ const FOCUS_BACK_ON_ROW = `(() => {
 })()`;
 
 /**
- * Every table widget fits its card, keeps every row on one line, and cuts a long value to its column (D6 and D7). D6 capped a cell at 32
- * characters, a width the column could not shrink below, so the table grew wider than its card and scrolled sideways (87px of the Total
- * column hidden at 1024px). One column, the text column, now takes what the card leaves and is cut to it; the others (a status, a number)
- * keep their content's width and are never cut. So the guarantee is: when the card has room for the columns that are never cut, the table
- * fits it. A card narrower than those columns scrolls inside its own `overflow-x-auto` wrapper, which is that wrapper's job, so it is not
- * a failure here; a table with NO column that can shrink is (the flexible cell is found by its computed zero max-width, not by a class
- * name, so taking `max-w-0` out turns this red). Also measured: every row is 37px, and a value too long for its column is really cut
- * (its span overflows) and carries its full text in a title.
+ * Every table widget fits its card, keeps every row on one line and cuts a long value to its column (D6, D7, D8). A text column has no width
+ * of its own (its block is `line-clamp-1 break-all min-w-16`) and every other column is as wide as its content (`w-px`), so the guarantee is:
+ * when the card has room for the floors (a text column's 4rem plus its padding, each other column's laid-out width, no column under its own
+ * heading), the table fits it and does not scroll sideways. A card narrower than the floors scrolls inside its own `overflow-x-auto`
+ * wrapper, which is that wrapper's job, so it is not a failure here. Also measured: every row is 37px, no heading wraps, and a value too long
+ * for its column is really cut (a clamped block overflows its height) and carries its full text in a title.
  */
 const TABLE_WIDGETS_FIT = `(() => {
   const problems = [];
   const wrappers = [...document.querySelectorAll("main div.overflow-x-auto")].filter((wrapper) => wrapper.querySelector(":scope > table"));
-  if (wrappers.length < 3) return ["expected the three table tiles (Recent, Recent posts, Recent orders), found " + wrappers.length];
+  if (wrappers.length < 4) return ["expected the four table tiles (Recent, Recent posts, Recent orders, Recent signups), found " + wrappers.length];
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
   for (const wrapper of wrappers) {
-    const name = (wrapper.closest("[role=region]")?.getAttribute("aria-label") ?? "a table tile").trim();
+    const name = (wrapper.closest("section[aria-label]")?.getAttribute("aria-label") ?? "a table tile").trim();
     const table = wrapper.querySelector(":scope > table");
+    const heads = [...table.querySelectorAll("thead th")];
     const rows = [...table.querySelectorAll("tbody tr")];
     const cells = [...rows[0].querySelectorAll("td")];
-    const flexible = cells.find((td) => getComputedStyle(td).maxWidth === "0px");
-    if (!flexible) {
-      problems.push(name + ": no column can shrink to the card (none has a zero max-width), so the table cannot be narrower than its widest value");
-    } else {
-      const style = getComputedStyle(flexible);
-      // The text column cannot go below its padding and its own header word (a table column is never narrower than its header's longest word).
-      const header = table.querySelectorAll("thead th")[cells.indexOf(flexible)];
+    let floors = 0;
+    heads.forEach((th, i) => {
+      const style = getComputedStyle(cells[i]);
+      const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
       const range = document.createRange();
-      range.selectNodeContents(header);
-      const cannotBeCut = cells.filter((td) => td !== flexible).reduce((sum, td) => sum + td.getBoundingClientRect().width, 0) + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + range.getBoundingClientRect().width;
-      const room = wrapper.clientWidth;
-      if (room >= cannotBeCut + 0.5 && wrapper.scrollWidth > room) problems.push(name + ": there is room for the columns that are never cut (" + Math.round(cannotBeCut) + "px of " + room + "px) but the table is " + (wrapper.scrollWidth - room) + "px wider than its card");
-    }
+      range.selectNodeContents(th);
+      const heading = range.getBoundingClientRect().width + padding;
+      const own = th.dataset.kind === "text" ? 4 * rem + padding : cells[i].getBoundingClientRect().width;
+      floors += Math.max(own, heading);
+      if (th.getBoundingClientRect().height > 36.5) problems.push(name + ": the heading " + JSON.stringify(th.textContent) + " wraps (it is " + Math.round(th.getBoundingClientRect().height) + "px tall)");
+    });
+    const room = wrapper.clientWidth;
+    if (room >= floors + 0.5 && wrapper.scrollWidth > room) problems.push(name + ": there is room for the floors (" + Math.round(floors) + "px of " + room + "px) but the table is " + (wrapper.scrollWidth - room) + "px wider than its card");
     const heights = rows.map((row) => Math.round(row.getBoundingClientRect().height));
     if (heights.some((height) => height !== 37)) problems.push(name + ": rows are not all 37px: " + heights.join("px, ") + "px");
     const long = [...table.querySelectorAll("td [title]")].find((el) => el.getAttribute("title").length > 150);
-    if (!long) problems.push(name + ": no value carries its full text in a title");
-    else if (long.scrollWidth <= long.clientWidth) problems.push(name + ": the long value was not cut: it fits its cell");
+    if (name !== "Recent signups") {
+      if (!long) problems.push(name + ": no value carries its full text in a title");
+      else if (long.scrollHeight <= long.clientHeight + 0.5) problems.push(name + ": the long value was not cut: it fits its cell");
+    }
   }
+  return problems;
+})()`;
+
+/**
+ * Two text columns give up width by what each can spare (D8, Designer's lab, Chrome): a short username stays whole while the longer email
+ * is the one cut, and when the card has room for both, neither is. The natural width of each value is measured on an off-screen copy that
+ * may not wrap, so the check knows whether the card can hold them without being told a width.
+ */
+const TEXT_COLUMNS_SHARE_BY_NEED = `(() => {
+  const wrapper = [...document.querySelectorAll("main div.overflow-x-auto")].find((w) => (w.closest("section[aria-label]")?.getAttribute("aria-label") ?? "").trim() === "Recent signups");
+  if (!wrapper) return ["the Recent signups tile was not found"];
+  const table = wrapper.querySelector(":scope > table");
+  const rows = [...table.querySelectorAll("tbody tr")];
+  const natural = (el) => {
+    const probe = el.cloneNode(true);
+    probe.className = "";
+    probe.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap;display:inline-block;width:auto";
+    el.parentElement.appendChild(probe);
+    const width = probe.getBoundingClientRect().width;
+    probe.remove();
+    return width;
+  };
+  const cut = (el) => el.scrollHeight > el.clientHeight + 0.5;
+  const users = rows.map((row) => row.querySelectorAll("td")[0].querySelector("[title]"));
+  const emails = rows.map((row) => row.querySelectorAll("td")[1].querySelector("[title]"));
+  const first = rows[0].querySelectorAll("td");
+  const pad = (td) => parseFloat(getComputedStyle(td).paddingLeft) + parseFloat(getComputedStyle(td).paddingRight);
+  const need = Math.max(...users.map(natural)) + pad(first[0]) + Math.max(...emails.map(natural)) + pad(first[1]) + first[2].getBoundingClientRect().width;
+  const problems = [];
+  if (users.some(cut)) problems.push("a username is cut: the short text column must stay whole while the long one gives way");
+  if (need <= wrapper.clientWidth + 0.5 && emails.some(cut)) problems.push("an email is cut although the card has room for both columns (" + Math.round(need) + "px of " + wrapper.clientWidth + "px)");
+  if (need > wrapper.clientWidth + 8 && !emails.some(cut)) problems.push("no email is cut in a card that cannot hold both columns (" + Math.round(need) + "px of " + wrapper.clientWidth + "px)");
   return problems;
 })()`;
 
@@ -365,7 +403,7 @@ const DASHBOARD_GRID_STEPS = `(() => {
 
 const SCREENS = [
   // Tall, so every tile is on screen (and in the screenshot) at once.
-  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT, TAB_TITLE("Dashboard · umbral admin"), DASHBOARD_GRID_STEPS] },
+  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT, TEXT_COLUMNS_SHARE_BY_NEED, TAB_TITLE("Dashboard · umbral admin"), DASHBOARD_GRID_STEPS] },
   // The same tiles at the widths Designer measured D7 at: the table must not be wider than its card at any of them.
   ...[[390, false], [768, false], [1024, false], [1152, false], [1280, false], [768, true], [1024, true]].map(([width, collapsed]) => ({
     name: `dashboard grid steps and table widgets at ${width}px${collapsed ? ", sidebar collapsed" : ""}`,
@@ -373,7 +411,7 @@ const SCREENS = [
     viewport: [width, 2600],
     collapsed,
     steps: [wait(3500)],
-    checks: [DASHBOARD_GRID_STEPS, TABLE_WIDGETS_FIT],
+    checks: [DASHBOARD_GRID_STEPS, TABLE_WIDGETS_FIT, TEXT_COLUMNS_SHARE_BY_NEED],
   })),
   { name: "search dialog open", path: "/admin/app/", steps: [wait(1500), press("k"), wait(1200)] },
   { name: "account menu open", path: "/admin/app/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
