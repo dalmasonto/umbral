@@ -27,7 +27,7 @@ uuid = { version = "1", features = ["serde", "v4", "v7"] }
 # (backup, SQLi, exposed dump) doesn't surrender live session tokens.
 # The raw token only ever exists in the cookie and in the response
 # from `create_session`; the column holds only the digest.
-sha2 = "0.10"
+sha2 = "0.11"
 # CookieStore (stateless, AEAD-encrypted session-in-cookie). XChaCha20Poly1305
 # uses a 24-byte RANDOM nonce — no counter state to persist between requests,
 # which is exactly what a stateless cookie store needs (a fresh nonce per save

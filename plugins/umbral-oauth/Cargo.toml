@@ -29,7 +29,7 @@ uuid = { version = "1", features = ["v4"] }
 # and URL-safe base64 for both. Versions match the sibling auth/security
 # plugins so the workspace resolves one copy of each.
 rand = "0.8"
-sha2 = "0.10"
+sha2 = "0.11"
 base64 = "0.22"
 # OAuth flow HTTP: token exchange (POST) + identity fetch (GET). We build
 # the requests directly on reqwest rather than pulling the `oauth2` crate

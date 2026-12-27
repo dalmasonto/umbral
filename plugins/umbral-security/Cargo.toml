@@ -20,7 +20,7 @@ hex = "0.4"
 # session-cookie binding) keyed by the app `secret_key`. Already in the
 # workspace lock (umbral-auth / umbral-sessions / umbral-core use them).
 hmac = "0.12"
-sha2 = "0.10"
+sha2 = "0.11"
 tracing = "0.1"
 # Constant-time token comparison. Without this, the lexicographic
 # short-circuit in String == leaks token-prefix matches over time.

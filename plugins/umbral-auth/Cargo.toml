@@ -51,7 +51,7 @@ http = "1"
 # SHA-256 to hash session tokens before the DB lookup. Historically
 # umbral-auth re-implemented this because of the now-flipped dep
 # arrow; today it's a peer of the umbral-sessions implementation.
-sha2 = "0.10"
+sha2 = "0.11"
 # tower for the Layer + Service impl on LoginRequiredLayer so it works
 # directly with Router::layer(...).
 tower = "0.5"
@@ -91,5 +91,5 @@ http = "1"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
-sha2 = "0.10"
+sha2 = "0.11"
 uuid = { version = "1", features = ["v4"] }

@@ -54,7 +54,7 @@ bytes = "1"
 axum = "0.8"
 http = "1"
 tracing = "0.1"
-sha2 = "0.10"
+sha2 = "0.11"
 # gaps4 #56: HMAC-signed, time-bounded media URLs (same primitives the
 # security plugin signs CSRF tokens with). `subtle` for constant-time
 # signature comparison; `hex` for the signature encoding.
