@@ -40,7 +40,7 @@ base64 = "0.22"
 # OS CSPRNG for the per-save random nonce. Depended on directly (rather than
 # via a transitive aead feature) so the nonce source is explicit and stable.
 # 0.2 matches the version already in the tree via sqlx/uuid.
-getrandom = "0.2"
+getrandom = "0.4"
 # axum-core has the FromRequestParts trait we need for the User /
 # OptionalUser extractors. The full axum facade comes through
 # `umbral::web::*` already; we depend on axum-core directly so the

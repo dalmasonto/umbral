@@ -14,7 +14,7 @@ umbral = { path = "../../crates/umbral", version = "0.0.13" }
 tower-http = { version = "0.6", features = ["set-header", "limit", "sensitive-headers"] }
 axum = "0.8"
 http = "1"
-getrandom = "0.2"
+getrandom = "0.4"
 hex = "0.4"
 # Signed double-submit CSRF: HMAC-SHA256 over the random token (+ optional
 # session-cookie binding) keyed by the app `secret_key`. Already in the
