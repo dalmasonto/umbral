@@ -36,14 +36,25 @@ use umbral::orm::{DynQuerySet, SqlType, WriteError};
 
 use crate::schema::{Exposed, NestedConfig, scalar_for, type_name};
 
+/// Whether the column is being written on a create or an update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WriteMode {
+    Create,
+    Update,
+}
+
 /// Can this column be SET by a client?
-pub(crate) fn is_writable(e: &Exposed, col: &Column) -> bool {
+///
+/// On [`WriteMode::Create`], `noedit` columns are writable because `noedit`
+/// means "set once, at creation" (gaps8 #91, #109). On [`WriteMode::Update`],
+/// they are omitted so `{T}Patch` cannot change them.
+pub(crate) fn is_writable(e: &Exposed, col: &Column, mode: WriteMode) -> bool {
     if !is_write_visible(e, &col.name) {
         return false;
     }
     !(col.primary_key
         || col.privileged
-        || col.noedit
+        || (mode == WriteMode::Update && col.noedit)
         || col.auto_now
         || col.auto_now_add
         || col.auto_user
@@ -123,7 +134,7 @@ fn input_types(
     }
 
     for col in &e.meta.fields {
-        if !is_writable(e, col) {
+        if !is_writable(e, col, WriteMode::Create) {
             continue;
         }
         let scalar = scalar_for(col);
@@ -141,7 +152,7 @@ fn input_types(
                 InputValue::new(col.name.clone(), TypeRef::named(scalar))
             });
         }
-        if used_patch.insert(col.name.clone()) {
+        if is_writable(e, col, WriteMode::Update) && used_patch.insert(col.name.clone()) {
             patch = patch.field(InputValue::new(col.name.clone(), TypeRef::named(scalar)));
         }
         if let Some(ref mut n_obj) = nested_in
@@ -294,6 +305,7 @@ fn body_from_input_object(
     by_table: &HashMap<String, Exposed>,
     cfg: &NestedConfig,
     allow_pk: bool,
+    mode: WriteMode,
 ) -> async_graphql::Result<Map<String, Json>> {
     let mut body = Map::new();
 
@@ -308,7 +320,7 @@ fn body_from_input_object(
     }
 
     for col in &e.meta.fields {
-        if !is_writable(e, col) {
+        if !is_writable(e, col, mode) {
             continue;
         }
         if let Some(v) = obj.get(&col.name) {
@@ -329,7 +341,14 @@ fn body_from_input_object(
                     ))
                     .extend_with(|_, ext| ext.set("code", "bad_input")));
                 }
-                let child_map = body_from_input_object(&v.object()?, target, by_table, cfg, false)?;
+                let child_map = body_from_input_object(
+                    &v.object()?,
+                    target,
+                    by_table,
+                    cfg,
+                    false,
+                    WriteMode::Create,
+                )?;
                 body.insert(col.name.clone(), Json::Object(child_map));
             }
         }
@@ -348,14 +367,27 @@ fn body_from_input_object(
                 continue;
             }
             if cfg.is_single_nested(&e.meta.table, field_name, &child.meta) {
-                let child_map = body_from_input_object(&v.object()?, child, by_table, cfg, true)?;
+                let child_map = body_from_input_object(
+                    &v.object()?,
+                    child,
+                    by_table,
+                    cfg,
+                    true,
+                    WriteMode::Create,
+                )?;
                 body.insert(field_name.clone(), Json::Object(child_map));
             } else {
                 let list = v.list()?;
                 let mut items = Vec::with_capacity(list.len());
                 for item in list.iter() {
-                    let child_map =
-                        body_from_input_object(&item.object()?, child, by_table, cfg, true)?;
+                    let child_map = body_from_input_object(
+                        &item.object()?,
+                        child,
+                        by_table,
+                        cfg,
+                        true,
+                        WriteMode::Create,
+                    )?;
                     items.push(Json::Object(child_map));
                 }
                 body.insert(field_name.clone(), Json::Array(items));
@@ -390,8 +422,14 @@ fn body_from_input_object(
             && let Some(target) = target_exposed
         {
             for elem in v.list()?.iter() {
-                let child_map =
-                    body_from_input_object(&elem.object()?, target, by_table, cfg, false)?;
+                let child_map = body_from_input_object(
+                    &elem.object()?,
+                    target,
+                    by_table,
+                    cfg,
+                    false,
+                    WriteMode::Create,
+                )?;
                 combined.push(Json::Object(child_map));
             }
         }
@@ -537,7 +575,7 @@ impl NestedWriteGate for GraphqlNestedGate {
             return;
         };
         for col in &e.meta.fields {
-            if !is_writable(e, col) && !col.primary_key {
+            if !is_writable(e, col, WriteMode::Create) && !col.primary_key {
                 body.remove(&col.name);
             }
         }
@@ -728,8 +766,14 @@ pub(crate) fn build(
                         crate::guard_write(&ctx, &e)?;
                         let data = ctx.args.try_get("data")?;
                         let unlocks = crate::privacy::from_ctx(&ctx);
-                        let mut body =
-                            body_from_input_object(&data.object()?, &e, &by_table, &cfg, false)?;
+                        let mut body = body_from_input_object(
+                            &data.object()?,
+                            &e,
+                            &by_table,
+                            &cfg,
+                            false,
+                            WriteMode::Create,
+                        )?;
                         apply_root_owner_on_create(&ctx, &e, &mut body)?;
 
                         let unlocked = unlocks.for_table(&e.meta.table);
@@ -810,8 +854,14 @@ pub(crate) fn build(
                         let id = ctx.args.try_get("id")?.string()?.to_string();
                         let data = ctx.args.try_get("data")?;
                         let unlocks = crate::privacy::from_ctx(&ctx);
-                        let mut body =
-                            body_from_input_object(&data.object()?, &e, &by_table, &cfg, false)?;
+                        let mut body = body_from_input_object(
+                            &data.object()?,
+                            &e,
+                            &by_table,
+                            &cfg,
+                            false,
+                            WriteMode::Update,
+                        )?;
                         let pk = crate::loader::pk_name(&e.meta);
 
                         let scope = owner_scope(&ctx, &e);

@@ -191,7 +191,11 @@ function ModelList({ table, schema }: { table: string; schema: ModelSchema }) {
     <EmptyState
       icon="inbox"
       title={`No ${noun} yet`}
-      description={`${schema.label} you create will be listed here.`}
+      description={
+        schema.perms.add
+          ? `${schema.label} you create will be listed here.`
+          : "They will be listed here as they are added."
+      }
       action={
         schema.perms.add ? (
           <Button onClick={() => setSearch((current) => withSheet(current, { mode: "create" }))}>

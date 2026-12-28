@@ -488,9 +488,6 @@ const dashboardSection = obj<DashboardSection>({ index: num, title: str, subtitl
 const catalogEntryShape = { key: str, title: str, kind: widgetKind, default_span: span, span, filters: arr(filterSpec), section: nullable(dashboardSection) };
 const catalogEntry = obj<WidgetCatalogEntry>(catalogEntryShape);
 export const dashboardCatalog: Check = arr(catalogEntry);
-// TODO(gaps8 #97): a view's tiles still come without the `section` key in the committed views fixtures (the server's `for_widget`
-// puts `section: null` there once Atlas regenerates them on top of Codex's batch). Make it required again then: delete the `["section"]`.
-const viewEntry = obj<WidgetCatalogEntry>(catalogEntryShape, ["section"]);
 /** A custom view: its tiles are catalog entries, in sections. */
 export const customView: Check = obj<CustomView>({
   path: str,
@@ -498,7 +495,7 @@ export const customView: Check = obj<CustomView>({
   subtitle: nullable(str),
   icon: nullable(str),
   group: str,
-  sections: arr(obj<ViewSection>({ index: num, title: str, subtitle: nullable(str), widgets: arr(viewEntry) })),
+  sections: arr(obj<ViewSection>({ index: num, title: str, subtitle: nullable(str), widgets: arr(catalogEntry) })),
 });
 export const widgetData: Check = obj<WidgetData>({ key: str, kind: widgetKind, title: str, payload: widgetPayload, exportable: bool, filters: arr(filterSpec) });
 export const layoutSaved: Check = obj<{ ok: boolean }>({ ok: bool });

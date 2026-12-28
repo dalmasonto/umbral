@@ -26,8 +26,7 @@ use axum::Router;
 use axum::extract::{Query, State};
 use axum::routing::get;
 use serde_json::{Value, json};
-use umbral::migrate::ModelMeta;
-use umbral::orm::{DynQuerySet, SqlType};
+use umbral::orm::DynQuerySet;
 use umbral::routes::RouteSpec;
 use umbral::web::{HeaderMap, Json};
 
@@ -81,15 +80,6 @@ pub(crate) async fn search(
         // An empty list would mean "every column" to `DynQuerySet::search`, which
         // is exactly what a model with nothing searchable must not get.
         if fields.is_empty() {
-            continue;
-        }
-        // `DynQuerySet::search` adds NO predicate when none of the columns can
-        // hold the term (a word against numeric-only fields), which leaves the
-        // query unfiltered: every row would be a "match". Skip such a model here
-        // instead of listing it.
-        // TODO(gaps8 #70): the proper fix lives in `DynQuerySet::search`
-        // (`crates/umbral-core/src/orm/dynamic.rs`), which should match nothing.
-        if !term_can_match(&meta, &fields, term) {
             continue;
         }
         let Some(pk) = pk_column(&meta) else {
@@ -152,26 +142,6 @@ pub(crate) async fn search(
     })))
 }
 
-/// Whether `term` can match at least one of `fields` of `meta`, by the same
-/// rules `DynQuerySet::search` applies per column type: text always, an integer
-/// or key column only for a term that is an integer, a float column for a float,
-/// a boolean for `true` / `false`, and nothing else.
-fn term_can_match(meta: &ModelMeta, fields: &[String], term: &str) -> bool {
-    let as_int = term.parse::<i64>().is_ok();
-    let as_float = term.parse::<f64>().is_ok();
-    let as_bool = matches!(term.to_ascii_lowercase().as_str(), "true" | "false");
-    meta.fields
-        .iter()
-        .filter(|c| fields.iter().any(|f| f == &c.name))
-        .any(|c| match c.ty {
-            SqlType::Text => true,
-            SqlType::SmallInt | SqlType::Integer | SqlType::BigInt | SqlType::ForeignKey => as_int,
-            SqlType::Real | SqlType::Double => as_float,
-            SqlType::Boolean => as_bool,
-            _ => false,
-        })
-}
-
 /// Up to `max` hits, taken one per model in turn (the first of each, then the
 /// second of each, and so on), so no model can use up the whole list.
 fn interleave(per_model: &[Vec<Value>], max: usize) -> Vec<Value> {
@@ -199,68 +169,6 @@ fn interleave(per_model: &[Vec<Value>], max: usize) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use umbral::migrate::Column;
-
-    fn column(name: &str, ty: SqlType) -> Column {
-        Column {
-            name: name.to_string(),
-            ty,
-            ..Column::default()
-        }
-    }
-
-    fn model(columns: Vec<Column>) -> ModelMeta {
-        ModelMeta {
-            fields: columns,
-            ..ModelMeta::default()
-        }
-    }
-
-    fn names(fields: &[&str]) -> Vec<String> {
-        fields.iter().map(|f| f.to_string()).collect()
-    }
-
-    #[test]
-    fn a_text_column_can_match_any_term() {
-        let m = model(vec![column("name", SqlType::Text)]);
-        assert!(term_can_match(&m, &names(&["name"]), "lovelace"));
-        assert!(term_can_match(&m, &names(&["name"]), "42"));
-    }
-
-    #[test]
-    fn a_number_column_can_match_only_a_number() {
-        let m = model(vec![
-            column("code", SqlType::BigInt),
-            column("ratio", SqlType::Double),
-        ]);
-        assert!(!term_can_match(&m, &names(&["code"]), "lovelace"));
-        assert!(term_can_match(&m, &names(&["code"]), "424242"));
-        assert!(!term_can_match(&m, &names(&["code"]), "4.5"));
-        assert!(term_can_match(&m, &names(&["ratio"]), "4.5"));
-        assert!(!term_can_match(&m, &names(&["ratio"]), "word"));
-    }
-
-    #[test]
-    fn a_boolean_column_can_match_only_true_or_false() {
-        let m = model(vec![column("live", SqlType::Boolean)]);
-        assert!(term_can_match(&m, &names(&["live"]), "TRUE"));
-        assert!(!term_can_match(&m, &names(&["live"]), "yes"));
-    }
-
-    #[test]
-    fn only_the_searched_columns_count() {
-        // The model HAS a text column, but the search is restricted to the
-        // number: a word cannot match it.
-        let m = model(vec![
-            column("name", SqlType::Text),
-            column("code", SqlType::BigInt),
-        ]);
-        assert!(!term_can_match(&m, &names(&["code"]), "lovelace"));
-        assert!(term_can_match(&m, &names(&["code", "name"]), "lovelace"));
-        // No searched column at all matches nothing.
-        assert!(!term_can_match(&m, &[], "lovelace"));
-    }
-
     fn hits(table: &str, n: usize) -> Vec<Value> {
         (1..=n)
             .map(|i| json!({ "table": table, "id": i.to_string() }))

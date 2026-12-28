@@ -2182,7 +2182,12 @@ impl<T: Model> QuerySet<T> {
                 let mut ordered: Vec<String> = needed.into_iter().collect();
                 ordered.sort();
                 for col in &ordered {
-                    q.column(Alias::new(col.as_str()));
+                    match T::FIELDS.iter().find(|f| f.name == col.as_str()) {
+                        Some(f) => push_typed_column(q, f.name, f.ty),
+                        None => {
+                            q.column(Alias::new(col.as_str()));
+                        }
+                    }
                 }
             }
         }
@@ -6029,7 +6034,21 @@ impl<T: Model> Manager<T> {
         };
         let count = ids.len() as u64;
         if !ids.is_empty() {
-            QuerySet::<T>::audit_post(Vec::new(), &ids, crate::orm::audit::CREATE, &[]).await;
+            let written: Vec<&str> = if meta.audited {
+                meta.fields
+                    .iter()
+                    .filter(|f| {
+                        crate::orm::secrets::is_secret_column(f)
+                            && maps
+                                .iter()
+                                .any(|m| m.get(f.name.as_str()).is_some_and(|v| !v.is_null()))
+                    })
+                    .map(|f| f.name.as_str())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            QuerySet::<T>::audit_post(Vec::new(), &ids, crate::orm::audit::CREATE, &written).await;
             crate::signals::emit_bulk_post_save::<T>(ids, true).await;
         }
         Ok(count)

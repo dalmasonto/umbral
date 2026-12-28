@@ -127,7 +127,7 @@ describe("states", () => {
 
     const noAdd = modelSchema({ perms: { view: true, add: false, change: false, delete: false } });
     renderApp({ api: postServer(empty, noAdd), entries: [open()] });
-    expect(await screen.findByText("Posts you create will be listed here.")).toBeInTheDocument();
+    expect(await screen.findByText("They will be listed here as they are added.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^New / })).not.toBeInTheDocument();
   });
 

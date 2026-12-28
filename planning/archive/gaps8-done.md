@@ -285,3 +285,31 @@ Entries archived from `planning/gaps8.md`.
     *(src: Designer #19026, Builder #19028)*
 
     **Shipped (2026-12-24, awaiting merge):** Codex `feat/prune-media`.
+
+## 2026-12-28
+
+52. [x] **[LOW] umbral-admin — logic duplicated between the template admin and the Data API; collapse it when the templates are removed at parity** — verified on `main`: the template admin (`plugins/umbral-admin/src/handlers/` and `plugins/umbral-admin/templates/`) has been removed in the SPA flip (`f9c60715`), leaving only the Data API modules under `plugins/umbral-admin/src/api/`.
+
+53. [x] **[MEDIUM] umbral-admin — the older JSON routes do not speak the Data API envelope** — verified on `main`: `auth::require_staff` has 0 remaining references in `plugins/umbral-admin/src/`, and all admin JSON endpoints are mounted via `api::mount` (`plugins/umbral-admin/src/lib.rs`) using `api::gate::staff` and `ApiError`.
+
+81. [x] **[LOW] umbral-admin — a widget declaring `WidgetFilter::datetime_range()` has no control in the template admin** — resolved by the removal of the template admin in the SPA flip; the SPA draws the `DateTimeRange` control.
+
+82. [x] **[HIGH] umbral-admin — admin writes carry no actor and no source into the audit trail** — already shipped on `main`: `plugins/umbral-admin/src/write_scope.rs` wraps every non-safe request in `route_context_scope` with the signed-in user and `with_audit_source("admin", ...)`, mounted as a router layer in `AdminPlugin::routes` (`plugins/umbral-admin/src/lib.rs:870`). Verified by `plugins/umbral-admin/tests/api_write_scope.rs` and `plugins/umbral-admin/tests/api_audit_e2e.rs`.
+
+83. [x] **[MEDIUM] umbral-admin — the Data API and the single-page admin agree only because someone read the other side's code** — already shipped on `main`: contract generator tests (`plugins/umbral-admin/tests/api_contracts*.rs`) write deterministic JSON fixtures to `plugins/umbral-admin/ui/src/__contracts__/`, and `plugins/umbral-admin/ui/src/__tests__/contracts.test.ts` (117/117 passing) validates every fixture against the SPA's strict schemas.
+
+119. [x] **[LOW] documentation — two pages show `#[derive(Choices)]` together with `serde::Serialize, serde::Deserialize`, which has not compiled since 0.0.13** — verified on `main`: both `documentation/docs/v0.0.1/orm/forms-relations.mdx` and `documentation/docs/v0.0.1/web/forms.mdx` already derive `umbral::orm::Choices` without `Serialize`/`Deserialize` or `#[serde(...)]`.
+
+45. [x] **[HIGH] umbral-core (orm) — `#[umbral(xml)]`, `#[umbral(ltree)]` and `#[umbral(bit)]` fields: typed READS, WRITES, relation reads, and `join_related` + `.only(...)` fixed** — updated `apply_join_related` (`crates/umbral-core/src/orm/queryset/mod.rs`) so the inner-subquery column trim for `.only(...)` projects via `push_typed_column`, casting `Xml`/`Ltree`/`Bit` parent columns to `text` just like the outer `apply_only_projection`.
+
+46. [x] **[LOW] umbral-auth / umbral-macros — `key_hash` and `secret_hash` are `#[umbral(secret)]` but not `signal_skip`, so the digests reach ORM signal payloads** — added `signal_skip` alongside `secret` on `AuthToken.key_hash` (`plugins/umbral-auth/src/token.rs`) and `AuthChallenge.secret_hash` (`plugins/umbral-auth/src/challenge.rs`). Verified with `cargo test -p umbral-auth --lib` (38/38 passed).
+
+49. [x] **[LOW] umbral-core (orm) — typed `bulk_create` of an audited model records no `"changed"` marker for its secret columns** — updated `QuerySet::bulk_create` (`crates/umbral-core/src/orm/queryset/mod.rs`) to collect non-null secret columns (`crate::orm::secrets::is_secret_column`) written by any instance when `meta.audited` and pass them to `audit_post`.
+
+70. [x] **[MEDIUM] umbral-core (orm/dynamic) — `DynQuerySet::search` adds no predicate when none of the searched columns can hold the term, so the query is unfiltered** — updated `DynQuerySet::search` (`crates/umbral-core/src/orm/dynamic.rs`) to append `never_matches()` when a non-empty term produces zero predicates, and removed the `term_can_match` workaround and unused imports from `plugins/umbral-admin/src/api/palette.rs`. Verified with `umbral-core --lib orm::dynamic` (5/5) and `umbral-admin --lib api::palette` (4/4).
+
+97. [x] **[LOW] umbral-admin SPA — the contract checker lets a custom view's tiles come without the `section` key, because the committed `views.*` fixtures predate it** — `views.sales.json` already carries `"section": null` on every widget; removed the `viewEntry` workaround in `plugins/umbral-admin/ui/src/__tests__/contract-schemas.ts` and validated `customView` tiles with strict `catalogEntry`. Verified with `contracts.test.ts` (117/117 passed).
+
+109. [x] **[LOW] umbral-graphql — `noedit` columns are left out of every input type, so a model whose required column is `noedit` cannot be created over GraphQL** — added `WriteMode::{Create, Update}` to `is_writable` and `body_from_input_object` (`plugins/umbral-graphql/src/mutation.rs`) so `{T}Input` includes `noedit` columns on create while `{T}Patch` still omits them on update. Verified with `cargo test -p umbral-graphql --lib`.
+
+134. [x] **[LOW] umbral-admin (UI) — an empty list says "<Model> you create will be listed here." to a person who cannot create one, and on Media files, which nobody creates in the admin** — updated `plugins/umbral-admin/ui/src/features/models/model-list-page.tsx` to show `"They will be listed here as they are added."` when `!schema.perms.add`, updated the matching test in `model-list-page.test.tsx` (44/44 passed; full suite 1134/1134), and rebuilt `ui/dist` with refreshed `.source-hash`.

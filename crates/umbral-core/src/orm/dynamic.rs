@@ -812,8 +812,10 @@ impl<'a> DynQuerySet<'a> {
     ///   is the "no `search_fields` configured" default behaviour.
     ///
     /// Empty `term` (after trimming) is always a no-op. If the column
-    /// selection results in zero predicates (e.g. `term = "abc"` and
-    /// the only candidate columns are numeric), nothing is appended.
+    /// A non-empty term that can match none of the candidate columns
+    /// (e.g. `term = "abc"` when every searched column is numeric) matches
+    /// NO rows ([`never_matches`]), never all of them (gaps8 #70). An
+    /// empty term is still a no-op.
     pub fn search(mut self, fields: &[String], term: &str) -> Self {
         let term = term.trim();
         if term.is_empty() {
@@ -822,6 +824,8 @@ impl<'a> DynQuerySet<'a> {
         let (cond, added) = self.search_condition(fields, term);
         if added > 0 {
             self.where_clauses.push(cond);
+        } else {
+            self.where_clauses.push(never_matches());
         }
         self
     }
