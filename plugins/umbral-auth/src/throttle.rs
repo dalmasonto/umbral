@@ -207,6 +207,11 @@ pub(crate) fn install(throttle: AuthThrottle) {
         throttle.config.password_attempt_window,
         throttle.config.enabled,
     );
+    totp_attempts::configure(
+        throttle.config.password_attempt_max,
+        throttle.config.password_attempt_window,
+        throttle.config.enabled,
+    );
     let _ = AUTH_THROTTLE.set(throttle);
 }
 
@@ -406,6 +411,117 @@ pub mod password_attempts {
     pub fn clear(user_id: &str) {
         if let Ok(mut map) = store().lock() {
             map.remove(user_id);
+        }
+    }
+}
+
+/// Shared failure budget across TOTP/recovery verification endpoints
+/// (`complete_totp_login`, `confirm_totp_setup`, and the `code` branch of
+/// `verify_reauth`), keyed per user (`user:{id}`) and per IP (`ip:{ip}`).
+///
+/// Only failures spend budget. Default: **5 failures per 15 minutes**.
+pub mod totp_attempts {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock, RwLock};
+    use std::time::{Duration, Instant};
+
+    #[derive(Debug, Clone, Copy)]
+    struct BudgetConfig {
+        max: usize,
+        window: Duration,
+        enabled: bool,
+    }
+
+    impl Default for BudgetConfig {
+        fn default() -> Self {
+            Self {
+                max: 5,
+                window: Duration::from_secs(15 * 60),
+                enabled: true,
+            }
+        }
+    }
+
+    static CONFIG: RwLock<BudgetConfig> = RwLock::new(BudgetConfig {
+        max: 5,
+        window: Duration::from_secs(15 * 60),
+        enabled: true,
+    });
+    static FAILURES: OnceLock<Mutex<HashMap<String, Vec<Instant>>>> = OnceLock::new();
+
+    fn store() -> &'static Mutex<HashMap<String, Vec<Instant>>> {
+        FAILURES.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    /// Configure the shared 2FA failure budget. Called from
+    /// `AuthPlugin::on_ready` (and usable by tests).
+    pub fn configure(max: usize, window: Duration, enabled: bool) {
+        if let Ok(mut cfg) = CONFIG.write() {
+            *cfg = BudgetConfig {
+                max,
+                window,
+                enabled,
+            };
+        }
+    }
+
+    /// Returns `true` if `key` still has remaining failed-2FA budget.
+    pub fn allowed(key: &str) -> bool {
+        allowed_at(key, Instant::now())
+    }
+
+    /// Clock-injectable core of [`allowed`].
+    pub fn allowed_at(key: &str, now: Instant) -> bool {
+        let cfg = CONFIG.read().map(|g| *g).unwrap_or_default();
+        if !cfg.enabled {
+            return true;
+        }
+        if cfg.max == 0 {
+            return false;
+        }
+        let Ok(mut map) = store().lock() else {
+            return true;
+        };
+        let Some(entries) = map.get_mut(key) else {
+            return true;
+        };
+        entries.retain(|t| now.saturating_duration_since(*t) < cfg.window);
+        if entries.is_empty() {
+            map.remove(key);
+            return true;
+        }
+        entries.len() < cfg.max
+    }
+
+    /// Record one failed 2FA verification attempt for `key`.
+    pub fn fail(key: &str) {
+        fail_at(key, Instant::now());
+    }
+
+    /// Clock-injectable core of [`fail`].
+    pub fn fail_at(key: &str, now: Instant) {
+        let cfg = CONFIG.read().map(|g| *g).unwrap_or_default();
+        if !cfg.enabled {
+            return;
+        }
+        let Ok(mut map) = store().lock() else {
+            return;
+        };
+        if map.len() >= 10_000 && !map.contains_key(key) {
+            map.retain(|_, v| {
+                v.retain(|t| now.saturating_duration_since(*t) < cfg.window);
+                !v.is_empty()
+            });
+        }
+        let entries = map.entry(key.to_string()).or_default();
+        entries.retain(|t| now.saturating_duration_since(*t) < cfg.window);
+        entries.push(now);
+    }
+
+    /// Clear recorded 2FA failures for `key`.
+    pub fn clear(key: &str) {
+        if let Ok(mut map) = store().lock() {
+            map.remove(key);
         }
     }
 }

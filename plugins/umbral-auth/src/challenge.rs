@@ -202,6 +202,33 @@ impl AuthChallenge {
         Ok(())
     }
 
+    /// Atomically consume this challenge only if `used_at IS NULL`.
+    /// Returns `true` if this call transitioned the row, `false` if already used.
+    pub async fn mark_used_if_active(&self) -> Result<bool, crate::AuthError> {
+        let mut delta = serde_json::Map::new();
+        delta.insert("used_at".to_string(), serde_json::json!(Utc::now()));
+        let affected = AuthChallenge::objects()
+            .filter(auth_challenge::ID.eq(self.id) & auth_challenge::USED_AT.is_null())
+            .update_values(delta)
+            .await?;
+        Ok(affected == 1)
+    }
+
+    /// Atomically reserve an attempt slot if the challenge is still unused and
+    /// `attempts < max_attempts`. Returns `true` if reserved, `false` if
+    /// exhausted or already consumed.
+    pub async fn reserve_attempt(&self, max_attempts: i32) -> Result<bool, crate::AuthError> {
+        let affected = AuthChallenge::objects()
+            .filter(
+                auth_challenge::ID.eq(self.id)
+                    & auth_challenge::USED_AT.is_null()
+                    & auth_challenge::ATTEMPTS.lt(i64::from(max_attempts)),
+            )
+            .update_expr("attempts", F::col("attempts").add(1))
+            .await?;
+        Ok(affected == 1)
+    }
+
     /// Increment `attempts` by 1. Call this on each failed verification
     /// attempt so the caller can gate on a maximum before locking the
     /// challenge. The in-memory `self.attempts` is NOT updated; re-fetch
@@ -285,13 +312,13 @@ pub async fn verify_email(email: &str, code: &str) -> Result<(), crate::AuthErro
         return Err(crate::AuthError::InvalidChallenge);
     };
 
-    if challenge.attempts >= MAX_CODE_ATTEMPTS {
-        challenge.mark_used().await?; // burn the exhausted challenge
+    // Atomically reserve an attempt slot before comparing so concurrent guesses
+    // cannot exceed MAX_CODE_ATTEMPTS.
+    if !challenge.reserve_attempt(MAX_CODE_ATTEMPTS).await? {
         return Err(crate::AuthError::InvalidChallenge);
     }
 
-    if hash_secret(code) != challenge.secret_hash {
-        challenge.bump_attempts().await?;
+    if !crate::totp::ct_eq(&hash_secret(code), &challenge.secret_hash) {
         return Err(crate::AuthError::InvalidChallenge);
     }
 
@@ -307,11 +334,14 @@ pub async fn verify_email(email: &str, code: &str) -> Result<(), crate::AuthErro
         Box::pin(async move {
             let mut mark_delta = serde_json::Map::new();
             mark_delta.insert("used_at".to_string(), serde_json::json!(Utc::now()));
-            AuthChallenge::objects()
-                .filter(auth_challenge::ID.eq(challenge_id))
+            let affected = AuthChallenge::objects()
+                .filter(auth_challenge::ID.eq(challenge_id) & auth_challenge::USED_AT.is_null())
                 .on_tx(tx)
                 .update_values(mark_delta)
                 .await?;
+            if affected != 1 {
+                return Err(crate::AuthError::InvalidChallenge);
+            }
 
             let mut verify_delta = serde_json::Map::new();
             verify_delta.insert(
@@ -626,25 +656,29 @@ pub async fn reset_password(token: &str, new_password: &str) -> Result<(), crate
     .map_err(crate::AuthError::WeakPassword)?;
     let hash = crate::hash_password_async(new_password).await?;
 
-    // Atomically: update the password hash AND consume the challenge.
+    // Atomically: consume the challenge (conditional on `used_at IS NULL`) AND
+    // update the password hash.
     let challenge_id = challenge.id;
     transaction(|tx| {
         let hash = hash.clone();
         Box::pin(async move {
+            let mut mark_delta = serde_json::Map::new();
+            mark_delta.insert("used_at".to_string(), serde_json::json!(Utc::now()));
+            let affected = AuthChallenge::objects()
+                .filter(auth_challenge::ID.eq(challenge_id) & auth_challenge::USED_AT.is_null())
+                .on_tx(tx)
+                .update_values(mark_delta)
+                .await?;
+            if affected != 1 {
+                return Err(crate::AuthError::InvalidChallenge);
+            }
+
             let mut pw_delta = serde_json::Map::new();
             pw_delta.insert("password_hash".to_string(), serde_json::json!(hash));
             crate::AuthUser::objects()
                 .filter(crate::auth_user::ID.eq(user_id))
                 .on_tx(tx)
                 .update_values(pw_delta)
-                .await?;
-
-            let mut mark_delta = serde_json::Map::new();
-            mark_delta.insert("used_at".to_string(), serde_json::json!(Utc::now()));
-            AuthChallenge::objects()
-                .filter(auth_challenge::ID.eq(challenge_id))
-                .on_tx(tx)
-                .update_values(mark_delta)
                 .await?;
 
             Ok::<_, crate::AuthError>(())

@@ -13,39 +13,19 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
 
 ## CRITICAL (2)
 
-1. [ ] **[CRITICAL] umbral-auth — complete TOTP 2FA bypass via HTML form login endpoint**
-   - **Location:** `plugins/umbral-auth/src/form_routes.rs:203-244` (`do_login`)
-   - **Mechanism & impact:** `do_login` verifies username/password via `crate::authenticate` and checks `verified_email_required()`, then immediately calls `crate::login_with_request` to issue an authenticated session cookie. It never checks `crate::totp_enabled()` or `crate::totp::is_totp_enabled_for_user(user.id)`. Any app enabling both `.with_totp()` and `.with_form_routes()` allows password-only sign-in to any 2FA-protected account.
-   - **Fix:** Gate `do_login` on `crate::totp_enabled()` and `crate::totp::is_totp_enabled_for_user(user.id)`. When enabled, do not call `login_with_request`; issue a `PURPOSE_TOTP_LOGIN` challenge via `crate::totp::issue_totp_login_challenge(user.id)` and hand off to a form-based 2FA verification step.
+1. [x] [CRITICAL] umbral-auth — gate HTML form login `do_login` on TOTP 2FA challenge — archived
 
-2. [ ] **[CRITICAL] umbral-oauth — complete TOTP 2FA bypass via OAuth login callback**
-   - **Location:** `plugins/umbral-oauth/src/routes.rs:330-360` (`oauth_callback`), `routes.rs:367-376` (`mint_login_token`), `plugins/umbral-oauth/src/policy.rs:119-140` (rule-3 verified-email auto-linking)
-   - **Mechanism & impact:** On login (`flow.connect_user.is_none()`), `oauth_callback` resolves or auto-links the local `AuthUser` (including existing password+2FA accounts with a matching verified email) and directly calls `mint_login_token(user_id)` and `login_user_id(..., Some(user_id.to_string()))` without checking `umbral_auth::totp_enabled()` or `umbral_auth::totp::is_totp_enabled_for_user(user_id)`. A compromised OAuth identity bypasses the user's configured TOTP second factor and obtains both a bearer token (in SPA token mode) and an authenticated session cookie.
-   - **Fix:** When `flow.connect_user.is_none()` and `umbral_auth::totp_enabled()`, check `umbral_auth::totp::is_totp_enabled_for_user(user_id).await`. If `true`, skip `mint_login_token` and `login_user_id`, issue a `PURPOSE_TOTP_LOGIN` challenge via `umbral_auth::totp::issue_totp_login_challenge(user_id)`, and redirect to the 2FA verification route (or reject sign-in if no redirect handoff is configured).
+2. [x] [CRITICAL] umbral-oauth — gate `oauth_callback` on TOTP 2FA challenge — archived
 
 ---
 
 ## HIGH (11)
 
-3. [ ] **[HIGH] umbral-auth — unthrottled online brute force of TOTP and recovery codes**
-   - **Location:** `plugins/umbral-auth/src/auth_routes.rs:985` (`login`), `auth_routes.rs:1358-1371` (`verify_reauth`), `auth_routes.rs:1443-1471` (`totp_confirm_h`), `auth_routes.rs:1473-1524` (`totp_verify_h`), `auth_routes.rs:1536-1590` (`totp_disable_h`, `totp_regenerate_recovery_h`)
-   - **Mechanism & impact:** `login` calls `crate::login_throttle_clear(&ip, &body.username)` at line 985 *before* the 2FA branch at line 999, allowing repeated password logins to mint unlimited fresh `challenge_token`s (5 guesses each) while resetting the login throttle. `totp_verify_h`, `totp_confirm_h`, `totp_disable_h`, and `totp_regenerate_recovery_h` enforce no per-IP or per-user throttling on second-factor codes (`verify_reauth` only charges `password_attempts` for `body.password`, not `body.code`).
-   - **Fix:** Only call `login_throttle_clear` after full authentication succeeds (inside `totp_verify_h` when 2FA is active). Add a shared per-user (and per-IP) failure budget across `complete_totp_login`, `confirm_totp_setup`, and the `code` branch of `verify_reauth`. Invalidate prior active `PURPOSE_TOTP_LOGIN` challenges for `user_id` when issuing a new one.
+3. [x] [HIGH] umbral-auth — add `totp_attempts` throttle, defer `login_throttle_clear`, invalidate prior challenges — archived
 
-4. [ ] **[HIGH] umbral-auth — non-atomic TOCTOU races allow TOTP replay, recovery-code reuse, challenge replay, and attempt-cap bypass**
-   - **Location:** `plugins/umbral-auth/src/totp.rs:471-518` (`begin_totp_setup`), `528-558` (`confirm_totp_setup_at`), `616-667` (`verify_user_second_factor_at`), `669-692` (`complete_totp_login`), `763-785` (`reset_totp`); `plugins/umbral-auth/src/challenge.rs:195-204` (`mark_used`), `273-336` (`verify_email`), `605-666` (`reset_password`)
-   - **Mechanism & impact:** Reads and checks happen in memory before unconditional `UPDATE`s: concurrent requests can replay the same TOTP step, reuse the same single-use recovery code, exceed `MAX_TOTP_CHALLENGE_ATTEMPTS`, replay a valid `challenge_token` to mint multiple sessions/tokens, overwrite a just-enabled TOTP secret, or race `reset_totp` / `verify_email` / `reset_password`.
-   - **Fix:** Use conditional atomic SQL `UPDATE`s asserting `rows_affected == 1` inside transactions for multi-step transitions:
-     - TOTP step: `WHERE id = $id AND enabled = true AND (last_used_step IS NULL OR last_used_step < $step)`
-     - Recovery code: `WHERE id = $id AND used_at IS NULL`
-     - Challenge consume: `WHERE id = $id AND used_at IS NULL`
-     - Attempt cap: reserve slot before verifying (`SET attempts = attempts + 1 WHERE id = $id AND used_at IS NULL AND attempts < $max`)
-     - Setup/confirm: include `AND enabled = false` (and wrap `confirm_totp_setup_at` + `replace_recovery_codes` in one transaction).
+4. [x] [HIGH] umbral-auth — atomic conditional UPDATEs & transactions for TOTP, recovery codes, and challenges — archived
 
-5. [ ] **[HIGH] umbral-sessions — `RedisStore` user-session index TTL shrinkage and `CachedDbStore` revocation resurrection / staleness**
-   - **Location:** `plugins/umbral-sessions/src/redis_store.rs:220-233`, `239-247`; `plugins/umbral-sessions/src/store.rs:348`, `445-474`; `plugins/umbral-sessions/src/lib.rs:1529`
-   - **Mechanism & impact:** `RedisStore::save` unconditionally runs `EXPIRE umbral:user-sessions:<user_id> <ttl_secs>`, shortening the index TTL when a shorter-lived session is saved so longer-lived sessions silently survive revocation. In `CachedDbStore`, a cache-miss `load` can re-cache a concurrently revoked session (no invalidation epoch), and `session_layer` calls `DbStore::save` (unconditional `upsert`) on dirty sessions at response exit, resurrecting a concurrently revoked session. Default 300 s TTL also bounds cross-process revocation staleness.
-   - **Fix:** In `RedisStore::save`, only *extend* `user_key` TTL (never shorten it) and `SREM` the token hash in `destroy`. In `CachedDbStore`, track an invalidation epoch checked before inserting in `load`, use `UPDATE ... WHERE id = ?` (not `upsert`) for non-fresh sessions in `session_layer`, and consider a shorter default TTL for multi-replica deployments.
+5. [x] [HIGH] umbral-sessions — `RedisStore` TTL extend + `SREM`, `CachedDbStore` epoch, `update_existing` in `session_layer` — archived
 
 6. [ ] **[HIGH] umbral-core (orm) — secret, `Masked<T>`, and `private` columns leak via `DynQuerySet::select_related_dyn` / `fetch_related_as_json_by_pk` (and REST `?include=`)** *(core half landed — `fetch_related_as_json_by_pk_redacted`; REST `apply_overrides_depth` half pending)*
    - **Location:** `crates/umbral-core/src/orm/dynamic.rs:2540`, `5349`; `crates/umbral-core/src/orm/queryset/hydration.rs:873`, `993`, `1011`; `plugins/umbral-rest/src/lib.rs:2003`, `2031`, `6750-6753`
@@ -90,15 +70,12 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
     - **Impact:** Under `session_layer`, `oauth_flow` is cleared only at middleware exit after `exchange_code` and `fetch_identity` complete, allowing concurrent callbacks with the same session cookie and `state` to race. `FlowState` also lacks a short TTL (lives for the full 14-day session).
     - **Fix:** Store OAuth flow state in a dedicated short-TTL record (5–10 min) consumed atomically via `DELETE ... WHERE state_hash = ? AND expires_at > now` before calling `exchange_code`. Verify `current_session_user_id(&headers) == flow.connect_user` on connect callbacks.
 
-15. [ ] **[MEDIUM] umbral-auth — low entropy (40-bit) and unsalted SHA-256 storage for TOTP recovery codes**
+15. [ ] **[MEDIUM] umbral-auth — low entropy (40-bit) and unsalted SHA-256 storage for TOTP recovery codes** *(80-bit `XXXX-XXXX-XXXX-XXXX` entropy landed; unsalted SHA-256 remains if HMAC/Argon2id desired)*
     - **Location:** `plugins/umbral-auth/src/totp.rs:228-254` (`generate_recovery_codes`, `hash_recovery_code`)
     - **Impact:** 8-char Base32 codes (40 bits each) hashed with unsalted SHA-256 are feasible to crack offline on a DB leak and reveal duplicate codes across users.
     - **Fix:** Increase entropy to ≥80 bits (e.g., `XXXX-XXXX-XXXX-XXXX`) and hash with Argon2id or per-code salted/server-peppered HMAC-SHA256.
 
-16. [ ] **[MEDIUM] umbral-auth — unvalidated `X-Forwarded-Proto` in reset links and unescaped HTML in 2FA reset email**
-    - **Location:** `plugins/umbral-auth/src/auth_routes.rs:336-359` (`reset_url_base_with_path`), `1609` (`totp_forgot_h`); `plugins/umbral-auth/src/totp.rs:743-745` (`start_totp_reset`)
-    - **Impact:** `X-Forwarded-Proto` is trusted verbatim when `app_url` is unset, and `start_totp_reset` interpolates `reset_url` and `user.username` directly into raw HTML. `totp_forgot_h` also hardcodes `"/auth/2fa/reset"` instead of honoring `RESET_PATH_OVERRIDE`.
-    - **Fix:** Validate `X-Forwarded-Proto` strictly against `"http"`/`"https"` and only trust it when `trusted_proxy_hops > 0`. Render 2FA reset emails through an auto-escaping template or HTML-escape both values.
+16. [x] [MEDIUM] umbral-auth — validate `X-Forwarded-Proto`, honor `RESET_PATH_OVERRIDE`, HTML-escape 2FA reset email — archived
 
 17. [ ] **[MEDIUM] umbral-sessions — `CookieStore` login rotation emits raw UUID cookie instead of AEAD blob; `login_user_id` clobbers other `Set-Cookie` headers**
     - **Location:** `plugins/umbral-sessions/src/lib.rs:1026,1057,1117,1529,1560,1586`; `plugins/umbral-sessions/src/cookie_store.rs:108` (`derive_key`)
@@ -173,9 +150,7 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
     - **Location:** `plugins/umbral-auth/src/totp.rs:50,72,381`; `token.rs:78,152-158`; `challenge.rs:31`; `lib.rs:367-398`
     - **Fix:** Replace `#[derive(Debug)]` with manual `Debug` impls redacting secret/hash fields (matching `TokenSet` and `CookieStore`).
 
-34. [ ] **[LOW] umbral-auth — non-constant-time hash comparison in `verify_email`**
-    - **Location:** `plugins/umbral-auth/src/challenge.rs:293`
-    - **Fix:** Use a shared constant-time `ct_eq` helper across `totp.rs`, `challenge.rs`, and `umbral-oauth`.
+34. [x] [LOW] umbral-auth — constant-time `ct_eq` in `verify_email` — archived
 
 35. [ ] **[LOW] umbral-oauth — callback/provider/return-URL hardening gaps**
     - **Location:** `plugins/umbral-oauth/src/policy.rs:113-117`; `routes.rs:367-376`; `providers/google.rs:89-95,134-174`; `providers/github.rs:95-98,143-181`; `lib.rs:334-345`; `models.rs:59-64`

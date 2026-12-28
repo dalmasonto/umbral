@@ -227,19 +227,61 @@ impl SessionStore for RedisStore {
             conn.sadd::<_, _, ()>(&user_key, &member)
                 .await
                 .map_err(|e| SessionError::Redis(e.to_string()))?;
-            conn.expire::<_, ()>(&user_key, ttl_secs as i64)
+            // Only extend `user_key` TTL — never shorten it (a shorter-lived
+            // session must not evict longer-lived siblings from the index).
+            let current_ttl: i64 = conn
+                .ttl(&user_key)
                 .await
                 .map_err(|e| SessionError::Redis(e.to_string()))?;
+            if current_ttl < ttl_secs as i64 {
+                conn.expire::<_, ()>(&user_key, ttl_secs as i64)
+                    .await
+                    .map_err(|e| SessionError::Redis(e.to_string()))?;
+            }
         }
         Ok(token.to_string())
     }
 
-    /// Delete the session from Redis. Idempotent — `DEL` on a
-    /// non-existent key is a no-op in Redis.
+    /// Update an existing session key in Redis using `SET ... XX EX`, so a
+    /// concurrently destroyed/revoked session is never resurrected.
+    async fn update_existing(
+        &self,
+        token: &str,
+        record: &SessionRecord,
+    ) -> Result<Option<String>, SessionError> {
+        let key = Self::key(token);
+        let json = serde_json::to_string(record).map_err(SessionError::Json)?;
+        let ttl_secs = (record.expires_at - Utc::now()).num_seconds().max(1) as u64;
+        let mut conn = self.client.clone();
+        let reply: Option<String> = redis::cmd("SET")
+            .arg(&key)
+            .arg(&json)
+            .arg("XX")
+            .arg("EX")
+            .arg(ttl_secs)
+            .query_async(&mut conn)
+            .await
+            .map_err(|e| SessionError::Redis(e.to_string()))?;
+        Ok(reply.map(|_| token.to_string()))
+    }
+
+    /// Delete the session from Redis and remove its hash from the owner's
+    /// session-index SET. Idempotent — `DEL` on a non-existent key is a no-op.
     async fn destroy(&self, token: &str) -> Result<(), SessionError> {
         use redis::AsyncCommands;
         let key = Self::key(token);
         let mut conn = self.client.clone();
+        if let Ok(Some(raw)) = conn.get::<_, Option<String>>(&key).await
+            && let Ok(record) = serde_json::from_str::<SessionRecord>(&raw)
+            && let Some(user_id) = &record.user_id
+        {
+            let user_key = Self::user_key(user_id);
+            let member = hash_token(token);
+            let _: () = conn
+                .srem(&user_key, &member)
+                .await
+                .map_err(|e| SessionError::Redis(e.to_string()))?;
+        }
         conn.del::<_, ()>(&key)
             .await
             .map_err(|e| SessionError::Redis(e.to_string()))?;

@@ -228,6 +228,38 @@ async fn do_login(
         return Redirect::to(&error_target(&headers, q.redirect.as_deref())).into_response();
     }
 
+    if crate::totp_enabled() {
+        match crate::totp::is_totp_enabled_for_user(user.id).await {
+            Ok(true) => match crate::totp::issue_totp_login_challenge(user.id).await {
+                Ok(challenge_token) => {
+                    msgs.info("Two-factor authentication required.").await;
+                    let mut target = format!("/auth/2fa?challenge={challenge_token}");
+                    if let Some(next) = q.redirect.as_deref().and_then(safe_path)
+                        && let Ok(qs) = serde_urlencoded::to_string([("redirect", next)])
+                    {
+                        target.push('&');
+                        target.push_str(&qs);
+                    }
+                    return Redirect::to(&target).into_response();
+                }
+                Err(e) => {
+                    tracing::error!("umbral-auth form: totp challenge issue failed: {e}");
+                    msgs.error("Could not start two-factor verification; please try again.")
+                        .await;
+                    return Redirect::to(&error_target(&headers, q.redirect.as_deref()))
+                        .into_response();
+                }
+            },
+            Ok(false) => {}
+            Err(e) => {
+                tracing::error!("umbral-auth form: totp status check failed: {e}");
+                msgs.error("Authentication error; please try again.").await;
+                return Redirect::to(&error_target(&headers, q.redirect.as_deref()))
+                    .into_response();
+            }
+        }
+    }
+
     crate::login_throttle_clear(&ip, &f.username);
 
     let mut resp = Redirect::to(&success_target(q.redirect.as_deref())).into_response();

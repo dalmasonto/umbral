@@ -315,6 +315,40 @@ async fn oauth_callback(
         }
     };
 
+    // Gate: if opt-in TOTP 2FA is active and enabled for this user on a login
+    // flow, do NOT mint a bearer token or establish a session. Issue a pending
+    // challenge token and redirect to the 2FA verification step.
+    if flow.connect_user.is_none() && umbral_auth::totp_enabled() {
+        match umbral_auth::totp::is_totp_enabled_for_user(user_id).await {
+            Ok(true) => {
+                let challenge_token =
+                    match umbral_auth::totp::issue_totp_login_challenge(user_id).await {
+                        Ok(tok) => tok,
+                        Err(e) => {
+                            return server_error(&format!(
+                                "failed to issue totp login challenge for `{provider}`: {e}"
+                            ));
+                        }
+                    };
+                if let Some(return_to) = flow.return_to.clone() {
+                    let sep = if return_to.contains('#') { '&' } else { '#' };
+                    let target = format!(
+                        "{return_to}{sep}two_factor_required=true&challenge_token={challenge_token}"
+                    );
+                    return Redirect::to(&target).into_response();
+                }
+                let target = format!("/auth/2fa?challenge={challenge_token}");
+                return Redirect::to(&target).into_response();
+            }
+            Ok(false) => {}
+            Err(e) => {
+                return server_error(&format!(
+                    "failed to check totp status for `{provider}`: {e}"
+                ));
+            }
+        }
+    }
+
     // Where the browser lands: a SPA's allowlisted `return_to`, else
     // the configured `login_redirect`.
     let mut target = flow

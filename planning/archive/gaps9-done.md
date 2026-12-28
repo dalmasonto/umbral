@@ -38,3 +38,31 @@ Full write-ups for findings closed from `planning/gaps9.md`. Numbers are stable 
 
 ### 39. [LOW] umbral-storage — `S3StorageBuilder::credentials` silently falls back to ambient AWS credentials
 - **Fix:** `plugins/umbral-storage/src/s3.rs` stores `Option<Result<Credentials, String>>` so `build()` returns an error on invalid explicit credentials. (Note: verify with `--features s3`.)
+
+---
+
+## Batch 2 — Auth, OAuth & Sessions (`plugins/umbral-auth`, `plugins/umbral-oauth`, `plugins/umbral-sessions`)
+
+### 1. [CRITICAL] umbral-auth — complete TOTP 2FA bypass via HTML form login endpoint
+- **Fix:** `plugins/umbral-auth/src/form_routes.rs` (`do_login`) checks `crate::totp_enabled()` and `is_totp_enabled_for_user(user.id)`. When enabled, skips `login_throttle_clear` and `login_with_request`, issues a `PURPOSE_TOTP_LOGIN` challenge via `issue_totp_login_challenge`, flashes info, and redirects 303 to `/auth/2fa?challenge=...` (preserving safe `?redirect=`).
+
+### 2. [CRITICAL] umbral-oauth — complete TOTP 2FA bypass via OAuth login callback
+- **Fix:** `plugins/umbral-oauth/src/routes.rs` (`oauth_callback`) checks `umbral_auth::totp_enabled()` and `is_totp_enabled_for_user(user_id)` on login (`flow.connect_user.is_none()`). When enabled, skips `mint_login_token` and `login_user_id`, issues a `PURPOSE_TOTP_LOGIN` challenge, and redirects to `{return_to}#two_factor_required=true&challenge_token=...` (SPA token mode) or `/auth/2fa?challenge=...` (same-origin).
+
+### 3. [HIGH] umbral-auth — unthrottled online brute force of TOTP and recovery codes
+- **Fix:** Added `totp_attempts` failure-budget module in `plugins/umbral-auth/src/throttle.rs` (default 5 failures / 15 min, per user and per IP). Moved `login_throttle_clear` in `auth_routes.rs` (`login`) past verified-email and 2FA checks; clear in `totp_verify_h` after 2FA passes. Enforced shared `totp_attempts` budget across `totp_verify_h`, `totp_confirm_h`, `confirm_totp_setup_at`, `complete_totp_login`, and `verify_reauth` (`code` branch). Invalidated prior active `PURPOSE_TOTP_LOGIN` challenges when issuing a new one.
+
+### 4. [HIGH] umbral-auth — non-atomic TOCTOU races allow TOTP replay, recovery-code reuse, challenge replay, and attempt-cap bypass
+- **Fix:** Converted setup/skip/confirm/replay/recovery-code/challenge/reset updates in `plugins/umbral-auth/src/totp.rs` and `challenge.rs` to conditional atomic `UPDATE`s checking `affected == 1` (`enabled = false`, `last_used_step IS NULL OR last_used_step < step`, `used_at IS NULL`, `reserve_attempt(MAX_TOTP_CHALLENGE_ATTEMPTS)`). Wrapped `confirm_totp_setup_at`, `replace_recovery_codes`, `issue_totp_login_challenge`, and `reset_totp` in DB transactions.
+
+### 5. [HIGH] umbral-sessions — `RedisStore` user-session index TTL shrinkage and `CachedDbStore` revocation resurrection / staleness
+- **Fix:** `plugins/umbral-sessions/src/redis_store.rs` only extends `user_key` TTL in `save`, implements `update_existing` with `SET ... XX EX`, and `SREM`s the token hash in `destroy`. `store.rs` adds `SessionStore::update_existing` (conditional `UPDATE`, returning `Ok(None)` when absent) and tracks an invalidation `epoch` in `CachedDbStore`. `lib.rs` uses `store.update_existing` for non-fresh sessions in `session_layer`.
+
+### 15. (entropy landed) [MEDIUM] umbral-auth — low entropy (40-bit) and unsalted SHA-256 storage for TOTP recovery codes
+- **Landed:** `plugins/umbral-auth/src/totp.rs` increased recovery code entropy to 80 bits (16 Base32 chars formatted `XXXX-XXXX-XXXX-XXXX`). Unsalted SHA-256 (`digest_token`) remains as a follow-up if server-peppered HMAC/Argon2id is desired.
+
+### 16. [MEDIUM] umbral-auth — unvalidated `X-Forwarded-Proto` in reset links and unescaped HTML in 2FA reset email
+- **Fix:** `plugins/umbral-auth/src/auth_routes.rs` (`reset_url_base_with_path`) trusts `X-Forwarded-Proto` only when `settings.trusted_proxy_hops > 0` and validates strictly against `"http"`/`"https"`. `totp_forgot_h` honors `RESET_PATH_OVERRIDE`. `plugins/umbral-auth/src/totp.rs` adds `html_escape` and escapes `user.username` and `reset_url`.
+
+### 34. [LOW] umbral-auth — non-constant-time hash comparison in `verify_email`
+- **Fix:** Made `totp::ct_eq` `pub(crate)` and used it in `plugins/umbral-auth/src/challenge.rs` (`verify_email`).

@@ -91,6 +91,22 @@ pub trait SessionStore: Send + Sync + std::fmt::Debug {
     /// `DbStore`; may differ for a future stateless `CookieStore`).
     async fn save(&self, token: &str, record: &SessionRecord) -> Result<String, SessionError>;
 
+    /// Update an existing session record without inserting a new row if it was
+    /// concurrently deleted/revoked. Returns `Ok(Some(cookie_value))` when the
+    /// session existed and was updated, or `Ok(None)` when it no longer exists.
+    ///
+    /// Used by `session_layer` when persisting mutations (such as sliding
+    /// expiry or `set_data`) on a non-fresh session so a concurrent logout or
+    /// password-reset revocation cannot be resurrected by an unconditional
+    /// upsert. Stateless stores inherit the default (`save`).
+    async fn update_existing(
+        &self,
+        token: &str,
+        record: &SessionRecord,
+    ) -> Result<Option<String>, SessionError> {
+        self.save(token, record).await.map(Some)
+    }
+
     /// Delete the session. Idempotent — deleting a non-existent token is
     /// treated as success.
     async fn destroy(&self, token: &str) -> Result<(), SessionError>;
@@ -259,6 +275,37 @@ impl SessionStore for DbStore {
         Ok(token.to_string())
     }
 
+    async fn update_existing(
+        &self,
+        token: &str,
+        record: &SessionRecord,
+    ) -> Result<Option<String>, SessionError> {
+        use crate::{Session, session};
+        let stored_id = hash_token(token);
+        let mut delta = serde_json::Map::new();
+        delta.insert(
+            "user_id".to_string(),
+            match &record.user_id {
+                Some(u) => serde_json::json!(u),
+                None => serde_json::Value::Null,
+            },
+        );
+        delta.insert("data".to_string(), serde_json::json!(&record.data));
+        delta.insert(
+            "expires_at".to_string(),
+            serde_json::json!(record.expires_at),
+        );
+        let affected = Session::objects()
+            .filter(session::ID.eq(&stored_id))
+            .update_values(delta)
+            .await?;
+        if affected == 0 {
+            Ok(None)
+        } else {
+            Ok(Some(token.to_string()))
+        }
+    }
+
     /// Reproduces `destroy_session_by_hash` from `lib.rs`: hash the token
     /// then delete by the hash. Idempotent — no error if the row is absent.
     async fn destroy(&self, token: &str) -> Result<(), SessionError> {
@@ -359,6 +406,15 @@ struct CacheEntry {
     valid_until: DateTime<Utc>,
 }
 
+#[derive(Debug, Default)]
+struct CacheState {
+    entries: std::collections::HashMap<String, CacheEntry>,
+    /// Monotonically incremented on every invalidation/eviction so an
+    /// in-flight `load` cache miss cannot repopulate a concurrently revoked
+    /// session.
+    epoch: u64,
+}
+
 /// DB-backed sessions with an in-process read cache — the `cached_db` shape.
 ///
 /// Reads that hit the cache issue **zero statements**; the framework's
@@ -379,7 +435,7 @@ struct CacheEntry {
 pub struct CachedDbStore {
     inner: DbStore,
     config: SessionCacheConfig,
-    cache: std::sync::Mutex<std::collections::HashMap<String, CacheEntry>>,
+    cache: std::sync::Mutex<CacheState>,
 }
 
 impl CachedDbStore {
@@ -387,13 +443,13 @@ impl CachedDbStore {
         Self {
             inner: DbStore,
             config,
-            cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            cache: std::sync::Mutex::new(CacheState::default()),
         }
     }
 
     /// The cache's resident entry count — for tests and diagnostics.
     pub fn len(&self) -> usize {
-        self.cache.lock().map(|c| c.len()).unwrap_or(0)
+        self.cache.lock().map(|c| c.entries.len()).unwrap_or(0)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -402,29 +458,38 @@ impl CachedDbStore {
 
     /// Lock helper: a poisoned cache mutex is recovered — every critical
     /// section here is a plain map operation, so the invariant is intact.
-    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, CacheEntry>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, CacheState> {
         self.cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn insert(&self, stored_id: String, record: SessionRecord, now: DateTime<Utc>) {
+    fn insert_if_epoch(
+        &self,
+        stored_id: String,
+        record: SessionRecord,
+        now: DateTime<Utc>,
+        expected_epoch: Option<u64>,
+    ) {
         let ttl_deadline = now
             + chrono::Duration::from_std(self.config.ttl)
                 .unwrap_or_else(|_| chrono::Duration::seconds(300));
         let valid_until = ttl_deadline.min(record.expires_at);
-        let mut cache = self.lock();
-        if cache.len() >= self.config.max_entries {
-            cache.retain(|_, e| e.valid_until > now);
-            if cache.len() >= self.config.max_entries {
-                let excess = cache.len() / 8 + 1;
-                let victims: Vec<String> = cache.keys().take(excess).cloned().collect();
+        let mut state = self.lock();
+        if expected_epoch.is_some_and(|e| state.epoch != e) {
+            return;
+        }
+        if state.entries.len() >= self.config.max_entries {
+            state.entries.retain(|_, e| e.valid_until > now);
+            if state.entries.len() >= self.config.max_entries {
+                let excess = state.entries.len() / 8 + 1;
+                let victims: Vec<String> = state.entries.keys().take(excess).cloned().collect();
                 for k in victims {
-                    cache.remove(&k);
+                    state.entries.remove(&k);
                 }
             }
         }
-        cache.insert(
+        state.entries.insert(
             stored_id,
             CacheEntry {
                 record,
@@ -446,19 +511,20 @@ impl SessionStore for CachedDbStore {
         let stored_id = hash_token(token);
         let now = Utc::now();
         // Cache probe: clone out, never hold the lock across an await.
-        {
-            let mut cache = self.lock();
-            match cache.get(&stored_id) {
+        let observed_epoch = {
+            let mut state = self.lock();
+            match state.entries.get(&stored_id) {
                 Some(e) if e.valid_until > now => return Ok(Some(e.record.clone())),
                 Some(_) => {
-                    cache.remove(&stored_id);
+                    state.entries.remove(&stored_id);
                 }
                 None => {}
             }
-        }
+            state.epoch
+        };
         let loaded = self.inner.load(token).await?;
         if let Some(record) = &loaded {
-            self.insert(stored_id, record.clone(), now);
+            self.insert_if_epoch(stored_id, record.clone(), now, Some(observed_epoch));
         }
         Ok(loaded)
     }
@@ -468,13 +534,35 @@ impl SessionStore for CachedDbStore {
         // Write-through: the row now holds exactly this record. (The inner
         // save also emits `post_save:session`, which evicts via the signal
         // subscription — insert AFTER, so the freshest state wins.)
-        self.insert(hash_token(token), record.clone(), Utc::now());
+        self.insert_if_epoch(hash_token(token), record.clone(), Utc::now(), None);
         Ok(out)
+    }
+
+    async fn update_existing(
+        &self,
+        token: &str,
+        record: &SessionRecord,
+    ) -> Result<Option<String>, SessionError> {
+        let stored_id = hash_token(token);
+        match self.inner.update_existing(token, record).await? {
+            Some(out) => {
+                self.insert_if_epoch(stored_id, record.clone(), Utc::now(), None);
+                Ok(Some(out))
+            }
+            None => {
+                let mut state = self.lock();
+                state.entries.remove(&stored_id);
+                state.epoch = state.epoch.wrapping_add(1);
+                Ok(None)
+            }
+        }
     }
 
     async fn destroy(&self, token: &str) -> Result<(), SessionError> {
         self.inner.destroy(token).await?;
-        self.lock().remove(&hash_token(token));
+        let mut state = self.lock();
+        state.entries.remove(&hash_token(token));
+        state.epoch = state.epoch.wrapping_add(1);
         Ok(())
     }
 
@@ -483,8 +571,11 @@ impl SessionStore for CachedDbStore {
         // Evict this user's entries locally; the per-row signal fires too,
         // but a bulk delete path that skips signals must not leave the cache
         // serving revoked sessions.
-        self.lock()
+        let mut state = self.lock();
+        state
+            .entries
             .retain(|_, e| e.record.user_id.as_deref() != Some(user_id));
+        state.epoch = state.epoch.wrapping_add(1);
         Ok(removed)
     }
 
@@ -495,16 +586,20 @@ impl SessionStore for CachedDbStore {
     ) -> Result<u64, SessionError> {
         let removed = self.inner.destroy_user_except(user_id, keep_token).await?;
         let keep_hash = keep_token.map(hash_token);
-        self.lock().retain(|k, e| {
+        let mut state = self.lock();
+        state.entries.retain(|k, e| {
             e.record.user_id.as_deref() != Some(user_id) || keep_hash.as_deref() == Some(k.as_str())
         });
+        state.epoch = state.epoch.wrapping_add(1);
         Ok(removed)
     }
 
     async fn purge_expired(&self) -> Result<u64, SessionError> {
         let deleted = self.inner.purge_expired().await?;
         let now = Utc::now();
-        self.lock().retain(|_, e| e.record.expires_at > now);
+        let mut state = self.lock();
+        state.entries.retain(|_, e| e.record.expires_at > now);
+        state.epoch = state.epoch.wrapping_add(1);
         Ok(deleted)
     }
 
@@ -514,7 +609,9 @@ impl SessionStore for CachedDbStore {
     }
 
     fn invalidate(&self, stored_id: &str) {
-        self.lock().remove(stored_id);
+        let mut state = self.lock();
+        state.entries.remove(stored_id);
+        state.epoch = state.epoch.wrapping_add(1);
     }
 }
 

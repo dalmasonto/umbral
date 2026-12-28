@@ -224,15 +224,16 @@ pub fn build_otpauth_uri(issuer: &str, account: &str, secret_base32: &str) -> St
     )
 }
 
-/// Generate `count` human-readable single-use recovery codes (`XXXX-XXXX`).
+/// Generate `count` human-readable single-use recovery codes (`XXXX-XXXX-XXXX-XXXX`,
+/// 80 bits of CSPRNG entropy per code).
 pub fn generate_recovery_codes(count: usize) -> Vec<String> {
     let mut codes = Vec::with_capacity(count);
-    let mut bytes = [0u8; 8];
+    let mut bytes = [0u8; 16];
     for _ in 0..count {
         rand::rngs::OsRng.fill_bytes(&mut bytes);
-        let mut s = String::with_capacity(9);
+        let mut s = String::with_capacity(19);
         for (i, b) in bytes.iter().enumerate() {
-            if i == 4 {
+            if i == 4 || i == 8 || i == 12 {
                 s.push('-');
             }
             // Alphabet length is 32 (power of 2), so `& 0x1F` is completely unbiased.
@@ -254,7 +255,7 @@ pub fn hash_recovery_code(code: &str) -> String {
 }
 
 /// Constant-time string comparison.
-fn ct_eq(a: &str, b: &str) -> bool {
+pub(crate) fn ct_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
         return false;
@@ -264,6 +265,22 @@ fn ct_eq(a: &str, b: &str) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+/// Escape HTML special characters for safe embedding in email markup.
+fn html_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#x27;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 fn percent_encode(input: &str) -> String {
@@ -442,7 +459,7 @@ pub async fn skip_totp_enrollment(user_id: i64) -> Result<(), crate::AuthError> 
         delta.insert("skipped_at".to_string(), serde_json::json!(now));
         delta.insert("updated_at".to_string(), serde_json::json!(now));
         AuthTotp::objects()
-            .filter(auth_totp::ID.eq(existing.id))
+            .filter(auth_totp::ID.eq(existing.id) & auth_totp::ENABLED.eq(false))
             .update_values(delta)
             .await?;
     } else {
@@ -489,10 +506,13 @@ pub async fn begin_totp_setup(user: &AuthUser) -> Result<TotpSetup, crate::AuthE
         delta.insert("last_used_step".to_string(), serde_json::Value::Null);
         delta.insert("confirmed_at".to_string(), serde_json::Value::Null);
         delta.insert("updated_at".to_string(), serde_json::json!(now));
-        AuthTotp::objects()
-            .filter(auth_totp::ID.eq(existing.id))
+        let affected = AuthTotp::objects()
+            .filter(auth_totp::ID.eq(existing.id) & auth_totp::ENABLED.eq(false))
             .update_values(delta)
             .await?;
+        if affected != 1 {
+            return Err(crate::AuthError::InvalidChallenge);
+        }
     } else {
         AuthTotp::objects()
             .create(AuthTotp {
@@ -530,7 +550,12 @@ pub async fn confirm_totp_setup_at(
     code: &str,
     now_unix_secs: u64,
 ) -> Result<Vec<String>, crate::AuthError> {
+    let user_key = format!("user:{user_id}");
+    if !crate::throttle::totp_attempts::allowed(&user_key) {
+        return Err(crate::AuthError::InvalidChallenge);
+    }
     let Some(row) = find_totp_for_user(user_id).await? else {
+        crate::throttle::totp_attempts::fail(&user_key);
         return Err(crate::AuthError::InvalidChallenge);
     };
     if row.enabled || row.secret_base32.is_empty() {
@@ -539,21 +564,52 @@ pub async fn confirm_totp_setup_at(
     let secret =
         base32_decode(&row.secret_base32).map_err(|_| crate::AuthError::InvalidChallenge)?;
     let Some(step) = verify_totp(&secret, code, now_unix_secs, None) else {
+        crate::throttle::totp_attempts::fail(&user_key);
         return Err(crate::AuthError::InvalidChallenge);
     };
     let now = Utc::now();
-    let mut delta = serde_json::Map::new();
-    delta.insert("enabled".to_string(), serde_json::json!(true));
-    delta.insert("last_used_step".to_string(), serde_json::json!(step));
-    delta.insert("confirmed_at".to_string(), serde_json::json!(now));
-    delta.insert("skipped_at".to_string(), serde_json::Value::Null);
-    delta.insert("updated_at".to_string(), serde_json::json!(now));
-    AuthTotp::objects()
-        .filter(auth_totp::ID.eq(row.id))
-        .update_values(delta)
-        .await?;
+    let row_id = row.id;
+    let plaintexts = generate_recovery_codes(DEFAULT_RECOVERY_CODE_COUNT);
+    let plaintexts_for_tx = plaintexts.clone();
+    umbral::db::transaction(|tx| {
+        Box::pin(async move {
+            let mut delta = serde_json::Map::new();
+            delta.insert("enabled".to_string(), serde_json::json!(true));
+            delta.insert("last_used_step".to_string(), serde_json::json!(step));
+            delta.insert("confirmed_at".to_string(), serde_json::json!(now));
+            delta.insert("skipped_at".to_string(), serde_json::Value::Null);
+            delta.insert("updated_at".to_string(), serde_json::json!(now));
+            let affected = AuthTotp::objects()
+                .filter(auth_totp::ID.eq(row_id) & auth_totp::ENABLED.eq(false))
+                .on_tx(tx)
+                .update_values(delta)
+                .await?;
+            if affected != 1 {
+                return Err(crate::AuthError::InvalidChallenge);
+            }
+            AuthRecoveryCode::objects()
+                .filter(auth_recovery_code::USER_ID.eq(user_id))
+                .on_tx(tx)
+                .delete()
+                .await?;
+            for code in &plaintexts_for_tx {
+                AuthRecoveryCode::objects()
+                    .on_tx(tx)
+                    .create(AuthRecoveryCode {
+                        id: 0,
+                        user_id: ForeignKey::new(user_id),
+                        code_hash: hash_recovery_code(code),
+                        used_at: None,
+                        created_at: now,
+                    })
+                    .await?;
+            }
+            Ok::<_, crate::AuthError>(())
+        })
+    })
+    .await?;
 
-    replace_recovery_codes(user_id, DEFAULT_RECOVERY_CODE_COUNT).await
+    Ok(plaintexts)
 }
 
 /// Delete all existing recovery codes for `user_id` and generate `count` new ones.
@@ -562,35 +618,74 @@ pub async fn replace_recovery_codes(
     user_id: i64,
     count: usize,
 ) -> Result<Vec<String>, crate::AuthError> {
-    AuthRecoveryCode::objects()
-        .filter(auth_recovery_code::USER_ID.eq(user_id))
-        .delete()
-        .await?;
     let plaintexts = generate_recovery_codes(count);
+    let plaintexts_for_tx = plaintexts.clone();
     let now = Utc::now();
-    for code in &plaintexts {
-        AuthRecoveryCode::objects()
-            .create(AuthRecoveryCode {
-                id: 0,
-                user_id: ForeignKey::new(user_id),
-                code_hash: hash_recovery_code(code),
-                used_at: None,
-                created_at: now,
-            })
-            .await?;
-    }
+    umbral::db::transaction(|tx| {
+        Box::pin(async move {
+            AuthRecoveryCode::objects()
+                .filter(auth_recovery_code::USER_ID.eq(user_id))
+                .on_tx(tx)
+                .delete()
+                .await?;
+            for code in &plaintexts_for_tx {
+                AuthRecoveryCode::objects()
+                    .on_tx(tx)
+                    .create(AuthRecoveryCode {
+                        id: 0,
+                        user_id: ForeignKey::new(user_id),
+                        code_hash: hash_recovery_code(code),
+                        used_at: None,
+                        created_at: now,
+                    })
+                    .await?;
+            }
+            Ok::<_, crate::AuthError>(())
+        })
+    })
+    .await?;
     Ok(plaintexts)
 }
 
 /// Issue a short-lived pending 2FA challenge token for `user_id` (after password login).
+/// Invalidates any prior active `PURPOSE_TOTP_LOGIN` challenges for `user_id`.
 pub async fn issue_totp_login_challenge(user_id: i64) -> Result<String, crate::AuthError> {
     let token = crate::challenge::generate_reset_token();
-    AuthChallenge::issue(
-        user_id,
-        PURPOSE_TOTP_LOGIN,
-        &token,
-        TOTP_LOGIN_CHALLENGE_TTL,
-    )
+    let now = Utc::now();
+    let expires_at = now
+        + chrono::Duration::from_std(TOTP_LOGIN_CHALLENGE_TTL)
+            .unwrap_or_else(|_| chrono::Duration::minutes(5));
+    let secret_hash = crate::challenge::hash_secret(&token);
+    umbral::db::transaction(|tx| {
+        let secret_hash = secret_hash.clone();
+        Box::pin(async move {
+            let mut burn = serde_json::Map::new();
+            burn.insert("used_at".to_string(), serde_json::json!(now));
+            AuthChallenge::objects()
+                .filter(
+                    crate::challenge::auth_challenge::USER_ID.eq(user_id)
+                        & crate::challenge::auth_challenge::PURPOSE.eq(PURPOSE_TOTP_LOGIN)
+                        & crate::challenge::auth_challenge::USED_AT.is_null(),
+                )
+                .on_tx(tx)
+                .update_values(burn)
+                .await?;
+            AuthChallenge::objects()
+                .on_tx(tx)
+                .create(AuthChallenge {
+                    id: 0,
+                    user_id: ForeignKey::new(user_id),
+                    purpose: PURPOSE_TOTP_LOGIN.to_string(),
+                    secret_hash,
+                    expires_at,
+                    attempts: 0,
+                    used_at: None,
+                    created_at: now,
+                })
+                .await?;
+            Ok::<_, crate::AuthError>(())
+        })
+    })
     .await?;
     Ok(token)
 }
@@ -626,38 +721,40 @@ pub async fn verify_user_second_factor_at(
         return Err(crate::AuthError::InvalidChallenge);
     }
 
-    // 1. Try TOTP code with replay protection.
+    // 1. Try TOTP code with atomic replay protection (`last_used_step < step`).
     if let Ok(secret) = base32_decode(&row.secret_base32)
         && let Some(step) = verify_totp(&secret, code, now_unix_secs, row.last_used_step)
     {
         let mut delta = serde_json::Map::new();
         delta.insert("last_used_step".to_string(), serde_json::json!(step));
         delta.insert("updated_at".to_string(), serde_json::json!(Utc::now()));
-        AuthTotp::objects()
-            .filter(auth_totp::ID.eq(row.id))
+        let affected = AuthTotp::objects()
+            .filter(
+                auth_totp::ID.eq(row.id)
+                    & auth_totp::ENABLED.eq(true)
+                    & (auth_totp::LAST_USED_STEP.is_null() | auth_totp::LAST_USED_STEP.lt(step)),
+            )
             .update_values(delta)
             .await?;
-        return Ok(false);
+        if affected == 1 {
+            return Ok(false);
+        }
     }
 
-    // 2. Fallback to single-use hashed recovery code when allowed.
+    // 2. Fallback to atomic single-use hashed recovery code when allowed.
     if allow_recovery_code {
         let digest = hash_recovery_code(code);
-        if let Some(rc) = AuthRecoveryCode::objects()
+        let mut delta = serde_json::Map::new();
+        delta.insert("used_at".to_string(), serde_json::json!(Utc::now()));
+        let affected = AuthRecoveryCode::objects()
             .filter(
                 auth_recovery_code::USER_ID.eq(user_id)
                     & auth_recovery_code::CODE_HASH.eq(&digest)
                     & auth_recovery_code::USED_AT.is_null(),
             )
-            .first()
-            .await?
-        {
-            let mut delta = serde_json::Map::new();
-            delta.insert("used_at".to_string(), serde_json::json!(Utc::now()));
-            AuthRecoveryCode::objects()
-                .filter(auth_recovery_code::ID.eq(rc.id))
-                .update_values(delta)
-                .await?;
+            .update_values(delta)
+            .await?;
+        if affected == 1 {
             return Ok(true);
         }
     }
@@ -675,18 +772,28 @@ pub async fn complete_totp_login(
     else {
         return Err(crate::AuthError::InvalidChallenge);
     };
-    if challenge.attempts >= MAX_TOTP_CHALLENGE_ATTEMPTS {
-        challenge.mark_used().await?;
+    let user_id = challenge.user_id.id();
+    let user_key = format!("user:{user_id}");
+    if !crate::throttle::totp_attempts::allowed(&user_key) {
         return Err(crate::AuthError::InvalidChallenge);
     }
-    let user_id = challenge.user_id.id();
+    // Atomically reserve an attempt slot before verifying so concurrent requests
+    // cannot exceed MAX_TOTP_CHALLENGE_ATTEMPTS.
+    if !challenge
+        .reserve_attempt(MAX_TOTP_CHALLENGE_ATTEMPTS)
+        .await?
+    {
+        return Err(crate::AuthError::InvalidChallenge);
+    }
     match verify_user_second_factor(user_id, code, true).await {
         Ok(used_recovery) => {
-            challenge.mark_used().await?;
+            if !challenge.mark_used_if_active().await? {
+                return Err(crate::AuthError::InvalidChallenge);
+            }
             Ok((user_id, used_recovery))
         }
         Err(_) => {
-            challenge.bump_attempts().await?;
+            crate::throttle::totp_attempts::fail(&user_key);
             Err(crate::AuthError::InvalidChallenge)
         }
     }
@@ -740,9 +847,10 @@ pub async fn start_totp_reset(email: &str, reset_url_base: &str) -> Result<(), c
         "Hello {},\n\nUse this link to reset two-factor authentication on your account:\n{reset_url}\n\nIf you did not request this, you can ignore this email.\n",
         user.username
     );
+    let escaped_username = html_escape(&user.username);
+    let escaped_url = html_escape(&reset_url);
     let html = format!(
-        "<p>Hello {},</p><p>Use this link to reset two-factor authentication on your account:</p><p><a href=\"{reset_url}\">{reset_url}</a></p><p>If you did not request this, you can ignore this email.</p>",
-        user.username
+        "<p>Hello {escaped_username},</p><p>Use this link to reset two-factor authentication on your account:</p><p><a href=\"{escaped_url}\">{escaped_url}</a></p><p>If you did not request this, you can ignore this email.</p>"
     );
     active_mailer()
         .send(OutgoingMail {
@@ -766,8 +874,43 @@ pub async fn reset_totp(token: &str) -> Result<i64, crate::AuthError> {
         return Err(crate::AuthError::InvalidChallenge);
     };
     let user_id = challenge.user_id.id();
-    disable_totp(user_id).await?;
-    challenge.mark_used().await?;
+    let challenge_id = challenge.id;
+    let now = Utc::now();
+    umbral::db::transaction(|tx| {
+        Box::pin(async move {
+            let mut mark = serde_json::Map::new();
+            mark.insert("used_at".to_string(), serde_json::json!(now));
+            let affected = AuthChallenge::objects()
+                .filter(
+                    crate::challenge::auth_challenge::ID.eq(challenge_id)
+                        & crate::challenge::auth_challenge::USED_AT.is_null(),
+                )
+                .on_tx(tx)
+                .update_values(mark)
+                .await?;
+            if affected != 1 {
+                return Err(crate::AuthError::InvalidChallenge);
+            }
+            let mut delta = serde_json::Map::new();
+            delta.insert("secret_base32".to_string(), serde_json::json!(""));
+            delta.insert("enabled".to_string(), serde_json::json!(false));
+            delta.insert("last_used_step".to_string(), serde_json::Value::Null);
+            delta.insert("confirmed_at".to_string(), serde_json::Value::Null);
+            delta.insert("updated_at".to_string(), serde_json::json!(now));
+            AuthTotp::objects()
+                .filter(auth_totp::USER_ID.eq(user_id))
+                .on_tx(tx)
+                .update_values(delta)
+                .await?;
+            AuthRecoveryCode::objects()
+                .filter(auth_recovery_code::USER_ID.eq(user_id))
+                .on_tx(tx)
+                .delete()
+                .await?;
+            Ok::<_, crate::AuthError>(())
+        })
+    })
+    .await?;
 
     // Best-effort revocation of all existing sessions & bearer tokens on reset.
     if let Err(e) = crate::token::AuthToken::objects()
@@ -864,10 +1007,20 @@ mod tests {
         let codes = generate_recovery_codes(4);
         assert_eq!(codes.len(), 4);
         for c in &codes {
-            assert_eq!(c.len(), 9);
+            assert_eq!(c.len(), 19);
             assert_eq!(c.as_bytes()[4], b'-');
+            assert_eq!(c.as_bytes()[9], b'-');
+            assert_eq!(c.as_bytes()[14], b'-');
             let lower_no_dash = c.to_ascii_lowercase().replace('-', "");
             assert_eq!(hash_recovery_code(c), hash_recovery_code(&lower_no_dash));
         }
+    }
+
+    #[test]
+    fn html_escape_encodes_special_chars() {
+        assert_eq!(
+            html_escape("<script>alert(\"x\" & 'y')</script>"),
+            "&lt;script&gt;alert(&quot;x&quot; &amp; &#x27;y&#x27;)&lt;/script&gt;"
+        );
     }
 }

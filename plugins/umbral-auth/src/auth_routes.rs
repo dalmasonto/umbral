@@ -351,11 +351,19 @@ pub fn reset_url_base_with_path(
     let Some(host) = host else {
         return reset_path.to_string();
     };
-    let proto = headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.trim())
-        .unwrap_or("https");
+    let trust_forwarded = umbral::settings::get_opt()
+        .map(|s| s.trusted_proxy_hops > 0)
+        .unwrap_or(false);
+    let proto = if trust_forwarded {
+        headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| s == "http" || s == "https")
+            .unwrap_or_else(|| "https".to_string())
+    } else {
+        "https".to_string()
+    };
     format!("{proto}://{host}{reset_path}")
 }
 
@@ -981,8 +989,6 @@ async fn login(headers: HeaderMap, JsonOrForm(body): JsonOrForm<LoginIn>) -> Res
             );
         }
     };
-    // Authenticated: forgive the counter so prior typos don't accumulate.
-    crate::login_throttle_clear(&ip, &body.username);
     // Gate: if require_verified_email is on and the user hasn't verified yet,
     // block login. The 403 (not 401) distinguishes "good credentials, missing
     // step" from "bad credentials", so clients can surface actionable feedback.
@@ -1026,6 +1032,9 @@ async fn login(headers: HeaderMap, JsonOrForm(body): JsonOrForm<LoginIn>) -> Res
             }
         }
     }
+    // Fully authenticated (no pending 2FA step): forgive the login throttle
+    // counter so prior typos don't accumulate.
+    crate::login_throttle_clear(&ip, &body.username);
     // Best-effort prune expired tokens for this user so login doesn't accumulate
     // dead rows indefinitely (gaps7 #32).
     let _ = AuthToken::prune_expired_for_user(user.id).await;
@@ -1321,6 +1330,7 @@ async fn resolve_auth_user(id: Option<umbral::auth::Identity>) -> Result<AuthUse
 }
 
 async fn verify_reauth(
+    headers: &HeaderMap,
     user: &AuthUser,
     body: &TotpReauthIn,
     allow_recovery_code: bool,
@@ -1358,10 +1368,24 @@ async fn verify_reauth(
     if let Some(code) = body.code.as_deref()
         && !code.is_empty()
     {
+        let ip = client_ip(headers);
+        let user_key = format!("user:{}", user.id);
+        let ip_key = format!("ip:{ip}");
+        if !crate::throttle::totp_attempts::allowed(&user_key)
+            || !crate::throttle::totp_attempts::allowed(&ip_key)
+        {
+            return Err(err(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_attempts",
+                "too many failed attempts; try again later",
+            ));
+        }
         return crate::totp::verify_user_second_factor(user.id, code, allow_recovery_code)
             .await
             .map(|_| ())
             .map_err(|_| {
+                crate::throttle::totp_attempts::fail(&user_key);
+                crate::throttle::totp_attempts::fail(&ip_key);
                 err(
                     StatusCode::UNAUTHORIZED,
                     "invalid_code",
@@ -1441,6 +1465,7 @@ async fn totp_setup_h(OptionalIdentity(id): OptionalIdentity) -> Response {
 }
 
 async fn totp_confirm_h(
+    headers: HeaderMap,
     OptionalIdentity(id): OptionalIdentity,
     JsonOrForm(body): JsonOrForm<TotpCodeIn>,
 ) -> Response {
@@ -1448,17 +1473,32 @@ async fn totp_confirm_h(
         Ok(u) => u,
         Err(resp) => return resp,
     };
+    let ip = client_ip(&headers);
+    let user_key = format!("user:{}", user.id);
+    let ip_key = format!("ip:{ip}");
+    if !crate::throttle::totp_attempts::allowed(&user_key)
+        || !crate::throttle::totp_attempts::allowed(&ip_key)
+    {
+        return err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_attempts",
+            "too many failed attempts; try again later",
+        );
+    }
     match crate::totp::confirm_totp_setup(user.id, &body.code).await {
         Ok(recovery_codes) => Json(serde_json::json!({
             "enabled": true,
             "recovery_codes": recovery_codes,
         }))
         .into_response(),
-        Err(crate::AuthError::InvalidChallenge) => err(
-            StatusCode::BAD_REQUEST,
-            "invalid_code",
-            "invalid verification code",
-        ),
+        Err(crate::AuthError::InvalidChallenge) => {
+            crate::throttle::totp_attempts::fail(&ip_key);
+            err(
+                StatusCode::BAD_REQUEST,
+                "invalid_code",
+                "invalid verification code",
+            )
+        }
         Err(e) => {
             tracing::error!(error = %e, "umbral-auth: totp confirm failed");
             err(
@@ -1471,10 +1511,20 @@ async fn totp_confirm_h(
 }
 
 async fn totp_verify_h(headers: HeaderMap, JsonOrForm(body): JsonOrForm<TotpVerifyIn>) -> Response {
+    let ip = client_ip(&headers);
+    let ip_key = format!("ip:{ip}");
+    if !crate::throttle::totp_attempts::allowed(&ip_key) {
+        return err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_attempts",
+            "too many failed attempts; try again later",
+        );
+    }
     let (user_id, used_recovery_code) =
         match crate::totp::complete_totp_login(&body.challenge_token, &body.code).await {
             Ok(res) => res,
             Err(crate::AuthError::InvalidChallenge) => {
+                crate::throttle::totp_attempts::fail(&ip_key);
                 return err(
                     StatusCode::UNAUTHORIZED,
                     "invalid_code",
@@ -1504,6 +1554,7 @@ async fn totp_verify_h(headers: HeaderMap, JsonOrForm(body): JsonOrForm<TotpVeri
             );
         }
     };
+    crate::login_throttle_clear(&ip, &user.username);
     let _ = AuthToken::prune_expired_for_user(user.id).await;
     let (_token_row, plaintext) = match AuthToken::create_for(&user, "login").await {
         Ok(t) => t,
@@ -1534,6 +1585,7 @@ async fn totp_verify_h(headers: HeaderMap, JsonOrForm(body): JsonOrForm<TotpVeri
 }
 
 async fn totp_disable_h(
+    headers: HeaderMap,
     OptionalIdentity(id): OptionalIdentity,
     JsonOrForm(body): JsonOrForm<TotpReauthIn>,
 ) -> Response {
@@ -1541,7 +1593,7 @@ async fn totp_disable_h(
         Ok(u) => u,
         Err(resp) => return resp,
     };
-    if let Err(resp) = verify_reauth(&user, &body, true).await {
+    if let Err(resp) = verify_reauth(&headers, &user, &body, true).await {
         return resp;
     }
     match crate::totp::disable_totp(user.id).await {
@@ -1558,6 +1610,7 @@ async fn totp_disable_h(
 }
 
 async fn totp_regenerate_recovery_h(
+    headers: HeaderMap,
     OptionalIdentity(id): OptionalIdentity,
     JsonOrForm(body): JsonOrForm<TotpReauthIn>,
 ) -> Response {
@@ -1575,7 +1628,7 @@ async fn totp_regenerate_recovery_h(
             "two-factor authentication is not enabled",
         );
     }
-    if let Err(resp) = verify_reauth(&user, &body, false).await {
+    if let Err(resp) = verify_reauth(&headers, &user, &body, false).await {
         return resp;
     }
     match crate::totp::replace_recovery_codes(user.id, crate::totp::DEFAULT_RECOVERY_CODE_COUNT)
@@ -1606,7 +1659,11 @@ async fn totp_forgot_h(headers: HeaderMap, JsonOrForm(b): JsonOrForm<EmailOnlyIn
         );
     }
     let app_url = umbral::settings::get_opt().and_then(|s| s.app_url.clone());
-    let base = reset_url_base_with_path(app_url.as_deref(), &headers, "/auth/2fa/reset");
+    let reset_path = RESET_PATH_OVERRIDE
+        .get()
+        .map(|s| s.as_str())
+        .unwrap_or("/auth/2fa/reset");
+    let base = reset_url_base_with_path(app_url.as_deref(), &headers, reset_path);
     let _ = crate::totp::start_totp_reset(&b.email, &base).await;
     accepted("If the address matches an account with 2FA enabled, a reset link has been sent.")
 }

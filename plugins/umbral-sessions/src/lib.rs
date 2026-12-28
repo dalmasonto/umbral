@@ -1526,8 +1526,18 @@ pub async fn session_layer(
     if rs.is_dirty()
         && let Some(rec) = rs.record()
     {
-        match store.save(rs.token(), rec).await {
-            Ok(value) => cookie_value = Some(value),
+        let save_res = if rs.is_fresh() {
+            store.save(rs.token(), rec).await.map(Some)
+        } else {
+            store.update_existing(rs.token(), rec).await
+        };
+        match save_res {
+            Ok(Some(value)) => cookie_value = Some(value),
+            Ok(None) => {
+                // Concurrently deleted/revoked while the request was in flight;
+                // do not resurrect the session.
+                tracing::debug!("session_layer: skipped update for revoked session");
+            }
             // gaps7 #23 / SESS-2: fail loudly instead of returning 200
             // with a cookie pointing at a session that never persisted.
             Err(e) => {
