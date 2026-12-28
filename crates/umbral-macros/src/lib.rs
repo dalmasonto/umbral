@@ -2637,6 +2637,77 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
     // each ForeignKey<U> or Option<ForeignKey<U>> field.
     let mut hydrate_arms: Vec<TokenStream2> = Vec::new();
     let mut fk_id_arms: Vec<TokenStream2> = Vec::new();
+    // Fast positional row decoding (`row.try_get(idx)`) for models whose
+    // struct fields map 1-to-1 to `T::FIELDS` in exact declaration order
+    // (no flattened bases, no `#[sqlx(...)]` overrides, no skipped relation fields).
+    let fast_decode_eligible = flatten_bases.is_empty()
+        && fields.iter().all(|f| {
+            !f.attrs.iter().any(|a| a.path().is_ident("sqlx"))
+                && m2m_inner(&f.ty).is_none()
+                && reverse_set_inner(&f.ty).is_none()
+                && one_to_one_inner(&f.ty).is_none()
+        });
+    let fast_row_decode_impls = if fast_decode_eligible {
+        let mut sqlite_ok = true;
+        let mut pg_ok = true;
+        let mut sqlite_inits = Vec::with_capacity(fields.len());
+        let mut pg_inits = Vec::with_capacity(fields.len());
+        for (idx, f) in fields.iter().enumerate() {
+            let inner = option_inner_type(&f.ty).unwrap_or(&f.ty);
+            if let syn::Type::Path(tp) = inner
+                && let Some(seg) = tp.path.segments.last()
+            {
+                match seg.ident.to_string().as_str() {
+                    "Decimal" | "BigDecimal" | "Geometry" | "Geography" | "Vec" | "IpNetwork"
+                    | "MacAddress" | "TsVector" => sqlite_ok = false,
+                    "u8" | "u16" | "u32" => pg_ok = false,
+                    _ => {}
+                }
+            }
+            if let Some(ref ident) = f.ident {
+                sqlite_inits.push(quote! {
+                    #ident: ::umbral::_sqlx::Row::try_get(row, #idx)?,
+                });
+                pg_inits.push(quote! {
+                    #ident: ::umbral::_sqlx::Row::try_get(row, #idx)?,
+                });
+            }
+        }
+        let sqlite_fn = if sqlite_ok {
+            quote! {
+                #[inline]
+                fn from_sqlite_row_indexed(
+                    row: &::umbral::_sqlx::sqlite::SqliteRow,
+                ) -> ::core::result::Result<Self, ::umbral::_sqlx::Error> {
+                    ::core::result::Result::Ok(Self {
+                        #(#sqlite_inits)*
+                    })
+                }
+            }
+        } else {
+            quote! {}
+        };
+        let pg_fn = if pg_ok {
+            quote! {
+                #[inline]
+                fn from_pg_row_indexed(
+                    row: &::umbral::_sqlx::postgres::PgRow,
+                ) -> ::core::result::Result<Self, ::umbral::_sqlx::Error> {
+                    ::core::result::Result::Ok(Self {
+                        #(#pg_inits)*
+                    })
+                }
+            }
+        } else {
+            quote! {}
+        };
+        quote! {
+            #sqlite_fn
+            #pg_fn
+        }
+    } else {
+        quote! {}
+    };
     // Typed-prefetch arms: forward / nullable FK only. Each arm fetches its
     // target rows through the target's own FromRow impl (one batched IN
     // query) and attaches them, skipping the row→JSON→serde double decode.
@@ -4138,6 +4209,7 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
             #pk_as_json_override
             #take_pending_m2m_into_override
             #write_pending_m2m_override
+            #fast_row_decode_impls
             fn set_m2m_resolved_json(
                 &mut self,
                 field_name: &str,

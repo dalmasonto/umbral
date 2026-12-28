@@ -173,6 +173,30 @@ pub trait HydrateRelated {
     fn set_one_to_one_resolved_json(&mut self, _field_name: &str, _row: Option<serde_json::Value>) {
     }
 
+    /// Fast positional row decoder for SQLite when the SELECT list matches
+    /// `T::FIELDS` in exact declaration order (`row.try_get(idx)` instead of
+    /// `FromRow`'s per-column HashMap name lookup). `#[derive(Model)]` overrides
+    /// this for flat models without custom `#[sqlx(...)]` attributes.
+    #[inline]
+    fn from_sqlite_row_indexed(row: &sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error>
+    where
+        Self: Sized + for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>,
+    {
+        <Self as sqlx::FromRow<_>>::from_row(row)
+    }
+
+    /// Fast positional row decoder for Postgres when the SELECT list matches
+    /// `T::FIELDS` in exact declaration order (`row.try_get(idx)` instead of
+    /// `FromRow`'s per-column HashMap name lookup). `#[derive(Model)]` overrides
+    /// this for flat models without custom `#[sqlx(...)]` attributes.
+    #[inline]
+    fn from_pg_row_indexed(row: &sqlx::postgres::PgRow) -> Result<Self, sqlx::Error>
+    where
+        Self: Sized + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>,
+    {
+        <Self as sqlx::FromRow<_>>::from_row(row)
+    }
+
     /// Move form-staged M2M pending ids from `self` into `dest`,
     /// field by field. The typed `create()` builds its INSERT from the
     /// caller's instance, then reads a *fresh* row back from the DB

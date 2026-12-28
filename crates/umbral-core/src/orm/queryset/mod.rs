@@ -2449,7 +2449,8 @@ impl<T: Model> QuerySet<T> {
         }
         self.check_annotations()?;
         // Fast path: no relations requested — avoid cloning relation Vecs or
-        // deep-cloning the SelectStatement AST.
+        // deep-cloning the SelectStatement AST, and decode rows positionally
+        // via `from_*_row_indexed` (avoids per-column HashMap name lookups).
         if self.select_related.is_empty()
             && self.prefetch_related.is_empty()
             && self.join_related.is_empty()
@@ -2459,22 +2460,32 @@ impl<T: Model> QuerySet<T> {
                     DbPool::Sqlite(pool) => {
                         let q = self.take_query_for("sqlite");
                         let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
-                        sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                        let raw_rows = sqlx::query_with::<sqlx::Sqlite, _>(
                             sqlx::AssertSqlSafe(sql.as_str()),
                             values,
                         )
                         .fetch_all(&pool)
-                        .await?
+                        .await?;
+                        let mut out = Vec::with_capacity(raw_rows.len());
+                        for row in &raw_rows {
+                            out.push(T::from_sqlite_row_indexed(row)?);
+                        }
+                        out
                     }
                     DbPool::Postgres(pool) => {
                         let q = self.take_query_for("postgres");
                         let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-                        sqlx::query_as_with::<sqlx::Postgres, T, _>(
+                        let raw_rows = sqlx::query_with::<sqlx::Postgres, _>(
                             sqlx::AssertSqlSafe(sql.as_str()),
                             values,
                         )
                         .fetch_all(&pool)
-                        .await?
+                        .await?;
+                        let mut out = Vec::with_capacity(raw_rows.len());
+                        for row in &raw_rows {
+                            out.push(T::from_pg_row_indexed(row)?);
+                        }
+                        out
                     }
                 };
             if !T::M2M_RELATIONS.is_empty() {
@@ -2541,7 +2552,7 @@ impl<T: Model> QuerySet<T> {
                     .await?;
                     let mut typed = Vec::with_capacity(raw_rows.len());
                     for row in &raw_rows {
-                        let mut t = <T as sqlx::FromRow<_>>::from_row(row)?;
+                        let mut t = T::from_sqlite_row_indexed(row)?;
                         backend_sqlite::hydrate_joined_rels::<T>(&mut t, row, &fk_join_fields)?;
                         typed.push(t);
                     }
@@ -2579,7 +2590,7 @@ impl<T: Model> QuerySet<T> {
                     .await?;
                     let mut typed = Vec::with_capacity(raw_rows.len());
                     for row in &raw_rows {
-                        let mut t = <T as sqlx::FromRow<_>>::from_row(row)?;
+                        let mut t = T::from_pg_row_indexed(row)?;
                         backend_pg::hydrate_joined_rels::<T>(&mut t, row, &fk_join_fields)?;
                         typed.push(t);
                     }
@@ -2761,22 +2772,28 @@ impl<T: Model> QuerySet<T> {
                     DbPool::Sqlite(pool) => {
                         let q = self.take_query_for("sqlite");
                         let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
-                        sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                        sqlx::query_with::<sqlx::Sqlite, _>(
                             sqlx::AssertSqlSafe(sql.as_str()),
                             values,
                         )
                         .fetch_optional(&pool)
                         .await?
+                        .as_ref()
+                        .map(T::from_sqlite_row_indexed)
+                        .transpose()?
                     }
                     DbPool::Postgres(pool) => {
                         let q = self.take_query_for("postgres");
                         let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
-                        sqlx::query_as_with::<sqlx::Postgres, T, _>(
+                        sqlx::query_with::<sqlx::Postgres, _>(
                             sqlx::AssertSqlSafe(sql.as_str()),
                             values,
                         )
                         .fetch_optional(&pool)
                         .await?
+                        .as_ref()
+                        .map(T::from_pg_row_indexed)
+                        .transpose()?
                     }
                 };
             if let Some(ref mut r) = row
