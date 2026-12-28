@@ -49,13 +49,13 @@ const picture: FileDescriptor = { key: "uploads/ada.png", filename: "ada.png", s
 
 describe("inline rows in the preview", () => {
   it("are a table under Related, each row a link, with a way to open them as a list; the same relation is not listed twice", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post?record=1"] });
+    renderApp({ api: server(), entries: ["/staff/models/post?record=1"] });
     const dialog = await screen.findByRole("dialog");
     const table = await within(dialog).findByRole("table", { name: "Contacts" });
-    expect(within(table).getByRole("link", { name: "Beatrice" })).toHaveAttribute("href", "/staff/app/models/contact?record=7");
+    expect(within(table).getByRole("link", { name: "Beatrice" })).toHaveAttribute("href", "/staff/models/contact?record=7");
     expect(within(table).getByText("0712")).toBeInTheDocument();
     const openAsList = within(dialog).getByRole("link", { name: "Open as a list" });
-    expect(openAsList).toHaveAttribute("href", "/staff/app/models/contact?filter_post%5B%5D=1");
+    expect(openAsList).toHaveAttribute("href", "/staff/models/contact?filter_post%5B%5D=1");
     // Comments is a plain reverse relation; Contacts is already the table above, so it is not also a link row.
     expect(within(dialog).getByRole("link", { name: /Comments/ })).toBeInTheDocument();
     expect(within(dialog).queryAllByRole("link", { name: /Contacts/ })).toHaveLength(0);
@@ -82,16 +82,16 @@ describe("inline rows in the preview", () => {
     });
 
   it("draws a picture column as its list cell, never \"[object Object]\", and names the row by the first column that is not a file (IN3)", async () => {
-    renderApp({ api: server({ inline: pictures() }), entries: ["/staff/app/models/post?record=1"] });
+    renderApp({ api: server({ inline: pictures() }), entries: ["/staff/models/post?record=1"] });
     const dialog = await screen.findByRole("dialog");
     const table = await within(dialog).findByRole("table", { name: "Post images" });
     expect(table.textContent).not.toContain("[object Object]");
     // The stored picture is its thumbnail, in its own column.
     expect(table.querySelector("img")).toHaveAttribute("src", expect.stringContaining("ada.thumb.png"));
     // The link to the row is the text next to it, not the picture.
-    expect(within(table).getByRole("link", { name: "Front view" })).toHaveAttribute("href", "/staff/app/models/post_image?record=5");
+    expect(within(table).getByRole("link", { name: "Front view" })).toHaveAttribute("href", "/staff/models/post_image?record=5");
     // A row with no text and no picture is named by its own id, and a missing picture is a dash.
-    expect(within(table).getByRole("link", { name: "#6" })).toHaveAttribute("href", "/staff/app/models/post_image?record=6");
+    expect(within(table).getByRole("link", { name: "#6" })).toHaveAttribute("href", "/staff/models/post_image?record=6");
   });
 
   it("a table of nothing but files starts with a link on the record's own name", async () => {
@@ -104,16 +104,16 @@ describe("inline rows in the preview", () => {
       ],
       rows: [{ id: 5, image: picture, scan: null }],
     });
-    renderApp({ api: server({ inline: onlyFiles }), entries: ["/staff/app/models/post?record=1"] });
+    renderApp({ api: server({ inline: onlyFiles }), entries: ["/staff/models/post?record=1"] });
     const table = await within(await screen.findByRole("dialog")).findByRole("table", { name: "Post images" });
     expect(table.textContent).not.toContain("[object Object]");
-    expect(within(table).getByRole("link", { name: "#5" })).toHaveAttribute("href", "/staff/app/models/post_image?record=5");
+    expect(within(table).getByRole("link", { name: "#5" })).toHaveAttribute("href", "/staff/models/post_image?record=5");
     expect(table.querySelector("img")).toHaveAttribute("src", expect.stringContaining("ada.thumb.png"));
   });
 });
 
 describe("editing inline rows", () => {
-  const edit = ["/staff/app/models/post?record=1&mode=edit"];
+  const edit = ["/staff/models/post?record=1&mode=edit"];
 
   it("sends only the rows that changed, with their id as the server gave it", async () => {
     const api = server();
@@ -256,7 +256,7 @@ describe("editing inline rows", () => {
 
     it("on a record that is not saved yet there is no list to go to, so the sentence says to save first and carries no link", async () => {
       const api = postServer(undefined, modelSchema({ label_singular: "Post", inlines: [withPhoto()] }));
-      renderApp({ api, entries: ["/staff/app/models/post?mode=create"] });
+      renderApp({ api, entries: ["/staff/models/post?mode=create"] });
       await waitFor(() => expect(sentence("Contacts need a picture. Save the post first, then add them from its list.")).toBeInTheDocument());
       expect(screen.queryByRole("link", { name: "the list" })).not.toBeInTheDocument();
       expect(screen.queryByRole("link", { name: "Open as a list" })).not.toBeInTheDocument();

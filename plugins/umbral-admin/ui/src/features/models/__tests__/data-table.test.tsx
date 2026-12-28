@@ -38,7 +38,7 @@ function Harness({
 }) {
   const [selection, setSelection] = useState<Selection>(initial);
   return (
-    <MemoryRouter basename="/staff/app" initialEntries={["/staff/app/"]}>
+    <MemoryRouter basename="/staff" initialEntries={["/staff/"]}>
       <DataTable
         columns={columns}
         rows={rows}
@@ -142,7 +142,7 @@ describe("opening a record", () => {
     const onOpen = vi.fn();
     render(<Harness onOpen={onOpen} />);
     const link = screen.getByRole("link", { name: "Alpha" });
-    expect(link).toHaveAttribute("href", "/staff/app/models/membership?record=1");
+    expect(link).toHaveAttribute("href", "/staff/models/membership?record=1");
     await userEvent.click(link);
     expect(onOpen).not.toHaveBeenCalled(); // the link navigates; the row does not also fire
   });

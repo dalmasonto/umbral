@@ -6,10 +6,12 @@
 export interface Bootstrap {
   /** Where the admin is mounted, e.g. `/admin` (no trailing slash). */
   adminBase: string;
-  /** Where this SPA is mounted, e.g. `/admin/app` (no trailing slash; `""` when served at the root). */
+  /** Where this SPA is mounted, e.g. `/admin` (no trailing slash; `""` when served at the root). */
   appBase: string;
   /** The JSON API root, e.g. `/admin/api` (no trailing slash). */
   apiBase: string;
+  /** The configured site title, present before sign-in (gaps8 #120). */
+  siteTitle?: string;
 }
 
 /** Thrown when the page was not served by umbral-admin (or the wiring is broken). Never swallowed. */
@@ -47,6 +49,9 @@ export function readBootstrap(doc: Document = document): Bootstrap {
       throw new BootstrapError(`the umbral-admin bootstrap tag is missing the string field "${field}"`);
     }
     out[field] = value.replace(/\/+$/, "");
+  }
+  if (typeof record.siteTitle === "string" && record.siteTitle.length > 0) {
+    out.siteTitle = record.siteTitle;
   }
   return out;
 }

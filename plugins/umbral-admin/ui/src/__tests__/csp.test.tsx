@@ -73,7 +73,7 @@ describe("Sonner", () => {
 
 describe("dialogs, sheets and menus", () => {
   it("open without the scroll lock appending an inline <style> (the shell never scrolls the document, so it has nothing to hide)", async () => {
-    renderApp({ api: signedInServer({ "GET /staff/api/bootstrap": () => json(200, superuserBootstrap()) }), entries: ["/staff/app/"] });
+    renderApp({ api: signedInServer({ "GET /staff/api/bootstrap": () => json(200, superuserBootstrap()) }), entries: ["/staff/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
     expect(styleElements()).toBe(0);
 

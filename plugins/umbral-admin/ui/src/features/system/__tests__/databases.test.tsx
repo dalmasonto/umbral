@@ -34,7 +34,7 @@ function server(databases: DatabaseInfo[], mig: MigrationsPayload | Response = m
     "GET /staff/api/system/migrations": () => (mig instanceof Response ? mig : json(200, mig)),
   });
 }
-const open = ["/staff/app/system/databases"];
+const open = ["/staff/system/databases"];
 
 beforeEach(() => window.localStorage.clear());
 
@@ -91,7 +91,7 @@ describe("migrations", () => {
     const blog = within(table).getByRole("row", { name: /Blog/ });
     expect(within(blog).getByText("0015_b, 0016_c")).toBeInTheDocument();
     expect(within(blog).getByText("Pending")).toBeInTheDocument();
-    expect(within(blog).getByRole("link", { name: "Blog" })).toHaveAttribute("href", "/staff/app/system/plugins?plugin=blog");
+    expect(within(blog).getByRole("link", { name: "Blog" })).toHaveAttribute("href", "/staff/system/plugins?plugin=blog");
     expect(within(within(table).getByRole("row", { name: /Auth/ })).getByText("Up to date")).toBeInTheDocument();
   });
 

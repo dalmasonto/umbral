@@ -819,6 +819,53 @@ impl<T> QuerySet<T> {
     /// dialect-appropriate `SimpleExpr` for each one. The `backend_name` is
     /// `"sqlite"` or `"postgres"`; any other value behaves like Postgres (the
     /// default).
+    /// Owning fast path for [`build_query_for`](Self::build_query_for): moves
+    /// `self.query` and drains `self.predicates` when no `extra_joins`,
+    /// `annotations`, `annotation_filters`, `for_update_skip_locked`, or
+    /// `leaf_distinct` are present, avoiding a full `SelectStatement` deep clone
+    /// on the common single-table read path.
+    pub(crate) fn take_query_for(&mut self, backend_name: &str) -> sea_query::SelectStatement {
+        if !self.extra_joins.is_empty()
+            || !self.annotations.is_empty()
+            || !self.annotation_filters.is_empty()
+            || self.for_update_skip_locked
+            || self.leaf_distinct.is_some()
+        {
+            return self.build_query_for(backend_name);
+        }
+        let mut q = std::mem::replace(&mut self.query, sea_query::Query::select().take());
+        for p in self.predicates.drain(..) {
+            q.and_where(p.cond_for(backend_name));
+        }
+        for implicit in self.implicit_predicates() {
+            q.and_where(implicit);
+        }
+        for (alias, desc) in &self.annotation_order {
+            let order = if *desc { Order::Desc } else { Order::Asc };
+            q.order_by(Alias::new(alias.as_str()), order);
+        }
+        if self.explicit_order {
+            for ord in &self.explicit_orders {
+                let order = if ord.descending {
+                    Order::Desc
+                } else {
+                    Order::Asc
+                };
+                if ord.hops.is_empty() {
+                    q.order_by(Alias::new(ord.column), order);
+                } else {
+                    q.order_by_expr(ord.to_sea_expr(None), order);
+                }
+            }
+        } else {
+            for (col, desc) in &self.default_ordering {
+                let order = if *desc { Order::Desc } else { Order::Asc };
+                q.order_by(Alias::new(*col), order);
+            }
+        }
+        q
+    }
+
     pub(crate) fn build_query_for(&self, backend_name: &str) -> sea_query::SelectStatement {
         let mut q = self.query.clone();
         let qualify_base = self.extra_joins.first().map(|j| j.base_table);
@@ -2401,6 +2448,45 @@ impl<T: Model> QuerySet<T> {
             return Err(only_with_typed_terminal_error("fetch"));
         }
         self.check_annotations()?;
+        // Fast path: no relations requested — avoid cloning relation Vecs or
+        // deep-cloning the SelectStatement AST.
+        if self.select_related.is_empty()
+            && self.prefetch_related.is_empty()
+            && self.join_related.is_empty()
+        {
+            let mut rows =
+                match resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Read) {
+                    DbPool::Sqlite(pool) => {
+                        let q = self.take_query_for("sqlite");
+                        let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
+                        sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                            sqlx::AssertSqlSafe(sql.as_str()),
+                            values,
+                        )
+                        .fetch_all(&pool)
+                        .await?
+                    }
+                    DbPool::Postgres(pool) => {
+                        let q = self.take_query_for("postgres");
+                        let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
+                        sqlx::query_as_with::<sqlx::Postgres, T, _>(
+                            sqlx::AssertSqlSafe(sql.as_str()),
+                            values,
+                        )
+                        .fetch_all(&pool)
+                        .await?
+                    }
+                };
+            if !T::M2M_RELATIONS.is_empty() {
+                for r in &mut rows {
+                    r.set_m2m_parent_ids();
+                }
+            }
+            if is_unbounded {
+                maybe_warn_unbounded_fetch::<T>(rows.len(), caller);
+            }
+            return Ok(rows);
+        }
         let sr_fields = self.select_related.clone();
         let prefetch_fields = self.prefetch_related.clone();
         let join_reqs = self.join_related.clone();
@@ -2662,6 +2748,44 @@ impl<T: Model> QuerySet<T> {
         // prefer `prefetch_related` there.)
         self.query.limit(1);
         self.user_limit = Some(1);
+        // Fast path: single-row read without relations or annotations uses
+        // `fetch_optional` directly and skips `fetch_all` + Vec allocation.
+        if self.prefetched.is_none()
+            && self.select_related.is_empty()
+            && self.prefetch_related.is_empty()
+            && self.join_related.is_empty()
+            && self.annotations.is_empty()
+        {
+            let mut row =
+                match resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Read) {
+                    DbPool::Sqlite(pool) => {
+                        let q = self.take_query_for("sqlite");
+                        let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
+                        sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                            sqlx::AssertSqlSafe(sql.as_str()),
+                            values,
+                        )
+                        .fetch_optional(&pool)
+                        .await?
+                    }
+                    DbPool::Postgres(pool) => {
+                        let q = self.take_query_for("postgres");
+                        let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
+                        sqlx::query_as_with::<sqlx::Postgres, T, _>(
+                            sqlx::AssertSqlSafe(sql.as_str()),
+                            values,
+                        )
+                        .fetch_optional(&pool)
+                        .await?
+                    }
+                };
+            if let Some(ref mut r) = row
+                && !T::M2M_RELATIONS.is_empty()
+            {
+                r.set_m2m_parent_ids();
+            }
+            return Ok(row);
+        }
         let rows = self.fetch().await?;
         Ok(rows.into_iter().next())
     }

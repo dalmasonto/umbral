@@ -20,7 +20,7 @@ function server(resolve: (ids: string[]) => Response = (ids) => json(200, { item
   return { api, writes };
 }
 const resolves = (api: ReturnType<typeof server>["api"]) => api.requests.filter((request) => request.url.includes("/author/options/resolve"));
-const newPost = (filters: string) => [`/staff/app/models/post?${filters}&mode=create`];
+const newPost = (filters: string) => [`/staff/models/post?${filters}&mode=create`];
 const dialog = async () => within(await screen.findByRole("dialog"));
 const create = async (sheet: Awaited<ReturnType<typeof dialog>>) => {
   await userEvent.type(await sheet.findByLabelText(/^Title/), "Hello");

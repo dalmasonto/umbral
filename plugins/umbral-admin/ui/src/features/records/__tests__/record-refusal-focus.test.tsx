@@ -10,8 +10,8 @@ import type { RecordDoc } from "@/lib/api-types";
 import { envelope, json, modelSchema, postServer, recordDoc, renderApp } from "@/__tests__/harness";
 
 const DOC = "/staff/api/models/post/1";
-const edit = ["/staff/app/models/post?record=1&mode=edit"];
-const create = ["/staff/app/models/post?mode=create"];
+const edit = ["/staff/models/post?record=1&mode=edit"];
+const create = ["/staff/models/post?mode=create"];
 
 function server(refuse: () => Response, doc: RecordDoc = recordDoc()) {
   const api = postServer(undefined, modelSchema({ label_singular: "Post" }));

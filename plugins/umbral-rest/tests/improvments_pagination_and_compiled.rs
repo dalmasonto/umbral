@@ -140,4 +140,14 @@ async fn cursor_pagination_walks_ascending_descending_filtered_and_rejects_bad_c
     // Invalid cursor -> 400.
     let (s_bad, _) = get_json(&router, "/api/kp_item/?cursor=not-an-int").await;
     assert_eq!(s_bad, StatusCode::BAD_REQUEST);
+
+    // gaps8 #34: non-pk `?ordering=` under keyset pagination -> 400 (instead of
+    // silently mis-paging by comparing `pk > cursor` while sorted on `label`).
+    let (s_ord, p_ord) = get_json(&router, "/api/kp_item/?ordering=label").await;
+    assert_eq!(s_ord, StatusCode::BAD_REQUEST);
+    let msg = p_ord.to_string();
+    assert!(
+        msg.contains("label") && msg.contains("id"),
+        "expected error naming offending ordering column and pk, got: {msg}"
+    );
 }

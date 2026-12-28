@@ -11,7 +11,7 @@ const refusing = (bad: string, fields: Record<string, string[]>) => (query: URLS
 const chipOf = (label: string) => screen.getByRole("button", { name: `Remove the ${label} filter` }).parentElement!;
 
 describe("a filter the server refuses", () => {
-  const entry = "/staff/app/models/post?filter_status[]=overdue&search=ada";
+  const entry = "/staff/models/post?filter_status[]=overdue&search=ada";
 
   it("is shown as refused, with no rows, so nothing can be selected or acted on under a false premise", async () => {
     const api = postServer(refusing("filter_status[]", { "filter_status[]": ["Unknown field."] }));
@@ -56,7 +56,7 @@ describe("a filter the server refuses", () => {
 describe("a sort or a search the server refuses", () => {
   it("a sort it cannot use says so and offers to reset it, keeping the filters and the search", async () => {
     const api = postServer(refusing("sort", { sort: ["Unknown field."] }));
-    const { router } = renderApp({ api, entries: ["/staff/app/models/post?sort=ghost&order=desc&search=ada&filter_status[]=draft"] });
+    const { router } = renderApp({ api, entries: ["/staff/models/post?sort=ghost&order=desc&search=ada&filter_status[]=draft"] });
 
     expect(await screen.findByText("This list cannot be sorted by that field.")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
@@ -72,7 +72,7 @@ describe("a sort or a search the server refuses", () => {
 
   it("a search it cannot use says so and offers to clear it", async () => {
     const api = postServer(refusing("search", { search: ["This list has nothing to search."] }));
-    const { router } = renderApp({ api, entries: ["/staff/app/models/post?search=ada&filter_status[]=draft"] });
+    const { router } = renderApp({ api, entries: ["/staff/models/post?search=ada&filter_status[]=draft"] });
 
     expect(await screen.findByText("This list cannot be searched.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Clear the search" }));
@@ -83,7 +83,7 @@ describe("a sort or a search the server refuses", () => {
 
   it("when several parts are refused each has its own message and its own way out", async () => {
     const api = postServer(refusing("sort", { sort: ["Unknown field."], search: ["No."] }));
-    renderApp({ api, entries: ["/staff/app/models/post?sort=ghost&search=ada"] });
+    renderApp({ api, entries: ["/staff/models/post?sort=ghost&search=ada"] });
     await screen.findByText("This list cannot be sorted by that field.");
     expect(screen.getByText("This list cannot be searched.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reset sorting" })).toBeInTheDocument();
@@ -93,12 +93,12 @@ describe("a sort or a search the server refuses", () => {
 
 describe("the search box", () => {
   it("is drawn when the model has something to search", async () => {
-    renderApp({ api: postServer(), entries: ["/staff/app/models/post"] });
+    renderApp({ api: postServer(), entries: ["/staff/models/post"] });
     expect(await screen.findByRole("searchbox", { name: "Search this list" })).toBeInTheDocument();
   });
 
   it("is absent, not disabled, when the schema says nothing can be searched", async () => {
-    renderApp({ api: postServer(undefined, modelSchema({ searchable: false })), entries: ["/staff/app/models/post"] });
+    renderApp({ api: postServer(undefined, modelSchema({ searchable: false })), entries: ["/staff/models/post"] });
     await screen.findByRole("table", { name: "Posts" });
     expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText("Search…")).not.toBeInTheDocument();

@@ -23,6 +23,7 @@ function umbralBootstrap(adminBase: string): Plugin {
           adminBase,
           appBase: "/",
           apiBase: `${adminBase}/api`,
+          siteTitle: "umbral admin",
         }).replaceAll('"', "&quot;")}" />`,
       ),
   };
@@ -60,7 +61,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     // Relative asset URLs: the server injects `<base href>` (see index.html), so the bundle works
-    // at any mount prefix, including the configurable `<admin_base>/app/`.
+    // at any mount prefix, including a configurable `<admin_base>/`.
     base: "./",
     plugins: [react(), tailwindcss(), umbralBootstrap(adminBase), sonnerWithoutInlineStyle()],
     resolve: {

@@ -16,6 +16,8 @@ use umbral::templates::{context, render};
 /// Stored discriminator values for [`AuthChallenge::purpose`].
 pub const PURPOSE_EMAIL_VERIFY: &str = "email_verify";
 pub const PURPOSE_PASSWORD_RESET: &str = "password_reset";
+pub const PURPOSE_TOTP_LOGIN: &str = "totp_login";
+pub const PURPOSE_TOTP_RESET: &str = "totp_reset";
 
 /// One pending challenge. The plaintext (6-digit code or opaque token) is
 /// never stored — only `base64(sha256(plaintext))`. Single-use (`used_at`),

@@ -24,7 +24,7 @@ const payload = (plugins: PluginInfo[], over: Partial<PluginsPayload> = {}): Plu
 const superuser = superuserBootstrap();
 const server = (body: PluginsPayload | Response) =>
   signedInServer({ "GET /staff/api/bootstrap": () => json(200, superuser), "GET /staff/api/system/plugins": () => (body instanceof Response ? body : json(200, body)) });
-const open = ["/staff/app/system/plugins"];
+const open = ["/staff/system/plugins"];
 
 const CLUB = plugin({
   name: "blog",
@@ -70,13 +70,13 @@ describe("the plugins screen", () => {
     expect(screen.queryByText(/Choose a plugin/)).not.toBeInTheDocument();
     first.unmount();
 
-    renderApp({ api: server(payload([plugin(), CLUB])), entries: ["/staff/app/system/plugins?plugin=blog"] });
+    renderApp({ api: server(payload([plugin(), CLUB])), entries: ["/staff/system/plugins?plugin=blog"] });
     expect(await screen.findByRole("heading", { name: "Blog" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Auth" })).not.toBeInTheDocument();
   });
 
   it("a plugin the address names that does not exist falls back to the first, not to nothing", async () => {
-    renderApp({ api: server(payload([plugin(), CLUB])), entries: ["/staff/app/system/plugins?plugin=nonesuch"] });
+    renderApp({ api: server(payload([plugin(), CLUB])), entries: ["/staff/system/plugins?plugin=nonesuch"] });
     expect(await screen.findByRole("heading", { name: "Auth" })).toBeInTheDocument();
   });
 
@@ -98,8 +98,8 @@ describe("the plugins screen", () => {
     expect(await screen.findByRole("heading", { name: "Blog" })).toBeInTheDocument();
     expect(screen.getByText(/Loaded 2nd/)).toBeInTheDocument();
     const models = screen.getByRole("heading", { name: /^Models/ }).closest("section")!;
-    expect(within(models).getByRole("link", { name: "Posts" })).toHaveAttribute("href", "/staff/app/models/post");
-    expect(within(models).getByRole("link", { name: "Comments" })).toHaveAttribute("href", "/staff/app/models/comment");
+    expect(within(models).getByRole("link", { name: "Posts" })).toHaveAttribute("href", "/staff/models/post");
+    expect(within(models).getByRole("link", { name: "Comments" })).toHaveAttribute("href", "/staff/models/comment");
 
     // Newest first, three of them, the older one counted rather than listed.
     const names = screen.getAllByText(/^00\d\d_/).map((el) => el.textContent);
@@ -121,10 +121,10 @@ describe("the plugins screen", () => {
     await userEvent.click(await screen.findByRole("row", { name: "Trail" }));
 
     const models = (await screen.findByRole("heading", { name: /^Models/ })).closest("section")!;
-    expect(within(models).getByRole("link", { name: "Audit log" })).toHaveAttribute("href", "/staff/app/system/audit");
-    expect(within(models).getByRole("link", { name: "Notes" })).toHaveAttribute("href", "/staff/app/models/note");
+    expect(within(models).getByRole("link", { name: "Audit log" })).toHaveAttribute("href", "/staff/system/audit");
+    expect(within(models).getByRole("link", { name: "Notes" })).toHaveAttribute("href", "/staff/models/note");
     // A reference that says nothing about where it leads is a model.
-    expect(within(models).getByRole("link", { name: "Tags" })).toHaveAttribute("href", "/staff/app/models/tag");
+    expect(within(models).getByRole("link", { name: "Tags" })).toHaveAttribute("href", "/staff/models/tag");
   });
 
   it("a model that is listed but has no screen is plain text with a caption, never a link, never a disabled one", async () => {
@@ -171,7 +171,7 @@ describe("the plugins screen", () => {
   });
 
   it("the plugins it depends on are buttons that go to them, and the choice is in the URL", async () => {
-    const { router } = renderApp({ api: server(payload([plugin(), CLUB])), entries: ["/staff/app/system/plugins?plugin=blog"] });
+    const { router } = renderApp({ api: server(payload([plugin(), CLUB])), entries: ["/staff/system/plugins?plugin=blog"] });
     await userEvent.click(await screen.findByRole("button", { name: "Auth" }));
     expect(router.state.location.search).toBe("?plugin=auth");
     expect(await screen.findByRole("heading", { name: "Auth" })).toBeInTheDocument();
@@ -184,7 +184,7 @@ describe("the plugins screen", () => {
     const RLS = plugin({ name: "umbral-rls", title: "Row-level security", order: 4, models: [] });
 
     it("in the list, as the heading of its detail, and on the button of the plugin it depends on: the title, never the key in title case", async () => {
-      renderApp({ api: server(payload([plugin(), OAUTH, REST, RLS])), entries: ["/staff/app/system/plugins?plugin=rest"] });
+      renderApp({ api: server(payload([plugin(), OAUTH, REST, RLS])), entries: ["/staff/system/plugins?plugin=rest"] });
       expect(await screen.findByRole("row", { name: "REST" })).toBeInTheDocument();
       expect(screen.getByRole("row", { name: "OAuth" })).toBeInTheDocument();
       expect(screen.getByRole("row", { name: "Row-level security" })).toBeInTheDocument();
@@ -203,14 +203,14 @@ describe("the plugins screen", () => {
     });
 
     it("a dependency the registry does not list is shown as the key it was given, not as an invented title", async () => {
-      renderApp({ api: server(payload([plugin({ name: "tenants", title: "Tenants", order: 2, depends_on: ["ghost_plugin"], models: [] })])), entries: ["/staff/app/system/plugins?plugin=tenants"] });
+      renderApp({ api: server(payload([plugin({ name: "tenants", title: "Tenants", order: 2, depends_on: ["ghost_plugin"], models: [] })])), entries: ["/staff/system/plugins?plugin=tenants"] });
       expect(await screen.findByRole("button", { name: "ghost_plugin" })).toBeInTheDocument();
       expect(screen.queryByText("Ghost plugin")).not.toBeInTheDocument();
     });
   });
 
   it("when the migration report cannot be built it says unavailable, never a zero", async () => {
-    renderApp({ api: server(payload([plugin({ migrations: null })], { migrations_available: false })), entries: ["/staff/app/system/plugins?plugin=auth"] });
+    renderApp({ api: server(payload([plugin({ migrations: null })], { migrations_available: false })), entries: ["/staff/system/plugins?plugin=auth"] });
     expect(await screen.findByText("Unavailable")).toBeInTheDocument();
     expect(screen.getByText("The migration status could not be read.")).toBeInTheDocument();
     expect(screen.queryByText(/0 applied/)).not.toBeInTheDocument();
@@ -219,7 +219,7 @@ describe("the plugins screen", () => {
 
   it("drift is visible: out-of-order and missing-file migrations are named, not folded into 'applied'", async () => {
     const drifted = plugin({ migrations: { counts: counts({ applied: 3, out_of_order: 1, applied_but_missing: 1 }), entries: [{ name: "0002_x", status: "out_of_order" }, { name: "0003_y", status: "applied_but_missing" }] } });
-    renderApp({ api: server(payload([drifted])), entries: ["/staff/app/system/plugins?plugin=auth"] });
+    renderApp({ api: server(payload([drifted])), entries: ["/staff/system/plugins?plugin=auth"] });
     expect(await screen.findByText("1 out of order")).toBeInTheDocument();
     expect(screen.getByText("1 applied, file missing")).toBeInTheDocument();
     expect(screen.getAllByText("Out of order").length).toBeGreaterThan(0);

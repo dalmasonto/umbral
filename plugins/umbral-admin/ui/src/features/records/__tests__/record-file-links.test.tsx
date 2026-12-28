@@ -7,8 +7,8 @@ import { envelope, json, modelSchema, postServer, recordDoc, renderApp, schemaFi
 // A link in place of an upload, for a file or image field (`#1719`, the design page /admin/file-links): pasted, given, saved as typed and never fetched.
 const DOC = "/staff/api/models/post/1";
 const CREATE = "/staff/api/models/post";
-const edit = ["/staff/app/models/post?record=1&mode=edit"];
-const create = ["/staff/app/models/post?mode=create"];
+const edit = ["/staff/models/post?record=1&mode=edit"];
+const create = ["/staff/models/post?mode=create"];
 
 const link = (url: string): FileLink => ({ kind: "link", url, host: new URL(url).host });
 const AGREEMENT = link("https://files.club.example/agreements/agreement-mbr-01042.pdf");

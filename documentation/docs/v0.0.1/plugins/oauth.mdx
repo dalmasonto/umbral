@@ -30,6 +30,57 @@ This page is the plugin overview. For the full flow - provider environment varia
 cargo add umbral-oauth
 ```
 
+## Custom providers
+
+`umbral-oauth` is provider-agnostic. To add any external OAuth 2.0 / OIDC provider without modifying `umbral-oauth` or `umbral-auth`, implement the [`OAuthProvider`](https://docs.rs/umbral-oauth) trait in your app or plugin crate and register it with `.provider(...)` (or `.provider_dyn(arc)`):
+
+```rust
+use async_trait::async_trait;
+use umbral_oauth::{Identity, OAuthError, OAuthPlugin, OAuthProvider, TokenSet};
+
+struct AcmeProvider { /* client_id, client_secret, ... */ }
+
+#[async_trait]
+impl OAuthProvider for AcmeProvider {
+    fn key(&self) -> &'static str { "acme" }
+    fn label(&self) -> &'static str { "Acme SSO" }
+
+    // Defaults to `false` (safe by default): untrusted providers cannot
+    // auto-link to existing local accounts by email. Override to `true`
+    // only if the provider genuinely verifies email ownership.
+    fn trusts_verified_email(&self) -> bool { false }
+
+    fn authorize_url(&self, state: &str, redirect_uri: &str, code_challenge: &str) -> String {
+        // Build the authorization redirect URL including state, redirect_uri,
+        // code_challenge, and code_challenge_method=S256.
+        todo!()
+    }
+
+    async fn exchange_code(
+        &self,
+        code: &str,
+        redirect_uri: &str,
+        code_verifier: &str,
+    ) -> Result<TokenSet, OAuthError> {
+        todo!()
+    }
+
+    async fn fetch_identity(&self, tokens: &TokenSet) -> Result<Identity, OAuthError> {
+        todo!()
+    }
+}
+
+App::builder()
+    .plugin(
+        OAuthPlugin::from_settings(&settings)
+            .provider(AcmeProvider { /* ... */ })
+            .login_redirect("/dashboard"),
+    )
+    .build()?;
+```
+
+Custom providers automatically get discovery (`GET /oauth/providers`), PKCE (`S256`), CSRF `state` checks, `Masked` token encryption, `allow_auto_create` policy enforcement, and session/bearer-token issuance. Registering a provider whose `key()` matches an existing one replaces it in place.
+
 ## See also
 
 - [OAuth / social login - full guide](../auth/oauth)

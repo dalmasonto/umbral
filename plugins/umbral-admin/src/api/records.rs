@@ -368,10 +368,13 @@ async fn document(
     id: &str,
 ) -> Result<Value, ApiError> {
     let meta = &cx.meta;
+    let password_field = state
+        .config_for(&meta.table)
+        .and_then(|c| c.password_field.as_deref());
     let visible: Vec<String> = meta
         .fields
         .iter()
-        .filter(|c| !labels::is_hidden_column(c))
+        .filter(|c| !labels::is_hidden_for(c, password_field))
         .map(|c| c.name.clone())
         .collect();
     let mut row = DynQuerySet::for_meta(meta)
@@ -390,7 +393,7 @@ async fn document(
     let label = labels::label_for_row(meta, &row).unwrap_or_else(|| key.clone());
 
     for col in &meta.fields {
-        if labels::is_hidden_column(col) {
+        if labels::is_hidden_for(col, password_field) {
             continue;
         }
         if let (SqlType::ForeignKey, Some(target)) = (col.ty, col.fk_target.as_deref()) {

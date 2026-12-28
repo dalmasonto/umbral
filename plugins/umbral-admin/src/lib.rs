@@ -858,7 +858,10 @@ impl Plugin for AdminPlugin {
 
         // The single-page admin (React + shadcn), embedded from `ui/dist` and served by the
         // admin itself (see `spa.rs`).
-        let router = router.merge(spa::router::<AdminState>(&self.base_path));
+        let router = router.merge(spa::router::<AdminState>(
+            &self.base_path,
+            &self.branding.site_title,
+        ));
         router
             .with_state(state)
             // The old server-rendered admin's URLs (`{base}/{table}/…`, `{base}/custom-views/…`)

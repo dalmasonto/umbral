@@ -50,10 +50,12 @@ async fn boot() -> axum::Router {
             .await
             .expect("sqlite pool");
 
-        let admin = AdminPlugin::default().register_for(
-            "blog",
-            AdminModel::new("post").label("Posts").icon("file-text"),
-        );
+        let admin = AdminPlugin::default()
+            .site_title("Acme Backoffice")
+            .register_for(
+                "blog",
+                AdminModel::new("post").label("Posts").icon("file-text"),
+            );
 
         let app = umbral::App::builder()
             .settings(settings)
@@ -168,6 +170,7 @@ async fn shell_is_served_with_the_page_bootstrap_and_no_inline_script() {
     assert_eq!(bootstrap["adminBase"], "/admin");
     assert_eq!(bootstrap["appBase"], "/admin");
     assert_eq!(bootstrap["apiBase"], "/admin/api");
+    assert_eq!(bootstrap["siteTitle"], "Acme Backoffice");
 
     // Strict CSP (`script-src 'self'`): every <script> loads a file.
     let scripts: Vec<&str> = html

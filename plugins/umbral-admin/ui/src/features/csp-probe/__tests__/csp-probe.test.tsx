@@ -9,7 +9,7 @@ vi.mock("apexcharts/dist/apexcharts.css", () => ({}));
 
 describe("the CSP probe page", () => {
   it("lists a policy violation the browser reports, as it happens", async () => {
-    renderApp({ api: signedInServer(), entries: ["/staff/app/csp-probe"] });
+    renderApp({ api: signedInServer(), entries: ["/staff/csp-probe"] });
     expect(await screen.findByRole("heading", { name: "Content Security Policy probe" })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("None reported so far");
 
@@ -21,7 +21,7 @@ describe("the CSP probe page", () => {
   });
 
   it("is not linked from the sidebar", async () => {
-    renderApp({ api: signedInServer(), entries: ["/staff/app/"] });
+    renderApp({ api: signedInServer(), entries: ["/staff/"] });
     await screen.findByRole("link", { name: "Posts" });
     expect(screen.queryByRole("link", { name: /csp/i })).not.toBeInTheDocument();
   });

@@ -338,6 +338,28 @@ enum Command {
         /// The plugin whose migrations to squash (e.g. `blog`, `auth`).
         plugin: String,
     },
+    /// Maintenance commands for the `umbral_audit` table (gaps8 #48).
+    Audit {
+        #[command(subcommand)]
+        action: AuditCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum AuditCommand {
+    /// Scrub a single column's recorded values out of `umbral_audit.changes`
+    /// for one table while keeping all other columns' history intact.
+    Scrub {
+        /// Table name whose audit rows to scrub (`umbral_audit.table_name`).
+        #[arg(long)]
+        table: String,
+        /// Column key inside `changes` JSON to replace with `"scrubbed"`.
+        #[arg(long)]
+        column: String,
+        /// Scan and report how many rows would be scrubbed without writing.
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+    },
 }
 
 /// Parse argv and run the requested management subcommand against the
@@ -611,7 +633,38 @@ pub async fn dispatch_with_argv(
         Command::Maskkeygen => maskkeygen(),
         Command::Doctor => doctor_cmd(),
         Command::Squashmigrations { plugin } => squashmigrations(plugin).await,
+        Command::Audit { action } => match action {
+            AuditCommand::Scrub {
+                table,
+                column,
+                dry_run,
+            } => audit_scrub(table, column, dry_run).await,
+        },
     }
+}
+
+/// gaps8 #48 — scrub a single column's values from `umbral_audit.changes`
+/// for one table, keeping all other columns' history intact.
+async fn audit_scrub(
+    table: String,
+    column: String,
+    dry_run: bool,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let report = umbral::orm::audit::scrub_column_values(&table, &column, dry_run)
+        .await
+        .map_err(std::io::Error::other)?;
+    if dry_run {
+        println!(
+            "Dry run: scanned {} audit row(s) for `{table}`; {} row(s) would scrub `{column}`.",
+            report.scanned, report.scrubbed
+        );
+    } else {
+        println!(
+            "Scanned {} audit row(s) for `{table}`; scrubbed `{column}` in {} row(s).",
+            report.scanned, report.scrubbed
+        );
+    }
+    Ok(())
 }
 
 /// gaps2 #100 — collapse `<plugin>`'s migration history into a single optimized

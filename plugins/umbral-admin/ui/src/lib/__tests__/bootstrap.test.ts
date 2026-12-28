@@ -8,13 +8,23 @@ function docWith(meta: string): Document {
 const tag = (json: string) => `<meta name="umbral-admin" content="${json.replaceAll('"', "&quot;")}">`;
 
 describe("readBootstrap", () => {
-  it("reads the three bases and strips trailing slashes", () => {
+  it("reads the three bases, strips trailing slashes, and reads optional siteTitle", () => {
     const doc = docWith(
-      tag('{"adminBase":"/staff/","appBase":"/staff/app","apiBase":"/staff/api"}'),
+      tag('{"adminBase":"/staff/","appBase":"/staff","apiBase":"/staff/api","siteTitle":"Acme"}'),
     );
     expect(readBootstrap(doc)).toEqual({
       adminBase: "/staff",
-      appBase: "/staff/app",
+      appBase: "/staff",
+      apiBase: "/staff/api",
+      siteTitle: "Acme",
+    });
+  });
+
+  it("omits siteTitle when absent or empty", () => {
+    const doc = docWith(tag('{"adminBase":"/staff","appBase":"/staff","apiBase":"/staff/api","siteTitle":""}'));
+    expect(readBootstrap(doc)).toEqual({
+      adminBase: "/staff",
+      appBase: "/staff",
       apiBase: "/staff/api",
     });
   });
@@ -33,7 +43,7 @@ describe("readBootstrap", () => {
   });
 
   it("fails loudly when a field is missing", () => {
-    expect(() => readBootstrap(docWith(tag('{"adminBase":"/admin","appBase":"/admin/app"}')))).toThrow(
+    expect(() => readBootstrap(docWith(tag('{"adminBase":"/admin","appBase":"/admin"}')))).toThrow(
       /"apiBase"/,
     );
   });

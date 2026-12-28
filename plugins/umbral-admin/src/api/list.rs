@@ -72,7 +72,7 @@ pub(crate) async fn list(
 
     // Refuse what cannot be honoured, all of it at once, before reading a row.
     let mut refused = BTreeMap::new();
-    if !sort_col.is_empty() && !is_sortable(meta, &sort_col) {
+    if !sort_col.is_empty() && !is_sortable(meta, cfg, &sort_col) {
         refused.insert("sort".to_string(), vec![UNKNOWN_FIELD.to_string()]);
     }
     let counting = match list_queryset(meta, search.as_deref(), cfg, &filters, trash) {
@@ -137,7 +137,7 @@ pub(crate) async fn list(
 
     let mut facets = Vec::new();
     for field in model::filter_fields(meta, cfg) {
-        if let Some(facet) = facet_json(meta, &field).await {
+        if let Some(facet) = facet_json(meta, cfg, &field).await {
             facets.push(facet);
         }
     }
@@ -169,10 +169,11 @@ pub(crate) async fn list(
 pub(super) const UNKNOWN_FIELD: &str = "Unknown field.";
 
 /// A column the list may be sorted by.
-fn is_sortable(meta: &ModelMeta, name: &str) -> bool {
+fn is_sortable(meta: &ModelMeta, cfg: Option<&AdminConfig>, name: &str) -> bool {
+    let password_field = cfg.and_then(|c| c.password_field.as_deref());
     meta.fields
         .iter()
-        .any(|c| c.name == name && is_queryable_col(c))
+        .any(|c| c.name == name && is_queryable_col(c) && !labels::is_hidden_for(c, password_field))
 }
 
 /// The `422` fields for a refused list query: one entry per refused filter, keyed
@@ -216,7 +217,7 @@ fn effective_order(
     sort_col: &str,
     sort_order: &str,
 ) -> Vec<(String, bool)> {
-    let sortable = |name: &str| is_sortable(meta, name);
+    let sortable = |name: &str| is_sortable(meta, cfg, name);
     let mut order: Vec<(String, bool)> = Vec::new();
     if !sort_col.is_empty() && sortable(sort_col) {
         order.push((sort_col.to_string(), sort_order == "desc"));
@@ -348,7 +349,7 @@ pub(super) async fn related_labels(
 ///
 /// A foreign key or many-to-many facet carries its `relation` so the client
 /// fetches options on demand instead of loading the related table here.
-async fn facet_json(meta: &ModelMeta, field: &str) -> Option<Value> {
+async fn facet_json(meta: &ModelMeta, cfg: Option<&AdminConfig>, field: &str) -> Option<Value> {
     let label = labels::sentence_case(field);
     if let Some(rel) = meta.m2m_relations.iter().find(|r| r.field_name == field) {
         return Some(json!({
@@ -358,10 +359,10 @@ async fn facet_json(meta: &ModelMeta, field: &str) -> Option<Value> {
             "relation": { "kind": "m2m", "table": rel.target_table },
         }));
     }
-    let col = meta
-        .fields
-        .iter()
-        .find(|c| c.name == field && is_queryable_col(c))?;
+    let password_field = cfg.and_then(|c| c.password_field.as_deref());
+    let col = meta.fields.iter().find(|c| {
+        c.name == field && is_queryable_col(c) && !labels::is_hidden_for(c, password_field)
+    })?;
     if matches!(col.ty, SqlType::ForeignKey) {
         return Some(json!({
             "field": field,

@@ -65,23 +65,25 @@ fn escape_attr(value: &str) -> String {
 }
 
 /// The page bootstrap `ui/src/lib/bootstrap.ts` reads. Every URL the SPA builds derives from these.
-fn bootstrap_json(admin_base: &str) -> String {
+/// `siteTitle` is included so the sign-in screen can show the configured site name before a session exists (gaps8 #120).
+fn bootstrap_json(admin_base: &str, site_title: &str) -> String {
     serde_json::json!({
         "adminBase": admin_base,
         "appBase": format!("{admin_base}{SPA_PREFIX}"),
         "apiBase": format!("{admin_base}/api"),
+        "siteTitle": site_title,
     })
     .to_string()
 }
 
 /// `index.html` with the marker replaced by `<base href>` + the bootstrap `<meta>`.
-fn render_index(admin_base: &str) -> String {
+fn render_index(admin_base: &str, site_title: &str) -> String {
     let index = find("index.html").expect("build.rs guarantees ui/dist/index.html is embedded");
     let html = std::str::from_utf8(index.body).expect("build.rs guarantees index.html is UTF-8");
     let injected = format!(
         "<base href=\"{}/\">\n    <meta name=\"umbral-admin\" content=\"{}\">",
         escape_attr(&format!("{admin_base}{SPA_PREFIX}")),
-        escape_attr(&bootstrap_json(admin_base)),
+        escape_attr(&bootstrap_json(admin_base, site_title)),
     );
     // build.rs guarantees the marker exists, so this always replaces exactly one occurrence.
     html.replacen(BOOTSTRAP_MARKER, &injected, 1)
@@ -107,9 +109,9 @@ fn respond(
 
 impl Shell {
     /// Built once, at boot (`Plugin::routes`): a broken embed panics there, not on a request.
-    fn new(admin_base: &str) -> Self {
+    fn new(admin_base: &str, site_title: &str) -> Self {
         Self {
-            index: Bytes::from(render_index(admin_base)),
+            index: Bytes::from(render_index(admin_base, site_title)),
         }
     }
 
@@ -164,11 +166,11 @@ impl Shell {
 ///
 /// An admin mounted at the root (`admin_base == ""`) has no route for the bare base: the shell is
 /// `/` itself, and a route with an empty path is not a route.
-pub(crate) fn router<S>(admin_base: &str) -> Router<S>
+pub(crate) fn router<S>(admin_base: &str, site_title: &str) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
-    let shell = Arc::new(Shell::new(admin_base));
+    let shell = Arc::new(Shell::new(admin_base, site_title));
     let app_base = format!("{admin_base}{SPA_PREFIX}");
     let app_root = format!("{app_base}/");
     let router = Router::new();
@@ -236,7 +238,7 @@ mod tests {
     #[test]
     fn index_carries_base_and_bootstrap_for_the_configured_admin_base() {
         for admin_base in ["/admin", "/staff/back-office", ""] {
-            let html = render_index(admin_base);
+            let html = render_index(admin_base, "Acme Admin");
             assert!(!html.contains(BOOTSTRAP_MARKER), "marker left in: {html}");
             assert!(
                 html.contains(&format!("<base href=\"{admin_base}/\">")),
@@ -252,6 +254,7 @@ mod tests {
             assert_eq!(parsed["adminBase"], admin_base);
             assert_eq!(parsed["appBase"], admin_base);
             assert_eq!(parsed["apiBase"], format!("{admin_base}/api"));
+            assert_eq!(parsed["siteTitle"], "Acme Admin");
         }
     }
 

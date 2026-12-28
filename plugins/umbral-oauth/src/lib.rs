@@ -120,9 +120,32 @@ impl OAuthPlugin {
         self
     }
 
-    /// Register a social provider (Google, GitHub, …).
-    pub fn provider(mut self, provider: impl OAuthProvider + 'static) -> Self {
-        self.providers.push(Arc::new(provider));
+    /// Register a social provider (Google, GitHub, or any custom
+    /// [`OAuthProvider`] implementation).
+    ///
+    /// If a provider with the same [`OAuthProvider::key`] is already
+    /// registered, it is replaced in place (with a warning log) so apps can
+    /// override a built-in provider without silently shadowing it.
+    pub fn provider(self, provider: impl OAuthProvider + 'static) -> Self {
+        self.provider_dyn(Arc::new(provider))
+    }
+
+    /// Register a dynamically constructed or shared [`OAuthProvider`].
+    ///
+    /// Useful when providers are loaded from a registry or factory returning
+    /// `Arc<dyn OAuthProvider>`. Replaces any existing provider with the same
+    /// [`OAuthProvider::key`].
+    pub fn provider_dyn(mut self, provider: Arc<dyn OAuthProvider>) -> Self {
+        let key = provider.key();
+        if let Some(pos) = self.providers.iter().position(|p| p.key() == key) {
+            tracing::warn!(
+                provider = key,
+                "oauth: replacing already-registered provider `{key}`"
+            );
+            self.providers[pos] = provider;
+        } else {
+            self.providers.push(provider);
+        }
         self
     }
 

@@ -1281,6 +1281,7 @@ pub async fn __bench_fetch_raw<T: Model>(
 
 /// Benchmark-only: the metadata row→JSON decode on an already-fetched row.
 #[doc(hidden)]
+#[allow(clippy::extra_unused_type_parameters)]
 pub fn __bench_decode_row_json<T: Model>(
     row: &sqlx::sqlite::SqliteRow,
     meta: &crate::migrate::ModelMeta,

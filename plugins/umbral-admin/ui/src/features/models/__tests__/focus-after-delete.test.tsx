@@ -103,7 +103,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("after deleting a row from its menu", () => {
   it("focus is on the name link of the row that took its place", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server(), entries: ["/staff/models/post"] });
     await list();
     await deleteFromMenu("Bravo");
     await gone("Bravo");
@@ -111,7 +111,7 @@ describe("after deleting a row from its menu", () => {
   });
 
   it("focus is on the row above when the deleted row was the last one", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server(), entries: ["/staff/models/post"] });
     await list();
     await deleteFromMenu("Charlie");
     await gone("Charlie");
@@ -119,7 +119,7 @@ describe("after deleting a row from its menu", () => {
   });
 
   it("focus is on the first row when the first one was deleted", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server(), entries: ["/staff/models/post"] });
     await list();
     await deleteFromMenu("Alpha");
     await gone("Alpha");
@@ -127,7 +127,7 @@ describe("after deleting a row from its menu", () => {
   });
 
   it("focus is on 'New post' when no row is left (the header's, the first of the two on the page)", async () => {
-    renderApp({ api: server({ ids: [1] }), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server({ ids: [1] }), entries: ["/staff/models/post"] });
     await list();
     await deleteFromMenu("Alpha");
     await screen.findByText("No posts yet");
@@ -137,7 +137,7 @@ describe("after deleting a row from its menu", () => {
   });
 
   it("focus is on the page heading when no row is left and the viewer may not add one", async () => {
-    renderApp({ api: server({ ids: [1], perms: { add: false } }), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server({ ids: [1], perms: { add: false } }), entries: ["/staff/models/post"] });
     await list();
     expect(screen.queryByRole("button", { name: /New post/ })).not.toBeInTheDocument();
     await deleteFromMenu("Alpha");
@@ -147,7 +147,7 @@ describe("after deleting a row from its menu", () => {
 
   it("focus follows even when the list is slow to redraw: it goes where it belongs once the rows have changed, not before", async () => {
     const api = server();
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await list();
     const release = api.hold();
     await deleteFromMenu("Bravo");
@@ -161,7 +161,7 @@ describe("after deleting a row from its menu", () => {
 
   it("a redraw that still has the deleted row does not use the expectation up", async () => {
     const api = server();
-    const { services } = renderApp({ api, entries: ["/staff/app/models/post"] });
+    const { services } = renderApp({ api, entries: ["/staff/models/post"] });
     await list();
     // The first answer after the delete still lists Bravo (with other data in it): the rows were redrawn, but not the ones that matter.
     api.stalely();
@@ -178,7 +178,7 @@ describe("after deleting a row from its menu", () => {
 
   it("a person who moved focus while the list redrew keeps it where they put it", async () => {
     const api = server();
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await list();
     const release = api.hold();
     await deleteFromMenu("Bravo");
@@ -191,7 +191,7 @@ describe("after deleting a row from its menu", () => {
 
   it("an expectation is dropped when the person moves to another search before the list answers", async () => {
     const api = server();
-    const { router } = renderApp({ api, entries: ["/staff/app/models/post"] });
+    const { router } = renderApp({ api, entries: ["/staff/models/post"] });
     await list();
     const release = api.hold();
     await deleteFromMenu("Bravo");
@@ -206,7 +206,7 @@ describe("after deleting a row from its menu", () => {
 
 describe("after deleting from the bulk bar", () => {
   it("focus is on the row that took the place of the first row deleted", async () => {
-    renderApp({ api: server({ ids: [1, 2, 3, 4] }), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server({ ids: [1, 2, 3, 4] }), entries: ["/staff/models/post"] });
     await list();
     await userEvent.click(screen.getByRole("checkbox", { name: "Select Bravo" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "Select Charlie" }));
@@ -218,7 +218,7 @@ describe("after deleting from the bulk bar", () => {
   });
 
   it("focus is on the row above the first one deleted when the deleted rows were the last ones", async () => {
-    renderApp({ api: server({ ids: [1, 2, 3, 4] }), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server({ ids: [1, 2, 3, 4] }), entries: ["/staff/models/post"] });
     await list();
     await userEvent.click(screen.getByRole("checkbox", { name: "Select Charlie" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "Select Delta" }));
@@ -229,7 +229,7 @@ describe("after deleting from the bulk bar", () => {
   });
 
   it("focus is on 'New post' after everything is deleted", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server(), entries: ["/staff/models/post"] });
     await list();
     await userEvent.click(screen.getByRole("checkbox", { name: "Select all rows on this page" }));
     await userEvent.click(within(screen.getByRole("toolbar", { name: "Actions for the selected rows" })).getByRole("button", { name: "Delete" }));
@@ -246,7 +246,7 @@ describe("after deleting the record shown in the sheet", () => {
   };
 
   it("from the preview: the sheet closes and focus is on the row that took its place", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server(), entries: ["/staff/models/post"] });
     const dialog = await openBravo();
     await userEvent.click(await within(dialog).findByRole("button", { name: /Actions/ }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
@@ -257,7 +257,7 @@ describe("after deleting the record shown in the sheet", () => {
   });
 
   it("from the edit form: the same", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post?record=2&mode=edit"] });
+    renderApp({ api: server(), entries: ["/staff/models/post?record=2&mode=edit"] });
     const dialog = await screen.findByRole("dialog");
     await userEvent.click(await within(dialog).findByRole("button", { name: "Delete" }));
     await confirmDelete();
@@ -271,7 +271,7 @@ describe("on a narrow screen, where rows are cards", () => {
   it("focus is on the card's name link", async () => {
     const restore = setNarrowViewport();
     try {
-      renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+      renderApp({ api: server(), entries: ["/staff/models/post"] });
       await screen.findByRole("list", { name: "Posts" });
       await deleteFromMenu("Bravo");
       await gone("Bravo");

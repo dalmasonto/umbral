@@ -12,7 +12,7 @@ if (!rootEl) throw new Error("index.html has no #root element");
 try {
   const page = readBootstrap();
   const services = createServices(page);
-  // `appBase` is where this app is mounted (`/admin/app`; empty in `npm run dev`), so links and the URL bar
+  // `appBase` is where this app is mounted (`/admin`; empty in `npm run dev`), so links and the URL bar
   // agree with the server's routes whatever `AdminPlugin::at(..)` says.
   const router = createBrowserRouter(routes, { basename: page.appBase || "/" });
   createRoot(rootEl).render(

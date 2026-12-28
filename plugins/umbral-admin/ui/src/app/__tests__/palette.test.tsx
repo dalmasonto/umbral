@@ -25,7 +25,7 @@ const optionNames = (dialog: HTMLElement) => within(dialog).queryAllByRole("opti
 
 describe("the search dialog before anything is typed", () => {
   it("opens on the Dashboard and five models, not the whole list", async () => {
-    renderApp({ api: signedInServer({}, many), entries: ["/staff/app/"] });
+    renderApp({ api: signedInServer({}, many), entries: ["/staff/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
     const dialog = await openPalette();
     const rows = optionNames(dialog);
@@ -51,7 +51,7 @@ describe("the search dialog before anything is typed", () => {
       }),
     );
     // A viewer who may read the audit log, so the page entry in Recent still leads somewhere.
-    renderApp({ api: signedInServer({ "GET /staff/api/bootstrap": () => json(200, superuserBootstrap()) }, many), entries: ["/staff/app/"] });
+    renderApp({ api: signedInServer({ "GET /staff/api/bootstrap": () => json(200, superuserBootstrap()) }, many), entries: ["/staff/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
     const dialog = await openPalette();
     const rows = optionNames(dialog);
@@ -66,7 +66,7 @@ describe("the search dialog before anything is typed", () => {
   });
 
   it("counts each model's list that is opened, so the dialog learns what is used", async () => {
-    const { router } = renderApp({ api: postServer(), entries: ["/staff/app/models/post"] });
+    const { router } = renderApp({ api: postServer(), entries: ["/staff/models/post"] });
     await screen.findAllByRole("link", { name: "Posts" });
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(MEMORY) ?? "{}").uses).toEqual({ post: 1 }));
     void router;
@@ -75,7 +75,7 @@ describe("the search dialog before anything is typed", () => {
   it("remembers a record that was opened, and offers it first next time", async () => {
     const api = postServer();
     api.handlers["GET /staff/api/models/post/1"] = () => json(200, recordDoc());
-    renderApp({ api, entries: ["/staff/app/models/post?mode=preview&record=1"] });
+    renderApp({ api, entries: ["/staff/models/post?mode=preview&record=1"] });
     await screen.findByRole("dialog");
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(MEMORY) ?? "{}").recent?.[0]?.key).toBe("record:post:1"));
     const stored = JSON.parse(window.localStorage.getItem(MEMORY) ?? "{}").recent[0];
@@ -85,7 +85,7 @@ describe("the search dialog before anything is typed", () => {
 
 describe("typing in the search dialog", () => {
   it("matches the start of a word and draws the matched letters semibold: 'per' finds Periodic tasks, 'tas' too, 'iod' does not", async () => {
-    renderApp({ api: signedInServer({}, many), entries: ["/staff/app/"] });
+    renderApp({ api: signedInServer({}, many), entries: ["/staff/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
     const dialog = await openPalette();
     const input = within(dialog).getByPlaceholderText(/search records, models and pages/i);
@@ -104,17 +104,17 @@ describe("typing in the search dialog", () => {
   });
 
   it("opens the model on the Enter key from the first row", async () => {
-    const { router } = renderApp({ api: signedInServer({}, many), entries: ["/staff/app/"] });
+    const { router } = renderApp({ api: signedInServer({}, many), entries: ["/staff/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
     const dialog = await openPalette();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "invo");
     await within(dialog).findByRole("option", { name: /invoices/i });
     await userEvent.keyboard("{Enter}");
-    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app/models/invoices"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/models/invoices"));
   });
 
   it("offers to search inside the model on screen first, and hands the query to that model's list", async () => {
-    const { router } = renderApp({ api: postServer(), entries: ["/staff/app/models/post"] });
+    const { router } = renderApp({ api: postServer(), entries: ["/staff/models/post"] });
     await screen.findAllByRole("link", { name: "Posts" });
     const dialog = await openPalette();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "ada");
@@ -125,12 +125,12 @@ describe("typing in the search dialog", () => {
     await userEvent.click(row);
     // Already on this model's list, so only the query changes.
     await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("search")).toBe("ada"));
-    expect(router.state.location.pathname).toBe("/staff/app/models/post");
+    expect(router.state.location.pathname).toBe("/staff/models/post");
   });
 
   it("does not offer a search inside a model that cannot be searched", async () => {
     const api = postServer(undefined, modelSchema({ searchable: false }));
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await screen.findAllByRole("link", { name: "Posts" });
     const dialog = await openPalette();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "ada");
@@ -145,7 +145,7 @@ describe("which models the dialog offers to search in", () => {
   const remember = (uses: Record<string, number>) => window.localStorage.setItem(MEMORY, JSON.stringify({ recent: [], uses }));
   const searchInRows = (dialog: HTMLElement) => within(dialog).queryAllByRole("option", { name: /^search .* for “/i }).map((row) => row.textContent);
 
-  async function typeIn(query: string, entries = ["/staff/app/"]) {
+  async function typeIn(query: string, entries = ["/staff/"]) {
     renderApp({ api: signedInServer(searchable("memberships", "accounts", "invoices", "invites", "contacts"), many), entries });
     await screen.findByRole("heading", { level: 1 });
     const dialog = await openPalette();
@@ -173,7 +173,7 @@ describe("which models the dialog offers to search in", () => {
 
   it("puts the model on screen first and still adds only the two most opened", async () => {
     remember({ invoices: 5, contacts: 3, accounts: 1 });
-    const dialog = await typeIn("zzq", ["/staff/app/models/memberships"]);
+    const dialog = await typeIn("zzq", ["/staff/models/memberships"]);
     await waitFor(() => expect(searchInRows(dialog)).toHaveLength(3));
     expect(searchInRows(dialog)[0]).toMatch(/Memberships/);
     expect(searchInRows(dialog).join(" ")).toMatch(/Invoices.*Contacts/);
@@ -197,7 +197,7 @@ describe("the selected row in the search dialog", () => {
 
   it("moves up to the first record when records arrive, so Enter opens it and not 'Search in' under it", async () => {
     const answer = later();
-    const { router } = renderApp({ api: serverWith(answer.promise), entries: ["/staff/app/models/post"] });
+    const { router } = renderApp({ api: serverWith(answer.promise), entries: ["/staff/models/post"] });
     await screen.findAllByRole("link", { name: "Posts" });
     const dialog = await openPalette();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "acme");
@@ -217,7 +217,7 @@ describe("the selected row in the search dialog", () => {
     window.localStorage.setItem(MEMORY, JSON.stringify({ recent: [], uses: { comment: 4 } }));
     const api = serverWith(answer.promise);
     api.handlers["GET /staff/api/models/comment/schema"] = () => json(200, modelSchema({ table: "comment", label: "Comments", searchable: true }));
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await screen.findAllByRole("link", { name: "Posts" });
     const dialog = await openPalette();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "acme");
@@ -236,7 +236,7 @@ describe("the selected row in the search dialog", () => {
     let asked = 0;
     // The first query waits for the test; every later one is answered at once with a response of its own (a Response can be read once).
     api.handlers[SEARCH] = () => (++asked === 1 ? answer.promise : json(200, { results: [hit("post", "7", "Acme launch", "Post")], truncated: false }));
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await screen.findAllByRole("link", { name: "Posts" });
     const dialog = await openPalette();
     const input = within(dialog).getByPlaceholderText(/search records/i);
@@ -254,7 +254,7 @@ describe("the selected row in the search dialog", () => {
 
 describe("the search dialog's chrome", () => {
   it("has no close button, shows Esc in the input row, lists its keys in the footer, and Esc closes it", async () => {
-    renderApp({ api: signedInServer({}, navPayload()), entries: ["/staff/app/"] });
+    renderApp({ api: signedInServer({}, navPayload()), entries: ["/staff/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
     const dialog = await openPalette();
     expect(within(dialog).queryByRole("button", { name: /close/i })).not.toBeInTheDocument();
@@ -269,7 +269,7 @@ describe("the search dialog's chrome", () => {
   });
 
   it("the top bar's button says what the dialog does and keeps its name", async () => {
-    renderApp({ api: signedInServer(), entries: ["/staff/app/"] });
+    renderApp({ api: signedInServer(), entries: ["/staff/"] });
     const button = await screen.findByRole("button", { name: "Search" });
     expect(button).toHaveTextContent("Search records, models and pages");
     expect(button).toHaveTextContent("⌘K");
@@ -292,7 +292,7 @@ describe("records in the search dialog", () => {
 
   it("shows a record the server found between the models and 'Search in', named by what it is, and opens it", async () => {
     const api = withSearch(() => found(hit("invoices", "7", "INV-2291", "Invoice")));
-    const { router } = renderApp({ api, entries: ["/staff/app/"] });
+    const { router } = renderApp({ api, entries: ["/staff/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
     const dialog = await openPalette();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "inv");
@@ -306,13 +306,13 @@ describe("records in the search dialog", () => {
     expect(within(dialog).getByRole("status")).toHaveTextContent(/\d+ results?/);
 
     await userEvent.click(row);
-    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app/models/invoices"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/models/invoices"));
     expect(new URLSearchParams(router.state.location.search).get("record")).toBe("7");
   });
 
   it("asks the server once, for what was typed, after a pause: not once per keystroke", async () => {
     const api = withSearch(() => found());
-    renderApp({ api, entries: ["/staff/app/"] });
+    renderApp({ api, entries: ["/staff/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
     const dialog = await openPalette();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "invoice");
@@ -321,7 +321,7 @@ describe("records in the search dialog", () => {
 
   it("does not ask for a single character, and does not hold a place for records it is not looking for", async () => {
     const api = withSearch(() => found(hit("invoices", "7", "INV-2291", "Invoice")));
-    renderApp({ api, entries: ["/staff/app/"] });
+    renderApp({ api, entries: ["/staff/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
     const dialog = await openPalette();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "i");
@@ -334,7 +334,7 @@ describe("records in the search dialog", () => {
 
   it("holds the Records group's place while the server answers, and does not say nothing matched until it has", async () => {
     const answer = later();
-    renderApp({ api: withSearch(() => answer.promise), entries: ["/staff/app/"] });
+    renderApp({ api: withSearch(() => answer.promise), entries: ["/staff/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
     const dialog = await openPalette();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "zzq");
@@ -351,7 +351,7 @@ describe("records in the search dialog", () => {
 
   it("says the records could not be searched and leaves the models and pages working", async () => {
     const api = withSearch(() => json(500, { error: { code: "server_error", message: "boom" } }));
-    const { router } = renderApp({ api, entries: ["/staff/app/"] });
+    const { router } = renderApp({ api, entries: ["/staff/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
     const dialog = await openPalette();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "memb");
@@ -360,7 +360,7 @@ describe("records in the search dialog", () => {
     // It is not a reason to say nothing was found, and the instant groups still open their model.
     expect(within(dialog).queryByText(/no model, page or record matches/i)).not.toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("option", { name: /memberships/i }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app/models/memberships"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/models/memberships"));
   });
 
   it("never shows a slow answer for an older query under a newer one", async () => {
@@ -374,7 +374,7 @@ describe("records in the search dialog", () => {
       },
       many,
     );
-    renderApp({ api, entries: ["/staff/app/"] });
+    renderApp({ api, entries: ["/staff/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
     const dialog = await openPalette();
     const input = within(dialog).getByPlaceholderText(/search records/i);
@@ -393,7 +393,7 @@ describe("records in the search dialog", () => {
 
 describe("when nothing matches", () => {
   it("says so first, naming what was typed, and still offers to search inside the model, which can find what a name cannot", async () => {
-    renderApp({ api: postServer(), entries: ["/staff/app/models/post"] });
+    renderApp({ api: postServer(), entries: ["/staff/models/post"] });
     await screen.findAllByRole("link", { name: "Posts" });
     const dialog = await openPalette();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "zzq");
@@ -408,7 +408,7 @@ describe("when nothing matches", () => {
 
   it("does not claim there are no records when the records could not be searched", async () => {
     const api = signedInServer({ "GET /staff/api/search": () => json(500, { error: { code: "server_error", message: "boom" } }) }, many);
-    renderApp({ api, entries: ["/staff/app/"] });
+    renderApp({ api, entries: ["/staff/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
     const dialog = await openPalette();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "zzq");
@@ -419,7 +419,7 @@ describe("when nothing matches", () => {
 
 describe("the search dialog on a phone and for the keyboard", () => {
   it("sits 8px from the top and sides under sm, and shows the count alone (a phone has no arrow keys)", async () => {
-    renderApp({ api: signedInServer({}, many), entries: ["/staff/app/"] });
+    renderApp({ api: signedInServer({}, many), entries: ["/staff/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
     const dialog = await openPalette();
     expect(dialog).toHaveClass("max-sm:top-2", "max-sm:max-w-[calc(100%-1rem)]");
@@ -430,7 +430,7 @@ describe("the search dialog on a phone and for the keyboard", () => {
   });
 
   it("gives focus back to what had it when the dialog closes, which a dialog with no trigger of its own cannot do for itself", async () => {
-    renderApp({ api: signedInServer({}, many), entries: ["/staff/app/"] });
+    renderApp({ api: signedInServer({}, many), entries: ["/staff/"] });
     await screen.findByRole("heading", { name: "Dashboard" });
     const filter = within(document.querySelector<HTMLElement>('[data-slot="sidebar"]')!).getByRole("textbox", { name: "Filter models" });
     filter.focus();
@@ -444,7 +444,7 @@ describe("the search dialog on a phone and for the keyboard", () => {
   });
 
   it("the top bar's label is the placeholder's weight, so it is not cut off", async () => {
-    renderApp({ api: signedInServer(), entries: ["/staff/app/"] });
+    renderApp({ api: signedInServer(), entries: ["/staff/"] });
     const button = await screen.findByRole("button", { name: "Search" });
     expect(within(button).getByText("Search records, models and pages")).toHaveClass("font-normal", "truncate");
   });

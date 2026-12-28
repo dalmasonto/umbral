@@ -154,6 +154,7 @@ cargo run -- createsuperuser --username admin --email admin@example.com --noinpu
 | `revoke_other_sessions_on_password_change(bool)` | Whether `POST /change-password` ends the user's other sessions and tokens (default `true`). |
 | `password_attempt_throttle(max, window)` | Failed current-password budget for `POST /change-password` (default 5 per 15 minutes). |
 | `with_user_identity_cache()` / `user_identity_cache(config)` | Cache the slim user projection so an authenticated request needs no auth query on a hit; off by default. See [Cached session store](/docs/v0.0.1/sessions/cached-store). |
+| `with_totp()` / `with_totp_issuer(issuer)` | Opt in to RFC 6238 TOTP two-factor authentication (registers `auth_totp` and `auth_recovery_code` and mounts `{prefix}/2fa/*`). |
 
 Password strength and rate limiting are both **on by default** and run at the registration / login boundary, not in the low-level creation helpers. Full coverage of the validators, the throttle budgets, and the opt-outs is on the [Users and passwords](/docs/v0.0.1/auth/users-and-passwords) page.
 
@@ -460,6 +461,34 @@ The `AuthUser`-aware helpers in `umbral-auth` and `umbral-admin` reference `Auth
 - `umbral_admin` - its `require_staff` check calls `umbral_auth::authenticate` which returns `AuthUser`. The admin plugin is not yet generic over the user model; this is a known limitation and a follow-up item.
 
 The `Identity` concept from `umbral-rest` carries `user_id: String` (the session user PK stringified), so REST permission checks continue to work without changes. Only code that explicitly hydrates an `AuthUser` struct needs updating.
+
+## Two-factor authentication (TOTP)
+
+TOTP 2FA is opt-in and compatible with Google Authenticator, Authy, 1Password, and any RFC 6238 authenticator app (HMAC-SHA1, 6 digits, 30 s step, ±1 step window, pure Rust with no extra dependencies):
+
+```rust
+App::builder()
+    .plugin(
+        AuthPlugin::new()
+            .with_default_routes()
+            .with_totp_issuer("My App"),
+    )
+    .build()?;
+```
+
+When enabled, `umbral-auth` registers the internal `auth_totp` and `auth_recovery_code` tables (secrets marked `#[umbral(secret, signal_skip)]`) and mounts:
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `<prefix>/2fa/status` | `{enabled, skipped, recovery_codes_remaining}` for the current user. |
+| `POST` | `<prefix>/2fa/skip` | Record that the user skipped 2FA setup after signup (`204`). |
+| `POST` | `<prefix>/2fa/setup` | Start enrollment; returns `{secret_base32, otpauth_uri, issuer, account}` (render a QR code from `otpauth_uri` on the client or server). |
+| `POST` | `<prefix>/2fa/confirm` | Confirm with a 6-digit code `{code}`; enables 2FA and returns 8 plaintext single-use `recovery_codes` **once**. |
+| `POST` | `<prefix>/2fa/verify` | Complete login after `POST <prefix>/login` returns `{two_factor_required: true, challenge_token}`. Accepts a TOTP code (with replay protection via `last_used_step`) or a single-use recovery code. |
+| `POST` | `<prefix>/2fa/recovery-codes/regenerate` | Requires `{password}` or valid TOTP `{code}`; invalidates old codes and returns new ones once. |
+| `POST` | `<prefix>/2fa/disable` | Requires `{password}` or valid TOTP/recovery `{code}`; disables 2FA and clears recovery codes. |
+| `POST` | `<prefix>/2fa/forgot` | Throttled, anti-enumeration `202`; sends a `MailKind::TotpReset` recovery link if the user has 2FA enabled. |
+| `POST` | `<prefix>/2fa/reset` | Consumes `{token}`, disables 2FA, deletes recovery codes, and revokes all existing sessions and bearer tokens. |
 
 ## Security notes
 

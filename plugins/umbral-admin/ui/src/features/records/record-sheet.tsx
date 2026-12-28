@@ -3,10 +3,13 @@ import { useSearchParams } from "react-router";
 import { useFocusReturn } from "@/components/use-focus-return";
 import { keepsEscape } from "@/components/keeps-escape";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { usePageName } from "@/app/page-name";
+import { useRecord } from "@/features/records/api";
 import type { RecordNav } from "@/features/records/record-nav";
 import { RecordSurface } from "@/features/records/record-surface";
 import type { ModelSchema } from "@/lib/api-types";
 import { withSheet, type SheetState } from "@/lib/links";
+import { inProse } from "@/lib/text";
 
 // Module-level so React keeps one element across renders instead of remounting the header each time.
 const Heading = ({ children }: { children: ReactNode }) => <SheetTitle className="truncate text-lg">{children}</SheetTitle>;
@@ -53,6 +56,19 @@ export function RecordSheet({
   );
 
   const focusReturn = useFocusReturn(focusAfterClose);
+
+  // Update the browser tab title via the shell's single `useTabTitle` hook (gaps8 #133).
+  // While loading (or on error) `sheetTitle` is undefined so the list title stays without flashing.
+  const creating = state.mode === "create";
+  const recordQuery = useRecord(schema.table, creating ? undefined : state.record);
+  const doc = recordQuery.data;
+  const singular = schema.label_singular ?? "record";
+  const sheetTitle = creating
+    ? `New ${inProse(singular)} · ${schema.label}`
+    : doc && "record" in doc
+      ? `${doc.label} · ${schema.label}`
+      : undefined;
+  usePageName({ title: sheetTitle });
 
   return (
     <Sheet open onOpenChange={(open) => !open && nav.close()}>

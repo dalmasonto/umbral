@@ -34,7 +34,7 @@ function server(options: { hasMore?: boolean; failOptions?: boolean; readable?: 
 }
 const optionRequests = (api: ReturnType<typeof server>) =>
   api.requests.filter((r) => new URL(r.url).pathname === "/staff/api/models/post/author/options").map((r) => new URL(r.url).searchParams);
-const open = ["/staff/app/models/post"];
+const open = ["/staff/models/post"];
 const openMenu = async () => {
   await screen.findByRole("table", { name: "Posts" });
   await userEvent.click(screen.getByRole("button", { name: /^Filter/ }));
@@ -73,7 +73,7 @@ describe("filtering a list by related records", () => {
 
   it("several can be chosen: the server keeps rows that point at any, each id its own parameter, the chosen ones pinned at the top", async () => {
     const api = server();
-    const { router } = renderApp({ api, entries: ["/staff/app/models/post?filter_author[]=9"] });
+    const { router } = renderApp({ api, entries: ["/staff/models/post?filter_author[]=9"] });
     await openMenu();
 
     const chosen = await menu().findByRole("checkbox", { name: "Grace" });
@@ -95,14 +95,14 @@ describe("filtering a list by related records", () => {
   });
 
   it("names up to two in the chip, then +N with the rest on hover", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post?filter_author[]=7&filter_author[]=9&filter_author[]=11"] });
+    renderApp({ api: server(), entries: ["/staff/models/post?filter_author[]=7&filter_author[]=9&filter_author[]=11"] });
     const chip = await screen.findByRole("button", { name: "Remove the Author filter" });
     await waitFor(() => expect(chip.parentElement).toHaveTextContent("AuthorAda, Grace+1"));
     expect(within(chip.parentElement!).getByText("+1")).toHaveAttribute("title", "Margaret");
   });
 
   it("'Clear author' removes only that filter", async () => {
-    const { router } = renderApp({ api: server(), entries: ["/staff/app/models/post?filter_author[]=9&filter_status[]=draft"] });
+    const { router } = renderApp({ api: server(), entries: ["/staff/models/post?filter_author[]=9&filter_status[]=draft"] });
     await openMenu();
     await userEvent.click(await menu().findByRole("button", { name: "Clear author" }));
 
@@ -112,7 +112,7 @@ describe("filtering a list by related records", () => {
 
   it("a link in an older spelling still filters, and is written back in the canonical one", async () => {
     const api = server();
-    const { router } = renderApp({ api, entries: ["/staff/app/models/post?filter_author=7"] });
+    const { router } = renderApp({ api, entries: ["/staff/models/post?filter_author=7"] });
     const chip = await screen.findByRole("button", { name: "Remove the Author filter" });
     await waitFor(() => expect(chip.parentElement).toHaveTextContent("AuthorAda"));
     await waitFor(() => expect(listRequests(api).at(-1)!.getAll("filter_author[]")).toEqual(["7"]));
@@ -124,7 +124,7 @@ describe("filtering a list by related records", () => {
 
   it("a record the viewer may not read is 'Restricted' with a lock, never a bare id; the filter still applies and can be removed", async () => {
     const api = server({ readable: false });
-    renderApp({ api, entries: ["/staff/app/models/post?filter_author[]=7"] });
+    renderApp({ api, entries: ["/staff/models/post?filter_author[]=7"] });
     const chip = await screen.findByRole("button", { name: "Remove the Author filter" });
     await waitFor(() => expect(chip.parentElement).toHaveTextContent("AuthorRestricted"));
     expect(chip.parentElement).not.toHaveTextContent("#7");
@@ -135,7 +135,7 @@ describe("filtering a list by related records", () => {
 
   it("names every chosen record in ONE request, with each id its own parameter", async () => {
     const api = server();
-    renderApp({ api, entries: ["/staff/app/models/post?filter_author[]=7&filter_author[]=9&filter_author[]=11"] });
+    renderApp({ api, entries: ["/staff/models/post?filter_author[]=7&filter_author[]=9&filter_author[]=11"] });
     const chip = await screen.findByRole("button", { name: "Remove the Author filter" });
     await waitFor(() => expect(chip.parentElement).toHaveTextContent("AuthorAda, Grace+1"));
     const resolves = api.requests.filter((r) => new URL(r.url).pathname === "/staff/api/models/post/author/options/resolve");
@@ -144,7 +144,7 @@ describe("filtering a list by related records", () => {
   });
 
   it("a record that no longer exists says so rather than showing a number", async () => {
-    renderApp({ api: server({ gone: [7] }), entries: ["/staff/app/models/post?filter_author[]=7"] });
+    renderApp({ api: server({ gone: [7] }), entries: ["/staff/models/post?filter_author[]=7"] });
     const chip = await screen.findByRole("button", { name: "Remove the Author filter" });
     await waitFor(() => expect(chip.parentElement).toHaveTextContent("AuthorNot found"));
   });

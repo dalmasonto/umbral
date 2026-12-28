@@ -4362,11 +4362,18 @@ async fn list_impl(
     let is_keyset = cfg.pagination.is_keyset();
     if is_keyset {
         let _ = pk_column(model)?;
+        // gaps8 #34: keyset pagination compares `pk > cursor` (or `<`), so any
+        // non-pk `?ordering=` column would silently skip or repeat rows.
+        if let Some((col, _)) = ordering.iter().find(|(c, _)| c != pk_name) {
+            return Err(ApiError::BadInput(format!(
+                "cursor pagination only supports ordering by `{pk_name}` or `-{pk_name}`, got `{col}`"
+            )));
+        }
         let pk_desc = ordering
             .first()
             .map(|(col, desc)| col == pk_name && *desc)
             .unwrap_or(false);
-        if !ordering.iter().any(|(c, _)| c == pk_name) {
+        if ordering.is_empty() {
             ordering.push((pk_name.to_string(), pk_desc));
         }
         if let Some(raw_cursor) = params.get("cursor").filter(|s| !s.is_empty()) {

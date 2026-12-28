@@ -6,6 +6,7 @@ import {
   envelope,
   json,
   mockApi,
+  modelSchema,
   postServer,
   recordDoc,
   renderApp,
@@ -39,7 +40,7 @@ describe("the tab names the page", () => {
   it("a model's list is the model, then the site: its plugin is a heading in the sidebar, not part of the name", async () => {
     const api = postServer();
     api.handlers["GET /staff/api/bootstrap"] = () => json(200, shop());
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await tab("Posts · Shop");
   });
 
@@ -52,7 +53,7 @@ describe("the tab names the page", () => {
       await loaded;
       return json(200, recordDoc());
     };
-    renderApp({ api, entries: ["/staff/app/models/post/1"] });
+    renderApp({ api, entries: ["/staff/models/post/1"] });
 
     await tab("#1 · Posts · Shop");
     release();
@@ -63,25 +64,37 @@ describe("the tab names the page", () => {
     const api = postServer();
     api.handlers["GET /staff/api/bootstrap"] = () => json(200, shop());
     api.handlers["GET /staff/api/models/post/1"] = () => envelope(404, "not_found", "No post with id 1.");
-    renderApp({ api, entries: ["/staff/app/models/post/1"] });
+    renderApp({ api, entries: ["/staff/models/post/1"] });
     await screen.findByText(/doesn't exist/);
     expect(document.title).toBe("#1 · Posts · Shop");
   });
 
   it("a System screen is its own name: 'System' is a heading, not a page", async () => {
-    renderApp({ api: signedInServer({ "GET /staff/api/bootstrap": () => json(200, superuserBootstrap({ branding: SHOP })) }), entries: ["/staff/app/system/audit"] });
+    renderApp({ api: signedInServer({ "GET /staff/api/bootstrap": () => json(200, superuserBootstrap({ branding: SHOP })) }), entries: ["/staff/system/audit"] });
     await tab("Audit log · Shop");
   });
 
   it("an app's own page is its name, without the group of the sidebar it sits under", async () => {
-    renderApp({ api: signedInServer({ "GET /staff/api/bootstrap": () => json(200, shop()) }), entries: ["/staff/app/views/reports/sales"] });
+    renderApp({ api: signedInServer({ "GET /staff/api/bootstrap": () => json(200, shop()) }), entries: ["/staff/views/reports/sales"] });
     await tab("Sales report · Shop");
   });
 
-  it("the sign-in screen is 'Sign in': the site's title is not known before someone has signed in", async () => {
-    renderApp({ api: mockApi({ "GET /staff/api/bootstrap": () => unauthenticated() }), entries: ["/staff/app/login"] });
+  it("the sign-in screen shows the site title from the page bootstrap (gaps8 #120)", async () => {
+    renderApp({
+      api: mockApi({ "GET /staff/api/bootstrap": () => unauthenticated() }),
+      entries: ["/staff/login"],
+      page: { adminBase: "/staff", appBase: "/staff", apiBase: "/staff/api", siteTitle: "Shop" },
+    });
     await screen.findByRole("heading", { name: "Sign in" });
-    expect(document.title).toBe("Sign in");
+    expect(document.title).toBe("Sign in · Shop");
+    expect(screen.getByText("Shop")).toBeInTheDocument();
+  });
+
+  it("the sign-in screen falls back to 'umbral admin' when siteTitle is absent", async () => {
+    renderApp({ api: mockApi({ "GET /staff/api/bootstrap": () => unauthenticated() }), entries: ["/staff/login"] });
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(document.title).toBe("Sign in · umbral admin");
+    expect(screen.getByText("umbral admin")).toBeInTheDocument();
   });
 
   it("a site with no title of its own is the product's name, the same word as the sidebar", async () => {
@@ -113,9 +126,52 @@ describe("the tab follows the person around", () => {
   });
 });
 
+describe("the tab names the open record sheet (gaps8 #133)", () => {
+  it("shows the record label once loaded without flashing while loading, and restores the list title on close", async () => {
+    const api = postServer();
+    api.handlers["GET /staff/api/bootstrap"] = () => json(200, shop());
+    let release: () => void = () => undefined;
+    const loaded = new Promise<void>((resolve) => (release = resolve));
+    api.handlers["GET /staff/api/models/post/1"] = async () => {
+      await loaded;
+      return json(200, recordDoc());
+    };
+    const { router } = renderApp({ api, entries: ["/staff/models/post?record=1"] });
+
+    // While loading, the tab keeps the list title instead of flashing "Loading…" or "#1".
+    await tab("Posts · Shop");
+    release();
+    await tab("Hello world · Posts · Shop");
+
+    // Closing the sheet restores the list title.
+    await router.navigate("/models/post");
+    await tab("Posts · Shop");
+  });
+
+  it("shows 'New <singular> · <model> · <site>' when mode=create", async () => {
+    const api = postServer(undefined, { ...modelSchema(), label_singular: "Post" });
+    api.handlers["GET /staff/api/bootstrap"] = () => json(200, shop());
+    const { router } = renderApp({ api, entries: ["/staff/models/post?mode=create"] });
+
+    await tab("New post · Posts · Shop");
+    await router.navigate("/models/post");
+    await tab("Posts · Shop");
+  });
+
+  it("keeps the list title when the record in the sheet fails to load", async () => {
+    const api = postServer();
+    api.handlers["GET /staff/api/bootstrap"] = () => json(200, shop());
+    api.handlers["GET /staff/api/models/post/1"] = () => envelope(404, "not_found", "No post with id 1.");
+    renderApp({ api, entries: ["/staff/models/post?record=1"] });
+
+    await screen.findByText(/doesn't exist/);
+    expect(document.title).toBe("Posts · Shop");
+  });
+});
+
 describe("an address that holds nothing", () => {
   it("a path no route has is 'Not found · Shop'", async () => {
-    renderApp({ api: signedInServer({ "GET /staff/api/bootstrap": () => json(200, shop()) }), entries: ["/staff/app/nowhere/at/all"] });
+    renderApp({ api: signedInServer({ "GET /staff/api/bootstrap": () => json(200, shop()) }), entries: ["/staff/nowhere/at/all"] });
     await tab("Not found · Shop");
   });
 
@@ -124,7 +180,7 @@ describe("an address that holds nothing", () => {
       "GET /staff/api/bootstrap": () => json(200, shop()),
       "GET /staff/api/models/nope/schema": () => envelope(404, "not_found", "No model with table `nope`."),
     });
-    renderApp({ api, entries: ["/staff/app/models/nope"] });
+    renderApp({ api, entries: ["/staff/models/nope"] });
     await tab("Not found · Shop");
   });
 
@@ -133,7 +189,7 @@ describe("an address that holds nothing", () => {
       "GET /staff/api/bootstrap": () => json(200, shop()),
       "GET /staff/api/models/nope/schema": () => envelope(404, "not_found", "No model with table `nope`."),
     });
-    renderApp({ api, entries: ["/staff/app/models/nope/7"] });
+    renderApp({ api, entries: ["/staff/models/nope/7"] });
     await tab("Not found · Shop");
   });
 
@@ -142,7 +198,7 @@ describe("an address that holds nothing", () => {
       "GET /staff/api/bootstrap": () => json(200, shop()),
       "GET /staff/api/views/no/such/view": () => envelope(404, "not_found", "There is no view `no/such/view`."),
     });
-    renderApp({ api, entries: ["/staff/app/views/no/such/view"] });
+    renderApp({ api, entries: ["/staff/views/no/such/view"] });
     await tab("Not found · Shop");
   });
 
@@ -150,7 +206,7 @@ describe("an address that holds nothing", () => {
     const api = postServer();
     api.handlers["GET /staff/api/bootstrap"] = () => json(200, shop());
     api.handlers["GET /staff/api/models/post/schema"] = () => envelope(403, "forbidden", "You do not have permission to view this model.");
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     expect(await screen.findByText("You don't have access to this")).toBeInTheDocument();
     expect(document.title).toBe("Posts · Shop");
   });

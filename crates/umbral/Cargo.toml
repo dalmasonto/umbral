@@ -50,6 +50,8 @@ async-trait = "0.1"
 # default so a non-geo app compiles none of the geo stack. Enable in a consumer
 # with `umbral = { version = "...", features = ["postgis"] }`.
 postgis = ["umbral-core/postgis"]
+# Opt-in internal benchmark helpers re-exported for external perf harnesses (gaps8 #36).
+bench-support = ["umbral-core/bench-support"]
 
 [dev-dependencies]
 # `tests/plugin_default_features.rs` reads every `plugins/*/Cargo.toml` to

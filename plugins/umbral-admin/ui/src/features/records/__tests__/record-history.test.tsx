@@ -6,7 +6,7 @@ import { bootstrapPayload, envelope, json, modelSchema, postServer, recordDoc, r
 
 const DOC = "/staff/api/models/post/1";
 const HISTORY = `${DOC}/history`;
-const preview = ["/staff/app/models/post?record=1"];
+const preview = ["/staff/models/post?record=1"];
 
 const entry = (id: number, over: Partial<HistoryEntry> = {}): HistoryEntry => ({
   id,
@@ -45,7 +45,7 @@ describe("the History block in a record's preview", () => {
 
     expect(await within(block).findByText("updated Post #1 (via api) 2")).toBeInTheDocument();
     expect(within(block).getByText("created Post #1 (via api)")).toBeInTheDocument();
-    expect(within(block).getAllByRole("link", { name: "Dalmas Ogembo" })[0]).toHaveAttribute("href", "/staff/app/models/auth_user?record=3");
+    expect(within(block).getAllByRole("link", { name: "Dalmas Ogembo" })[0]).toHaveAttribute("href", "/staff/models/auth_user?record=3");
     expect(within(block).getAllByRole("time")[0]).toHaveAttribute("datetime", "2026-12-20T06:14:07.000Z");
     // Only the newest few are asked for here.
     expect(historyRequests(api)[0]!.get("page_size")).toBe("5");
@@ -93,7 +93,7 @@ describe("the History block in a record's preview", () => {
 
     renderApp({ api: server(() => json(200, pageOf([entry(1)], 1)), { audit_log: true, system: false }, true), entries: preview });
     const link = await within(await sheet()).findByRole("link", { name: "Open in audit log" });
-    expect(link).toHaveAttribute("href", "/staff/app/system/audit?model=post&row=1");
+    expect(link).toHaveAttribute("href", "/staff/system/audit?model=post&row=1");
   });
 
   it("is not offered for a model that is not audited: the Audit log page reads the audit store, which holds audited models alone, so it would open on nothing", async () => {
@@ -107,7 +107,7 @@ describe("the History block in a record's preview", () => {
     first.unmount();
 
     // Nor from the full history of the record.
-    renderApp({ api: server(() => json(200, pageOf([entry(1)], 1)), caps, false), entries: ["/staff/app/models/post?record=1&mode=history"] });
+    renderApp({ api: server(() => json(200, pageOf([entry(1)], 1)), caps, false), entries: ["/staff/models/post?record=1&mode=history"] });
     await within(await sheet()).findByRole("heading", { name: /All changes/ });
     expect(within(await sheet()).queryByRole("link", { name: "Open in audit log" })).not.toBeInTheDocument();
   });
@@ -149,7 +149,7 @@ describe("all of a record's changes", () => {
   });
 
   it("page sizes stop at what the endpoint takes", async () => {
-    renderApp({ api: server(many), entries: ["/staff/app/models/post?record=1&mode=history"] });
+    renderApp({ api: server(many), entries: ["/staff/models/post?record=1&mode=history"] });
     const dialog = await sheet();
     await within(dialog).findByText("change 60");
     await userEvent.click(within(dialog).getByRole("combobox", { name: "Rows per page" }));

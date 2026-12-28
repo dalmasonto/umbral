@@ -86,6 +86,7 @@ async fn shell_and_bootstrap_follow_the_configured_admin_base() {
     assert_eq!(bootstrap["adminBase"], "/staff");
     assert_eq!(bootstrap["appBase"], "/staff");
     assert_eq!(bootstrap["apiBase"], "/staff/api");
+    assert_eq!(bootstrap["siteTitle"], "umbral admin");
     assert!(
         !html.contains("/admin"),
         "a literal /admin leaked into the shell: {html}"

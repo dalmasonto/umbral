@@ -24,7 +24,7 @@ describe("when the form itself refuses a value", () => {
     const api = postServer(undefined, modelSchema({ label_singular: "Post" }));
     api.handlers["GET /staff/api/models/post/1"] = () => json(200, recordDoc());
     api.handlers["PATCH /staff/api/models/post/1"] = () => json(200, recordDoc());
-    renderApp({ api, entries: ["/staff/app/models/post?record=1&mode=edit"] });
+    renderApp({ api, entries: ["/staff/models/post?record=1&mode=edit"] });
     await userEvent.type(await screen.findByLabelText(/^Views/), "5");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Enter a number.");

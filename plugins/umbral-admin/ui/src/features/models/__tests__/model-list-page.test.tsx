@@ -6,7 +6,7 @@ import { bootstrapPayload, envelope, json, listPayload, listRequests, modelSchem
 
 afterEach(() => window.localStorage.clear());
 
-const open = (path = "/staff/app/models/post") => path;
+const open = (path = "/staff/models/post") => path;
 const findTable = () => screen.findByRole("table", { name: "Posts" });
 
 describe("the list", () => {
@@ -22,7 +22,7 @@ describe("the list", () => {
     const first = within(table).getByRole("row", { name: "Hello world" });
     expect(within(first).getByText("1,200")).toBeInTheDocument(); // grouped number
     expect(within(first).getByText("Published")).toHaveClass("text-success"); // the model's badge
-    expect(within(first).getByRole("link", { name: "Ada" })).toHaveAttribute("href", "/staff/app/models/authors?record=7");
+    expect(within(first).getByRole("link", { name: "Ada" })).toHaveAttribute("href", "/staff/models/authors?record=7");
     // Shown in the viewer's own zone, so the text depends on where the test runs (the DAY too, at UTC+14).
     // The element's own `datetime` is the exact instant, whatever the zone.
     expect(first.querySelector("time")).toHaveAttribute("datetime", "2026-12-20T10:00:00.000Z");
@@ -76,7 +76,7 @@ describe("the header's buttons", () => {
     expect(labels()).toEqual(["Schema", "History", "New record"]);
     // (The sidebar's System group has a Schema link of its own: this is the one in the page's header.)
     const actions = screen.getByRole("heading", { name: /Posts/ }).closest("header")!.lastElementChild as HTMLElement;
-    expect(within(actions).getByRole("link", { name: "Schema" })).toHaveAttribute("href", "/staff/app/system/schema?model=post");
+    expect(within(actions).getByRole("link", { name: "Schema" })).toHaveAttribute("href", "/staff/system/schema?model=post");
   });
 
   it("leave out Schema for someone who may not open the System screens, and keep the rest", async () => {
@@ -96,7 +96,7 @@ describe("the History button", () => {
   it("opens the audit log for this model, for someone who may read it", async () => {
     renderApp({ api: viewing(true), entries: [open()] });
     await findTable();
-    expect(screen.getByRole("link", { name: "History" })).toHaveAttribute("href", "/staff/app/system/audit?model=post");
+    expect(screen.getByRole("link", { name: "History" })).toHaveAttribute("href", "/staff/system/audit?model=post");
   });
 
   it("is not drawn for anyone else: a link that ends in 'not allowed' is a dead end", async () => {
@@ -137,7 +137,7 @@ describe("states", () => {
         ? json(200, listPayload({ rows: [], page: { page: 1, page_size: 25, total: 0, total_pages: 0 } }))
         : json(200, listPayload()),
     );
-    renderApp({ api, entries: [open("/staff/app/models/post?search=zzz")] });
+    renderApp({ api, entries: [open("/staff/models/post?search=zzz")] });
     expect(await screen.findByText("No posts match these filters")).toBeInTheDocument();
     expect(screen.getByText("Remove a filter or change the search to see more.")).toBeInTheDocument();
 
@@ -150,12 +150,12 @@ describe("states", () => {
 
   it("the empty state's button names what it clears: the filters, the search, or both", async () => {
     const nothing = () => json(200, listPayload({ rows: [], page: { page: 1, page_size: 25, total: 0, total_pages: 0 } }));
-    const filters = renderApp({ api: postServer(nothing), entries: [open("/staff/app/models/post?filter_status%5B%5D=draft")] });
+    const filters = renderApp({ api: postServer(nothing), entries: [open("/staff/models/post?filter_status%5B%5D=draft")] });
     await screen.findByText("No posts match these filters");
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
     filters.unmount();
 
-    const both = renderApp({ api: postServer(nothing), entries: [open("/staff/app/models/post?filter_status%5B%5D=draft&search=zzz")] });
+    const both = renderApp({ api: postServer(nothing), entries: [open("/staff/models/post?filter_status%5B%5D=draft&search=zzz")] });
     await screen.findByText("No posts match these filters");
     const clear = screen.getByRole("button", { name: "Clear search and filters" });
     await userEvent.click(clear);
@@ -178,7 +178,7 @@ describe("states", () => {
 
   it("a failing list says the filters are kept, when there are some", async () => {
     const api = postServer(() => envelope(500, "internal", "The database is unavailable."));
-    renderApp({ api, entries: [open("/staff/app/models/post?filter_status[]=draft")] });
+    renderApp({ api, entries: [open("/staff/models/post?filter_status[]=draft")] });
     expect(await screen.findByText("The server returned an error. Your filters are kept.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove the Status filter" })).toBeInTheDocument();
   });
@@ -219,7 +219,7 @@ describe("states", () => {
 describe("searching, filtering, sorting and paging all go through the URL", () => {
   it("typing searches after a pause, with the page back at 1", async () => {
     const api = postServer();
-    const { router } = renderApp({ api, entries: [open("/staff/app/models/post?page=3")] });
+    const { router } = renderApp({ api, entries: [open("/staff/models/post?page=3")] });
     await findTable();
 
     await userEvent.type(screen.getByRole("searchbox", { name: "Search this list" }), "ada");
@@ -315,7 +315,7 @@ describe("searching, filtering, sorting and paging all go through the URL", () =
 
   it("a page beyond the last one offers a way back instead of an empty table", async () => {
     const api = postServer(() => json(200, listPayload({ rows: [], page: { page: 9, page_size: 25, total: 60, total_pages: 3 } })));
-    renderApp({ api, entries: [open("/staff/app/models/post?page=9")] });
+    renderApp({ api, entries: [open("/staff/models/post?page=9")] });
     await userEvent.click(await screen.findByRole("button", { name: "Back to the first page" }));
     await waitFor(() => expect(listRequests(api).at(-1)!.get("page")).toBe("1"));
   });
@@ -462,7 +462,7 @@ describe("display preferences", () => {
 describe("opening a record", () => {
   it("a click on a row puts the record in the URL, keeping the list's own state", async () => {
     const api = postServer();
-    const { router } = renderApp({ api, entries: [open("/staff/app/models/post?search=hello&page=1")] });
+    const { router } = renderApp({ api, entries: [open("/staff/models/post?search=hello&page=1")] });
     const table = await findTable();
 
     await userEvent.click(within(within(table).getByRole("row", { name: "Second post" })).getByText("0"));
@@ -475,7 +475,7 @@ describe("opening a record", () => {
 });
 
 describe("the toolbar's two lines", () => {
-  const FILTERED = "/staff/app/models/post?filter_status%5B%5D=draft&filter_author%5B%5D=7&search=hello";
+  const FILTERED = "/staff/models/post?filter_status%5B%5D=draft&filter_author%5B%5D=7&search=hello";
   const chipsLine = () => screen.getByRole("button", { name: "Remove the Status filter" }).closest("div")!;
 
   it("with nothing applied it is one line: search, Filter and View, and no second line", async () => {
@@ -500,7 +500,7 @@ describe("the toolbar's two lines", () => {
   });
 
   it("counts filtered fields on the Filter button, which is how many chips there are", async () => {
-    renderApp({ api: postServer(), entries: [open("/staff/app/models/post?filter_status%5B%5D=draft&filter_status%5B%5D=published&filter_author%5B%5D=7")] });
+    renderApp({ api: postServer(), entries: [open("/staff/models/post?filter_status%5B%5D=draft&filter_status%5B%5D=published&filter_author%5B%5D=7")] });
     await findTable();
     // Two values in one field are one filter; with the author that is two chips.
     expect(screen.getByRole("button", { name: /^Filter/ })).toHaveTextContent("2");
@@ -518,7 +518,7 @@ describe("the toolbar's two lines", () => {
 
   it("the search box clears itself with its own ×, now, and keeps focus", async () => {
     const api = postServer();
-    const { router } = renderApp({ api, entries: [open("/staff/app/models/post?search=hello")] });
+    const { router } = renderApp({ api, entries: [open("/staff/models/post?search=hello")] });
     await findTable();
     const box = screen.getByRole("searchbox", { name: "Search this list" });
     expect(box).toHaveValue("hello");
@@ -532,7 +532,7 @@ describe("the toolbar's two lines", () => {
 });
 
 describe("a filter chip", () => {
-  const DRAFT = "/staff/app/models/post?filter_status%5B%5D=draft";
+  const DRAFT = "/staff/models/post?filter_status%5B%5D=draft";
 
   it("opens its field's choices where it sits, the same ones Filter shows, and a change reaches the list", async () => {
     const api = postServer();
@@ -571,7 +571,7 @@ describe("a filter chip", () => {
   });
 
   it("keeps a long list of values to one line, with every value in its tooltip", async () => {
-    renderApp({ api: postServer(), entries: [open("/staff/app/models/post?filter_status%5B%5D=draft&filter_status%5B%5D=published&filter_status%5B%5D=archived")] });
+    renderApp({ api: postServer(), entries: [open("/staff/models/post?filter_status%5B%5D=draft&filter_status%5B%5D=published&filter_status%5B%5D=archived")] });
     await findTable();
     const name = screen.getAllByRole("button").find((button) => button.textContent?.startsWith("Status"))!;
     expect(name.querySelector(".truncate")).toHaveClass("max-w-56", "font-medium");

@@ -993,6 +993,39 @@ async fn login(headers: HeaderMap, JsonOrForm(body): JsonOrForm<LoginIn>) -> Res
             "verify your email before logging in",
         );
     }
+    // Gate: if opt-in TOTP 2FA is active and enabled for this user, return a
+    // short-lived pending challenge token instead of issuing a session or
+    // bearer token. The client completes login via `POST {prefix}/2fa/verify`.
+    if crate::totp_enabled() {
+        match crate::totp::is_totp_enabled_for_user(user.id).await {
+            Ok(true) => match crate::totp::issue_totp_login_challenge(user.id).await {
+                Ok(challenge_token) => {
+                    return Json(serde_json::json!({
+                        "two_factor_required": true,
+                        "challenge_token": challenge_token,
+                    }))
+                    .into_response();
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "umbral-auth: totp challenge issue failed");
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "totp_challenge_failed",
+                        "could not complete login",
+                    );
+                }
+            },
+            Ok(false) => {}
+            Err(e) => {
+                tracing::error!(error = %e, "umbral-auth: totp status check failed");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "auth_failed",
+                    "could not complete login",
+                );
+            }
+        }
+    }
     // Best-effort prune expired tokens for this user so login doesn't accumulate
     // dead rows indefinitely (gaps7 #32).
     let _ = AuthToken::prune_expired_for_user(user.id).await;
@@ -1186,6 +1219,405 @@ async fn password_reset_h(JsonOrForm(b): JsonOrForm<ResetIn>) -> Response {
             StatusCode::BAD_REQUEST,
             "reset_failed",
             "could not reset password",
+        ),
+    }
+}
+
+// =========================================================================
+// Opt-in TOTP 2FA routes (gaps8 #136)
+// =========================================================================
+
+pub(crate) fn build_totp_router(prefix: &str) -> Router {
+    Router::new()
+        .route(
+            &format!("{prefix}/2fa/status"),
+            umbral::web::get(totp_status_h),
+        )
+        .route(
+            &format!("{prefix}/2fa/status/"),
+            umbral::web::get(totp_status_h),
+        )
+        .route(&format!("{prefix}/2fa/skip"), post(totp_skip_h))
+        .route(&format!("{prefix}/2fa/skip/"), post(totp_skip_h))
+        .route(&format!("{prefix}/2fa/setup"), post(totp_setup_h))
+        .route(&format!("{prefix}/2fa/setup/"), post(totp_setup_h))
+        .route(&format!("{prefix}/2fa/confirm"), post(totp_confirm_h))
+        .route(&format!("{prefix}/2fa/confirm/"), post(totp_confirm_h))
+        .route(&format!("{prefix}/2fa/verify"), post(totp_verify_h))
+        .route(&format!("{prefix}/2fa/verify/"), post(totp_verify_h))
+        .route(&format!("{prefix}/2fa/disable"), post(totp_disable_h))
+        .route(&format!("{prefix}/2fa/disable/"), post(totp_disable_h))
+        .route(
+            &format!("{prefix}/2fa/recovery-codes/regenerate"),
+            post(totp_regenerate_recovery_h),
+        )
+        .route(
+            &format!("{prefix}/2fa/recovery-codes/regenerate/"),
+            post(totp_regenerate_recovery_h),
+        )
+        .route(&format!("{prefix}/2fa/forgot"), post(totp_forgot_h))
+        .route(&format!("{prefix}/2fa/forgot/"), post(totp_forgot_h))
+        .route(&format!("{prefix}/2fa/reset"), post(totp_reset_h))
+        .route(&format!("{prefix}/2fa/reset/"), post(totp_reset_h))
+}
+
+#[derive(Debug, Deserialize)]
+struct TotpCodeIn {
+    code: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct TotpVerifyIn {
+    challenge_token: String,
+    code: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct TotpReauthIn {
+    password: Option<String>,
+    code: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TotpResetIn {
+    token: String,
+}
+
+async fn resolve_auth_user(id: Option<umbral::auth::Identity>) -> Result<AuthUser, Response> {
+    let Some(id) = id else {
+        return Err(err(
+            StatusCode::UNAUTHORIZED,
+            "not_authenticated",
+            "send a session cookie or a Bearer token",
+        ));
+    };
+    let Ok(uid) = id.user_id.parse::<i64>() else {
+        return Err(err(
+            StatusCode::UNAUTHORIZED,
+            "not_authenticated",
+            "session user id does not match the AuthUser PK shape",
+        ));
+    };
+    match AuthUser::objects()
+        .filter(auth_user::ID.eq(uid) & auth_user::IS_ACTIVE.eq(true))
+        .first()
+        .await
+    {
+        Ok(Some(u)) => Ok(u),
+        Ok(None) => Err(err(
+            StatusCode::UNAUTHORIZED,
+            "not_authenticated",
+            "user record went away between auth and lookup",
+        )),
+        Err(e) => {
+            tracing::error!(error = %e, "umbral-auth: totp user lookup failed");
+            Err(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "internal error",
+            ))
+        }
+    }
+}
+
+async fn verify_reauth(
+    user: &AuthUser,
+    body: &TotpReauthIn,
+    allow_recovery_code: bool,
+) -> Result<(), Response> {
+    if let Some(pw) = body.password.as_deref()
+        && !pw.is_empty()
+    {
+        if !crate::password_attempts::allowed(&user.id.to_string()) {
+            return Err(err(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_attempts",
+                "too many failed attempts; try again later",
+            ));
+        }
+        match crate::verify_password_async(pw, &user.password_hash).await {
+            Ok(true) => return Ok(()),
+            Ok(false) => {
+                crate::password_attempts::fail(&user.id.to_string());
+                return Err(err(
+                    StatusCode::UNAUTHORIZED,
+                    "invalid_credentials",
+                    "password is incorrect",
+                ));
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "umbral-auth: totp reauth password check failed");
+                return Err(err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "server_error",
+                    "internal error",
+                ));
+            }
+        }
+    }
+    if let Some(code) = body.code.as_deref()
+        && !code.is_empty()
+    {
+        return crate::totp::verify_user_second_factor(user.id, code, allow_recovery_code)
+            .await
+            .map(|_| ())
+            .map_err(|_| {
+                err(
+                    StatusCode::UNAUTHORIZED,
+                    "invalid_code",
+                    "verification code is invalid",
+                )
+            });
+    }
+    Err(err(
+        StatusCode::BAD_REQUEST,
+        "reauth_required",
+        "provide password or a valid 2FA code",
+    ))
+}
+
+async fn totp_status_h(OptionalIdentity(id): OptionalIdentity) -> Response {
+    let user = match resolve_auth_user(id).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    match crate::totp::get_totp_status(user.id).await {
+        Ok(status) => Json(status).into_response(),
+        Err(e) => {
+            tracing::error!(error = %e, "umbral-auth: totp status failed");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "internal error",
+            )
+        }
+    }
+}
+
+async fn totp_skip_h(OptionalIdentity(id): OptionalIdentity) -> Response {
+    let user = match resolve_auth_user(id).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    match crate::totp::skip_totp_enrollment(user.id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => {
+            tracing::error!(error = %e, "umbral-auth: totp skip failed");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "internal error",
+            )
+        }
+    }
+}
+
+async fn totp_setup_h(OptionalIdentity(id): OptionalIdentity) -> Response {
+    let user = match resolve_auth_user(id).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    if matches!(
+        crate::totp::is_totp_enabled_for_user(user.id).await,
+        Ok(true)
+    ) {
+        return err(
+            StatusCode::CONFLICT,
+            "already_enabled",
+            "two-factor authentication is already enabled",
+        );
+    }
+    match crate::totp::begin_totp_setup(&user).await {
+        Ok(setup) => Json(setup).into_response(),
+        Err(e) => {
+            tracing::error!(error = %e, "umbral-auth: totp setup failed");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "internal error",
+            )
+        }
+    }
+}
+
+async fn totp_confirm_h(
+    OptionalIdentity(id): OptionalIdentity,
+    JsonOrForm(body): JsonOrForm<TotpCodeIn>,
+) -> Response {
+    let user = match resolve_auth_user(id).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    match crate::totp::confirm_totp_setup(user.id, &body.code).await {
+        Ok(recovery_codes) => Json(serde_json::json!({
+            "enabled": true,
+            "recovery_codes": recovery_codes,
+        }))
+        .into_response(),
+        Err(crate::AuthError::InvalidChallenge) => err(
+            StatusCode::BAD_REQUEST,
+            "invalid_code",
+            "invalid verification code",
+        ),
+        Err(e) => {
+            tracing::error!(error = %e, "umbral-auth: totp confirm failed");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "internal error",
+            )
+        }
+    }
+}
+
+async fn totp_verify_h(headers: HeaderMap, JsonOrForm(body): JsonOrForm<TotpVerifyIn>) -> Response {
+    let (user_id, used_recovery_code) =
+        match crate::totp::complete_totp_login(&body.challenge_token, &body.code).await {
+            Ok(res) => res,
+            Err(crate::AuthError::InvalidChallenge) => {
+                return err(
+                    StatusCode::UNAUTHORIZED,
+                    "invalid_code",
+                    "invalid or expired verification code",
+                );
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "umbral-auth: totp verify failed");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "server_error",
+                    "could not complete login",
+                );
+            }
+        };
+    let user = match AuthUser::objects()
+        .filter(auth_user::ID.eq(user_id) & auth_user::IS_ACTIVE.eq(true))
+        .first()
+        .await
+    {
+        Ok(Some(u)) => u,
+        _ => {
+            return err(
+                StatusCode::UNAUTHORIZED,
+                "invalid_credentials",
+                "account is unavailable",
+            );
+        }
+    };
+    let _ = AuthToken::prune_expired_for_user(user.id).await;
+    let (_token_row, plaintext) = match AuthToken::create_for(&user, "login").await {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::error!(error = %e, "umbral-auth: totp verify token mint failed");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "token_failed",
+                "could not complete login",
+            );
+        }
+    };
+    let mut response = Json(serde_json::json!({
+        "user": UserOut::from(&user),
+        "token": plaintext.0,
+        "used_recovery_code": used_recovery_code,
+    }))
+    .into_response();
+    if let Err(e) = crate::login_with_request(&headers, response.headers_mut(), &user).await {
+        tracing::error!(error = %e, "umbral-auth: totp verify session write failed");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "session_failed",
+            "could not complete login",
+        );
+    }
+    response
+}
+
+async fn totp_disable_h(
+    OptionalIdentity(id): OptionalIdentity,
+    JsonOrForm(body): JsonOrForm<TotpReauthIn>,
+) -> Response {
+    let user = match resolve_auth_user(id).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = verify_reauth(&user, &body, true).await {
+        return resp;
+    }
+    match crate::totp::disable_totp(user.id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => {
+            tracing::error!(error = %e, "umbral-auth: totp disable failed");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "internal error",
+            )
+        }
+    }
+}
+
+async fn totp_regenerate_recovery_h(
+    OptionalIdentity(id): OptionalIdentity,
+    JsonOrForm(body): JsonOrForm<TotpReauthIn>,
+) -> Response {
+    let user = match resolve_auth_user(id).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    if !matches!(
+        crate::totp::is_totp_enabled_for_user(user.id).await,
+        Ok(true)
+    ) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "totp_not_enabled",
+            "two-factor authentication is not enabled",
+        );
+    }
+    if let Err(resp) = verify_reauth(&user, &body, false).await {
+        return resp;
+    }
+    match crate::totp::replace_recovery_codes(user.id, crate::totp::DEFAULT_RECOVERY_CODE_COUNT)
+        .await
+    {
+        Ok(recovery_codes) => Json(serde_json::json!({
+            "recovery_codes": recovery_codes,
+        }))
+        .into_response(),
+        Err(e) => {
+            tracing::error!(error = %e, "umbral-auth: totp regenerate recovery codes failed");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "internal error",
+            )
+        }
+    }
+}
+
+async fn totp_forgot_h(headers: HeaderMap, JsonOrForm(b): JsonOrForm<EmailOnlyIn>) -> Response {
+    let ip = client_ip(&headers);
+    if !crate::email_action_throttle_check(&ip, &b.email) {
+        return err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "too many requests; try again later",
+        );
+    }
+    let app_url = umbral::settings::get_opt().and_then(|s| s.app_url.clone());
+    let base = reset_url_base_with_path(app_url.as_deref(), &headers, "/auth/2fa/reset");
+    let _ = crate::totp::start_totp_reset(&b.email, &base).await;
+    accepted("If the address matches an account with 2FA enabled, a reset link has been sent.")
+}
+
+async fn totp_reset_h(JsonOrForm(b): JsonOrForm<TotpResetIn>) -> Response {
+    match crate::totp::reset_totp(&b.token).await {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(_) => err(
+            StatusCode::BAD_REQUEST,
+            "reset_failed",
+            "could not reset two-factor authentication",
         ),
     }
 }

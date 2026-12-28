@@ -83,7 +83,7 @@ pub(crate) async fn options(
         }
         qs = qs.search(&restrict, &search);
     }
-    qs = qs.select_cols(&visible_columns(&target.meta));
+    qs = qs.select_cols(&visible_columns(&target.meta, cfg));
     for (col, descending) in option_order(&target, cfg) {
         qs = qs.order_by_col(&col, descending);
     }
@@ -109,6 +109,7 @@ pub(crate) async fn options(
 /// `GET …/{field}/options/resolve?ids[]=…`: the labels of ids already chosen.
 /// An id that names no row is left out of the answer.
 pub(crate) async fn resolve(
+    State(state): State<AdminState>,
     headers: HeaderMap,
     Path((table, field)): Path<(String, String)>,
     RawQuery(raw_query): RawQuery,
@@ -126,8 +127,9 @@ pub(crate) async fn resolve(
         ));
     }
 
+    let cfg = state.config_for(&target.meta.table);
     let rows = DynQuerySet::for_meta(&target.meta)
-        .select_cols(&visible_columns(&target.meta))
+        .select_cols(&visible_columns(&target.meta, cfg))
         .filter_in_strings(&target.pk.name, &ids)
         .fetch_as_json()
         .await
@@ -175,12 +177,13 @@ fn relation_target(meta: &ModelMeta, field: &str) -> Option<String> {
         .map(|r| r.target_table.clone())
 }
 
-/// The columns it is safe to read for a label: everything but a secret or
-/// private column.
-fn visible_columns(meta: &ModelMeta) -> Vec<String> {
+/// The columns it is safe to read for a label: everything but a secret,
+/// private or configured `password_field` column.
+fn visible_columns(meta: &ModelMeta, cfg: Option<&AdminConfig>) -> Vec<String> {
+    let password_field = cfg.and_then(|c| c.password_field.as_deref());
     meta.fields
         .iter()
-        .filter(|c| !is_hidden_column(c))
+        .filter(|c| !labels::is_hidden_for(c, password_field))
         .map(|c| c.name.clone())
         .collect()
 }

@@ -5,8 +5,8 @@ import type { ModelSchema, PasswordOutcome } from "@/lib/api-types";
 import { envelope, json, modelSchema, postServer, recordDoc, renderApp, schemaField } from "@/__tests__/harness";
 
 const DOC = "/staff/api/models/post/1";
-const edit = ["/staff/app/models/post?record=1&mode=edit"];
-const preview = ["/staff/app/models/post?record=1"];
+const edit = ["/staff/models/post?record=1&mode=edit"];
+const preview = ["/staff/models/post?record=1"];
 
 /** A model with a write-only password entry, as the schema answers it (gaps8 #78): the stored hash itself is not a field. */
 function schemaWithPassword(password: Partial<ReturnType<typeof schemaField>> = {}): ModelSchema {
@@ -251,7 +251,7 @@ describe("changing a password on a saved record", () => {
 });
 
 describe("a password on a new record", () => {
-  const create = ["/staff/app/models/post?mode=create"];
+  const create = ["/staff/models/post?mode=create"];
 
   it("is a plain input from the start, marked required when the column needs one, with no Change button and no Cancel", async () => {
     renderApp({ api: passwordServer(undefined, schemaWithPassword({ required: true })), entries: create });

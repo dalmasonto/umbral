@@ -102,13 +102,13 @@ const PAYLOADS = {
   orders: { kind: "table", columns: [{ key: "order", label: "Order", kind: "text" }, { key: "total", label: "Total", kind: "money" }], rows: [{ order: "A post title long enough that it would wrap onto a second line in a narrow tile and make its row taller than the rest of them, then keep going well past the end of any card this dashboard can draw so that it has to be cut", total: 326.84 }, { order: "CANCEL-005", total: 12 }, { order: "INV-2026-0412", total: 1204.5 }, { order: "Hello", total: 3 }], view_all_url: null },
   // Designer's "Recent signups": two text columns (a short username, a longer email) and a date. The username stays whole and the email gives way.
   signups: { kind: "table", columns: [{ key: "user", label: "User", kind: "text" }, { key: "email", label: "Email", kind: "text" }, { key: "joined", label: "Joined", kind: "date" }], rows: [{ user: "wanjiru", email: "wanjiru@club.example", joined: "Dec 20, 2026" }, { user: "otieno", email: "otieno@lakeside.example", joined: "Dec 20, 2026" }, { user: "brian.k", email: "brian@riftvalley.example", joined: "Dec 19, 2026" }], view_all_url: null },
-  linked: { kind: "card", value: "1,204", subtitle: "Last 30 days", delta_percent: 8.4, delta_label: "vs previous 30 days", sparkline: [1, 3, 2, 5, 4, 6], href: "/admin/app/models/cpost" },
+  linked: { kind: "card", value: "1,204", subtitle: "Last 30 days", delta_percent: 8.4, delta_label: "vs previous 30 days", sparkline: [1, 3, 2, 5, 4, 6], href: "/admin/models/cpost" },
   unread: { kind: "card", value: "—", state: "unreadable" },
   uncount: { kind: "card", value: "—", state: "uncountable" },
   area: { kind: "line", x_type: "date", area: true, series: [{ name: "Signups", points: DAYS.map((x, i) => ({ x, y: ((i * 3) % 7) + 2 })) }] },
-  hbar: { kind: "bar", x_type: "category", horizontal: true, series: [{ name: "Models", points: [{ x: "auth", y: 5 }, { x: "blog", y: 3 }, { x: "shop", y: 8 }, { x: "admin", y: 2 }] }], view_all_url: "/admin/app/system/plugins", view_all_label: "Open plugins" },
-  gauge: { kind: "radial", tracks: [{ label: "Applied", value: 92 }], status: { tone: "warning", text: "2 waiting" }, view_all_url: "/admin/app/system/databases", view_all_label: "Open databases" },
-  feed: { kind: "feed", items: [{ actor: "", verb: "updated", object: "Post 1", object_link: "/admin/app/models/cpost?record=1", at: "2026-12-23T10:00:00Z" }, { actor: "Mary Nyaboga", verb: "created", object: "Post 2", at: "2026-12-22T09:00:00Z" }], view_all_url: "/admin/app/system/audit", view_all_label: "Open audit log" },
+  hbar: { kind: "bar", x_type: "category", horizontal: true, series: [{ name: "Models", points: [{ x: "auth", y: 5 }, { x: "blog", y: 3 }, { x: "shop", y: 8 }, { x: "admin", y: 2 }] }], view_all_url: "/admin/system/plugins", view_all_label: "Open plugins" },
+  gauge: { kind: "radial", tracks: [{ label: "Applied", value: 92 }], status: { tone: "warning", text: "2 waiting" }, view_all_url: "/admin/system/databases", view_all_label: "Open databases" },
+  feed: { kind: "feed", items: [{ actor: "", verb: "updated", object: "Post 1", object_link: "/admin/models/cpost?record=1", at: "2026-12-23T10:00:00Z" }, { actor: "Mary Nyaboga", verb: "created", object: "Post 2", at: "2026-12-22T09:00:00Z" }], view_all_url: "/admin/system/audit", view_all_label: "Open audit log" },
 };
 
 /**
@@ -623,51 +623,51 @@ const PAGER_IS_COMPACT = `(() => {
 
 const SCREENS = [
   // Tall, so every tile is on screen (and in the screenshot) at once.
-  { name: "dashboard (every widget kind)", path: "/admin/app/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT, TEXT_COLUMNS_SHARE_BY_NEED, TAB_TITLE("Dashboard · umbral admin"), DASHBOARD_GRID_STEPS] },
+  { name: "dashboard (every widget kind)", path: "/admin/", viewport: [1400, 2600], steps: [wait(3500)], checks: [NO_BROKEN_LABELS, TABLE_WIDGETS_FIT, TEXT_COLUMNS_SHARE_BY_NEED, TAB_TITLE("Dashboard · umbral admin"), DASHBOARD_GRID_STEPS] },
   // The same tiles at the widths Designer measured D7 at: the table must not be wider than its card at any of them.
   ...[[390, false], [768, false], [1024, false], [1152, false], [1280, false], [768, true], [1024, true]].map(([width, collapsed]) => ({
     name: `dashboard grid steps and table widgets at ${width}px${collapsed ? ", sidebar collapsed" : ""}`,
-    path: "/admin/app/",
+    path: "/admin/",
     viewport: [width, 2600],
     collapsed,
     steps: [wait(3500)],
     checks: [DASHBOARD_GRID_STEPS, TABLE_WIDGETS_FIT, TEXT_COLUMNS_SHARE_BY_NEED],
   })),
-  { name: "search dialog open", path: "/admin/app/", steps: [wait(1500), press("k"), wait(1200)] },
-  { name: "account menu open", path: "/admin/app/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
-  { name: "model list", path: "/admin/app/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED, TAB_TITLE("Posts · umbral admin")] },
+  { name: "search dialog open", path: "/admin/", steps: [wait(1500), press("k"), wait(1200)] },
+  { name: "account menu open", path: "/admin/", steps: [wait(1500), click("button[aria-label^='Account menu']"), wait(1000)] },
+  { name: "model list", path: "/admin/models/cpost", steps: [wait(2500)], checks: [ROW_ACTIONS_REACHABLE, TOOLBAR_CONTROLS_ALIGNED, TAB_TITLE("Posts · umbral admin")] },
   // The mock answers 404 for a model it does not know, as the server does: the one Not found screen, titled so in the tab.
-  { name: "a model that does not exist", path: "/admin/app/models/nope", steps: [wait(2500)], checks: [NOT_FOUND_SCREEN, TAB_TITLE("Not found · umbral admin")] },
-  { name: "schema, a model at 1280px with the sidebar open", path: "/admin/app/system/schema?model=ctpost", viewport: [1280, 1400], steps: [wait(3000)], checks: [SCHEMA_MAPPING_DRAWN, PAGE_NO_SIDEWAYS] },
-  { name: "schema, a model on a phone", path: "/admin/app/system/schema?model=ctpost", viewport: [390, 1600], steps: [wait(3000)], checks: [PAGE_NO_SIDEWAYS] },
-  { name: "schema, a model that does not exist", path: "/admin/app/system/schema?model=nope", steps: [wait(2500)], checks: [NOT_FOUND_SCREEN, TAB_TITLE("Not found · umbral admin")] },
-  { name: "record sheet open", path: "/admin/app/models/cpost?record=1", steps: [wait(3000)] },
-  { name: "audit log, entry open in the sheet, at 1280px", path: "/admin/app/system/audit?entry=1", viewport: [1280, 800], steps: [wait(2500)], checks: [AUDIT_SHEET_FITS] },
-  { name: "view menu open", path: "/admin/app/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)], checks: [MENU_LABELS_QUIET] },
-  { name: "record sheet closed with Esc, focus back on its row", path: "/admin/app/models/cpost", steps: [wait(2500), realClick("a[href$='?record=1']"), wait(2500), realKey("Escape"), wait(1500)], checks: [FOCUS_BACK_ON_ROW] },
+  { name: "a model that does not exist", path: "/admin/models/nope", steps: [wait(2500)], checks: [NOT_FOUND_SCREEN, TAB_TITLE("Not found · umbral admin")] },
+  { name: "schema, a model at 1280px with the sidebar open", path: "/admin/system/schema?model=ctpost", viewport: [1280, 1400], steps: [wait(3000)], checks: [SCHEMA_MAPPING_DRAWN, PAGE_NO_SIDEWAYS] },
+  { name: "schema, a model on a phone", path: "/admin/system/schema?model=ctpost", viewport: [390, 1600], steps: [wait(3000)], checks: [PAGE_NO_SIDEWAYS] },
+  { name: "schema, a model that does not exist", path: "/admin/system/schema?model=nope", steps: [wait(2500)], checks: [NOT_FOUND_SCREEN, TAB_TITLE("Not found · umbral admin")] },
+  { name: "record sheet open", path: "/admin/models/cpost?record=1", steps: [wait(3000)] },
+  { name: "audit log, entry open in the sheet, at 1280px", path: "/admin/system/audit?entry=1", viewport: [1280, 800], steps: [wait(2500)], checks: [AUDIT_SHEET_FITS] },
+  { name: "view menu open", path: "/admin/models/cpost", steps: [wait(2000), click("button[aria-label='View options']"), wait(1000)], checks: [MENU_LABELS_QUIET] },
+  { name: "record sheet closed with Esc, focus back on its row", path: "/admin/models/cpost", steps: [wait(2500), realClick("a[href$='?record=1']"), wait(2500), realKey("Escape"), wait(1500)], checks: [FOCUS_BACK_ON_ROW] },
   // K1, the other way in: nothing on the page opened this sheet (a link on another screen, a pasted address), so there is no row to go back to; focus goes to the record's own row.
-  { name: "record sheet opened from an address, closed with Esc, focus on the record's row", path: "/admin/app/models/cpost?record=1", steps: [wait(3000), realKey("Escape"), wait(1500)], checks: [FOCUS_BACK_ON_ROW] },
+  { name: "record sheet opened from an address, closed with Esc, focus on the record's row", path: "/admin/models/cpost?record=1", steps: [wait(3000), realKey("Escape"), wait(1500)], checks: [FOCUS_BACK_ON_ROW] },
   // W2 in a real browser, with real clicks: the menu, its Delete item, and the confirm dialog's button.
-  { name: "row deleted from its menu, focus on the row that took its place", path: "/admin/app/models/cpost", steps: [wait(2500), realClick("button[aria-label='Actions for Post 02']"), wait(600), realClick("[role=menuitem][data-variant=destructive]"), wait(800), realClick("[data-slot=alert-dialog-action]"), wait(2500)], checks: [FOCUS_AFTER_DELETE] },
+  { name: "row deleted from its menu, focus on the row that took its place", path: "/admin/models/cpost", steps: [wait(2500), realClick("button[aria-label='Actions for Post 02']"), wait(600), realClick("[role=menuitem][data-variant=destructive]"), wait(800), realClick("[data-slot=alert-dialog-action]"), wait(2500)], checks: [FOCUS_AFTER_DELETE] },
   // W3 in a real browser: the server refuses Views; the person pressed Save with the mouse.
-  { name: "save refused by the server, focus on the field it names", path: "/admin/app/models/cpost?record=1&mode=edit", steps: [wait(3000), realType("input[id$='-views']", "5"), realClick("button[type=submit]"), wait(2000)], checks: [FOCUS_ON_REFUSED_FIELD] },
+  { name: "save refused by the server, focus on the field it names", path: "/admin/models/cpost?record=1&mode=edit", steps: [wait(3000), realType("input[id$='-views']", "5"), realClick("button[type=submit]"), wait(2000)], checks: [FOCUS_ON_REFUSED_FIELD] },
   // `cprofile` is the contract fixtures' model with image columns (`schema.file_field`, `record.file_descriptor`).
   // `cprofile` records 2 and 3 hold links and values that are neither (`record.file_link`, `record.file_invalid`).
-  { name: "saved links in the edit sheet at 390px", path: "/admin/app/models/cprofile?record=2&mode=edit", viewport: [390, 900], steps: [wait(2800)], checks: [LINK_ROW_FITS] },
+  { name: "saved links in the edit sheet at 390px", path: "/admin/models/cprofile?record=2&mode=edit", viewport: [390, 900], steps: [wait(2800)], checks: [LINK_ROW_FITS] },
   // `cpost` record 2 is the contract's record with a long name and times a person reads in a column ("12:09 PM", the widest case).
-  { name: "the record sheet's header on a phone (SH1)", path: "/admin/app/models/cpost?record=2", viewport: [390, 900], steps: [wait(2800)], checks: [SHEET_TITLE_NOT_CUT] },
+  { name: "the record sheet's header on a phone (SH1)", path: "/admin/models/cpost?record=2", viewport: [390, 900], steps: [wait(2800)], checks: [SHEET_TITLE_NOT_CUT] },
   // The sheet is 461px wide in a 768px window: too narrow for the name beside four controls, though the window is not a phone's.
-  { name: "the record sheet's header at 768px (SH1, the sheet's own width)", path: "/admin/app/models/cpost?record=2", viewport: [768, 900], steps: [wait(2800)], checks: [SHEET_TITLE_NOT_CUT] },
+  { name: "the record sheet's header at 768px (SH1, the sheet's own width)", path: "/admin/models/cpost?record=2", viewport: [768, 900], steps: [wait(2800)], checks: [SHEET_TITLE_NOT_CUT] },
   // `cpost` record 3 carries an inline (the contract's `cfolderfile`: a caption, a file) with a number column added, edited on a phone.
   // The pager of a list with several pages (rows per page, then the page buttons) did not wrap: 427px of content in a 380px window at 390px; then with 8
   // pages "Previous 1 2 3 4 5 … 8 Next" alone was 437px (PG1). Page 3 of the mock's 8 pages (`?page=3`, see the list route) is the widest case it draws.
-  { name: "a list's pager on a phone, with 8 pages (PG1)", path: "/admin/app/models/cpost?page=3", viewport: [390, 900], steps: [wait(2500)], checks: [PAGE_NO_SIDEWAYS, PAGER_IS_COMPACT] },
-  { name: "an inline's inputs on a phone (IN4)", path: "/admin/app/models/cpost?record=3&mode=edit", viewport: [390, 900], steps: [wait(2800)], checks: [PAGE_NO_SIDEWAYS, INLINE_INPUTS_KEEP_WIDTH] },
-  { name: "a record's history times stay on one line (HS2)", path: "/admin/app/models/cpost?record=2&mode=history", steps: [wait(2800)], checks: [HISTORY_TIMES_ONE_LINE] },
-  { name: "values that are neither a file nor a link", path: "/admin/app/models/cprofile?record=3&mode=edit", steps: [wait(2800)], checks: [INVALID_VALUE_IS_TEXT] },
-  { name: "Paste a link opens the box with the focus", path: "/admin/app/models/cprofile?record=2&mode=edit", steps: [wait(2800), realClickText("Replace"), wait(700), realClickText("Paste a link"), wait(700)], checks: [LINK_BOX_OPEN] },
-  { name: "Escape in the link box keeps the sheet open", path: "/admin/app/models/cprofile?record=2&mode=edit", steps: [wait(2800), realClickText("Replace"), wait(700), realClickText("Paste a link"), wait(700), realKey("Escape"), wait(700)], checks: [LINK_BOX_ESCAPE] },
-  { name: "file row, an image chosen", path: "/admin/app/models/cprofile?record=1", steps: [wait(3000), clickText("Edit"), wait(1500), chooseFile("input[type=file]"), wait(2000)], checks: [FILE_PICK_DRAWN, STORED_PICTURE_FAILED] },
+  { name: "a list's pager on a phone, with 8 pages (PG1)", path: "/admin/models/cpost?page=3", viewport: [390, 900], steps: [wait(2500)], checks: [PAGE_NO_SIDEWAYS, PAGER_IS_COMPACT] },
+  { name: "an inline's inputs on a phone (IN4)", path: "/admin/models/cpost?record=3&mode=edit", viewport: [390, 900], steps: [wait(2800)], checks: [PAGE_NO_SIDEWAYS, INLINE_INPUTS_KEEP_WIDTH] },
+  { name: "a record's history times stay on one line (HS2)", path: "/admin/models/cpost?record=2&mode=history", steps: [wait(2800)], checks: [HISTORY_TIMES_ONE_LINE] },
+  { name: "values that are neither a file nor a link", path: "/admin/models/cprofile?record=3&mode=edit", steps: [wait(2800)], checks: [INVALID_VALUE_IS_TEXT] },
+  { name: "Paste a link opens the box with the focus", path: "/admin/models/cprofile?record=2&mode=edit", steps: [wait(2800), realClickText("Replace"), wait(700), realClickText("Paste a link"), wait(700)], checks: [LINK_BOX_OPEN] },
+  { name: "Escape in the link box keeps the sheet open", path: "/admin/models/cprofile?record=2&mode=edit", steps: [wait(2800), realClickText("Replace"), wait(700), realClickText("Paste a link"), wait(700), realKey("Escape"), wait(700)], checks: [LINK_BOX_ESCAPE] },
+  { name: "file row, an image chosen", path: "/admin/models/cprofile?record=1", steps: [wait(3000), clickText("Edit"), wait(1500), chooseFile("input[type=file]"), wait(2000)], checks: [FILE_PICK_DRAWN, STORED_PICTURE_FAILED] },
 ];
 
 // -- the mock server ----------------------------------------------------------------------------------------------
@@ -746,7 +746,7 @@ function serve(dist) {
       if (api === "/models/cprofile/2/history" || api === "/models/cprofile/3/history") return json(res, 200, { ...fixture("history"), entries: [] });
       return json(res, 404, { error: { code: "not_found", message: `mock API has no ${api}` } });
     }
-    const rel = path.startsWith(`${BASE}/app/`) ? path.slice(`${BASE}/app/`.length) : null;
+    const rel = path.startsWith(`${BASE}/`) ? path.slice(`${BASE}/`.length) : null;
     if (rel === null) return json(res, 404, { error: { code: "not_found", message: path } });
     try {
       if (rel && statSync(join(dist, rel)).isFile()) {
@@ -756,8 +756,8 @@ function serve(dist) {
     } catch {
       /* not a file: the SPA's index answers every page */
     }
-    const boot = JSON.stringify({ adminBase: BASE, appBase: `${BASE}/app`, apiBase: `${BASE}/api` }).replaceAll('"', "&quot;");
-    const html = readFileSync(join(dist, "index.html"), "utf8").replace("<!--umbral-admin:bootstrap-->", `<base href="${BASE}/app/">\n<meta name="umbral-admin" content="${boot}">`);
+    const boot = JSON.stringify({ adminBase: BASE, appBase: BASE, apiBase: `${BASE}/api`, siteTitle: "umbral admin" }).replaceAll('"', "&quot;");
+    const html = readFileSync(join(dist, "index.html"), "utf8").replace("<!--umbral-admin:bootstrap-->", `<base href="${BASE}/">\n<meta name="umbral-admin" content="${boot}">`);
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP });
     res.end(html);
   });

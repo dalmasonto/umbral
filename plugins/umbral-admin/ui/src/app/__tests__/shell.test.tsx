@@ -44,11 +44,11 @@ describe("the sidebar", () => {
   it("links every model and view under the configured admin base, and marks the current page", async () => {
     renderApp({ api: signedInServer() });
     const posts = await within(await findSidebar()).findByRole("link", { name: "Posts" });
-    expect(posts).toHaveAttribute("href", "/staff/app/models/post");
-    expect(within(await findSidebar()).getByRole("link", { name: "Comments" })).toHaveAttribute("href", "/staff/app/models/comment");
+    expect(posts).toHaveAttribute("href", "/staff/models/post");
+    expect(within(await findSidebar()).getByRole("link", { name: "Comments" })).toHaveAttribute("href", "/staff/models/comment");
     expect(within(await findSidebar()).getByRole("link", { name: "Sales report" })).toHaveAttribute(
       "href",
-      "/staff/app/views/reports/sales",
+      "/staff/views/reports/sales",
     );
     expect(within(await findSidebar()).getByRole("link", { name: "Dashboard" })).toHaveAttribute("aria-current", "page");
     expect(posts).not.toHaveAttribute("aria-current");
@@ -73,13 +73,13 @@ describe("the sidebar", () => {
     expect(within(sidebar).queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
 
     await userEvent.click(within(sidebar).getByRole("button", { name: /^Auth/ }));
-    expect(within(sidebar).getByRole("link", { name: "Users" })).toHaveAttribute("href", "/staff/app/models/user");
+    expect(within(sidebar).getByRole("link", { name: "Users" })).toHaveAttribute("href", "/staff/models/user");
     await userEvent.click(within(sidebar).getByRole("button", { name: /^Auth/ }));
     expect(within(sidebar).queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
   });
 
   it("opens the group that holds the page you are on", async () => {
-    renderApp({ api: signedInServer({}, twoPlugins()), entries: ["/staff/app/models/user"] });
+    renderApp({ api: signedInServer({}, twoPlugins()), entries: ["/staff/models/user"] });
     const users = await within(await findSidebar()).findByRole("link", { name: "Users" });
     expect(users).toHaveAttribute("aria-current", "page");
   });
@@ -142,7 +142,7 @@ describe("the ⌘K palette", () => {
     await userEvent.type(within(dialog).getByPlaceholderText(/search records, models and pages/i), "sales");
     await userEvent.click(await within(dialog).findByRole("option", { name: /sales report/i }));
 
-    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app/views/reports/sales"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/views/reports/sales"));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
@@ -162,7 +162,7 @@ describe("the ⌘K palette", () => {
     const dialog = await openPalette();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "Users");
     await userEvent.click(await within(dialog).findByRole("option", { name: /users/i }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app/models/user"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/models/user"));
   });
 
   it("says when nothing matches", async () => {
@@ -183,7 +183,7 @@ describe("the ⌘K palette", () => {
 
 describe("the shell's two headers", () => {
   it("the sidebar's header and the top bar are one height, from one definition, with nothing in the sidebar's adding to it", async () => {
-    renderApp({ api: signedInServer(), entries: ["/staff/app/"] });
+    renderApp({ api: signedInServer(), entries: ["/staff/"] });
     const sidebar = await findSidebar();
     const sidebarHeader = sidebar.querySelector<HTMLElement>('[data-slot="sidebar-header"]')!;
     const topBar = screen.getByRole("banner");
@@ -197,15 +197,15 @@ describe("the shell's two headers", () => {
 
 describe("the top bar", () => {
   it("breadcrumbs are links at every level but the current page", async () => {
-    renderApp({ api: signedInServer(), entries: ["/staff/app/nothing/here"] });
+    renderApp({ api: signedInServer(), entries: ["/staff/nothing/here"] });
     const current = await screen.findByText("Not found", { selector: '[aria-current="page"]' });
     expect(current).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "breadcrumb" });
-    expect(within(nav).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/staff/app");
+    expect(within(nav).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/staff");
   });
 
   it("on the Dashboard the trail is the word alone: no icon and separator that name the same place twice", async () => {
-    renderApp({ api: signedInServer(), entries: ["/staff/app/"] });
+    renderApp({ api: signedInServer(), entries: ["/staff/"] });
     const current = await screen.findByText("Dashboard", { selector: '[aria-current="page"]' });
     const nav = screen.getByRole("navigation", { name: "breadcrumb" });
     // (The current page is a `role=link` span marked aria-disabled, so it is anchors and the icon that must be absent.)
@@ -227,35 +227,35 @@ describe("the top bar", () => {
     const names = () => within(trail()).queryAllByRole("listitem").map((item) => item.textContent ?? "").filter((text) => text !== "");
 
     it("starts with the plugin, not the Dashboard, and the plugin names its page for someone who may open it", async () => {
-      renderApp({ api: asSuperuser(), entries: ["/staff/app/models/post"] });
+      renderApp({ api: asSuperuser(), entries: ["/staff/models/post"] });
       await screen.findByRole("heading", { name: /Posts/ });
       expect(names()).toEqual(["Blog", "Posts"]);
       expect(within(trail()).queryByRole("link", { name: "Dashboard" })).not.toBeInTheDocument();
-      expect(within(trail()).getByRole("link", { name: "Blog" })).toHaveAttribute("href", "/staff/app/system/plugins?plugin=blog");
+      expect(within(trail()).getByRole("link", { name: "Blog" })).toHaveAttribute("href", "/staff/system/plugins?plugin=blog");
       expect(within(trail()).getByText("Posts")).toHaveAttribute("aria-current", "page");
     });
 
     it("is not a link to a page that someone without System access would be refused: it is the plugin's name, plain", async () => {
-      renderApp({ api: plain(), entries: ["/staff/app/models/post"] });
+      renderApp({ api: plain(), entries: ["/staff/models/post"] });
       await screen.findByRole("heading", { name: /Posts/ });
       expect(names()).toEqual(["Blog", "Posts"]);
       expect(within(trail()).queryByRole("link", { name: "Blog" })).not.toBeInTheDocument();
     });
 
     it("carries on to the record: plugin, model (a link back to its list), then the record", async () => {
-      renderApp({ api: asSuperuser(), entries: ["/staff/app/models/post/1"] });
+      renderApp({ api: asSuperuser(), entries: ["/staff/models/post/1"] });
       await screen.findByRole("heading", { level: 1 });
       expect(names()).toEqual(["Blog", "Posts", "#1"]);
-      expect(within(trail()).getByRole("link", { name: "Posts" })).toHaveAttribute("href", "/staff/app/models/post");
+      expect(within(trail()).getByRole("link", { name: "Posts" })).toHaveAttribute("href", "/staff/models/post");
     });
 
     it("names the plugin in the page's subtitle as the same link, and plain for someone who may not open it", async () => {
-      const first = renderApp({ api: asSuperuser(), entries: ["/staff/app/models/post"] });
+      const first = renderApp({ api: asSuperuser(), entries: ["/staff/models/post"] });
       const subtitle = await screen.findByText(/in the/, { selector: "p" });
-      expect(within(subtitle).getByRole("link", { name: "Blog" })).toHaveAttribute("href", "/staff/app/system/plugins?plugin=blog");
+      expect(within(subtitle).getByRole("link", { name: "Blog" })).toHaveAttribute("href", "/staff/system/plugins?plugin=blog");
       first.unmount();
 
-      renderApp({ api: plain(), entries: ["/staff/app/models/post"] });
+      renderApp({ api: plain(), entries: ["/staff/models/post"] });
       const quiet = await screen.findByText(/in the/, { selector: "p" });
       expect(within(quiet).queryByRole("link")).not.toBeInTheDocument();
       expect(quiet).toHaveTextContent("Model post in the Blog plugin");

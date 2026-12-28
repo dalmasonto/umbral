@@ -11,7 +11,7 @@ const col = (kind: ListColumn["kind"], type = "text"): CellProps["column"] => ({
 
 function cell(props: Partial<CellProps> & Pick<CellProps, "value" | "column">) {
   return render(
-    <MemoryRouter basename="/staff/app" initialEntries={["/staff/app/"]}>
+    <MemoryRouter basename="/staff" initialEntries={["/staff/"]}>
       <Cell format={format} {...props} />
     </MemoryRouter>,
   );
@@ -106,7 +106,7 @@ describe("choices", () => {
 describe("relations", () => {
   it("a foreign key is a link to the related record, under the admin base", () => {
     cell({ value: { id: 7, table: "accounts", label: "Ada" }, column: col("fk", "fk") });
-    expect(screen.getByRole("link", { name: "Ada" })).toHaveAttribute("href", "/staff/app/models/accounts?record=7");
+    expect(screen.getByRole("link", { name: "Ada" })).toHaveAttribute("href", "/staff/models/accounts?record=7");
   });
 
   it("is 'Restricted', never a bare id, when the viewer may not see that model", () => {

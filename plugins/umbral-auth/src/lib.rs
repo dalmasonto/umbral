@@ -101,6 +101,7 @@ pub mod password_validation;
 pub mod session_user;
 pub mod throttle;
 pub mod token;
+pub mod totp;
 pub mod user_cache;
 
 pub use mailer::{AuthMailError, AuthMailer, ConsoleMailer, MailKind, OutgoingMail};
@@ -137,6 +138,7 @@ pub use token::{
     AuthToken, PlaintextToken, TOKEN_PREFIX, configured_token_idle_timeout, configured_token_ttl,
     digest_token, set_token_idle_timeout,
 };
+pub use totp::{AuthRecoveryCode, AuthTotp, TotpSetup, TotpStatus, totp_enabled, totp_issuer};
 pub use user_cache::{CachedUserProjection, UserIdentityCacheConfig};
 
 /// Default username validation pattern (`^[A-Za-z0-9_.-]{2,40}$`, gaps6 #25).
@@ -599,6 +601,10 @@ pub struct AuthPlugin<U: UserModel = AuthUser> {
     /// Optional signal-invalidated slim user-identity projection cache
     /// (improvments #1).
     user_identity_cache: Option<UserIdentityCacheConfig>,
+    /// Opt-in TOTP two-factor authentication (gaps8 #136).
+    totp_enabled: bool,
+    /// Optional issuer label embedded in `otpauth://totp/...` URIs.
+    totp_issuer: Option<String>,
     _u: PhantomData<U>,
 }
 
@@ -628,6 +634,8 @@ impl<U: UserModel> Default for AuthPlugin<U> {
             revoke_other_sessions_on_password_change: true,
             username_pattern: None,
             user_identity_cache: None,
+            totp_enabled: false,
+            totp_issuer: None,
             _u: PhantomData,
         }
     }
@@ -1111,6 +1119,27 @@ impl AuthPlugin<AuthUser> {
         self.form_routes_prefix = Some(prefix.into());
         self
     }
+
+    /// Enable opt-in TOTP two-factor authentication (RFC 6238, HMAC-SHA1,
+    /// 6 digits, 30s step, ±1 step window) compatible with Google
+    /// Authenticator, Authy, and 1Password.
+    ///
+    /// Registers [`AuthTotp`] and [`AuthRecoveryCode`] models and mounts the
+    /// `{prefix}/2fa/*` routes alongside [`Self::with_default_routes`] (or
+    /// [`Self::with_default_routes_at`]). Uses `"umbral"` as the default
+    /// issuer label; call [`Self::with_totp_issuer`] to customize it.
+    pub fn with_totp(mut self) -> Self {
+        self.totp_enabled = true;
+        self
+    }
+
+    /// Like [`Self::with_totp`], with a custom `issuer` label embedded in
+    /// `otpauth://totp/...` URIs shown in authenticator apps.
+    pub fn with_totp_issuer(mut self, issuer: impl Into<String>) -> Self {
+        self.totp_enabled = true;
+        self.totp_issuer = Some(issuer.into());
+        self
+    }
 }
 
 // The extra bounds beyond `UserModel` are what `resolve_user::<U>` needs to load
@@ -1141,6 +1170,10 @@ where
         if std::any::TypeId::of::<U>() == std::any::TypeId::of::<AuthUser>() {
             models.push(umbral::migrate::ModelMeta::for_::<AuthToken>());
             models.push(umbral::migrate::ModelMeta::for_::<AuthChallenge>());
+            if self.totp_enabled {
+                models.push(umbral::migrate::ModelMeta::for_::<AuthTotp>());
+                models.push(umbral::migrate::ModelMeta::for_::<AuthRecoveryCode>());
+            }
         }
         models
     }
@@ -1167,9 +1200,15 @@ where
                     check_id: "auth.mailer_configured",
                     severity: umbral::check::Severity::Warning,
                     location: umbral::check::CheckLocation::Plugin { plugin: "auth" },
-                    message: "no AuthMailer wired — verification codes and password-reset                               links go to the stderr-only ConsoleMailer (bodies suppressed                               outside Dev/Test); nothing is delivered".to_string(),
+                    message: "no AuthMailer wired — verification codes and password-reset \
+                              links go to the stderr-only ConsoleMailer (bodies suppressed \
+                              outside Dev/Test); nothing is delivered"
+                        .to_string(),
                     hint: Some(
-                        "wire a mailer: `.mailer(umbral_email::auth_mailer())` for the                          built-in SMTP/API backends, `.mailer(umbral_tasks::auth_mailer())`                          for task-backed delivery, or any `AuthMailer` impl / async closure                          (e.g. a SentinMail HTTP client matching on `OutgoingMail.kind`)."
+                        "wire a mailer: `.mailer(umbral_email::auth_mailer())` for the \
+                         built-in SMTP/API backends, `.mailer(umbral_tasks::auth_mailer())` \
+                         for task-backed delivery, or any `AuthMailer` impl / async closure \
+                         (e.g. a SentinMail HTTP client matching on `OutgoingMail.kind`)."
                             .to_string(),
                     ),
                 }]
@@ -1207,7 +1246,13 @@ where
         // to `{api_base()}/auth` at build time, after `App::build` has
         // had a chance to set the REST base path.
         let mut r = match self.json_prefix() {
-            Some(prefix) => auth_routes::build_router(&prefix),
+            Some(prefix) => {
+                let mut router = auth_routes::build_router(&prefix);
+                if self.totp_enabled {
+                    router = router.merge(auth_routes::build_totp_router(&prefix));
+                }
+                router
+            }
             None => umbral::web::Router::new(),
         };
         if let Some(p) = &self.form_routes_prefix {
@@ -1306,6 +1351,8 @@ where
         // Seal the verified-email enforcement flag. First boot wins (idempotent),
         // matching the password-policy / mailer / ambient-pool contract.
         let _ = REQUIRE_VERIFIED.set(self.require_verified);
+        // Seal opt-in TOTP 2FA configuration.
+        totp::seal_totp_config(self.totp_enabled, self.totp_issuer.clone());
         // Seal the argon2 concurrency cap BEFORE any request hashing runs, so
         // the gate's semaphore is sized from it (audit_2 plugin-auth #4). Only
         // when the builder set an explicit value; otherwise the lazy default

@@ -160,6 +160,8 @@ geozero = { version = "0.15", default-features = false, features = ["with-geo", 
 # Opt-in PostGIS `geometry` / `geography` column types. Pulls the geo codec
 # stack; off by default so the common (non-geo) app pays zero extra packages.
 postgis = ["dep:geo-types", "dep:geozero"]
+# Opt-in internal benchmark helpers re-exported for external perf harnesses (gaps8 #36).
+bench-support = []
 
 [dev-dependencies]
 # figment::Jail (for env-var and toml file sandboxing in tests) lives behind

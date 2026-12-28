@@ -92,24 +92,24 @@ describe("the model the Schema screen opens on", () => {
 });
 
 describe("the Schema screen", () => {
-  const open = ["/staff/app/system/schema"];
+  const open = ["/staff/system/schema"];
   const api = () => server({ "GET /staff/api/schema/graph": () => json(200, graph) });
 
   it("centres on a model and lists what it links to and what links to it, each name a link", async () => {
-    renderApp({ api: api(), entries: ["/staff/app/system/schema?model=membership"] });
+    renderApp({ api: api(), entries: ["/staff/system/schema?model=membership"] });
     const table = await screen.findByRole("table", { name: "Relations of Memberships" });
     const account = within(table).getByRole("row", { name: /account/ });
-    expect(within(account).getByRole("link", { name: "Accounts" })).toHaveAttribute("href", "/staff/app/system/schema?model=account");
+    expect(within(account).getByRole("link", { name: "Accounts" })).toHaveAttribute("href", "/staff/system/schema?model=account");
     expect(within(account).getByText("Many to one")).toBeInTheDocument();
     expect(within(within(table).getByRole("row", { name: /tags/ })).getByText("Many to many")).toBeInTheDocument();
     const from = within(table).getByRole("row", { name: /Pointed to by/ });
     expect(within(from).getByRole("link", { name: "Invoices" })).toBeInTheDocument();
     expect(within(from).getByText("One to many")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Open records/ })).toHaveAttribute("href", "/staff/app/models/membership");
+    expect(screen.getByRole("link", { name: /Open records/ })).toHaveAttribute("href", "/staff/models/membership");
   });
 
   it("says what deleting the other end does, and following a link recentres on that model", async () => {
-    const { router } = renderApp({ api: api(), entries: ["/staff/app/system/schema?model=membership"] });
+    const { router } = renderApp({ api: api(), entries: ["/staff/system/schema?model=membership"] });
     await screen.findByRole("region", { name: "Type mapping" });
     const table = screen.getByRole("table", { name: "Relations of Memberships" });
     expect(within(within(table).getByRole("row", { name: /^Points to account/ })).getByText("Its linking rows are deleted too")).toBeInTheDocument();
@@ -127,12 +127,12 @@ describe("the Schema screen", () => {
   });
 
   it("names the model's plugin as a link to that plugin's page, as the model's list does", async () => {
-    const { router } = renderApp({ api: api(), entries: ["/staff/app/system/schema?model=membership"] });
+    const { router } = renderApp({ api: api(), entries: ["/staff/system/schema?model=membership"] });
     await screen.findByRole("table", { name: "Relations of Memberships" });
     const link = screen.getByRole("link", { name: "Club" });
-    expect(link).toHaveAttribute("href", "/staff/app/system/plugins?plugin=club");
+    expect(link).toHaveAttribute("href", "/staff/system/plugins?plugin=club");
     await userEvent.click(link);
-    expect(router.state.location.pathname).toBe("/staff/app/system/plugins");
+    expect(router.state.location.pathname).toBe("/staff/system/plugins");
     expect(router.state.location.search).toBe("?plugin=club");
   });
 
@@ -145,7 +145,7 @@ describe("the Schema screen", () => {
   });
 
   it("the model the address names still wins over the most related one", async () => {
-    renderApp({ api: api(), entries: ["/staff/app/system/schema?model=tag"] });
+    renderApp({ api: api(), entries: ["/staff/system/schema?model=tag"] });
     expect(await screen.findByRole("heading", { name: /Member tags/ })).toBeInTheDocument();
   });
 
@@ -186,16 +186,16 @@ describe("a model whose reference leads to the audit log", () => {
   const api = () => server({ "GET /staff/api/schema/graph": () => json(200, withTrail) });
 
   it("is named in a relation as a link to the audit log, not to a schema view of it", async () => {
-    renderApp({ api: api(), entries: ["/staff/app/system/schema?model=membership"] });
+    renderApp({ api: api(), entries: ["/staff/system/schema?model=membership"] });
     const table = await screen.findByRole("table", { name: "Relations of Memberships" });
     const row = within(table).getByRole("row", { name: /last_event/ });
-    expect(within(row).getByRole("link", { name: "Audit log" })).toHaveAttribute("href", "/staff/app/system/audit");
+    expect(within(row).getByRole("link", { name: "Audit log" })).toHaveAttribute("href", "/staff/system/audit");
     // Another model, same table: still a schema link.
-    expect(within(within(table).getByRole("row", { name: /account/ })).getByRole("link", { name: "Accounts" })).toHaveAttribute("href", "/staff/app/system/schema?model=account");
+    expect(within(within(table).getByRole("row", { name: /account/ })).getByRole("link", { name: "Accounts" })).toHaveAttribute("href", "/staff/system/schema?model=account");
   });
 
   it("a model with no screen is named in plain text with its caption, with nothing to follow", async () => {
-    renderApp({ api: api(), entries: ["/staff/app/system/schema?model=membership"] });
+    renderApp({ api: api(), entries: ["/staff/system/schema?model=membership"] });
     const table = await screen.findByRole("table", { name: "Relations of Memberships" });
     const row = within(table).getByRole("row", { name: /last_edit/ });
     expect(within(row).getByText("Admin history")).toBeInTheDocument();
@@ -204,7 +204,7 @@ describe("a model whose reference leads to the audit log", () => {
   });
 
   it("each such model says its own sentence, and one the server gave none for is named with no caption", async () => {
-    renderApp({ api: api(), entries: ["/staff/app/system/schema?model=membership"] });
+    renderApp({ api: api(), entries: ["/staff/system/schema?model=membership"] });
     const table = await screen.findByRole("table", { name: "Relations of Memberships" });
     const history = within(table).getByRole("row", { name: /last_edit/ });
     const prefs = within(table).getByRole("row", { name: /last_pref/ });
@@ -217,9 +217,9 @@ describe("a model whose reference leads to the audit log", () => {
   });
 
   it("is never the centre: it is not offered, and asking for it in the address shows another model, with no way to open its records", async () => {
-    renderApp({ api: api(), entries: ["/staff/app/system/schema?model=event_trail"] });
+    renderApp({ api: api(), entries: ["/staff/system/schema?model=event_trail"] });
     expect(await screen.findByRole("table", { name: "Relations of Memberships" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Open records/ })).toHaveAttribute("href", "/staff/app/models/membership");
+    expect(screen.getByRole("link", { name: /Open records/ })).toHaveAttribute("href", "/staff/models/membership");
     expect(document.querySelector('a[href$="/models/event_trail"]')).toBeNull();
 
     await userEvent.click(screen.getByRole("combobox", { name: "Plugin" }));
@@ -239,20 +239,20 @@ describe("the Database views screen", () => {
   };
 
   it("lists each view with its kind, and a selected one shows its definition and fields, with no Refresh", async () => {
-    renderApp({ api: server({ "GET /staff/api/schema/views": () => json(200, views) }), entries: ["/staff/app/system/views?view=club_revenue"] });
+    renderApp({ api: server({ "GET /staff/api/schema/views": () => json(200, views) }), entries: ["/staff/system/views?view=club_revenue"] });
     const table = await screen.findByRole("table", { name: "Database views" });
     expect(within(within(table).getByRole("row", { name: "Monthly revenue" })).getByText("Materialized")).toBeInTheDocument();
     expect(within(within(table).getByRole("row", { name: "Active members" })).getByText("View")).toBeInTheDocument();
 
     expect(screen.getByText("SELECT 1 AS month")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Browse rows/ })).toHaveAttribute("href", "/staff/app/models/club_revenue");
+    expect(screen.getByRole("link", { name: /Browse rows/ })).toHaveAttribute("href", "/staff/models/club_revenue");
     // A refresh is a database write, deferred past 0.0.14: there is no control for it.
     expect(screen.queryByRole("button", { name: /Refresh/ })).not.toBeInTheDocument();
   });
 
   it("a view that has no screen is plain text with the server's own sentence, in the list and beside Browse rows", async () => {
     const trail: SchemaViews = { views: [{ ...views.views[1]!, table: "club_trail", label: "Club trail", target: "none", target_note: "Read through each record's History." }] };
-    renderApp({ api: server({ "GET /staff/api/schema/views": () => json(200, trail) }), entries: ["/staff/app/system/views?view=club_trail"] });
+    renderApp({ api: server({ "GET /staff/api/schema/views": () => json(200, trail) }), entries: ["/staff/system/views?view=club_trail"] });
     const table = await screen.findByRole("table", { name: "Database views" });
     const row = within(table).getByRole("row", { name: /Club trail/ });
     expect(within(row).queryByRole("link")).not.toBeInTheDocument();
@@ -260,7 +260,7 @@ describe("the Database views screen", () => {
   });
 
   it("an app with no views says so", async () => {
-    renderApp({ api: server({ "GET /staff/api/schema/views": () => json(200, { views: [] }) }), entries: ["/staff/app/system/views"] });
+    renderApp({ api: server({ "GET /staff/api/schema/views": () => json(200, { views: [] }) }), entries: ["/staff/system/views"] });
     expect(await screen.findByText("No model in this app is backed by a database view.")).toBeInTheDocument();
   });
 });
@@ -268,7 +268,7 @@ describe("the Database views screen", () => {
 describe("a model as Rust, SQL and TypeScript", () => {
   const api = () => server({ "GET /staff/api/schema/graph": () => json(200, graph) });
   const openMembership = async () => {
-    renderApp({ api: api(), entries: ["/staff/app/system/schema?model=membership"] });
+    renderApp({ api: api(), entries: ["/staff/system/schema?model=membership"] });
     return screen.findByRole("region", { name: "Type mapping" });
   };
 
@@ -287,8 +287,8 @@ describe("a model as Rust, SQL and TypeScript", () => {
 
   it("names the linked model inside a Rust type as a link that opens it here", async () => {
     const mapping = await openMembership();
-    expect(within(mapping).getByRole("link", { name: "Account" })).toHaveAttribute("href", "/staff/app/system/schema?model=account");
-    expect(within(mapping).getByRole("link", { name: "MemberTag" })).toHaveAttribute("href", "/staff/app/system/schema?model=tag");
+    expect(within(mapping).getByRole("link", { name: "Account" })).toHaveAttribute("href", "/staff/system/schema?model=account");
+    expect(within(mapping).getByRole("link", { name: "MemberTag" })).toHaveAttribute("href", "/staff/system/schema?model=tag");
   });
 
   it("opens on the app's database, and the switch shows the other for comparison, with the Columns table following it", async () => {
@@ -321,7 +321,7 @@ describe("a model as Rust, SQL and TypeScript", () => {
     await openMembership();
     const list = screen.getByRole("list", { name: "Keys and constraints of Memberships" });
     expect(within(list).getByText("Must be one of free, pro")).toBeInTheDocument();
-    expect(within(list).getByRole("link", { name: "Accounts" })).toHaveAttribute("href", "/staff/app/system/schema?model=account");
+    expect(within(list).getByRole("link", { name: "Accounts" })).toHaveAttribute("href", "/staff/system/schema?model=account");
   });
 
   it("each Copy button copies the whole text: the struct, the CREATE TABLE for the database shown, the interface", async () => {
@@ -359,7 +359,7 @@ describe("the CREATE TABLE text", () => {
   });
 
   it("breaks a long type name only between its parts, never inside a word", async () => {
-    renderApp({ api: server({ "GET /staff/api/schema/graph": () => json(200, graph) }), entries: ["/staff/app/system/schema?model=membership"] });
+    renderApp({ api: server({ "GET /staff/api/schema/graph": () => json(200, graph) }), entries: ["/staff/system/schema?model=membership"] });
     const columns = await screen.findByRole("table", { name: "Columns of Memberships" });
     const cell = [...within(columns).getByRole("row", { name: /^account/ }).querySelectorAll("td")].find((td) => td.textContent === "ForeignKey<Account>")!;
     // One break opportunity, after the "<": "ForeignKey<" | "Account>".
@@ -402,11 +402,11 @@ describe("the server's real schema response (contract fixture schema.model_ctpos
   });
 
   it("draws it: SQLite first as the app's database, the inner model of an optional key as the link, and the left-out column said", async () => {
-    renderApp({ api: api(), entries: ["/staff/app/system/schema?model=ctpost"] });
+    renderApp({ api: api(), entries: ["/staff/system/schema?model=ctpost"] });
     const mapping = await screen.findByRole("region", { name: "Type mapping" });
     // The switch is drawn for the wide and the narrow layout; CSS shows one. Both say SQLite is on.
     for (const sqlite of within(mapping).getAllByRole("button", { name: "SQLite" })) expect(sqlite).toHaveAttribute("aria-pressed", "true");
-    expect(within(mapping).getByRole("link", { name: "CtVault" })).toHaveAttribute("href", "/staff/app/system/schema?model=ctvault");
+    expect(within(mapping).getByRole("link", { name: "CtVault" })).toHaveAttribute("href", "/staff/system/schema?model=ctvault");
     expect(within(mapping).getByText('-- Stored in the join table "ctpost_tags", not in a column here.')).toBeInTheDocument();
     expect(within(mapping).getByText(/1 secret or private column is left out/)).toBeInTheDocument();
     expect(within(mapping).getByText(/CREATE INDEX IF NOT EXISTS "idx_ctpost_vault"/)).toBeInTheDocument();

@@ -67,7 +67,7 @@ describe("the sidebar as a plugin tree", () => {
   });
 
   it("marks the current model with the accent fill, a heavier weight and a marker on the rail, and no other row", async () => {
-    renderApp({ api: asSuperuser(), entries: ["/staff/app/models/membership"] });
+    renderApp({ api: asSuperuser(), entries: ["/staff/models/membership"] });
     const sidebar = await sidebarOf();
     const current = within(sidebar).getByRole("link", { name: "Memberships" });
     expect(current).toHaveAttribute("aria-current", "page");
@@ -108,14 +108,14 @@ describe("which groups are open", () => {
   });
 
   it("opens the first plugin as a starting point only: not when the page you are on belongs to another group", async () => {
-    const first = renderApp({ api: asSuperuser(), entries: ["/staff/app/"] });
+    const first = renderApp({ api: asSuperuser(), entries: ["/staff/"] });
     let sidebar = await sidebarOf();
     expect(within(sidebar).getByRole("button", { name: group("Club", 3) })).toHaveAttribute("aria-expanded", "true");
     first.unmount();
     window.localStorage.clear();
 
     // A Views page: the Reports group holds it, so Club stays shut instead of staying open on every page.
-    renderApp({ api: asSuperuser(), entries: ["/staff/app/views/reports/sales"] });
+    renderApp({ api: asSuperuser(), entries: ["/staff/views/reports/sales"] });
     await waitFor(() => expect(document.querySelector('[data-slot="sidebar"]')).not.toBeNull());
     sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar"]')!;
     await within(sidebar).findByRole("link", { name: "Sales report" });
@@ -125,7 +125,7 @@ describe("which groups are open", () => {
 
   it("always opens the group that holds the page you are on, whatever was remembered", async () => {
     window.localStorage.setItem("umbral.admin.sidebar.v1", JSON.stringify({ "plugin:auth": false }));
-    renderApp({ api: asSuperuser(), entries: ["/staff/app/models/user"] });
+    renderApp({ api: asSuperuser(), entries: ["/staff/models/user"] });
     const sidebar = await waitFor(() => {
       const found = document.querySelector<HTMLElement>('[data-slot="sidebar"]');
       expect(found).not.toBeNull();

@@ -48,16 +48,16 @@ describe("previewing a record", () => {
   const withPublish = () => recordDoc({ row_actions: ["view", "edit", "delete", "publish"] });
 
   it("opens from a link, shows every value the way its field draws it, and every relation is a link", async () => {
-    renderApp({ api: recordServer(), entries: ["/staff/app/models/post?record=1"] });
+    renderApp({ api: recordServer(), entries: ["/staff/models/post?record=1"] });
     const dialog = await sheet();
 
     expect(await within(dialog).findByRole("heading", { name: "Hello world" })).toBeInTheDocument();
     expect(within(dialog).getByText("1,200")).toBeInTheDocument();
     expect(within(dialog).getByText("Published")).toBeInTheDocument();
-    expect(within(dialog).getByRole("link", { name: "Ada" })).toHaveAttribute("href", "/staff/app/models/authors?record=7");
+    expect(within(dialog).getByRole("link", { name: "Ada" })).toHaveAttribute("href", "/staff/models/authors?record=7");
     // A reverse relation opens that model's list filtered to this record, with how many there are.
     const related = within(dialog).getByRole("link", { name: /Comments/ });
-    expect(related).toHaveAttribute("href", "/staff/app/models/comment?filter_post%5B%5D=1");
+    expect(related).toHaveAttribute("href", "/staff/models/comment?filter_post%5B%5D=1");
     expect(related).toHaveTextContent("2");
   });
 
@@ -68,7 +68,7 @@ describe("previewing a record", () => {
         { table: "api_token", field: "post", label: "API tokens", count: 1 },
       ],
     });
-    renderApp({ api: recordServer({ doc }), entries: ["/staff/app/models/post?record=1"] });
+    renderApp({ api: recordServer({ doc }), entries: ["/staff/models/post?record=1"] });
     const dialog = await sheet();
     // The model's label, read as a sentence: its first letter goes down, an acronym is left alone (toLowerCase() made it "api tokens").
     expect(await within(dialog).findByRole("link", { name: /Coupon products/ })).toHaveTextContent("View coupon products for this post");
@@ -76,7 +76,7 @@ describe("previewing a record", () => {
   });
 
   it("opening a row in the list puts the record in the URL, and closing it leaves the list as it was", async () => {
-    const { router } = renderApp({ api: recordServer(), entries: ["/staff/app/models/post?search=hello"] });
+    const { router } = renderApp({ api: recordServer(), entries: ["/staff/models/post?search=hello"] });
     await userEvent.click(await screen.findByRole("link", { name: "Hello world" }));
     await sheet();
     const opened = new URLSearchParams(router.state.location.search);
@@ -91,7 +91,7 @@ describe("previewing a record", () => {
     // While the sheet is open the list behind it is aria-hidden, so it is looked up by its address, not by its accessible name.
     const rowLink = () => document.querySelector<HTMLAnchorElement>('a[href$="?record=1"]')!;
     const open = async () => {
-      const view = renderApp({ api: recordServer(), entries: ["/staff/app/models/post"] });
+      const view = renderApp({ api: recordServer(), entries: ["/staff/models/post"] });
       await userEvent.click(await screen.findByRole("link", { name: "Hello world" }));
       await sheet();
       return view;
@@ -137,7 +137,7 @@ describe("previewing a record", () => {
     it("a record opened from a link on another screen has no row that opened it: focus goes to the record's own row on the list behind", async () => {
       // Designer, 2026-12-24: the actor's name in the audit list opens the user's sheet; on close focus fell to <body>. There is no opener to
       // return to (it was on another screen), so the page the sheet was over takes it: the row for the same record.
-      renderApp({ api: recordServer(), entries: ["/staff/app/models/post?record=1"] });
+      renderApp({ api: recordServer(), entries: ["/staff/models/post?record=1"] });
       await sheet();
       await userEvent.keyboard("{Escape}");
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -148,7 +148,7 @@ describe("previewing a record", () => {
       const api = recordServer();
       api.handlers["GET /staff/api/models/post/99"] = () => json(200, recordDoc({ label: "Far away", record: { id: 99, title: "Far away", status: "draft", views: 0, author: null, published_at: null } }));
       api.handlers["GET /staff/api/models/post/99/history"] = () => json(200, { table: "post", id: "99", entries: [], page: { page: 1, page_size: 5, total: 0, total_pages: 1 } });
-      renderApp({ api, entries: ["/staff/app/models/post?record=99"] });
+      renderApp({ api, entries: ["/staff/models/post?record=99"] });
       await sheet();
       await userEvent.keyboard("{Escape}");
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -157,7 +157,7 @@ describe("previewing a record", () => {
   });
 
   it("'e' switches to editing, and does nothing while you are typing", async () => {
-    const { router } = renderApp({ api: recordServer(), entries: ["/staff/app/models/post?record=1"] });
+    const { router } = renderApp({ api: recordServer(), entries: ["/staff/models/post?record=1"] });
     await within(await sheet()).findByRole("heading", { name: "Hello world" });
     await userEvent.keyboard("e");
     await waitFor(() => expect(router.state.location.search).toBe("?record=1&mode=edit"));
@@ -168,7 +168,7 @@ describe("previewing a record", () => {
 
   it("a viewer who cannot change the record is offered no Edit", async () => {
     const doc = recordDoc({ perms: { view: true, add: false, change: false, delete: false }, row_actions: ["view"] });
-    const { router } = renderApp({ api: recordServer({ doc }), entries: ["/staff/app/models/post?record=1"] });
+    const { router } = renderApp({ api: recordServer({ doc }), entries: ["/staff/models/post?record=1"] });
     const dialog = await sheet();
     await within(dialog).findByRole("heading", { name: "Hello world" });
     expect(within(dialog).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
@@ -179,11 +179,11 @@ describe("previewing a record", () => {
   it("says so when the record does not exist, and when you may not see it", async () => {
     const missing = recordServer();
     missing.handlers[`GET ${DOC}`] = () => envelope(404, "not_found", "No such post.");
-    const first = renderApp({ api: missing, entries: ["/staff/app/models/post?record=1"] });
+    const first = renderApp({ api: missing, entries: ["/staff/models/post?record=1"] });
     const gone = within(await sheet());
     expect(await gone.findByText("This post doesn't exist")).toBeInTheDocument();
     expect(gone.getByText("It may have been deleted, or the link is wrong.")).toBeInTheDocument();
-    expect(gone.getByRole("link", { name: "Back to posts" })).toHaveAttribute("href", "/staff/app/models/post");
+    expect(gone.getByRole("link", { name: "Back to posts" })).toHaveAttribute("href", "/staff/models/post");
     // The audit log is offered only to someone who may read it, and it opens on this record.
     expect(gone.queryByRole("link", { name: "Search the audit log" })).not.toBeInTheDocument();
     first.unmount();
@@ -191,29 +191,29 @@ describe("previewing a record", () => {
     const audited = recordServer({ schema: modelSchema({ label_singular: "Post", audited: true }) });
     audited.handlers[`GET ${DOC}`] = () => envelope(404, "not_found", "No such post.");
     audited.handlers["GET /staff/api/bootstrap"] = () => json(200, bootstrapPayload({ capabilities: { audit_log: true, system: false } }));
-    renderApp({ api: audited, entries: ["/staff/app/models/post?record=1"] });
-    expect(await within(await sheet()).findByRole("link", { name: "Search the audit log" })).toHaveAttribute("href", "/staff/app/system/audit?model=post&row=1");
+    renderApp({ api: audited, entries: ["/staff/models/post?record=1"] });
+    expect(await within(await sheet()).findByRole("link", { name: "Search the audit log" })).toHaveAttribute("href", "/staff/system/audit?model=post&row=1");
     cleanup();
 
     // A model that is not audited has nothing in the audit store to search: no link, even for someone who may read it.
     const unaudited = recordServer();
     unaudited.handlers[`GET ${DOC}`] = () => envelope(404, "not_found", "No such post.");
     unaudited.handlers["GET /staff/api/bootstrap"] = () => json(200, bootstrapPayload({ capabilities: { audit_log: true, system: false } }));
-    renderApp({ api: unaudited, entries: ["/staff/app/models/post?record=1"] });
+    renderApp({ api: unaudited, entries: ["/staff/models/post?record=1"] });
     expect(await within(await sheet()).findByText("This post doesn't exist")).toBeInTheDocument();
     expect(within(await sheet()).queryByRole("link", { name: "Search the audit log" })).not.toBeInTheDocument();
     cleanup();
 
     const hidden = recordServer();
     hidden.handlers[`GET ${DOC}`] = () => envelope(403, "forbidden", "You may not view posts.");
-    renderApp({ api: hidden, entries: ["/staff/app/models/post?record=1"] });
+    renderApp({ api: hidden, entries: ["/staff/models/post?record=1"] });
     expect(await within(await sheet()).findByText("You don't have access to this")).toBeInTheDocument();
   });
 
   it("runs a custom action on the record from the Actions menu", async () => {
     const api = recordServer({ doc: withPublish() });
     api.handlers["POST /staff/api/models/post/actions/publish"] = () => json(200, { result: { kind: "toast", level: "success", message: "Published." }, matched: 1 });
-    renderApp({ api, entries: ["/staff/app/models/post?record=1"] });
+    renderApp({ api, entries: ["/staff/models/post?record=1"] });
     const dialog = await sheet();
     await userEvent.click(await within(dialog).findByRole("button", { name: /Actions/ }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Publish" }));
@@ -225,7 +225,7 @@ describe("previewing a record", () => {
 });
 
 describe("editing a record", () => {
-  const edit = ["/staff/app/models/post?record=1&mode=edit"];
+  const edit = ["/staff/models/post?record=1&mode=edit"];
 
   it("sends only the field that changed, then shows the saved record", async () => {
     const api = recordServer();
@@ -367,7 +367,7 @@ describe("creating a record", () => {
     const api = recordServer();
     api.handlers["POST /staff/api/models/post"] = () => json(201, recordDoc({ label: "Brand new", link: { id: 9, table: "post", label: "Brand new" }, record: { id: 9, title: "Brand new", status: "draft", views: 0, author: null, published_at: null } }));
     api.handlers["GET /staff/api/models/post/9"] = () => json(200, recordDoc({ label: "Brand new", record: { id: 9, title: "Brand new", status: "draft", views: 0, author: null, published_at: null } }));
-    const { router } = renderApp({ api, entries: ["/staff/app/models/post"] });
+    const { router } = renderApp({ api, entries: ["/staff/models/post"] });
 
     await userEvent.click(await screen.findByRole("button", { name: "New post" }));
     const dialog = await sheet();
@@ -387,12 +387,12 @@ describe("creating a record", () => {
 
   it("a user who may not add sees no New button, and a pasted create link says why", async () => {
     const schema = modelSchema({ label_singular: "Post", perms: { view: true, add: false, change: true, delete: true } });
-    const first = renderApp({ api: recordServer({ schema }), entries: ["/staff/app/models/post"] });
+    const first = renderApp({ api: recordServer({ schema }), entries: ["/staff/models/post"] });
     await screen.findByRole("table", { name: "Posts" });
     expect(screen.queryByRole("button", { name: "New post" })).not.toBeInTheDocument();
     first.unmount();
 
-    renderApp({ api: recordServer({ schema }), entries: ["/staff/app/models/post?mode=create"] });
+    renderApp({ api: recordServer({ schema }), entries: ["/staff/models/post?mode=create"] });
     expect(await within(await sheet()).findByText("You don't have access to this")).toBeInTheDocument();
   });
 });
@@ -401,7 +401,7 @@ describe("deleting from the form", () => {
   it("asks first, then removes the record and closes without a 'discard changes' question", async () => {
     const api = recordServer();
     api.handlers["POST /staff/api/models/post/actions/delete"] = () => json(200, { result: { kind: "toast", level: "success", message: "Deleted 1 post." }, matched: 1 });
-    const { router } = renderApp({ api, entries: ["/staff/app/models/post?record=1&mode=edit"] });
+    const { router } = renderApp({ api, entries: ["/staff/models/post?record=1&mode=edit"] });
     await userEvent.type(await screen.findByLabelText(/^Title/), " (edited)");
 
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));

@@ -14,7 +14,7 @@ use umbral::web::HeaderMap;
 
 use super::error::ApiError;
 use super::gate;
-use super::labels::is_hidden_column;
+use super::labels::is_hidden_for;
 use crate::config::AdminConfig;
 use crate::discovery::{default_list_display, find_model};
 use crate::permcheck::{Action, AdminPerms, viewer_codenames};
@@ -115,10 +115,11 @@ pub(crate) fn display_columns(meta: &ModelMeta, cfg: Option<&AdminConfig>) -> Ve
         Some(c) if !c.list_display.is_empty() => c.list_display.clone(),
         _ => default_list_display(meta),
     };
+    let password_field = cfg.and_then(|c| c.password_field.as_deref());
     cols.retain(|name| {
         meta.fields
             .iter()
-            .any(|c| &c.name == name && !is_hidden_column(c))
+            .any(|c| &c.name == name && !is_hidden_for(c, password_field))
     });
     cols
 }

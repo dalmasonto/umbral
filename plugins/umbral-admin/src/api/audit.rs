@@ -504,6 +504,8 @@ pub(crate) async fn detail(
 struct Context {
     model_labels: HashMap<String, String>,
     metas: HashMap<String, ModelMeta>,
+    /// `table -> password_field` for models that declare `AdminModel::password_field(..)`.
+    password_fields: HashMap<String, String>,
     /// `table -> (pk -> label)` for the records that still exist. `None` for a
     /// table whose lookup failed (existence is then reported as unknown, never
     /// guessed), and no entry for a model that no longer exists.
@@ -594,9 +596,18 @@ impl Context {
             })
             .collect();
 
+        let password_fields: HashMap<String, String> = metas
+            .keys()
+            .filter_map(|table| {
+                let pw = state.config_for(table)?.password_field.as_ref()?;
+                Some((table.clone(), pw.clone()))
+            })
+            .collect();
+
         Self {
             model_labels,
             metas,
+            password_fields,
             records,
             actors,
             source_labels,
@@ -625,7 +636,11 @@ fn shape(row: &Map<String, Value>, ctx: &Context, with_changes: bool) -> Value {
         erased,
         after_unavailable,
         changes,
-    } = parse_changes(row.get("changes"), ctx.metas.get(&table));
+    } = parse_changes_for(
+        row.get("changes"),
+        ctx.metas.get(&table),
+        ctx.password_fields.get(&table).map(String::as_str),
+    );
 
     let actor = text_opt(row, "actor").map(|id| {
         let user_table = <umbral_auth::AuthUser as Model>::TABLE;
@@ -748,14 +763,14 @@ fn change_label(meta: Option<&ModelMeta>, field: &str) -> String {
 /// event: a secret recorded in plaintext by an older version, or a field that
 /// has since become `audit = "redact"`, must stay off the wire. Fails closed:
 /// no model, or a field the model does not have, is withheld.
-fn withheld(meta: Option<&ModelMeta>, field: &str) -> bool {
+fn withheld(meta: Option<&ModelMeta>, field: &str, password_field: Option<&str>) -> bool {
     let Some(meta) = meta else {
         return true;
     };
     let Some(column) = meta.fields.iter().find(|c| c.name == field) else {
         return true;
     };
-    labels::is_hidden_column(column)
+    labels::is_hidden_for(column, password_field)
         || meta.audit_redact_fields.iter().any(|f| f == field)
         || meta.audit_skip_fields.iter().any(|f| f == field)
 }
@@ -799,7 +814,16 @@ impl Parsed {
 ///   shown field carries its `before` and NO `after`, whatever its stored `to`
 ///   says. The writer stores the literal `"unavailable"` there; a client must not
 ///   be told that is the new value, nor that the field became empty.
+#[cfg(test)]
 fn parse_changes(raw: Option<&Value>, meta: Option<&ModelMeta>) -> Parsed {
+    parse_changes_for(raw, meta, None)
+}
+
+fn parse_changes_for(
+    raw: Option<&Value>,
+    meta: Option<&ModelMeta>,
+    password_field: Option<&str>,
+) -> Parsed {
     let parsed: Value = match raw {
         Some(Value::String(stored)) => match serde_json::from_str(stored) {
             Ok(value) => value,
@@ -830,7 +854,7 @@ fn parse_changes(raw: Option<&Value>, meta: Option<&ModelMeta>) -> Parsed {
                 .as_object()
                 .filter(|o| o.contains_key("from") || o.contains_key("to"));
             match recorded {
-                Some(values) if !withheld(meta, field) => Change::Shown {
+                Some(values) if !withheld(meta, field, password_field) => Change::Shown {
                     field: field.clone(),
                     label: change_label(meta, field),
                     before: values.get("from").cloned().unwrap_or(Value::Null),
@@ -1390,6 +1414,7 @@ mod tests {
         let ctx = Context {
             model_labels: HashMap::new(),
             metas: HashMap::new(),
+            password_fields: HashMap::new(),
             records: HashMap::new(),
             actors: HashMap::new(),
             source_labels: HashMap::new(),

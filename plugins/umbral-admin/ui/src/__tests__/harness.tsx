@@ -11,7 +11,7 @@ import type { Bootstrap } from "@/lib/bootstrap";
 import type { BootstrapPayload, FieldKind, ListResponse, ModelPerms, ModelSchema, NavPayload, Prefs, RecordDoc, SchemaField } from "@/lib/api-types";
 
 /** A deployment whose admin is mounted at `/staff`, so nothing can pass by hard-coding `/admin`. */
-export const PAGE: Bootstrap = { adminBase: "/staff", appBase: "/staff/app", apiBase: "/staff/api" };
+export const PAGE: Bootstrap = { adminBase: "/staff", appBase: "/staff", apiBase: "/staff/api" };
 
 type Handler = (request: Request) => Response | Promise<Response>;
 
@@ -73,13 +73,15 @@ export function superuserBootstrap(overrides: Partial<BootstrapPayload> = {}): B
 
 export function renderApp({
   api,
-  entries = ["/staff/app/"],
+  entries = ["/staff/"],
+  page = PAGE,
 }: {
   api: ReturnType<typeof mockApi>;
   entries?: string[];
+  page?: Bootstrap;
 }) {
-  const services = createServices(PAGE, { fetch: api.fetchImpl, retry: false });
-  const router = createMemoryRouter(routes, { initialEntries: entries, basename: "/staff/app" });
+  const services = createServices(page, { fetch: api.fetchImpl, retry: false });
+  const router = createMemoryRouter(routes, { initialEntries: entries, basename: page.appBase || "/" });
   const view = render(
     <AppProviders services={services}>
       <RouterProvider router={router} />

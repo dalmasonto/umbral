@@ -32,7 +32,7 @@ beforeEach(() => window.localStorage.clear());
 
 describe("the Owner of a media file", () => {
   it("reads 'User 1' in the list and 'No owner', muted, for a file nobody owns", async () => {
-    renderApp({ api: server("media_file"), entries: ["/staff/app/models/media_file"] });
+    renderApp({ api: server("media_file"), entries: ["/staff/models/media_file"] });
     const table = await screen.findByRole("table", { name: "Files" });
     const first = within(within(table).getByRole("row", { name: /a\.png/ }));
     expect(first.getByText("User 1")).toBeInTheDocument();
@@ -42,14 +42,14 @@ describe("the Owner of a media file", () => {
   });
 
   it("reads the same on the sheet", async () => {
-    renderApp({ api: server("media_file"), entries: ["/staff/app/models/media_file?record=1"] });
+    renderApp({ api: server("media_file"), entries: ["/staff/models/media_file?record=1"] });
     const sheet = within(await screen.findByRole("dialog"));
     const owner = (await sheet.findByText("Owner")).nextElementSibling!;
     expect(owner).toHaveTextContent("User 1");
   });
 
   it("control: another table with a column called owner is drawn as it is", async () => {
-    renderApp({ api: server("note"), entries: ["/staff/app/models/note"] });
+    renderApp({ api: server("note"), entries: ["/staff/models/note"] });
     const table = await screen.findByRole("table", { name: "Files" });
     const first = within(within(table).getByRole("row", { name: /a\.png/ }));
     expect(first.queryByText("User 1")).not.toBeInTheDocument();

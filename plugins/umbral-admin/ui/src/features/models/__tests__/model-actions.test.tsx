@@ -56,7 +56,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("the row menu", () => {
   it("offers exactly what the server listed for that row, destructive last", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server(), entries: ["/staff/models/post"] });
     await table();
 
     await openMenu("Hello world");
@@ -70,7 +70,7 @@ describe("the row menu", () => {
 
   it("Open and Edit put the record in the URL and run nothing on the server", async () => {
     const api = server();
-    const { router } = renderApp({ api, entries: ["/staff/app/models/post"] });
+    const { router } = renderApp({ api, entries: ["/staff/models/post"] });
     await table();
 
     await openMenu("Hello world");
@@ -81,7 +81,7 @@ describe("the row menu", () => {
 
   it("runs an action that needs no question straight away, with the CSRF token, then refreshes the list", async () => {
     const api = server({ [ARCHIVE]: () => toastResult("Archived 1 post.") });
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await table();
     const before = listRequests(api).length;
 
@@ -99,7 +99,7 @@ describe("the row menu", () => {
 describe("asking first", () => {
   it("a destructive action asks, and Cancel runs nothing", async () => {
     const api = server({ [DELETE]: () => toastResult("Deleted.") });
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await table();
 
     await openMenu("Hello world");
@@ -123,7 +123,7 @@ describe("asking first", () => {
       modelSchema({ actions: [...ACTIONS, purge] }),
     );
     api.handlers["POST /staff/api/models/post/actions/purge"] = () => toastResult("Purged.");
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await table();
 
     await openMenu("Hello world");
@@ -141,7 +141,7 @@ describe("asking first", () => {
   it("an action that brought its own question keeps it, and still says how many it touches", async () => {
     const api = server({ [ARCHIVE]: () => toastResult("Archived.") });
     api.handlers["GET /staff/api/models/post/schema"] = () => json(200, modelSchema({ actions: [action("archive", { confirm: "Archive this post for everyone?", requires_confirm: true })] }));
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await table();
     await openMenu("Hello world");
     await userEvent.click(await screen.findByRole("menuitem", { name: "Archive" }));
@@ -155,7 +155,7 @@ describe("asking first", () => {
       () => json(200, listPayload({ row_actions: { "1": ["view", "edit", "delete"], "2": ["view"] }, soft_delete: true })),
       modelSchema({ actions: ACTIONS, soft_delete: true }),
     );
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await screen.findByRole("table", { name: "Posts" });
     await openMenu("Hello world");
     await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
@@ -167,7 +167,7 @@ describe("asking first", () => {
 
   it("confirming runs it", async () => {
     const api = server({ [DELETE]: () => toastResult("Deleted 1 post.") });
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await table();
 
     await openMenu("Hello world");
@@ -182,7 +182,7 @@ describe("asking first", () => {
     const api = server({ [ARCHIVE]: () => toastResult("Archived.") });
     api.handlers["GET /staff/api/models/post/schema"] = () =>
       json(200, modelSchema({ actions: ACTIONS.map((a) => (a.key === "archive" ? { ...a, confirm: "Archive this post and hide it from readers?" } : a)) }));
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await table();
 
     await openMenu("Hello world");
@@ -198,7 +198,7 @@ describe("closing a confirmation gives the focus back (FC1)", () => {
   };
 
   it("from the bulk bar: Cancel, and Escape, put the focus back on the button that asked", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server(), entries: ["/staff/models/post"] });
     await table();
     await userEvent.click(screen.getByRole("checkbox", { name: "Select Hello world" }));
     const bar = await screen.findByRole("toolbar");
@@ -219,7 +219,7 @@ describe("closing a confirmation gives the focus back (FC1)", () => {
   });
 
   it("from a row's menu: the focus goes back to that row's \"Actions for\" button, not to the menu item that is gone", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server(), entries: ["/staff/models/post"] });
     await table();
     await openMenu("Hello world");
     await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
@@ -238,7 +238,7 @@ describe("tick boxes are drawn only when something can be done to several rows (
     );
 
   it("a list whose only action is for one row has no tick boxes, in the table or in the cards, and its rows still open", async () => {
-    renderApp({ api: readOnly(), entries: ["/staff/app/models/post"] });
+    renderApp({ api: readOnly(), entries: ["/staff/models/post"] });
     const table = await screen.findByRole("table", { name: "Posts" });
     expect(within(table).queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
@@ -249,7 +249,7 @@ describe("tick boxes are drawn only when something can be done to several rows (
   it("the same on a phone, where each row is a card", async () => {
     const restore = setNarrowViewport();
     try {
-      renderApp({ api: readOnly(), entries: ["/staff/app/models/post"] });
+      renderApp({ api: readOnly(), entries: ["/staff/models/post"] });
       const cards = await screen.findByRole("list", { name: "Posts" });
       expect(within(cards).getAllByRole("listitem").length).toBeGreaterThan(0);
       expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
@@ -261,7 +261,7 @@ describe("tick boxes are drawn only when something can be done to several rows (
   it("control: one action that applies to several rows brings the tick boxes back, in both layouts", async () => {
     const withExport = () =>
       postServer(() => json(200, listPayload({ row_actions: { "1": ["view"], "2": ["view"] } })), modelSchema({ actions: [action("view", { scope: "row", builtin: true }), action("export", { scope: "bulk" })] }));
-    const wide = renderApp({ api: withExport(), entries: ["/staff/app/models/post"] });
+    const wide = renderApp({ api: withExport(), entries: ["/staff/models/post"] });
     const table = await screen.findByRole("table", { name: "Posts" });
     expect(within(table).getByRole("checkbox", { name: "Select all rows on this page" })).toBeInTheDocument();
     expect(within(table).getByRole("checkbox", { name: "Select Hello world" })).toBeInTheDocument();
@@ -269,7 +269,7 @@ describe("tick boxes are drawn only when something can be done to several rows (
 
     const restore = setNarrowViewport();
     try {
-      renderApp({ api: withExport(), entries: ["/staff/app/models/post"] });
+      renderApp({ api: withExport(), entries: ["/staff/models/post"] });
       await screen.findByRole("list", { name: "Posts" });
       expect(screen.getByRole("checkbox", { name: "Select Hello world" })).toBeInTheDocument();
     } finally {
@@ -280,7 +280,7 @@ describe("tick boxes are drawn only when something can be done to several rows (
 
 describe("the bulk bar", () => {
   it("appears with the count when rows are ticked, offers the bulk actions, and clears when they are not", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server(), entries: ["/staff/models/post"] });
     await table();
     expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
 
@@ -298,7 +298,7 @@ describe("the bulk bar", () => {
 
   it("runs an action over the ticked rows, then clears the selection", async () => {
     const api = server({ [ARCHIVE]: () => toastResult("Archived 2 posts.", 2) });
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await table();
 
     await userEvent.click(screen.getByRole("checkbox", { name: "Select Hello world" }));
@@ -312,7 +312,7 @@ describe("the bulk bar", () => {
 
   it("'all that match' is sent as the filters it was made under, not as a list of ids", async () => {
     const api = server({ [ARCHIVE]: () => toastResult("Archived 2,814 posts.", 2814) }, 2814);
-    renderApp({ api, entries: ["/staff/app/models/post?search=hello&filter_status=draft"] });
+    renderApp({ api, entries: ["/staff/models/post?search=hello&filter_status=draft"] });
     await table();
 
     await userEvent.click(screen.getByRole("checkbox", { name: "Select all rows on this page" }));
@@ -328,7 +328,7 @@ describe("the bulk bar", () => {
   });
 
   it("one ticked row is named in the question about it, as the row's own menu names it; two rows are counted (DL1)", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server(), entries: ["/staff/models/post"] });
     await table();
     await userEvent.click(screen.getByRole("checkbox", { name: "Select Hello world" }));
     await userEvent.click(within(await screen.findByRole("toolbar")).getByRole("button", { name: "Delete" }));
@@ -341,7 +341,7 @@ describe("the bulk bar", () => {
   });
 
   it("a destructive action over everything that matches says so, with the size of it", async () => {
-    renderApp({ api: server({}, 2814), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server({}, 2814), entries: ["/staff/models/post"] });
     await table();
     await userEvent.click(screen.getByRole("checkbox", { name: "Select all rows on this page" }));
     await userEvent.click(await screen.findByRole("button", { name: "Select all 2,814 that match" }));
@@ -365,7 +365,7 @@ describe("what an action answers", () => {
       [EXPORT]: () =>
         new Response("id,title\n1,Hello\n", { status: 200, headers: { "Content-Type": "text/csv", "Content-Disposition": 'attachment; filename="posts.csv"' } }),
     });
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await table();
 
     await userEvent.click(screen.getByRole("checkbox", { name: "Select all rows on this page" }));
@@ -378,12 +378,12 @@ describe("what an action answers", () => {
 
   it("open_record opens that record's Sheet, on its own model's list", async () => {
     const api = server({ [ARCHIVE]: () => json(200, { result: { kind: "open_record", table: "invoice", id: "0f8fad5b" }, matched: 1 }) });
-    const { router } = renderApp({ api, entries: ["/staff/app/models/post"] });
+    const { router } = renderApp({ api, entries: ["/staff/models/post"] });
     await table();
 
     await openMenu("Hello world");
     await userEvent.click(await screen.findByRole("menuitem", { name: "Archive" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app/models/invoice"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/models/invoice"));
     expect(router.state.location.search).toBe("?record=0f8fad5b");
   });
 
@@ -392,7 +392,7 @@ describe("what an action answers", () => {
       [ARCHIVE]: () =>
         envelope(422, "validation_failed", "Please fix the errors below.", { non_field: ["More than 10,000 rows match; narrow the filter."] }),
     }, 20_000);
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await table();
 
     await userEvent.click(screen.getByRole("checkbox", { name: "Select all rows on this page" }));
@@ -404,7 +404,7 @@ describe("what an action answers", () => {
 
   it("a refused action says it was refused", async () => {
     const api = server({ [ARCHIVE]: () => envelope(403, "forbidden", "You may not archive posts.") });
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await table();
     await openMenu("Hello world");
     await userEvent.click(await screen.findByRole("menuitem", { name: "Archive" }));
@@ -415,11 +415,11 @@ describe("what an action answers", () => {
 describe("the pencil", () => {
   it("is one click to edit a row, and only on rows the server says may be edited", async () => {
     const api = postServer(() => json(200, listPayload({ row_actions: { "1": ["view", "edit"], "2": ["view"] } })), modelSchema({ actions: ACTIONS }));
-    const { router } = renderApp({ api, entries: ["/staff/app/models/post"] });
+    const { router } = renderApp({ api, entries: ["/staff/models/post"] });
     await table();
 
     const pencil = screen.getByRole("link", { name: "Edit Hello world" });
-    expect(pencil).toHaveAttribute("href", "/staff/app/models/post?record=1&mode=edit");
+    expect(pencil).toHaveAttribute("href", "/staff/models/post?record=1&mode=edit");
     expect(screen.queryByRole("link", { name: "Edit Second post" })).not.toBeInTheDocument();
     await userEvent.click(pencil);
     await waitFor(() => expect(router.state.location.search).toBe("?record=1&mode=edit"));
@@ -429,7 +429,7 @@ describe("the pencil", () => {
 describe("a refused confirmation", () => {
   it("keeps the dialog open with the server's reason, and removes nothing; Cancel closes it", async () => {
     const api = server({ [DELETE]: () => envelope(409, "conflict", "This post is referenced by 3 comments.") });
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await table();
 
     await openMenu("Hello world");
@@ -448,7 +448,7 @@ describe("a refused confirmation", () => {
 
   it("closes by itself when the action succeeds", async () => {
     const api = server({ [DELETE]: () => toastResult("Deleted 1 post.") });
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
     await table();
     await openMenu("Hello world");
     await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));

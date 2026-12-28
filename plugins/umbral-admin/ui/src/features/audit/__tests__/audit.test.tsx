@@ -56,21 +56,21 @@ function server(rows: AuditRow[] = [row()], entries: Record<string, AuditEntry |
   }
   return api;
 }
-const open = ["/staff/app/system/audit"];
+const open = ["/staff/system/audit"];
 const auditRequests = (api: ReturnType<typeof server>) => api.requests.filter((r) => new URL(r.url).pathname === "/staff/api/audit").map((r) => new URL(r.url).searchParams);
 
 beforeEach(() => window.localStorage.clear());
 
 describe("the System group", () => {
   const viewing = (capabilities: { audit_log: boolean; system: boolean }) =>
-    renderApp({ api: signedInServer({ "GET /staff/api/bootstrap": () => json(200, bootstrapPayload({ capabilities })) }), entries: ["/staff/app/"] });
+    renderApp({ api: signedInServer({ "GET /staff/api/bootstrap": () => json(200, bootstrapPayload({ capabilities })) }), entries: ["/staff/"] });
   // The group is a heading button: its title, then how many screens it holds (jsdom may join the two without a space).
   const systemGroup = (count: number) => screen.getByRole("button", { name: new RegExp(`^System\\s?${count}$`) });
   const systemLinks = () => ["Audit log", "Schema", "Database views", "Databases", "Plugins"].filter((name) => screen.queryByRole("link", { name }));
 
   it("lists every System screen for someone who may open them all", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/"] });
-    expect(await screen.findByRole("link", { name: "Audit log" })).toHaveAttribute("href", "/staff/app/system/audit");
+    renderApp({ api: server(), entries: ["/staff/"] });
+    expect(await screen.findByRole("link", { name: "Audit log" })).toHaveAttribute("href", "/staff/system/audit");
     expect(systemGroup(5)).toHaveAttribute("aria-expanded", "true");
     expect(systemLinks()).toEqual(["Audit log", "Schema", "Database views", "Databases", "Plugins"]);
   });
@@ -126,9 +126,9 @@ describe("an entry that points at an audit table", () => {
     const table = await screen.findByRole("table", { name: "Audit log" });
 
     const trail = within(table).getByRole("row", { name: /delete Audit log/ });
-    expect(within(trail).getByRole("link", { name: "Audit log" })).toHaveAttribute("href", "/staff/app/system/audit");
+    expect(within(trail).getByRole("link", { name: "Audit log" })).toHaveAttribute("href", "/staff/system/audit");
     // The row of the audit trail that was changed is an entry of the log.
-    expect(within(trail).getByRole("link", { name: "update Memberships" })).toHaveAttribute("href", "/staff/app/system/audit?entry=41");
+    expect(within(trail).getByRole("link", { name: "update Memberships" })).toHaveAttribute("href", "/staff/system/audit?entry=41");
 
     const admin = within(table).getByRole("row", { name: /Admin history/ });
     expect(within(admin).getByText("Admin history")).toBeInTheDocument();
@@ -149,9 +149,9 @@ describe("the audit list", () => {
     const table = await screen.findByRole("table", { name: "Audit log" });
 
     const first = within(table).getByRole("row", { name: /update Memberships MBR-01042/ });
-    expect(within(first).getByRole("link", { name: "Dalmas Ogembo" })).toHaveAttribute("href", "/staff/app/models/auth_user?record=3");
-    expect(within(first).getByRole("link", { name: "Memberships" })).toHaveAttribute("href", "/staff/app/models/membership");
-    expect(within(first).getByRole("link", { name: "MBR-01042" })).toHaveAttribute("href", "/staff/app/models/membership?record=1042");
+    expect(within(first).getByRole("link", { name: "Dalmas Ogembo" })).toHaveAttribute("href", "/staff/models/auth_user?record=3");
+    expect(within(first).getByRole("link", { name: "Memberships" })).toHaveAttribute("href", "/staff/models/membership");
+    expect(within(first).getByRole("link", { name: "MBR-01042" })).toHaveAttribute("href", "/staff/models/membership?record=1042");
     expect(within(first).getByText("update")).toBeInTheDocument();
 
     const deleted = within(table).getByRole("row", { name: /delete Invites/ });
@@ -175,7 +175,7 @@ describe("the audit list", () => {
     expect(first.getByText("Each person's own settings, saved as they use the admin.")).toBeInTheDocument();
     list.unmount();
 
-    renderApp({ api: api(), entries: ["/staff/app/system/audit?entry=1"] });
+    renderApp({ api: api(), entries: ["/staff/system/audit?entry=1"] });
     const sheet = within(await screen.findByRole("dialog"));
     expect(await sheet.findByText("Each person's own settings, saved as they use the admin.")).toBeInTheDocument();
     expect(sheet.queryByRole("link", { name: "User preferences" })).not.toBeInTheDocument();
@@ -210,7 +210,7 @@ describe("the audit list", () => {
 
   it("filters come from the URL, are sent to the server, shown as chips, and removed one at a time or all at once", async () => {
     const api = server([row()]);
-    const { router } = renderApp({ api, entries: ["/staff/app/system/audit?model=membership&row=1042"] });
+    const { router } = renderApp({ api, entries: ["/staff/system/audit?model=membership&row=1042"] });
     await screen.findByRole("table", { name: "Audit log" });
     const sent = auditRequests(api)[0]!;
     expect([sent.get("model"), sent.get("row"), sent.get("page_size")]).toEqual(["membership", "1042", "25"]);
@@ -223,7 +223,7 @@ describe("the audit list", () => {
   });
 
   it("no matches under a filter offers to clear it", async () => {
-    renderApp({ api: server([]), entries: ["/staff/app/system/audit?actor=99"] });
+    renderApp({ api: server([]), entries: ["/staff/system/audit?actor=99"] });
     expect(await screen.findByText("No entries match")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
   });
@@ -283,7 +283,7 @@ describe("one entry", () => {
 
     it("marks a record that no longer exists as Deleted, struck through and not a link, and offers no Open record", async () => {
       const gone = entry({ record: { table: "membership", id: 1042, label: "MBR-01042", exists: false } });
-      renderApp({ api: server([row()], { "1": gone }), entries: ["/staff/app/system/audit?entry=1"] });
+      renderApp({ api: server([row()], { "1": gone }), entries: ["/staff/system/audit?entry=1"] });
       const dialog = await screen.findByRole("dialog");
       const name = await within(dialog).findByText("MBR-01042");
 
@@ -295,7 +295,7 @@ describe("one entry", () => {
 
     it("a record with no name left shows its id, struck through, with Deleted beside it", async () => {
       const gone = entry({ record: { table: "membership", id: 99, label: null, exists: false } });
-      renderApp({ api: server([row()], { "1": gone }), entries: ["/staff/app/system/audit?entry=1"] });
+      renderApp({ api: server([row()], { "1": gone }), entries: ["/staff/system/audit?entry=1"] });
       const dialog = await screen.findByRole("dialog");
 
       expect(await within(dialog).findByText("#99")).toHaveClass("line-through");
@@ -348,13 +348,13 @@ describe("one entry", () => {
 
   it("an erased entry says its values were erased, and an entry with no fields says so", async () => {
     const erased = server([row()], { "1": entry({ erased: true, changes: [] }) });
-    const first = renderApp({ api: erased, entries: ["/staff/app/system/audit?entry=1"] });
+    const first = renderApp({ api: erased, entries: ["/staff/system/audit?entry=1"] });
     expect(await screen.findByText("The values of this entry were erased for privacy.")).toBeInTheDocument();
     // One sentence and no table: the fields and their values are gone.
     expect(screen.queryByRole("table", { name: "" })).not.toBeInTheDocument();
     first.unmount();
 
-    renderApp({ api: server([row()], { "1": entry({ changes: [], fields: [] }) }), entries: ["/staff/app/system/audit?entry=1"] });
+    renderApp({ api: server([row()], { "1": entry({ changes: [], fields: [] }) }), entries: ["/staff/system/audit?entry=1"] });
     expect(await screen.findByText("What changed was not recorded.")).toBeInTheDocument();
     // The header says the same thing in two words, and no empty table is drawn under it.
     expect(screen.getByText("Not recorded", { selector: "span.text-sm" })).toBeInTheDocument();
@@ -362,7 +362,7 @@ describe("one entry", () => {
   });
 
   describe("the change table follows the kind of entry (AU5 to AU8)", () => {
-    const at = ["/staff/app/system/audit?entry=1"];
+    const at = ["/staff/system/audit?entry=1"];
     const headers = () => within(screen.getByRole("table", { name: "" })).getAllByRole("columnheader").map((th) => th.textContent);
     const created = (changes: AuditEntry["changes"]) => entry({ action: "create", fields: changes.map((c) => c.field), changes });
     const deleted = (changes: AuditEntry["changes"]) => entry({ action: "delete", record: { table: "membership", id: 1042, label: "MBR-01042", exists: false }, fields: changes.map((c) => c.field), changes });
@@ -454,7 +454,7 @@ describe("one entry", () => {
       renderApp({ api, entries: at });
 
       const named = await screen.findByRole("link", { name: "Amina Wanjiru" });
-      expect(named).toHaveAttribute("href", "/staff/app/models/auth_user?record=8");
+      expect(named).toHaveAttribute("href", "/staff/models/auth_user?record=8");
       expect(named).toHaveAttribute("title", "8");
       const gone = await screen.findByText("3");
       expect(gone.closest("a")).toBeNull();
@@ -464,7 +464,7 @@ describe("one entry", () => {
 
   describe("whose new values were not recorded", () => {
     const unrecorded = (over: Partial<AuditEntry> = {}) => entry({ after_unavailable: true, changes: [{ field: "tier", label: labelOf("tier"), before: "Pro" }, { field: "seats", label: labelOf("seats"), before: 10 }, { field: "api_token", label: labelOf("api_token"), redacted: true }], ...over });
-    const open1 = ["/staff/app/system/audit?entry=1"];
+    const open1 = ["/staff/system/audit?entry=1"];
 
     it("says so once above the changes, and each change keeps its before with 'Not recorded' in place of the after", async () => {
       renderApp({ api: server([row({ after_unavailable: true })], { "1": unrecorded() }), entries: open1 });
@@ -525,21 +525,21 @@ describe("one entry", () => {
   });
 
   it("links to the record, and to every change to that record; a deleted record offers only the history", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/system/audit?entry=1"] });
-    expect(await screen.findByRole("link", { name: /Open record/ })).toHaveAttribute("href", "/staff/app/models/membership?record=1042");
-    expect(screen.getByRole("link", { name: /All changes to this record/ })).toHaveAttribute("href", "/staff/app/system/audit?model=membership&row=1042");
+    renderApp({ api: server(), entries: ["/staff/system/audit?entry=1"] });
+    expect(await screen.findByRole("link", { name: /Open record/ })).toHaveAttribute("href", "/staff/models/membership?record=1042");
+    expect(screen.getByRole("link", { name: /All changes to this record/ })).toHaveAttribute("href", "/staff/system/audit?model=membership&row=1042");
   });
 
   it("a deleted record cannot be opened", async () => {
     const gone = entry({ record: { table: "membership", id: 1042, label: "MBR-01042", exists: false } });
-    renderApp({ api: server([row()], { "1": gone }), entries: ["/staff/app/system/audit?entry=1"] });
+    renderApp({ api: server([row()], { "1": gone }), entries: ["/staff/system/audit?entry=1"] });
     await screen.findByText("3 fields changed");
     expect(screen.queryByRole("link", { name: /Open record/ })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: /All changes to this record/ })).toBeInTheDocument();
   });
 
   it("an entry the viewer may not see is the same not-found as a missing one", async () => {
-    renderApp({ api: server([row()], { "1": envelope(404, "not_found", "No such entry.") }), entries: ["/staff/app/system/audit?entry=1"] });
+    renderApp({ api: server([row()], { "1": envelope(404, "not_found", "No such entry.") }), entries: ["/staff/system/audit?entry=1"] });
     expect(await screen.findByText("Not found")).toBeInTheDocument();
   });
 });
@@ -579,13 +579,13 @@ describe("the date and time range", () => {
     const start = "2026-12-18T08:00:00+03:00";
     const end = "2026-12-19T20:00:00+03:00";
     const first = server();
-    const a = renderApp({ api: first, entries: [`/staff/app/system/audit?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`] });
+    const a = renderApp({ api: first, entries: [`/staff/system/audit?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`] });
     await screen.findByRole("table", { name: "Audit log" });
     expect([auditRequests(first)[0]!.get("start"), auditRequests(first)[0]!.get("end")]).toEqual([start, end]);
     a.unmount();
 
     const second = server();
-    renderApp({ api: second, entries: [`/staff/app/system/audit?start=${encodeURIComponent(start)}`] });
+    renderApp({ api: second, entries: [`/staff/system/audit?start=${encodeURIComponent(start)}`] });
     await screen.findByRole("table", { name: "Audit log" });
     expect(auditRequests(second)[0]!.has("start")).toBe(false);
   });
@@ -607,7 +607,7 @@ describe("a date range the server refuses", () => {
     };
     return api;
   };
-  const url = "/staff/app/system/audit?model=membership&start=garbage&end=2026-12-19T20:00:00%2B03:00";
+  const url = "/staff/system/audit?model=membership&start=garbage&end=2026-12-19T20:00:00%2B03:00";
 
   it("is shown as refused with its reason, never as the unfiltered list", async () => {
     renderApp({ api: refusing(), entries: [url] });
@@ -661,12 +661,12 @@ describe("what the list and the sheet say was changed", () => {
   it("heads the sheet with the same words: a create sets fields, an update changes them", async () => {
     const created = entry({ id: 5, action: "create", changes: fields(19).map((field) => ({ field, label: labelOf(field), before: null, after: "x" })) });
     const api = server([row({ id: 5, action: "create", fields: fields(19) })], { "5": created });
-    renderApp({ api, entries: ["/staff/app/system/audit?entry=5"] });
+    renderApp({ api, entries: ["/staff/system/audit?entry=5"] });
     // The list's Changes cell says the same words; the sheet's header is the one under test.
     expect(await within(await screen.findByRole("dialog")).findByText("19 fields set")).toBeInTheDocument();
     expect(screen.queryByText(/fields changed/)).not.toBeInTheDocument();
 
-    renderApp({ api: server(), entries: ["/staff/app/system/audit?entry=1"] });
+    renderApp({ api: server(), entries: ["/staff/system/audit?entry=1"] });
     expect(await screen.findByText("3 fields changed")).toBeInTheDocument();
   });
 });
@@ -694,7 +694,7 @@ describe("values in the change table", () => {
   it("formats a date and a date-time as the list does, keeps the stored text on hover, and leaves any other kind as stored", async () => {
     const api = server([row()], { "1": withDates() });
     api.handlers[MODEL_SCHEMA] = schema;
-    renderApp({ api, entries: ["/staff/app/system/audit?entry=1"] });
+    renderApp({ api, entries: ["/staff/system/audit?entry=1"] });
 
     const started = await screen.findByText(/Dec 23, 2026/);
     expect(started.tagName).toBe("TIME");
@@ -710,7 +710,7 @@ describe("values in the change table", () => {
   it("shows the stored text when the model's schema cannot be read, and never waits on it", async () => {
     const api = server([row()], { "1": withDates() });
     api.handlers[MODEL_SCHEMA] = () => envelope(403, "forbidden", "You may not view this model.");
-    renderApp({ api, entries: ["/staff/app/system/audit?entry=1"] });
+    renderApp({ api, entries: ["/staff/system/audit?entry=1"] });
     // Both timestamps are as stored; the table is there regardless.
     expect(await screen.findAllByText(stored)).toHaveLength(2);
     expect(screen.queryByText(/Dec 23, 2026/)).not.toBeInTheDocument();
@@ -720,7 +720,7 @@ describe("values in the change table", () => {
 describe("searching and filtering the log", () => {
   it("sends what is typed in the search box as `q`, from page 1", async () => {
     const api = server();
-    renderApp({ api, entries: ["/staff/app/system/audit?page=3"] });
+    renderApp({ api, entries: ["/staff/system/audit?page=3"] });
     const box = await screen.findByRole("searchbox", { name: "Search the audit log" });
     await userEvent.type(box, "renamed{Enter}");
     await waitFor(() => expect(auditRequests(api).at(-1)?.get("q")).toBe("renamed"));
@@ -731,7 +731,7 @@ describe("searching and filtering the log", () => {
   });
 
   it("shows a search that finds nothing as no results, with a way back", async () => {
-    renderApp({ api: server([]), entries: ["/staff/app/system/audit?q=zzz"] });
+    renderApp({ api: server([]), entries: ["/staff/system/audit?q=zzz"] });
     expect(await screen.findByText("No entries match")).toBeInTheDocument();
     expect(screen.getByText("Try another search, or remove a filter.")).toBeInTheDocument();
   });

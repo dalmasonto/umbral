@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { bootstrapPayload, envelope, json, modelSchema, postServer, recordDoc, renderApp, unauthenticated } from "@/__tests__/harness";
 
 const DOC = "/staff/api/models/post/1";
-const edit = ["/staff/app/models/post?record=1&mode=edit"];
+const edit = ["/staff/models/post?record=1&mode=edit"];
 
 /**
  * A server whose session can end: while `signedIn` is false every call answers 401, and the first save does that to
@@ -47,7 +47,7 @@ describe("a session that ends while someone is editing", () => {
     const ask = await screen.findByRole("alertdialog");
     expect(within(ask).getByText("Your session ended")).toBeInTheDocument();
     // Still on this page, with what they typed: not sent to a sign-in page.
-    expect(router.state.location.pathname).toBe("/staff/app/models/post");
+    expect(router.state.location.pathname).toBe("/staff/models/post");
     expect(router.state.location.search).toBe("?record=1&mode=edit");
     expect(screen.getByLabelText(/^Title/, { selector: "input" })).toHaveValue("Hello world more");
     // The username is kept for them; the password is theirs to type.
@@ -86,7 +86,7 @@ describe("a session that ends while someone is editing", () => {
 
     // Everything the first person could see is dropped, and the other person starts from the dashboard: the first
     // person's unsaved edit is gone with their page, not left for someone else to save.
-    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/staff"));
     expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(screen.queryByLabelText(/^Title/)).not.toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
@@ -103,7 +103,7 @@ describe("signing out on purpose", () => {
       signedIn = false;
       return new Response(null, { status: 204 });
     };
-    renderApp({ api, entries: ["/staff/app/"] });
+    renderApp({ api, entries: ["/staff/"] });
 
     await userEvent.click(await screen.findByRole("button", { name: "Account menu for alice" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));

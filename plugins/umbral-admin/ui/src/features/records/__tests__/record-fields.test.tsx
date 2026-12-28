@@ -18,8 +18,8 @@ function serverWith(schema: ModelSchema, doc: RecordDoc) {
   return api;
 }
 const patches = (api: ReturnType<typeof serverWith>) => api.requests.filter((r) => r.method === "PATCH");
-const edit = ["/staff/app/models/post?record=1&mode=edit"];
-const preview = ["/staff/app/models/post?record=1"];
+const edit = ["/staff/models/post?record=1&mode=edit"];
+const preview = ["/staff/models/post?record=1"];
 const base = [
   schemaField("id", "integer", "number", { primary_key: true, readonly: true }),
   schemaField("title", "text", "text", { required: true }),
@@ -46,7 +46,7 @@ describe("a foreign key", () => {
     const picker = await screen.findByRole("combobox", { name: /Author/ });
     expect(picker).toHaveTextContent("Ada");
     // The chosen row is a link, so it is never a dead end.
-    expect(screen.getByRole("link", { name: "Open Author Ada" })).toHaveAttribute("href", "/staff/app/models/authors?record=7");
+    expect(screen.getByRole("link", { name: "Open Author Ada" })).toHaveAttribute("href", "/staff/models/authors?record=7");
 
     await userEvent.click(picker);
     await userEvent.type(await screen.findByPlaceholderText("Search author…"), "gra");
@@ -115,7 +115,7 @@ describe("a many-to-many field", () => {
 
   it("shows every selected row as a link in the preview", async () => {
     renderApp({ api: serverWith(schema, doc), entries: preview });
-    expect(await screen.findByRole("link", { name: "rust" })).toHaveAttribute("href", "/staff/app/models/tags?record=1");
+    expect(await screen.findByRole("link", { name: "rust" })).toHaveAttribute("href", "/staff/models/tags?record=1");
     expect(screen.getByRole("link", { name: "web" })).toBeInTheDocument();
   });
 

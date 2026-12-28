@@ -119,7 +119,7 @@ describe("the theme", () => {
 
   it("signed out there is no account: the choice stays in this browser and nothing is sent", async () => {
     const api = mockApi({ "GET /staff/api/bootstrap": () => unauthenticated() });
-    renderApp({ api, entries: ["/staff/app/login"] });
+    renderApp({ api, entries: ["/staff/login"] });
     await chooseTheme("Dark");
     expect(document.documentElement).toHaveClass("dark");
     expect(JSON.parse(window.localStorage.getItem("umbral-admin-theme")!)).toEqual({ theme: "dark" });

@@ -23,12 +23,12 @@ const server = () => {
 
 describe("the list on a narrow screen", () => {
   it("is a card per row instead of a table, with the same title, badge and details", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server(), entries: ["/staff/models/post"] });
     const cards = await screen.findByRole("list", { name: "Posts" });
 
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     const first = within(cards).getByRole("listitem", { name: "Hello world" });
-    expect(within(first).getByRole("link", { name: "Hello world" })).toHaveAttribute("href", "/staff/app/models/post?record=1");
+    expect(within(first).getByRole("link", { name: "Hello world" })).toHaveAttribute("href", "/staff/models/post?record=1");
     // The status as a badge, and the "Published" column's label among the details.
     expect(within(first).getAllByText("Published")).toHaveLength(2);
     // Details: the other columns, labelled, minus the badge.
@@ -38,7 +38,7 @@ describe("the list on a narrow screen", () => {
   });
 
   it("selects with the same checkbox, and select-all-on-page works from the header", async () => {
-    renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    renderApp({ api: server(), entries: ["/staff/models/post"] });
     const cards = await screen.findByRole("list", { name: "Posts" });
 
     await userEvent.click(within(cards).getByRole("checkbox", { name: "Select Hello world" }));
@@ -48,7 +48,7 @@ describe("the list on a narrow screen", () => {
   });
 
   it("tapping a card opens the record's Sheet, and the menu on the card does not", async () => {
-    const { router } = renderApp({ api: server(), entries: ["/staff/app/models/post"] });
+    const { router } = renderApp({ api: server(), entries: ["/staff/models/post"] });
     const cards = await screen.findByRole("list", { name: "Posts" });
 
     await userEvent.click(within(cards).getByRole("button", { name: "Actions for Hello world" }));

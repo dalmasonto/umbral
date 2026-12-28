@@ -6,10 +6,10 @@ import { bootstrapPayload, envelope, json, mockApi, renderApp, unauthenticated }
 describe("the session gate", () => {
   it("sends a signed-out visitor to the login screen and remembers where they were going", async () => {
     const api = mockApi({ "GET /staff/api/bootstrap": unauthenticated });
-    const { router } = renderApp({ api, entries: ["/staff/app/models/post?record=7"] });
+    const { router } = renderApp({ api, entries: ["/staff/models/post?record=7"] });
 
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/staff/app/login"); // the data router keeps the basename
+    expect(router.state.location.pathname).toBe("/staff/login"); // the data router keeps the basename
     expect(router.state.location.search).toBe("?next=%2Fmodels%2Fpost%3Frecord%3D7");
   });
 
@@ -58,15 +58,15 @@ describe("the session gate", () => {
 
   it("a signed-in user who opens /login is sent on to where they were going", async () => {
     const api = mockApi({ "GET /staff/api/bootstrap": () => json(200, bootstrapPayload()) });
-    const { router } = renderApp({ api, entries: ["/staff/app/login"] });
+    const { router } = renderApp({ api, entries: ["/staff/login"] });
     expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/staff/app");
+    expect(router.state.location.pathname).toBe("/staff");
   });
 
   it("an address with no screen is a not-found state with a way home", async () => {
     const api = mockApi({ "GET /staff/api/bootstrap": () => json(200, bootstrapPayload()) });
-    renderApp({ api, entries: ["/staff/app/nothing/here"] });
+    renderApp({ api, entries: ["/staff/nothing/here"] });
     expect(await screen.findByRole("alert")).toHaveTextContent("Not found");
-    expect(screen.getByRole("link", { name: /back to the dashboard/i })).toHaveAttribute("href", "/staff/app");
+    expect(screen.getByRole("link", { name: /back to the dashboard/i })).toHaveAttribute("href", "/staff");
   });
 });

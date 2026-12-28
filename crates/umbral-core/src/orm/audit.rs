@@ -818,9 +818,104 @@ pub async fn erase_record_values_in_tx(
     }
 }
 
+/// Sentinel stored for a single scrubbed column inside `umbral_audit.changes`
+/// while preserving every other column's history (gaps8 #48).
+pub const SCRUBBED_COLUMN_VALUE: &str = "scrubbed";
+
+/// Result of [`scrub_column_values`] (gaps8 #48).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrubReport {
+    /// Total audit rows for the requested table that were scanned.
+    pub scanned: u64,
+    /// Audit rows that contained the target column in `changes` and were
+    /// rewritten (or would be rewritten when `dry_run` is `true`).
+    pub scrubbed: u64,
+}
+
+/// Pure helper that rewrites `changes[column]` to [`SCRUBBED_COLUMN_VALUE`] if
+/// present and not already scrubbed, returning `Some(new_json)` when modified.
+fn scrub_column_in_changes(changes_json: &str, column: &str) -> Option<String> {
+    let mut parsed: Value = serde_json::from_str(changes_json).ok()?;
+    let obj = parsed.as_object_mut()?;
+    let entry = obj.get_mut(column)?;
+    if entry.as_str() == Some(SCRUBBED_COLUMN_VALUE) {
+        return None;
+    }
+    *entry = json!(SCRUBBED_COLUMN_VALUE);
+    serde_json::to_string(&parsed).ok()
+}
+
+/// Scrub a single column's recorded values out of `umbral_audit.changes` for
+/// one table, leaving all other columns' history intact (gaps8 #48).
+///
+/// Backend-neutral read-modify-write via [`DynQuerySet`](crate::orm::DynQuerySet).
+/// When `dry_run` is `true`, scans and counts affected rows without writing.
+pub async fn scrub_column_values(
+    table_name: &str,
+    column: &str,
+    dry_run: bool,
+) -> Result<ScrubReport, String> {
+    let audit = audit_meta();
+    let rows = crate::orm::dynamic::DynQuerySet::for_meta(&audit)
+        .filter_eq_string("table_name", table_name)
+        .fetch_as_json()
+        .await
+        .map_err(|e| format!("failed to read audit rows for `{table_name}`: {e:?}"))?;
+
+    let scanned = rows.len() as u64;
+    let mut scrubbed = 0u64;
+
+    for row in rows {
+        let Some(changes) = row.get("changes").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(rewritten) = scrub_column_in_changes(changes, column) else {
+            continue;
+        };
+        scrubbed += 1;
+        if dry_run {
+            continue;
+        }
+        let Some(pk) = row.get("id") else {
+            continue;
+        };
+        let mut patch = Map::new();
+        patch.insert("changes".into(), json!(rewritten));
+        crate::orm::dynamic::DynQuerySet::for_meta(&audit)
+            .filter_pk_eq(pk)
+            .update_json(&patch)
+            .await
+            .map_err(|e| format!("failed to update audit row {pk}: {e:?}"))?;
+    }
+
+    Ok(ScrubReport { scanned, scrubbed })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scrub_column_in_changes_preserves_other_columns_and_is_idempotent() {
+        let raw = json!({
+            "email": {"from": "a@b.c", "to": "x@y.z"},
+            "secret_token": {"from": "old-secret", "to": "new-secret"},
+        })
+        .to_string();
+
+        let once = scrub_column_in_changes(&raw, "secret_token").expect("should rewrite");
+        let parsed: Value = serde_json::from_str(&once).unwrap();
+        assert_eq!(parsed["secret_token"], json!(SCRUBBED_COLUMN_VALUE));
+        assert_eq!(parsed["email"], json!({"from": "a@b.c", "to": "x@y.z"}));
+        assert!(!once.contains("old-secret") && !once.contains("new-secret"));
+
+        // Second pass is a no-op.
+        assert!(scrub_column_in_changes(&once, "secret_token").is_none());
+        // Missing column is a no-op.
+        assert!(scrub_column_in_changes(&raw, "nonexistent").is_none());
+        // Erased sentinel is a no-op.
+        assert!(scrub_column_in_changes(ERASED_CHANGES_JSON, "secret_token").is_none());
+    }
 
     #[test]
     fn unavailable_changes_name_the_columns_the_write_set_and_never_a_value_read_back() {

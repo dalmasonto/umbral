@@ -6,7 +6,7 @@ import type { RecordDoc } from "@/lib/api-types";
 import { json, modelSchema, postServer, recordDoc, renderApp } from "@/__tests__/harness";
 
 const DOC = "/staff/api/models/post/1";
-const edit = ["/staff/app/models/post?record=1&mode=edit"];
+const edit = ["/staff/models/post?record=1&mode=edit"];
 
 /** A server that keeps the record, so a save changes it and a later read shows the change; `current` can also be changed behind the form's back. */
 function server() {

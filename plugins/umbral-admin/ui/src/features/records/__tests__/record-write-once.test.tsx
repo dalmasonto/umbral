@@ -3,8 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { json, modelSchema, postServer, recordDoc, renderApp, schemaField } from "@/__tests__/harness";
 
-const create = ["/staff/app/models/post?mode=create"];
-const edit = ["/staff/app/models/post?record=1&mode=edit"];
+const create = ["/staff/models/post?mode=create"];
+const edit = ["/staff/models/post?record=1&mode=edit"];
 
 // `handle` is a `noedit` column: given a value once, when the record is made. The server says so in two flags.
 const schema = modelSchema({

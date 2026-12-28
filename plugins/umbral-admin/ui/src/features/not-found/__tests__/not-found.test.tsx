@@ -12,10 +12,10 @@ const noModel = () => envelope(404, "not_found", "No model with table `nope`.");
 const noView = () => envelope(404, "not_found", "There is no view `no/such/view`.");
 
 const cases = [
-  { what: "a path no route has", entries: ["/staff/app/nowhere/at/all"], api: () => signedInServer(), raw: "nowhere" },
-  { what: "a model that does not exist", entries: ["/staff/app/models/nope"], api: () => signedInServer({ "GET /staff/api/models/nope/schema": noModel }), raw: "nope" },
-  { what: "a record of a model that does not exist", entries: ["/staff/app/models/nope/7"], api: () => signedInServer({ "GET /staff/api/models/nope/schema": noModel }), raw: "nope" },
-  { what: "a view that does not exist", entries: ["/staff/app/views/no/such/view"], api: () => signedInServer({ "GET /staff/api/views/no/such/view": noView }), raw: "such" },
+  { what: "a path no route has", entries: ["/staff/nowhere/at/all"], api: () => signedInServer(), raw: "nowhere" },
+  { what: "a model that does not exist", entries: ["/staff/models/nope"], api: () => signedInServer({ "GET /staff/api/models/nope/schema": noModel }), raw: "nope" },
+  { what: "a record of a model that does not exist", entries: ["/staff/models/nope/7"], api: () => signedInServer({ "GET /staff/api/models/nope/schema": noModel }), raw: "nope" },
+  { what: "a view that does not exist", entries: ["/staff/views/no/such/view"], api: () => signedInServer({ "GET /staff/api/views/no/such/view": noView }), raw: "such" },
 ] as const;
 
 beforeEach(() => window.localStorage.clear());
@@ -45,7 +45,7 @@ describe.each(cases)("$what", ({ entries, api, raw }) => {
   it("goes back to the dashboard from its link", async () => {
     const { router } = renderApp({ api: api(), entries: [...entries] });
     await userEvent.click(await screen.findByRole("link", { name: "Back to the dashboard" }));
-    expect(router.state.location.pathname).toBe("/staff/app");
+    expect(router.state.location.pathname).toBe("/staff");
     expect(screen.queryByRole("heading", { name: "Not found" })).not.toBeInTheDocument();
   });
 });
@@ -54,7 +54,7 @@ describe("only 'no such thing' is Not found", () => {
   it("a model the viewer may not open says so, as it did, and keeps its name in the trail", async () => {
     const api = postServer();
     api.handlers["GET /staff/api/models/post/schema"] = () => envelope(403, "forbidden", "You do not have permission to view this model.");
-    renderApp({ api, entries: ["/staff/app/models/post"] });
+    renderApp({ api, entries: ["/staff/models/post"] });
 
     expect(await screen.findByText("You don't have access to this")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Not found" })).not.toBeInTheDocument();
@@ -64,7 +64,7 @@ describe("only 'no such thing' is Not found", () => {
   it("a record that does not exist in a model that does is the model's own screen, with its own way back", async () => {
     const api = postServer();
     api.handlers["GET /staff/api/models/post/99"] = () => envelope(404, "not_found", "No post with id 99.");
-    renderApp({ api, entries: ["/staff/app/models/post/99"] });
+    renderApp({ api, entries: ["/staff/models/post/99"] });
 
     expect(await screen.findByText(/doesn't exist/)).toBeInTheDocument();
     // Not the address-level screen: the trail still says which model this was, and the way back is to that model.

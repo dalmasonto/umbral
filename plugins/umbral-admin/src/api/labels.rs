@@ -199,6 +199,14 @@ pub(crate) fn is_hidden_column(col: &Column) -> bool {
     umbral::orm::is_secret_column(col) || col.private
 }
 
+/// True for a column the API must never describe or return: everything
+/// [`is_hidden_column`] hides, plus the model's configured
+/// `AdminModel::password_field(...)` column even when it is not named
+/// `password_hash` or marked `#[umbral(secret)]`.
+pub(crate) fn is_hidden_for(col: &Column, password_field: Option<&str>) -> bool {
+    is_hidden_column(col) || password_field == Some(col.name.as_str())
+}
+
 /// A JSON value as a string key (`7` and `"7"` both become `"7"`), or `None`
 /// for `null`. Primary keys come back as numbers or strings depending on the
 /// model, and the ORM's `IN (...)` filters take strings.
@@ -241,7 +249,9 @@ pub(crate) fn label_for_row(model: &ModelMeta, row: &Map<String, Value>) -> Opti
             .collect(),
     };
     for col in candidates {
-        let value = row.get(&col.name)?;
+        let Some(value) = row.get(&col.name) else {
+            continue;
+        };
         if super::uploads::is_file_column(col) {
             // A file column with nothing usable in it is passed over, not the end of the search.
             match value {

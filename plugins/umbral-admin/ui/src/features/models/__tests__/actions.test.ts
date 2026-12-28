@@ -91,7 +91,7 @@ describe("asking first", () => {
 describe("redirects", () => {
   it("follows a path on this site", () => {
     expect(safeRedirect("/staff/orders/41")).toBe("/staff/orders/41");
-    expect(safeRedirect("/staff/app/models/post?record=7")).toBe("/staff/app/models/post?record=7");
+    expect(safeRedirect("/staff/models/post?record=7")).toBe("/staff/models/post?record=7");
   });
 
   it.each([

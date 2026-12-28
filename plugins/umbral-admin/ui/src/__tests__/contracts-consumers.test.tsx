@@ -250,7 +250,7 @@ describe("the model screens on the server's real schema, list and record", () =>
   }
 
   it("lists the rows the server sent, under the columns it described, with its filters", async () => {
-    renderApp({ api: models(), entries: ["/staff/app/models/cpost"] });
+    renderApp({ api: models(), entries: ["/staff/models/cpost"] });
     for (const row of rows) expect(await screen.findByText(row.title)).toBeInTheDocument();
     const columns = body<{ columns: Array<{ label: string }> }>("list.page_1").columns;
     for (const column of columns) expect(screen.getAllByText(column.label).length).toBeGreaterThan(0);
@@ -258,7 +258,7 @@ describe("the model screens on the server's real schema, list and record", () =>
   });
 
   it("opens a record from the server's real document: its values, related rows, child rows and history", async () => {
-    renderApp({ api: models(), entries: ["/staff/app/models/cpost?record=1"] });
+    renderApp({ api: models(), entries: ["/staff/models/cpost?record=1"] });
     const sheet = await screen.findByRole("dialog");
     const record = body<{ record: { title: string; body: string; author: { label: string } }; reverse: Array<{ label: string; count: number; table: string; field: string }>; inlines: Array<{ label: string; model: string; fk_field: string; rows: Array<{ text: string }> }> }>("record.detail");
 
@@ -293,7 +293,7 @@ describe("a link in a file or image field, on the server's real answers", () => 
   }
 
   it("a link the server sent is the preview's row: the site, 'Link to another site' and Open, which opens it in a new tab and tells the other site nothing", async () => {
-    renderApp({ api: profiles("record.file_link", 2), entries: ["/staff/app/models/cprofile?record=2"] });
+    renderApp({ api: profiles("record.file_link", 2), entries: ["/staff/models/cprofile?record=2"] });
     const sheet = await screen.findByRole("dialog");
     const url = avatar("record.file_link").url!;
     await within(sheet).findByRole("heading", { name: "Grace" });
@@ -311,7 +311,7 @@ describe("a link in a file or image field, on the server's real answers", () => 
   });
 
   it("a value that is neither a file nor a link is shown as the server stored it, never a link, and the record still opens", async () => {
-    renderApp({ api: profiles("record.file_invalid", 3), entries: ["/staff/app/models/cprofile?record=3&mode=edit"] });
+    renderApp({ api: profiles("record.file_invalid", 3), entries: ["/staff/models/cprofile?record=3&mode=edit"] });
     const sheet = await screen.findByRole("dialog");
     expect(await within(sheet).findAllByText("Not a valid file or link.")).toHaveLength(2);
     for (const value of [avatar("record.file_invalid").value!, badge("record.file_invalid").value!]) {
@@ -324,7 +324,7 @@ describe("a link in a file or image field, on the server's real answers", () => 
   it("a link the server refuses is shown in its own sentence under the row, and the link stays", async () => {
     const refused = body<{ error: { fields: { avatar: string[] } } }>("record.link_refused").error.fields.avatar[0]!;
     const api = profiles("record.file_link", 2, { "PATCH /staff/api/models/cprofile/2": () => reply("record.link_refused") });
-    renderApp({ api, entries: ["/staff/app/models/cprofile?record=2&mode=edit"] });
+    renderApp({ api, entries: ["/staff/models/cprofile?record=2&mode=edit"] });
     const sheet = await screen.findByRole("dialog");
     await within(sheet).findByDisplayValue("Grace");
     const row = within(sheet).getByRole("group", { name: /^Avatar/ });
@@ -350,7 +350,7 @@ describe("a link in a file or image field, on the server's real answers", () => 
       "GET /staff/api/models/cfolder/1": () => reply("record.inline_files"),
       "GET /staff/api/models/cfolder/1/history": () => reply("history"),
     });
-    renderApp({ api, entries: ["/staff/app/models/cfolder?record=1"] });
+    renderApp({ api, entries: ["/staff/models/cfolder?record=1"] });
     const sheet = await screen.findByRole("dialog");
     const table = await within(sheet).findByRole("table", { name: "CFolder files" });
     const [linked, kept, legacy] = doc.inlines[0]!.rows;
@@ -379,9 +379,9 @@ describe("a link in a file or image field, on the server's real answers", () => 
       "GET /staff/api/models/ctnote/1": () => json(200, { ...record, table: audited.table }),
       "GET /staff/api/models/ctnote/1/history": () => reply("history"),
     });
-    renderApp({ api, entries: ["/staff/app/models/ctnote?record=1"] });
+    renderApp({ api, entries: ["/staff/models/ctnote?record=1"] });
     const sheet = await screen.findByRole("dialog");
-    expect(await within(sheet).findByRole("link", { name: "Open in audit log" })).toHaveAttribute("href", `/staff/app/system/audit?model=${audited.table}&row=1`);
+    expect(await within(sheet).findByRole("link", { name: "Open in audit log" })).toHaveAttribute("href", `/staff/system/audit?model=${audited.table}&row=1`);
   });
 });
 
@@ -411,7 +411,7 @@ describe("the audit log on the server's real events", () => {
   });
 
   it("an event whose new values were not recorded shows the note once, the unknown as 'Not recorded' and a secret as withheld", async () => {
-    renderApp({ api: audit(), entries: ["/staff/app/system/audit?entry=4"] });
+    renderApp({ api: audit(), entries: ["/staff/system/audit?entry=4"] });
     expect(await screen.findByText("The new values were not recorded for this change.")).toBeInTheDocument();
     const detail = fixture("audit.detail_after_unavailable").body as { changes: Array<Record<string, unknown>> };
     const shown = detail.changes.filter((change) => !("redacted" in change));
@@ -426,14 +426,14 @@ describe("the audit log on the server's real events", () => {
   });
 
   it("an event nobody signed in for reads 'No user'", async () => {
-    renderApp({ api: audit(), entries: ["/staff/app/system/audit?entry=3"] });
+    renderApp({ api: audit(), entries: ["/staff/system/audit?entry=3"] });
     expect(await screen.findByText("By")).toBeInTheDocument();
     expect(screen.getByText("By").nextElementSibling).toHaveTextContent("No user");
   });
 
   it("'Through' reads the source in words (AU11): the server's `source_label`, never the stored tag, and 'Not recorded' beside a null source", async () => {
     const through = async (entry: number) => {
-      const view = renderApp({ api: audit(), entries: [`/staff/app/system/audit?entry=${entry}`] });
+      const view = renderApp({ api: audit(), entries: [`/staff/system/audit?entry=${entry}`] });
       const dd = (await screen.findByText("Through")).nextElementSibling!;
       return { dd, view };
     };
@@ -458,7 +458,7 @@ describe("the audit log on the server's real events", () => {
     expect(labels).not.toEqual([...labels].sort());
     expect(detail.field_labels).toEqual(labels);
 
-    renderApp({ api: audit(), entries: ["/staff/app/system/audit?entry=4"] });
+    renderApp({ api: audit(), entries: ["/staff/system/audit?entry=4"] });
     const sheet = await screen.findByRole("dialog");
     const table = await within(sheet).findByRole("table", { name: "" });
     const rowsInOrder = labels.map((label) => within(table).getByText(label).closest("tr")!);
@@ -471,13 +471,13 @@ describe("the audit log on the server's real events", () => {
   });
 
   it("an erased event says so and shows no note", async () => {
-    renderApp({ api: audit(), entries: ["/staff/app/system/audit?entry=6"] });
+    renderApp({ api: audit(), entries: ["/staff/system/audit?entry=6"] });
     expect(await screen.findByText("The values of this entry were erased for privacy.")).toBeInTheDocument();
     expect(screen.queryByText("The new values were not recorded for this change.")).not.toBeInTheDocument();
   });
 
   it("an ordinary update shows its before and after values", async () => {
-    renderApp({ api: audit(), entries: ["/staff/app/system/audit?entry=2"] });
+    renderApp({ api: audit(), entries: ["/staff/system/audit?entry=2"] });
     const change = (fixture("audit.detail").body as { changes: Array<{ field: string; label: string; before: string; after: string }> }).changes[0]!;
     // The list's Changes cell names the field too; the sheet's change table is the one under test.
     const row = (await within(await screen.findByRole("dialog")).findByText(change.label)).closest("tr")!;
@@ -486,14 +486,14 @@ describe("the audit log on the server's real events", () => {
   });
 
   it("lists the events the server sent", async () => {
-    renderApp({ api: audit(), entries: ["/staff/app/system/audit"] });
+    renderApp({ api: audit(), entries: ["/staff/system/audit"] });
     await screen.findAllByRole("row");
     await waitFor(() => expect(screen.getAllByRole("row").length).toBeGreaterThan(rows.length));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("a request the server refuses on several parameters at once is shown as refused with every reason, not as an empty list", async () => {
-    renderApp({ api: audit("audit.refused"), entries: ["/staff/app/system/audit?actor=1&no_actor=true"] });
+    renderApp({ api: audit("audit.refused"), entries: ["/staff/system/audit?actor=1&no_actor=true"] });
     const fields = (fixture("audit.refused").body as { error: { fields: Record<string, string[]> } }).error.fields;
     // `start` is a range the URL does not carry here, so `actor` and `no_actor` are what the page can name.
     expect((await screen.findAllByRole("alert")).length).toBeGreaterThan(0);
@@ -518,7 +518,7 @@ describe("the System screens on the server's real answers", () => {
   }
 
   it("Plugins lists each plugin the server reports, in its load order, named by the title the server sends", async () => {
-    renderApp({ api: system(), entries: ["/staff/app/system/plugins"] });
+    renderApp({ api: system(), entries: ["/staff/system/plugins"] });
     const plugins = body<{ plugins: Array<{ name: string; title: string }> }>("system.plugins").plugins;
     // A row is named by `title` (the registry's own spelling), read from the fixture so a regenerated one moves the test with it.
     for (const { title } of plugins) expect(await screen.findByRole("row", { name: title })).toBeInTheDocument();
@@ -531,7 +531,7 @@ describe("the System screens on the server's real answers", () => {
     const none = withNone.models.filter((model) => model.target === "none");
     // The fixture is only worth reading if two tables with no screen say different things.
     expect(new Set(none.map((model) => model.target_note)).size).toBe(none.length);
-    renderApp({ api: system(), entries: [`/staff/app/system/plugins?plugin=${withNone.name}`] });
+    renderApp({ api: system(), entries: [`/staff/system/plugins?plugin=${withNone.name}`] });
     const models = (await screen.findByRole("heading", { name: /^Models/ })).closest("section")!;
     for (const model of none) {
       const item = within(models).getByText(model.label).closest("li")!;
@@ -542,7 +542,7 @@ describe("the System screens on the server's real answers", () => {
   });
 
   it("Databases shows the database the server reports, its version as the server wrote it, and its pool", async () => {
-    renderApp({ api: system(), entries: ["/staff/app/system/databases"] });
+    renderApp({ api: system(), entries: ["/staff/system/databases"] });
     const database = body<{ databases: Array<{ alias: string; version: string; backend: string }> }>("system.databases").databases[0]!;
     expect((await screen.findAllByText(database.alias, { exact: false })).length).toBeGreaterThan(0);
     expect(screen.getAllByText(database.version, { exact: false }).length).toBeGreaterThan(0);
@@ -550,7 +550,7 @@ describe("the System screens on the server's real answers", () => {
   });
 
   it("Schema draws the nodes and relations the server reports", async () => {
-    renderApp({ api: system(), entries: ["/staff/app/system/schema"] });
+    renderApp({ api: system(), entries: ["/staff/system/schema"] });
     const graph = body<{ nodes: Array<{ table: string; label: string }>; edges: Array<{ from: string; to: string }> }>("schema.graph");
     // The screen opens on the model with the most relations (the first one on a tie), counted here from the fixture
     // and not through the screen's own helper, so a screen that opened on the first node by name would fail this.
@@ -566,14 +566,14 @@ describe("the System screens on the server's real answers", () => {
   });
 
   it("Database views lists the view the server reports with its definition", async () => {
-    renderApp({ api: system(), entries: ["/staff/app/system/views"] });
+    renderApp({ api: system(), entries: ["/staff/system/views"] });
     const view = body<{ views: Array<{ label: string }> }>("schema.views").views[0]!;
     expect((await screen.findAllByText(view.label, { exact: false })).length).toBeGreaterThan(0);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("a viewer who may not open them gets the server's refusal drawn as one", async () => {
-    renderApp({ api: system({ "GET /staff/api/system/plugins": () => reply("system.forbidden") }), entries: ["/staff/app/system/plugins"] });
+    renderApp({ api: system({ "GET /staff/api/system/plugins": () => reply("system.forbidden") }), entries: ["/staff/system/plugins"] });
     expect(await screen.findByText("You don't have access to this")).toBeInTheDocument();
   });
 });
@@ -590,7 +590,7 @@ describe("the search dialog on the server's real search answers", () => {
 
   it("shows the record the server found, named by its model, and opens it in its model's sheet", async () => {
     const api = signedInServer({ [SEARCH]: () => reply("search.results"), [CATALOG]: () => json(200, []) });
-    const { router } = renderApp({ api, entries: ["/staff/app/"] });
+    const { router } = renderApp({ api, entries: ["/staff/"] });
     const dialog = await open();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "launch");
 
@@ -601,13 +601,13 @@ describe("the search dialog on the server's real search answers", () => {
 
     await userEvent.click(row);
     // The id is a string on the wire, whatever the key's type: it goes into the address as it is.
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/staff/app/models/${record!.table}`));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/staff/models/${record!.table}`));
     expect(new URLSearchParams(router.state.location.search).get("record")).toBe(record!.id);
   });
 
   it("an answer with no records is 'nothing found' and not an error", async () => {
     const api = signedInServer({ [SEARCH]: () => reply("search.too_short"), [CATALOG]: () => json(200, []) });
-    renderApp({ api, entries: ["/staff/app/"] });
+    renderApp({ api, entries: ["/staff/"] });
     const dialog = await open();
     await userEvent.type(within(dialog).getByPlaceholderText(/search records/i), "zq");
 
@@ -625,7 +625,7 @@ describe("a custom view on the server's real answers", () => {
 
   it("draws the page's title and subtitle, each section under its own heading, and every tile from the dashboard's data endpoint", async () => {
     const api = signedInServer({ [VIEW]: () => reply("views.sales"), ...data });
-    renderApp({ api, entries: ["/staff/app/views/reports/sales"] });
+    renderApp({ api, entries: ["/staff/views/reports/sales"] });
 
     expect(await screen.findByRole("heading", { level: 1, name: sales.title })).toBeInTheDocument();
     expect(screen.getByText(sales.subtitle)).toBeInTheDocument();
@@ -641,7 +641,7 @@ describe("a custom view on the server's real answers", () => {
   });
 
   it("reads Dashboard, then the group, then the view in the trail, the group being a label and not a link", async () => {
-    renderApp({ api: signedInServer({ [VIEW]: () => reply("views.sales"), ...data }), entries: ["/staff/app/views/reports/sales"] });
+    renderApp({ api: signedInServer({ [VIEW]: () => reply("views.sales"), ...data }), entries: ["/staff/views/reports/sales"] });
     await screen.findByRole("heading", { level: 1, name: sales.title });
     const trail = screen.getByRole("navigation", { name: "breadcrumb" });
     expect(within(trail).getByRole("link", { name: "Dashboard" })).toBeInTheDocument();
@@ -651,13 +651,13 @@ describe("a custom view on the server's real answers", () => {
   });
 
   it("says a page the viewer may not open is not open to them, in the server's words", async () => {
-    renderApp({ api: signedInServer({ "GET /staff/api/views/ops/locked": () => reply("views.forbidden") }), entries: ["/staff/app/views/ops/locked"] });
+    renderApp({ api: signedInServer({ "GET /staff/api/views/ops/locked": () => reply("views.forbidden") }), entries: ["/staff/views/ops/locked"] });
     expect(await screen.findByText("You don't have access to this")).toBeInTheDocument();
     expect(screen.getByText(body<{ error: { message: string } }>("views.forbidden").error.message)).toBeInTheDocument();
   });
 
   it("says a page that does not exist is not found, in the admin's own words and not the server's", async () => {
-    renderApp({ api: signedInServer({ "GET /staff/api/views/no/such/view": () => reply("views.not_found") }), entries: ["/staff/app/views/no/such/view"] });
+    renderApp({ api: signedInServer({ "GET /staff/api/views/no/such/view": () => reply("views.not_found") }), entries: ["/staff/views/no/such/view"] });
     expect(await screen.findByRole("heading", { level: 1, name: "Not found" })).toBeInTheDocument();
     expect(screen.getByText("There is nothing at this address.")).toBeInTheDocument();
     // The fixture's sentence names the view in backticks ("There is no view `no/such/view`."): the screen does not carry it.
@@ -667,14 +667,14 @@ describe("a custom view on the server's real answers", () => {
   it("with one section there is no heading, and two sections with the same title stay two", async () => {
     const entry = (key: string) => ({ key, title: key, kind: "card", default_span: { cols: 3, rows: 1 }, span: { cols: 3, rows: 1 }, filters: [] });
     const one = { ...sales, sections: [{ index: 0, title: "Only", subtitle: null, widgets: [entry("alpha")] }] };
-    const first = renderApp({ api: signedInServer({ [VIEW]: () => json(200, one), [DATA("alpha")]: () => card("alpha", "Alpha") }), entries: ["/staff/app/views/reports/sales"] });
+    const first = renderApp({ api: signedInServer({ [VIEW]: () => json(200, one), [DATA("alpha")]: () => card("alpha", "Alpha") }), entries: ["/staff/views/reports/sales"] });
     await screen.findByRole("region", { name: "alpha" });
     // (Inside the page: the closed search dialog keeps a visually hidden heading of its own.)
     expect(within(screen.getByRole("main")).queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
     first.unmount();
 
     const twins = { ...sales, sections: [{ index: 0, title: "Stats", subtitle: null, widgets: [entry("alpha")] }, { index: 2, title: "Stats", subtitle: null, widgets: [entry("beta")] }] };
-    renderApp({ api: signedInServer({ [VIEW]: () => json(200, twins), [DATA("alpha")]: () => card("alpha", "Alpha"), [DATA("beta")]: () => card("beta", "Beta") }), entries: ["/staff/app/views/reports/sales"] });
+    renderApp({ api: signedInServer({ [VIEW]: () => json(200, twins), [DATA("alpha")]: () => card("alpha", "Alpha"), [DATA("beta")]: () => card("beta", "Beta") }), entries: ["/staff/views/reports/sales"] });
     // Grouped by the declared position, not by equal titles: two sections that share a name never merge into one heading.
     expect(await within(await screen.findByRole("main")).findAllByRole("heading", { level: 2, name: "Stats" })).toHaveLength(2);
   });
@@ -682,8 +682,8 @@ describe("a custom view on the server's real answers", () => {
 
 describe("a password on the server's real answers", () => {
   // `cpassword` is the fixtures' model with a write-only password entry (`schema.password_field`); `record.password_*` are what a write to it answers.
-  const edit = ["/staff/app/models/cpassword?record=1&mode=edit"];
-  const create = ["/staff/app/models/cpassword?mode=create"];
+  const edit = ["/staff/models/cpassword?record=1&mode=edit"];
+  const create = ["/staff/models/cpassword?mode=create"];
   const { password: outcome, ...stored } = body<RecordDoc & { password?: PasswordOutcome }>("record.password_updated");
   const refusal = (name: string) => (body<{ error: { fields: Record<string, string[]> } }>(name).error.fields);
 

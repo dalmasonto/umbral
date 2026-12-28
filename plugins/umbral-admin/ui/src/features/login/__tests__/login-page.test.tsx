@@ -27,7 +27,7 @@ async function signIn(username: string, password: string) {
 describe("signing in", () => {
   it("posts the credentials with the CSRF token the signed-out 401 handed out, then lands in the app", async () => {
     const api = signedOutServer(() => json(200, bootstrapPayload()));
-    renderApp({ api, entries: ["/staff/app/login"] });
+    renderApp({ api, entries: ["/staff/login"] });
 
     await signIn("  alice  ", "s3cret");
 
@@ -40,22 +40,22 @@ describe("signing in", () => {
 
   it("returns to where the visitor was going", async () => {
     const api = signedOutServer(() => json(200, bootstrapPayload()));
-    const { router } = renderApp({ api, entries: ["/staff/app/login?next=%2Fviews%2Freports%2Fsales"] });
+    const { router } = renderApp({ api, entries: ["/staff/login?next=%2Fviews%2Freports%2Fsales"] });
     await signIn("alice", "s3cret");
-    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/app/views/reports/sales"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/views/reports/sales"));
   });
 
   it("will not be redirected off the site by a crafted ?next", async () => {
     const api = signedOutServer(() => json(200, bootstrapPayload()));
-    const { router } = renderApp({ api, entries: ["/staff/app/login?next=%2F%2Fevil.example%2Fphish"] });
+    const { router } = renderApp({ api, entries: ["/staff/login?next=%2F%2Fevil.example%2Fphish"] });
     await signIn("alice", "s3cret");
     expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/staff/app");
+    expect(router.state.location.pathname).toBe("/staff");
   });
 
   it("wrong credentials: one generic message, the password is cleared and focused, the username stays", async () => {
     const api = signedOutServer(() => envelope(401, "invalid_credentials", "Invalid username or password."));
-    renderApp({ api, entries: ["/staff/app/login"] });
+    renderApp({ api, entries: ["/staff/login"] });
 
     await signIn("alice", "wrong");
 
@@ -72,7 +72,7 @@ describe("signing in", () => {
         fields: { username: ["This field is required."], password: ["This field is required."] },
       }),
     );
-    renderApp({ api, entries: ["/staff/app/login"] });
+    renderApp({ api, entries: ["/staff/login"] });
 
     await userEvent.click(await screen.findByRole("button", { name: /sign in/i }));
 
@@ -84,7 +84,7 @@ describe("signing in", () => {
 
   it("a server error shows its message above the form and keeps what was typed", async () => {
     const api = signedOutServer(() => envelope(500, "internal", "Something broke on our side."));
-    renderApp({ api, entries: ["/staff/app/login"] });
+    renderApp({ api, entries: ["/staff/login"] });
 
     await signIn("alice", "s3cret");
 
@@ -98,7 +98,7 @@ describe("signing in", () => {
       // A 401 with no csrf in it: the server did not hand one out.
       "GET /staff/api/bootstrap": () => envelope(401, "unauthenticated", "Sign in.", { login_url: "/staff/login" }),
     });
-    renderApp({ api, entries: ["/staff/app/login"] });
+    renderApp({ api, entries: ["/staff/login"] });
 
     await signIn("alice", "s3cret");
 
@@ -108,7 +108,7 @@ describe("signing in", () => {
 
   it("shows and hides the password on request", async () => {
     const api = signedOutServer(() => json(200, bootstrapPayload()));
-    renderApp({ api, entries: ["/staff/app/login"] });
+    renderApp({ api, entries: ["/staff/login"] });
     const password = await screen.findByLabelText("Password");
     expect(password).toHaveAttribute("type", "password");
 
@@ -126,7 +126,7 @@ describe("too many attempts", () => {
     const api = signedOutServer(() =>
       envelope(429, "rate_limited", "Too many login attempts.", {}, { "Retry-After": "3" }),
     );
-    renderApp({ api, entries: ["/staff/app/login"] });
+    renderApp({ api, entries: ["/staff/login"] });
 
     await signIn("alice", "s3cret");
 

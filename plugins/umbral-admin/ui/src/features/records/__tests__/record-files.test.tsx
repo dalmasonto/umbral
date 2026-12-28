@@ -6,8 +6,8 @@ import { envelope, json, modelSchema, postServer, recordDoc, renderApp, schemaFi
 
 const DOC = "/staff/api/models/post/1";
 const CREATE = "/staff/api/models/post";
-const edit = ["/staff/app/models/post?record=1&mode=edit"];
-const create = ["/staff/app/models/post?mode=create"];
+const edit = ["/staff/models/post?record=1&mode=edit"];
+const create = ["/staff/models/post?mode=create"];
 const MB = 1024 * 1024;
 
 const descriptor = (over: Partial<FileDescriptor> = {}): FileDescriptor => ({

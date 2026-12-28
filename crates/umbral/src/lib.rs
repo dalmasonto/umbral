@@ -895,8 +895,12 @@ pub mod orm {
     // drop. Not for direct use.
     #[doc(hidden)]
     pub use umbral_core::orm::__hydrate_failed;
+    #[cfg(feature = "bench-support")]
+    #[doc(hidden)]
     pub use umbral_core::orm::{
         __bench_decode_row_json, __bench_fetch_raw, __bench_fetch_related_as_json,
+    };
+    pub use umbral_core::orm::{
         __fetch_typed_by_pk, __typed_prefetch_count, Aggregate, AggregateKind, ArrayElement,
         ChoiceField, Cmp, CsvImportReport, DEFAULT_UNBOUNDED_FETCH_WARN_THRESHOLD, DecimalSpec,
         DirectJsonPage, DynError, DynQuerySet, Email, F, FColExt, FExpr, FieldSpec, FileField,
