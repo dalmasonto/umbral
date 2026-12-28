@@ -1873,21 +1873,6 @@ impl RestPlugin {
         self.apply_overrides_depth(table, None, row, 0);
     }
 
-    /// Batch-list variant: the caller resolves the `ModelMeta` for
-    /// `table` ONCE before the loop and passes a reference in.  Eliminates
-    /// the per-row `model_meta_for_table` clone that `apply_overrides`
-    /// would otherwise issue on every iteration.  For nested FK depths
-    /// (depth > 0) the recursion falls back to `model_meta_for_table` as
-    /// usual — those paths are rare and not on the hot N-row critical path.
-    pub(crate) fn apply_overrides_with_meta(
-        &self,
-        table: &str,
-        meta: &ModelMeta,
-        row: &mut Map<String, Value>,
-    ) {
-        self.apply_overrides_depth(table, Some(meta), row, 0);
-    }
-
     pub(crate) fn apply_overrides_with_meta_and_identity(
         &self,
         table: &str,

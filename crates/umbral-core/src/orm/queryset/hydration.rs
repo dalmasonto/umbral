@@ -1020,18 +1020,6 @@ async fn fetch_related_as_json_by_pk_inner(
     }
 }
 
-/// Row → JSON for a prefetch on SQLite — metadata-aware when the related
-/// model is in the registry; see the call site for why that matters. A
-/// decode error propagates: a shape the schema declares but the row cannot
-/// honor is a bug to surface, not a value to null.
-fn prefetch_row_to_json(
-    row: &sqlx::sqlite::SqliteRow,
-    meta: Option<&crate::migrate::ModelMeta>,
-) -> Result<JsonValue, sqlx::Error> {
-    let cols: Option<Vec<&crate::migrate::Column>> = meta.map(|m| m.fields.iter().collect());
-    prefetch_row_to_json_filtered(row, cols.as_deref(), false)
-}
-
 fn prefetch_row_to_json_filtered(
     row: &sqlx::sqlite::SqliteRow,
     cols: Option<&[&crate::migrate::Column]>,
@@ -1328,7 +1316,8 @@ pub fn __bench_decode_row_json<T: Model>(
     row: &sqlx::sqlite::SqliteRow,
     meta: &crate::migrate::ModelMeta,
 ) -> Result<JsonValue, sqlx::Error> {
-    prefetch_row_to_json(row, Some(meta))
+    let cols: Vec<&crate::migrate::Column> = meta.fields.iter().collect();
+    prefetch_row_to_json_filtered(row, Some(&cols), false)
 }
 
 /// Build `col = ANY($1)` cleanly without extraneous outer parentheses around
