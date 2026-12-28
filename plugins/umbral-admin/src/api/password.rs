@@ -186,6 +186,49 @@ pub(super) fn created() -> Value {
     json!({ "changed": true })
 }
 
+/// Prevent a non-superuser staff user from modifying or deleting a superuser
+/// account (or resetting its password).
+pub(super) async fn ensure_can_modify_user(
+    cx: &ModelCx,
+    pk: &Column,
+    id: &str,
+) -> Result<(), ApiError> {
+    if cx.meta.table != <umbral_auth::AuthUser as Model>::TABLE || cx.user.is_superuser {
+        return Ok(());
+    }
+    let rows = DynQuerySet::for_meta(&cx.meta)
+        .select_cols(&["is_superuser".to_string()])
+        .filter_eq_string(&pk.name, id)
+        .limit(1)
+        .fetch_as_json()
+        .await
+        .map_err(|e| {
+            tracing::error!(
+                table = %cx.meta.table,
+                error = %e,
+                "umbral-admin: api password: could not inspect target user's is_superuser flag"
+            );
+            ApiError::Internal
+        })?;
+    let Some(row) = rows.into_iter().next() else {
+        return Err(ApiError::NotFound(format!(
+            "There is no `{}` record `{id}`.",
+            cx.meta.table
+        )));
+    };
+    let target_is_superuser = match row.get("is_superuser") {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+        _ => false,
+    };
+    if target_is_superuser {
+        return Err(ApiError::Forbidden(
+            "Only a superuser may modify another superuser account.",
+        ));
+    }
+    Ok(())
+}
+
 /// Set the password of an existing record to `plaintext` and say what happened
 /// to the account's sessions and tokens. Hashes with `umbral_auth::hash_password_async`
 /// (argon2), the call the admin's insert path makes for a create.
@@ -201,6 +244,7 @@ pub(super) async fn set(
     plaintext: &str,
     headers: &HeaderMap,
 ) -> Result<Value, ApiError> {
+    ensure_can_modify_user(cx, pk, id).await?;
     let hash = umbral_auth::hash_password_async(plaintext)
         .await
         .map_err(|e| {

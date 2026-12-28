@@ -528,11 +528,12 @@ impl RlsPlugin {
                 .filter(|p| &p.table == table)
                 .map(|p| p.name.as_str())
                 .collect();
-            let existing: Vec<String> =
-                sqlx::query_scalar("SELECT policyname FROM pg_policies WHERE tablename = $1")
-                    .bind(table)
-                    .fetch_all(&mut **tx)
-                    .await?;
+            let existing: Vec<String> = sqlx::query_scalar(
+                "SELECT policyname FROM pg_policies WHERE tablename = $1 AND schemaname = current_schema()",
+            )
+            .bind(table)
+            .fetch_all(&mut **tx)
+            .await?;
             for name in existing {
                 if declared.contains(name.as_str()) {
                     continue;

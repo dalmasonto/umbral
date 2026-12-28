@@ -392,7 +392,12 @@ pub async fn fetch_list_projected(
         .offset(offset)
         .fetch_as_json()
         .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        .map_err(|e| {
+            use async_graphql::ErrorExtensions;
+            tracing::error!(error = %e, table = %meta.table, "umbral-graphql: list query database error");
+            async_graphql::Error::new("database error")
+                .extend_with(|_, ext| ext.set("code", "database_error"))
+        })?;
     Ok(rows.into_iter().map(Json::Object).collect())
 }
 

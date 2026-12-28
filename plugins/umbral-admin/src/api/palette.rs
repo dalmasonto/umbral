@@ -75,8 +75,9 @@ pub(crate) async fn search(
         if !AdminPerms::for_viewer(codenames.as_ref(), &owner, &meta.table).can_view {
             continue;
         }
-        let fields =
-            crate::rows::effective_search_fields_owned(state.config_for(&meta.table), &meta);
+        let cfg = state.config_for(&meta.table);
+        let password_field = cfg.and_then(|c| c.password_field.as_deref());
+        let fields = crate::rows::effective_search_fields_owned(cfg, &meta);
         // An empty list would mean "every column" to `DynQuerySet::search`, which
         // is exactly what a model with nothing searchable must not get.
         if fields.is_empty() {
@@ -90,7 +91,11 @@ pub(crate) async fn search(
         let columns: Vec<String> = meta
             .fields
             .iter()
-            .filter(|c| c.primary_key || crate::rows::is_queryable_col(c))
+            .filter(|c| {
+                c.primary_key
+                    || (crate::rows::is_queryable_col_for(c, password_field)
+                        && !labels::is_hidden_for(c, password_field))
+            })
             .map(|c| c.name.clone())
             .collect();
         // One more than the cap, so a model with more hits than fit is noticed.
@@ -117,7 +122,7 @@ pub(crate) async fn search(
             .iter()
             .filter_map(|row| {
                 let id = row.get(&pk.name).and_then(labels::value_key)?;
-                let label = labels::label_for_row(&meta, row)
+                let label = labels::label_for_row_for(&meta, row, password_field)
                     .map(|l| l.trim().to_string())
                     .filter(|l| !l.is_empty())
                     .unwrap_or_else(|| format!("#{id}"));

@@ -230,10 +230,18 @@ pub(crate) fn value_key(value: &Value) -> Option<String> {
 /// the site it points at, as the list cell shows it. A value that is neither (one written before
 /// the file rules) is no name, and the next text column names the record instead.
 pub(crate) fn label_for_row(model: &ModelMeta, row: &Map<String, Value>) -> Option<String> {
+    label_for_row_for(model, row, None)
+}
+
+pub(crate) fn label_for_row_for(
+    model: &ModelMeta,
+    row: &Map<String, Value>,
+    password_field: Option<&str>,
+) -> Option<String> {
     if let Some(rendered) = model.render_str(row) {
         return Some(rendered);
     }
-    let visible = |c: &&Column| !c.primary_key && !is_hidden_column(c);
+    let visible = |c: &&Column| !c.primary_key && !is_hidden_for(c, password_field);
     let chosen = model
         .fields
         .iter()

@@ -40,6 +40,12 @@ pub(crate) fn is_queryable_col(col: &Column) -> bool {
         && !crate::config::is_sensitive_column(&col.name)
 }
 
+/// Like [`is_queryable_col`], also excluding a model's configured
+/// `AdminModel::password_field(...)` column.
+pub(crate) fn is_queryable_col_for(col: &Column, password_field: Option<&str>) -> bool {
+    is_queryable_col(col) && password_field != Some(col.name.as_str())
+}
+
 /// One list filter: a column and the values it may equal (any of them).
 ///
 /// The values are a LIST, not a comma-joined string, so a value that itself
@@ -143,6 +149,7 @@ pub(crate) fn effective_search_fields_owned(
     cfg: Option<&AdminConfig>,
     model: &ModelMeta,
 ) -> Vec<String> {
+    let password_field = cfg.and_then(|c| c.password_field.as_deref());
     let raw: &[String] = match cfg.map(|c| c.search_fields.as_slice()) {
         Some(s) if !s.is_empty() => s,
         _ => model.search_fields.as_slice(),
@@ -154,7 +161,7 @@ pub(crate) fn effective_search_fields_owned(
                     .fields
                     .iter()
                     .find(|c| &c.name == *name)
-                    .is_some_and(is_queryable_col)
+                    .is_some_and(|c| is_queryable_col_for(c, password_field))
             })
             .cloned()
             .collect()
@@ -162,7 +169,10 @@ pub(crate) fn effective_search_fields_owned(
         model
             .fields
             .iter()
-            .filter(|c| is_queryable_col(c) && matches!(c.ty, umbral::orm::SqlType::Text))
+            .filter(|c| {
+                is_queryable_col_for(c, password_field)
+                    && matches!(c.ty, umbral::orm::SqlType::Text)
+            })
             .map(|c| c.name.clone())
             .collect()
     };

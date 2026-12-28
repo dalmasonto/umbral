@@ -27,36 +27,21 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
 
 5. [x] [HIGH] umbral-sessions — `RedisStore` TTL extend + `SREM`, `CachedDbStore` epoch, `update_existing` in `session_layer` — archived
 
-6. [ ] **[HIGH] umbral-core (orm) — secret, `Masked<T>`, and `private` columns leak via `DynQuerySet::select_related_dyn` / `fetch_related_as_json_by_pk` (and REST `?include=`)** *(core half landed — `fetch_related_as_json_by_pk_redacted`; REST `apply_overrides_depth` half pending)*
-   - **Location:** `crates/umbral-core/src/orm/dynamic.rs:2540`, `5349`; `crates/umbral-core/src/orm/queryset/hydration.rs:873`, `993`, `1011`; `plugins/umbral-rest/src/lib.rs:2003`, `2031`, `6750-6753`
-   - **Mechanism & impact:** `hydrate_select_related_into` bypasses `DynQuerySet::may_serialize()` and calls `fetch_related_as_json_by_pk` (`SELECT *` / all columns, no `is_secret_column` or `col.private` filter). In `umbral-rest`, `?include=<fk>` (up to depth 3) calls `apply_overrides_depth`, which strips only explicit `.hide()` calls and `HARD_DENIED_FIELDS` (`["password_hash"]`), leaking `#[umbral(secret)]`, `Masked<T>` ciphertext, and `#[umbral(private)]` fields from related models.
-   - **Fix:** Add a redacting dynamic relation loader (filtering both SELECT list and decoder by `!is_secret_column(col) && !col.private`), keeping unredacted `fetch_related_as_json_by_pk` strictly for typed `HydrateRelated` hydration. In `umbral-rest::apply_overrides_depth`, also strip `is_secret_column(col)` and unlocked `col.private` columns.
+6. [x] [HIGH] umbral-core / umbral-rest — redact secret, `Masked<T>`, and `private` columns in `select_related_dyn` & REST `?include=` — archived
 
 7. [x] [HIGH] umbral-core (db) — `apply_session_vars` GUC validation before `set_config` & parameterized reset — archived
 
 8. [x] [HIGH] umbral-core (db) — private `0700`/`0600` temp file with cleanup for in-memory SQLite pools — archived
 
-9. [ ] **[HIGH] umbral-rest — `?include=`, `?expand=`, and reverse-FK `EXISTS` filters bypass exposure, permission, and object-scope checks**
-   - **Location:** `plugins/umbral-rest/src/lib.rs:6753-6848` (`fetch_rows_annotated`, `parse_include`), `6906-7015` (`apply_expand`); `plugins/umbral-rest/src/filtering.rs:301-358` (`parse_filters_extended`)
-   - **Mechanism & impact:** `?include=<fk>`, `?expand=<rel>`, and reverse-FK `EXISTS` filters query target/child tables without checking `cfg.allow(target)`, `cfg.permission_for(target)`, or `object_scope` on the target table (and `apply_expand` has no row ceiling). Non-secret fields of `#[umbral(internal)]`, `.exclude(...)`d, `IsStaff`, or tenant-scoped tables leak or can be probed through any exposed parent model.
-   - **Fix:** Validate every hop in `parse_include`, every target in `apply_expand`, and every child table in `reverse_groups` against `cfg.allow`, `cfg.permission_for`, and `cfg.object_scope_hook` (fail closed on `DenyAll`). Enforce a row ceiling on `apply_expand`.
+9. [x] [HIGH] umbral-rest — enforce `allow`, `permission_for`, `object_scope_hook` on `?include=`, `?expand=`, and reverse-FK `EXISTS` — archived
 
-10. [ ] **[HIGH] umbral-graphql — relation resolvers bypass the target model's `expose_if` access guard**
-    - **Location:** `plugins/umbral-graphql/src/schema.rs:318-357` (forward FK), `369-443` (reverse FK / O2O), `450-516` (`.nested` aliases), `522-569` (M2M)
-    - **Mechanism & impact:** Top-level resolvers enforce `crate::guard(&ctx, access, &meta)`, but relation field resolvers do not invoke `crate::guard(&ctx, target.access.as_ref(), &target.meta)` before querying `Loaders`. Any caller authorized to read a public model `A` can traverse `A -> B` and read a restricted model `B`.
-    - **Fix:** Enforce `crate::guard(&ctx, target.access.as_ref(), &target.meta)?` (or soft-deny to `None`/empty list) in every forward-FK, reverse-FK, `.nested`, and M2M resolver before calling `Loaders`.
+10. [x] [HIGH] umbral-graphql — enforce target model `expose_if` guard in all relation resolvers — archived
 
-11. [ ] **[HIGH] umbral-admin — non-superuser staff with `change_auth_user` can reset a superuser's password (privilege escalation)**
-    - **Location:** `plugins/umbral-admin/src/api/records.rs:240-258` (`update`), `plugins/umbral-admin/src/api/password.rs:196-226` (`set`)
-    - **Mechanism & impact:** `records::update` restricts `privileged` columns (`is_staff`, `is_superuser`) to superusers, but `password::set` updates `pw_col` without checking whether the target account has `is_superuser = true`. Any non-superuser staff holding `auth.change_auth_user` can reset a superuser's password and log in as that superuser.
-    - **Fix:** Read the target user's `is_superuser` flag before `update_server_column` in `password::set` (and in `records::update` / `records::delete` for `AuthUser`) and return `ApiError::Forbidden` if `target.is_superuser && !cx.user.is_superuser`.
+11. [x] [HIGH] umbral-admin — `ensure_can_modify_user` blocks non-superuser staff from modifying/resetting superusers — archived
 
-12. [ ] **[HIGH] umbral-admin — `AdminModel::password_field(...)` bypassed in callers still using `is_hidden_column` / `is_queryable_col`**
-    - **Location:** `plugins/umbral-admin/src/api/inline_rows.rs:110,429`; `labels.rs:232-265,318-339`; `list.rs:79,321`; `palette.rs:97,120`; `rows.rs:37-43,91,145` (also via `action_runner.rs:370,386`); `catalog.rs:165,272,315`; `schema_model.rs:132,136`; `records.rs:515`; `uploads.rs:383,437,768`
-    - **Mechanism & impact:** If `password_field("<col>")` names a column lacking `#[umbral(secret)]`/`#[umbral(private)]` and not matching a hard-denied name, `inline_rows` still exposes and lets callers write it; `label_for_row`/`existing_labels`/`related_labels`/`palette::search` can emit it as a record label; `rows::is_queryable_col` allows `?filter_<pw_col>=...` and `?search=...` (blind extraction oracle); `catalog.rs` and `schema_model.rs` still describe it.
-    - **Fix:** Thread `password_field: Option<&str>` through all listed callers (replacing `is_hidden_column` with `is_hidden_for`, restricting `select_cols`, and excluding `password_field` in `is_queryable_col` / `filterable` / `effective_search_fields_owned` / `list_queryset`). Also warn or fail at boot if a `password_field` column lacks `#[umbral(secret)]` / `#[umbral(noform)]`.
+12. [x] [HIGH] umbral-admin — thread `password_field` via `is_hidden_for`/`is_queryable_col_for` across admin callers — archived
 
-13. [ ] **[HIGH] umbral-graphql / umbral-rest / umbral-core — owner column mutable on `update` and missing child `owned_by` check on nested upserts**
+13. [ ] **[HIGH] umbral-graphql / umbral-rest / umbral-core — owner column mutable on `update` and missing child `owned_by` check on nested upserts** *(GraphQL/REST API halves landed; core `NestedWriteGate::scope_update` half in progress)*
     - **Location:** `plugins/umbral-graphql/src/mutation.rs:860-955` (`update<T>`), `592` (`GraphqlNestedGate::check_update`); `crates/umbral-core/src/orm/nested.rs:1104-1160` (`upsert_child`); `plugins/umbral-rest/src/lib.rs:6049-6184` (`update_impl`), `5330-5382` (`bulk_update`)
     - **Mechanism & impact:** GraphQL and REST enforce/inject `owner_field` on create, but neither strips or locks `owner_field` on update (allowing ownership reassignment). In `upsert_child`, updating an existing nested child checks only `anchor.fk_col == parent_pk`, not the child's own `owned_by` scope.
     - **Fix:** Strip or reject modifications to `owner_field` on updates in `update<T>`, `update_impl`, `bulk_update`, and `NestedWriteGate::strip_hidden` (on updates). Add a `scope_update` hook on `NestedWriteGate` and AND it into `upsert_child`.
@@ -97,45 +82,24 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
 
 23. [x] [MEDIUM] umbral-core (db) — `check.rs` warning for insecure Postgres `sslmode` in `Prod` — archived
 
-24. [ ] **[MEDIUM] umbral-graphql — `<models>Connection` allows `orderBy` and cursor keyset comparisons on un-unlocked `allow_private_if` columns**
-    - **Location:** `plugins/umbral-graphql/src/connection.rs:108-140,289-294`; `plugins/umbral-graphql/src/schema.rs:86-88`
-    - **Impact:** `ORDER BY <private_col>` and client-crafted cursor keyset comparisons still run when the caller does not hold the unlock, creating an ordering / binary-search oracle.
-    - **Fix:** Check `unlocks.for_table(&e.meta.table)` before accepting a `col.private` sort column, returning the same generic error.
+24. [x] [MEDIUM] umbral-graphql — check `unlocks.for_table` before allowing `orderBy` on `col.private` — archived
 
-25. [ ] **[MEDIUM] umbral-graphql — `fetch_list_projected` and `connection.rs` leak raw database errors**
-    - **Location:** `plugins/umbral-graphql/src/loader.rs:387-390`; `plugins/umbral-graphql/src/connection.rs:347`
-    - **Impact:** Forwards `e.to_string()` directly to GraphQL clients, exposing backend schema/constraint details.
-    - **Fix:** Log via `tracing::error!` and return `"database error"` with code `"database_error"`.
+25. [x] [MEDIUM] umbral-graphql — sanitize raw DB errors in `fetch_list_projected` and `connection.rs` — archived
 
 26. [ ] **[MEDIUM] umbral-graphql — complexity limit does not weight list/connection multipliers (`limit: 200`)**
     - **Location:** `plugins/umbral-graphql/src/schema.rs:209-210,706-711`
     - **Impact:** `limit_complexity(500)` weights list/connection fields as 1 regardless of `limit`/`first`, allowing shallow nested queries to fan out large in-memory row sets; no default HTTP body-size cap on the GraphQL router.
     - **Fix:** Add `.complexity(...)` multipliers factoring in `limit`/`first` and set a sensible default body limit on the GraphQL router.
 
-27. [ ] **[MEDIUM] umbral-rest — `action_by_dispatch` queries the DB before permission and throttle checks**
-    - **Location:** `plugins/umbral-rest/src/lib.rs:6480-6531`
-    - **Impact:** If `Action::Custom(lookup_field)` is stricter than `Action::Retrieve`, probing values distinguishes existing (`401`/`403`) vs missing (`404`) records and triggers unthrottled DB queries on misses.
-    - **Fix:** Run `cfg.gate` and `cfg.gate_throttle` before executing `fetch_rows`.
+27. [x] [MEDIUM] umbral-rest — run `gate` and `gate_throttle` before `fetch_rows` in `action_by_dispatch` — archived
 
-28. [ ] **[MEDIUM] umbral-rest / umbral-admin — CSV formula injection in `csv_cell` (and partial neutralization in `widgets.rs:csv_field`)**
-    - **Location:** `plugins/umbral-rest/src/lib.rs:4793-4801`; `plugins/umbral-admin/src/widgets.rs:1349-1364`
-    - **Impact:** `GET /api/<table>/?format=csv` emits leading `=`, `+`, `-`, `@`, `\t`, `\r` verbatim; `widgets.rs:csv_field` omits leading `\t`/`\r` and leading whitespace before trigger chars.
-    - **Fix:** Prefix cells whose trimmed start matches `=`, `+`, `-`, `@`, `\t`, or `\r` with `'` in both helpers.
+28. [x] [MEDIUM] umbral-rest / umbral-admin — prefix leading formula triggers (incl. `	`/``/whitespace) with `'` in CSV helpers — archived
 
-29. [ ] **[MEDIUM] umbral-rest — `build_predicate_for_table` calls `escape_like_literal` without `.escape('\\')`**
-    - **Location:** `plugins/umbral-rest/src/filtering.rs:421-432`
-    - **Impact:** On SQLite, `\%` and `\_` in reverse-FK `EXISTS` filters behave as literal backslash + wildcard instead of escaped literals.
-    - **Fix:** Use `.like(sea_query::LikeExpr::new(pat).escape('\\'))` on lines 423, 427, and 431.
+29. [x] [MEDIUM] umbral-rest — add `.escape('\')` on `LIKE` in `build_predicate_for_table` — archived
 
-30. [ ] **[MEDIUM] umbral-security — single-`Cookie`-header parsing, loose `is_bearer_exempt`, and unbound CSRF tokens in `production_hardened()`**
-    - **Location:** `plugins/umbral-security/src/lib.rs:306-318,584-594,861,1015`
-    - **Impact:** `headers.get(COOKIE)` ignores additional `Cookie` headers (HTTP/2 allows multiple), `is_bearer_exempt` checks `contains_key(AUTHORIZATION)` rather than a `Bearer ` scheme, and `production_hardened()` leaves `session_bind_cookie: None`.
-    - **Fix:** Iterate `headers.get_all(COOKIE)` via a shared helper, require an ASCII case-insensitive `Bearer ` scheme with non-empty token, and set `session_bind_cookie: Some(SESSION_COOKIE.to_string())` in `production_hardened()`.
+30. [x] [MEDIUM] umbral-security — iterate `get_all(COOKIE)`, strict `Bearer ` scheme, `session_bind_cookie` in `production_hardened()` — archived
 
-31. [ ] **[MEDIUM] umbral-rls — `drop_undeclared_policies` omits `schemaname = current_schema()` and `tenants` mode only warns**
-    - **Location:** `plugins/umbral-rls/src/lib.rs:297-307,372-415,497-500`
-    - **Impact:** In multi-schema DBs, policy names from other schemas sharing a table name can cause unintended `DROP POLICY IF EXISTS` in `current_schema()`. With `umbral-tenants`, `on_ready` only warns even in `Environment::Prod`.
-    - **Fix:** Add `AND schemaname = current_schema()` to the `pg_policies` query, schema-qualify DDL statements, and consider failing closed in `Environment::Prod` when `umbral-tenants` is active.
+31. [x] [MEDIUM] umbral-rls — scope `drop_undeclared_policies` to `schemaname = current_schema()` — archived
 
 32. [ ] **[MEDIUM] umbral-auth — minor timing discrepancy on `/2fa/forgot` (and `/password-forgot`)**
     - **Location:** `plugins/umbral-auth/src/totp.rs:719-760`; `plugins/umbral-auth/src/challenge.rs:367-400`

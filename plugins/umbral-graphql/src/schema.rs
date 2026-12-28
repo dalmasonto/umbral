@@ -345,6 +345,7 @@ pub fn build_with_config(
                 continue;
             }
             let target_meta = target.meta.clone();
+            let target_access = target.access.clone();
             let target_type = type_name(&target_meta);
             let fk_col = col.name.clone();
             // `author_id` -> object `author`; `author` -> object `author`. Either way the
@@ -376,7 +377,9 @@ pub fn build_with_config(
                 move |ctx| {
                     let fk_col = fk_col.clone();
                     let target_meta = target_meta.clone();
+                    let target_access = target_access.clone();
                     FieldFuture::new(async move {
+                        crate::guard(&ctx, target_access.as_ref(), &target_meta)?;
                         let row = ctx.parent_value.try_downcast_ref::<Row>()?;
                         let Some(raw) = row.get(&fk_col) else {
                             return Ok(None);
@@ -417,6 +420,7 @@ pub fn build_with_config(
                     continue;
                 }
                 let child_meta = other.meta.clone();
+                let child_access = other.access.clone();
                 let child_type = type_name(&child_meta);
                 let fk_col = col.name.clone();
                 let is_one_to_one = col.unique && other.meta.table != meta.table;
@@ -432,9 +436,11 @@ pub fn build_with_config(
                     let parent_pk_c = parent_pk.clone();
                     obj = obj.field(Field::new(field, TypeRef::named(&child_type), move |ctx| {
                         let child_meta = child_meta.clone();
+                        let child_access = child_access.clone();
                         let fk_col = fk_col.clone();
                         let parent_pk = parent_pk_c.clone();
                         FieldFuture::new(async move {
+                            crate::guard(&ctx, child_access.as_ref(), &child_meta)?;
                             let row = ctx.parent_value.try_downcast_ref::<Row>()?;
                             let pk = pk_of(row, &parent_pk);
                             let loaders = ctx.data::<Loaders>()?;
@@ -449,9 +455,11 @@ pub fn build_with_config(
                         TypeRef::named_nn_list_nn(&child_type),
                         move |ctx| {
                             let child_meta = child_meta.clone();
+                            let child_access = child_access.clone();
                             let fk_col = fk_col.clone();
                             let parent_pk = parent_pk_c.clone();
                             FieldFuture::new(async move {
+                                crate::guard(&ctx, child_access.as_ref(), &child_meta)?;
                                 let row = ctx.parent_value.try_downcast_ref::<Row>()?;
                                 let pk = pk_of(row, &parent_pk);
                                 let loaders = ctx.data::<Loaders>()?;
@@ -493,6 +501,7 @@ pub fn build_with_config(
                 }
                 let fk_col = matching_fks[0].name.clone();
                 let child_meta = child_exposed.meta.clone();
+                let child_access = child_exposed.access.clone();
                 let child_type = type_name(&child_meta);
                 let is_single = nested.is_single_nested(&meta.table, field_name, &child_meta);
                 emitted_fields.insert(field_name.clone());
@@ -503,9 +512,11 @@ pub fn build_with_config(
                         TypeRef::named(&child_type),
                         move |ctx| {
                             let child_meta = child_meta.clone();
+                            let child_access = child_access.clone();
                             let fk_col = fk_col.clone();
                             let parent_pk = parent_pk_c.clone();
                             FieldFuture::new(async move {
+                                crate::guard(&ctx, child_access.as_ref(), &child_meta)?;
                                 let row = ctx.parent_value.try_downcast_ref::<Row>()?;
                                 let pk = pk_of(row, &parent_pk);
                                 let loaders = ctx.data::<Loaders>()?;
@@ -520,9 +531,11 @@ pub fn build_with_config(
                         TypeRef::named_nn_list_nn(&child_type),
                         move |ctx| {
                             let child_meta = child_meta.clone();
+                            let child_access = child_access.clone();
                             let fk_col = fk_col.clone();
                             let parent_pk = parent_pk_c.clone();
                             FieldFuture::new(async move {
+                                crate::guard(&ctx, child_access.as_ref(), &child_meta)?;
                                 let row = ctx.parent_value.try_downcast_ref::<Row>()?;
                                 let pk = pk_of(row, &parent_pk);
                                 let loaders = ctx.data::<Loaders>()?;
@@ -553,6 +566,7 @@ pub fn build_with_config(
                 continue;
             }
             let target_meta = target.meta.clone();
+            let target_access = target.access.clone();
             let target_type = type_name(&target_meta);
             let target_pk = target_meta
                 .pk_column()
@@ -564,9 +578,11 @@ pub fn build_with_config(
                 TypeRef::named_nn_list_nn(&target_type),
                 move |ctx| {
                     let target_meta = target_meta.clone();
+                    let target_access = target_access.clone();
                     let target_pk = target_pk.clone();
                     let rel_field = rel_field.clone();
                     FieldFuture::new(async move {
+                        crate::guard(&ctx, target_access.as_ref(), &target_meta)?;
                         let row = ctx.parent_value.try_downcast_ref::<Row>()?;
                         let Some(Json::Array(items)) = row.get(&rel_field) else {
                             return Ok(Some(FieldValue::list(Vec::<FieldValue<'_>>::new())));

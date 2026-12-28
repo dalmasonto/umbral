@@ -70,6 +70,8 @@ struct Resolved<'a> {
     /// (the key and the foreign key back to the parent are excluded, and the
     /// inline's `list_display` whitelists), minus anything a client may never see.
     columns: Vec<String>,
+    /// The child model's configured `password_field`, if any.
+    password_field: Option<&'a str>,
 }
 
 impl Resolved<'_> {
@@ -87,7 +89,11 @@ impl Resolved<'_> {
     }
 }
 
-fn resolve<'a>(cx: &ModelCx, cfg: Option<&'a AdminConfig>) -> Vec<Resolved<'a>> {
+fn resolve<'a>(
+    state: &'a AdminState,
+    cx: &ModelCx,
+    cfg: Option<&'a AdminConfig>,
+) -> Vec<Resolved<'a>> {
     let Some(cfg) = cfg else {
         return Vec::new();
     };
@@ -99,6 +105,9 @@ fn resolve<'a>(cx: &ModelCx, cfg: Option<&'a AdminConfig>) -> Vec<Resolved<'a>> 
         if validate_inline(&cx.meta, &child, inline).is_none() {
             continue;
         }
+        let child_pw = state
+            .config_for(&child.table)
+            .and_then(|c| c.password_field.as_deref());
         let perms = AdminPerms::for_model(cx.codenames.as_ref(), &owner, &child);
         let columns = child_form_fields(&child, inline, None)
             .into_iter()
@@ -107,7 +116,7 @@ fn resolve<'a>(cx: &ModelCx, cfg: Option<&'a AdminConfig>) -> Vec<Resolved<'a>> 
                 child
                     .fields
                     .iter()
-                    .any(|c| &c.name == name && !labels::is_hidden_column(c))
+                    .any(|c| &c.name == name && !labels::is_hidden_for(c, child_pw))
             })
             .collect();
         out.push(Resolved {
@@ -115,6 +124,7 @@ fn resolve<'a>(cx: &ModelCx, cfg: Option<&'a AdminConfig>) -> Vec<Resolved<'a>> 
             child,
             perms,
             columns,
+            password_field: child_pw,
         });
     }
     out
@@ -159,7 +169,7 @@ fn descriptor(state: &AdminState, r: &Resolved<'_>) -> Value {
 
 /// The inline descriptors for `GET …/schema` (no rows).
 pub(super) fn describe(state: &AdminState, cx: &ModelCx) -> Vec<Value> {
-    resolve(cx, state.config_for(&cx.meta.table))
+    resolve(state, cx, state.config_for(&cx.meta.table))
         .iter()
         .filter(|r| r.perms.can_view)
         .map(|r| descriptor(state, r))
@@ -174,7 +184,7 @@ pub(super) async fn section(
     parent_pk: &str,
 ) -> Result<Vec<Value>, ApiError> {
     let mut out = Vec::new();
-    for r in resolve(cx, state.config_for(&cx.meta.table)) {
+    for r in resolve(state, cx, state.config_for(&cx.meta.table)) {
         if !r.perms.can_view {
             continue;
         }
@@ -214,7 +224,7 @@ async fn rows(
     // A file column is described the way it is on the record itself (a descriptor, a
     // link, or an invalid value as stored), so the value a client sends back is the same
     // shape it read and the write can tell it from a new one.
-    uploads::describe_in_place(&r.child, &mut rows, cx.user.id).await;
+    uploads::describe_in_place_for(&r.child, &mut rows, cx.user.id, r.password_field).await;
     // A foreign key inside a row is a link target, exactly as on the parent.
     for col in r
         .child
@@ -277,6 +287,7 @@ fn key(table: &str, index: usize, field: Option<&str>) -> String {
 /// checked against it. On a create there is no record yet, so any row `id` is
 /// an error.
 pub(super) async fn prepare(
+    state: &AdminState,
     cx: &ModelCx,
     cfg: Option<&AdminConfig>,
     value: &Value,
@@ -287,7 +298,7 @@ pub(super) async fn prepare(
         plan.reject("inlines", "Expected an object keyed by inline model.");
         return Ok(());
     };
-    let resolved = resolve(cx, cfg);
+    let resolved = resolve(state, cx, cfg);
 
     // 1. The shape of the request.
     let mut work: Vec<Work> = Vec::new();
@@ -426,7 +437,7 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
         };
         // The same words as for a column that does not exist: a response must
         // not confirm that a secret column is there.
-        if labels::is_hidden_column(col) {
+        if labels::is_hidden_for(col, r.password_field) {
             plan.reject(&field_key, "Unknown field.");
             continue;
         }

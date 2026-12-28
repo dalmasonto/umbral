@@ -196,6 +196,8 @@ pub(crate) fn parse_filters(
         &[],
         "",
         "id",
+        None,
+        None,
     )
 }
 
@@ -217,6 +219,8 @@ pub(crate) fn parse_filters_extended(
     reverse_relations: &[(String, String)],
     parent_table: &str,
     parent_pk: &str,
+    check_child_access: Option<&dyn Fn(&str) -> Result<(), ApiError>>,
+    child_scopes: Option<&std::collections::HashMap<String, crate::ObjectScopeOutcome>>,
 ) -> Result<FilterClause, ApiError> {
     if !filters_enabled {
         return Ok(FilterClause::default());
@@ -303,6 +307,9 @@ pub(crate) fn parse_filters_extended(
         let Some((_, child_table)) = reverse_relations.iter().find(|(r, _)| r == &rel_field) else {
             continue;
         };
+        if let Some(check) = check_child_access {
+            check(child_table)?;
+        }
         let Some(child_meta) = umbral::migrate::model_meta_for_table(child_table) else {
             return Err(ApiError::BadInput(format!(
                 "reverse relation `{rel_field}` targets unregistered table `{child_table}`"
@@ -342,6 +349,19 @@ pub(crate) fn parse_filters_extended(
                 Expr::col((Alias::new(child_table), Alias::new(&fk_col.name)))
                     .equals((Alias::new(parent_table), Alias::new(parent_pk))),
             );
+        if let Some(scopes) = child_scopes
+            && let Some(scope) = scopes.get(child_table)
+        {
+            match scope {
+                crate::ObjectScopeOutcome::Unconstrained => {}
+                crate::ObjectScopeOutcome::Filter(c) => {
+                    sub.cond_where(c.clone());
+                }
+                crate::ObjectScopeOutcome::DenyAll => {
+                    sub.and_where(Expr::val(1).eq(0));
+                }
+            }
+        }
         for (child_key, child_val) in child_params {
             let (cfield, clookup) = split_key(&child_key);
             let col = child_visible
@@ -442,15 +462,21 @@ fn build_predicate_for_table(
         }
         "contains" => {
             let escaped = umbral::orm::escape_like_literal(value);
-            Ok(col_expr().like(format!("%{escaped}%")))
+            let pat = format!("%{escaped}%");
+            Ok(col_expr().like(sea_query::LikeExpr::new(pat).escape('\\')))
         }
         "startswith" => {
             let escaped = umbral::orm::escape_like_literal(value);
-            Ok(col_expr().like(format!("{escaped}%")))
+            let pat = format!("{escaped}%");
+            Ok(col_expr().like(sea_query::LikeExpr::new(pat).escape('\\')))
         }
         "icontains" => {
             let escaped = umbral::orm::escape_like_literal(&value.to_uppercase());
-            Ok(Expr::expr(Func::upper(col_expr())).like(format!("%{escaped}%")))
+            let pat = format!("%{escaped}%");
+            Ok(
+                Expr::expr(Func::upper(col_expr()))
+                    .like(sea_query::LikeExpr::new(pat).escape('\\')),
+            )
         }
         other => {
             let v = coerce_value(col, value)?;

@@ -88,6 +88,9 @@ pub(crate) async fn model_schema(
         .collect();
     let database = database_of(meta);
     let context = umbral::migrate::registered_models();
+    let pw_field = state
+        .config_for(&meta.table)
+        .and_then(|c| c.password_field.as_deref());
     Ok(Json(describe(&Model {
         meta,
         owner,
@@ -96,6 +99,7 @@ pub(crate) async fn model_schema(
         database,
         context: &context,
         viewable: &viewable,
+        password_field: pw_field,
     })))
 }
 
@@ -123,17 +127,21 @@ struct Model<'a> {
     context: &'a [ModelMeta],
     /// The tables the viewer may open, with their labels: the only targets a link is made to.
     viewable: &'a HashMap<String, String>,
+    /// The model's configured `password_field`, if any.
+    password_field: Option<&'a str>,
 }
 
 /// The whole response for one model.
 fn describe(model: &Model<'_>) -> Value {
     let meta = model.meta;
     let mut shown = meta.clone();
-    shown.fields.retain(|c| !labels::is_hidden_column(c));
+    shown
+        .fields
+        .retain(|c| !labels::is_hidden_for(c, model.password_field));
     let hidden: Vec<&str> = meta
         .fields
         .iter()
-        .filter(|c| labels::is_hidden_column(c))
+        .filter(|c| labels::is_hidden_for(c, model.password_field))
         .map(|c| c.name.as_str())
         .collect();
     // A composite group that names a column the API hides would draw the column in an index.
@@ -729,6 +737,7 @@ mod tests {
             active_backend: "postgres".to_string(),
             context: &context,
             viewable: &viewable,
+            password_field: None,
         })
     }
 

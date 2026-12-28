@@ -371,6 +371,7 @@ pub(crate) fn attach(
     cleared: &HashSet<String>,
     mut reject: impl FnMut(&str, &str),
 ) -> Vec<Checked> {
+    let password_field = cfg.and_then(|c| c.password_field.as_deref());
     let readonly = readonly_set(meta, cfg, mode);
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
@@ -380,7 +381,7 @@ pub(crate) fn attach(
             reject(&field, "Unknown field.");
             continue;
         };
-        if labels::is_hidden_column(col) {
+        if labels::is_hidden_for(col, password_field) {
             reject(&field, "Unknown field.");
             continue;
         }
@@ -429,12 +430,13 @@ pub(crate) fn require_files(
     uploaded: &HashSet<String>,
     mut reject: impl FnMut(&str, &str),
 ) {
+    let password_field = cfg.and_then(|c| c.password_field.as_deref());
     let readonly = readonly_set(meta, cfg, WriteMode::Create);
     for col in &meta.fields {
         if is_file_column(col)
             && !col.nullable
             && col.default.is_empty()
-            && !labels::is_hidden_column(col)
+            && !labels::is_hidden_for(col, password_field)
             && !super::records::server_managed(col)
             && !readonly.contains(&col.name)
             && !uploaded.contains(&col.name)
@@ -757,15 +759,25 @@ pub(crate) fn stored_descriptor(file: &Stored, viewer: i64) -> Value {
 
 /// Replace every file column's stored key in `rows` with its descriptor (or
 /// `null` for no file). One lookup of `media_file` serves the whole page.
+#[allow(dead_code)]
 pub(crate) async fn describe_in_place(
     meta: &ModelMeta,
     rows: &mut [Map<String, Value>],
     viewer: i64,
 ) {
+    describe_in_place_for(meta, rows, viewer, None).await;
+}
+
+pub(crate) async fn describe_in_place_for(
+    meta: &ModelMeta,
+    rows: &mut [Map<String, Value>],
+    viewer: i64,
+    password_field: Option<&str>,
+) {
     let columns: Vec<&str> = meta
         .fields
         .iter()
-        .filter(|c| is_file_column(c) && !labels::is_hidden_column(c))
+        .filter(|c| is_file_column(c) && !labels::is_hidden_for(c, password_field))
         .map(|c| c.name.as_str())
         .collect();
     if columns.is_empty() {

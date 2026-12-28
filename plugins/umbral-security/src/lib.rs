@@ -307,6 +307,7 @@ impl SecurityConfig {
             ),
             cross_origin_resource_policy: Some("same-origin".to_string()),
             csrf_cookie_secure: true,
+            session_bind_cookie: Some(SESSION_COOKIE.to_string()),
             ..Self::default()
         }
     }
@@ -645,16 +646,22 @@ impl CsrfState {
     }
 
     /// True when `csrf_exempt_bearer` is on, the request carries an
-    /// `Authorization` header, and it carries no session cookie.
+    /// `Authorization: Bearer <non-empty>` header (ASCII case-insensitive
+    /// scheme), and it carries no session cookie across any `Cookie` header.
     fn is_bearer_exempt(&self, headers: &http::HeaderMap) -> bool {
-        if !self.exempt_bearer || !headers.contains_key(http::header::AUTHORIZATION) {
+        if !self.exempt_bearer {
             return false;
         }
-        let session_name = self.session_cookie.as_deref().unwrap_or("umbral_session");
-        let cookie_header = headers.get(COOKIE).and_then(|h| h.to_str().ok());
-        cookie_header
-            .and_then(|h| cookie_value(h, session_name))
-            .is_none()
+        let has_bearer = headers
+            .get_all(AUTHORIZATION)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .any(is_bearer_authorization);
+        if !has_bearer {
+            return false;
+        }
+        let session_name = self.session_cookie.as_deref().unwrap_or(SESSION_COOKIE);
+        find_cookie(headers, session_name).is_none()
     }
 
     /// True when `path` falls under a configured CSRF-exempt prefix.
@@ -777,6 +784,26 @@ fn csrf_valid(
     tokens_match(sig, &expected)
 }
 
+/// Pull the value of a named cookie out of all `Cookie` headers on a request.
+/// Iterating `get_all` handles HTTP/2 and proxies that send multiple `Cookie`
+/// header lines instead of folding them into one `;`-separated value.
+fn find_cookie<'a>(headers: &'a http::HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|h| cookie_value(h, name))
+}
+
+/// True when an `Authorization` header value uses the `Bearer` scheme (ASCII
+/// case-insensitive per RFC 9110) followed by a non-empty token.
+fn is_bearer_authorization(value: &str) -> bool {
+    let Some((scheme, token)) = value.trim().split_once(' ') else {
+        return false;
+    };
+    scheme.eq_ignore_ascii_case("bearer") && !token.trim().is_empty()
+}
+
 /// Pull the value of a named cookie out of a `Cookie` header. v0 shape: linear
 /// scan, no quoting.
 fn cookie_value<'a>(header: &'a str, name: &str) -> Option<&'a str> {
@@ -820,11 +847,7 @@ fn request_is_personalised(headers: &http::HeaderMap) -> bool {
     if headers.contains_key(AUTHORIZATION) || headers.contains_key(PROXY_AUTHORIZATION) {
         return true;
     }
-    headers
-        .get_all(COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .any(|h| cookie_value(h, SESSION_COOKIE).is_some())
+    find_cookie(headers, SESSION_COOKIE).is_some()
 }
 
 /// Attach [`PRIVATE_CACHE_CONTROL`] to responses for personalised requests.
@@ -856,15 +879,14 @@ async fn csrf_middleware(
         return Ok(next.run(req).await);
     }
 
-    // Borrow the Cookie header for the whole request instead of cloning it
-    // (and each extracted value) into a String. The write-form path clones
+    // Borrow across all Cookie headers for the whole request instead of cloning
+    // them (and each extracted value) into a String. The write-form path clones
     // only the two values it must keep across `req.into_parts()`.
-    let cookie_header = req.headers().get(COOKIE).and_then(|h| h.to_str().ok());
-    let cookie_token = cookie_header.and_then(|h| cookie_value(h, CSRF_COOKIE));
+    let cookie_token = find_cookie(req.headers(), CSRF_COOKIE);
     let session_value = state
         .session_cookie
         .as_deref()
-        .and_then(|name| cookie_header.and_then(|h| cookie_value(h, name)));
+        .and_then(|name| find_cookie(req.headers(), name));
 
     if is_safe_method(&method) {
         // The middleware is the only mint (docs/decisions/
@@ -1023,10 +1045,7 @@ fn form_field_token(body: &[u8]) -> Option<String> {
 /// Read the current CSRF token from the request's cookie header. Public so
 /// handlers that render HTML forms can embed it as a hidden `csrf_token` input.
 pub fn current_csrf_token(headers: &http::HeaderMap) -> Option<String> {
-    headers
-        .get(COOKIE)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|h| cookie_value(h, CSRF_COOKIE).map(str::to_string))
+    find_cookie(headers, CSRF_COOKIE).map(str::to_string)
 }
 
 /// Constant-time string equality. Short-circuit `==` on `String` is a timing

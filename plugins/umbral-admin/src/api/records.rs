@@ -110,7 +110,7 @@ pub(crate) async fn create(
         plan.reject(field, message)
     });
     if let Some(rows) = &inline_body {
-        inline_rows::prepare(&cx, cfg, rows, None, &mut plan).await?;
+        inline_rows::prepare(&state, &cx, cfg, rows, None, &mut plan).await?;
     }
     let mut plan = finish(plan)?;
     // Files are stored only once nothing in the request is refused, so a 422
@@ -170,6 +170,7 @@ pub(crate) async fn update(
     if !exists(&cx.meta, pk, &id).await? {
         return Err(not_found(&table, &id));
     }
+    password::ensure_can_modify_user(&cx, pk, &id).await?;
     let cleared = cleared_files(&cx.meta, &body);
     let mut plan = prepare(&cx.meta, cfg, &body, true, said.as_ref(), Some(id.as_str())).await?;
     refuse_changed_noedit(&cx.meta, pk, &id, &body, &mut plan).await?;
@@ -187,7 +188,7 @@ pub(crate) async fn update(
         }
     }
     if let Some(rows) = &inline_body {
-        inline_rows::prepare(&cx, cfg, rows, Some(id.as_str()), &mut plan).await?;
+        inline_rows::prepare(&state, &cx, cfg, rows, Some(id.as_str()), &mut plan).await?;
     }
     let mut plan = finish(plan)?;
 
@@ -314,6 +315,7 @@ pub(crate) async fn delete(
     csrf::verify(&headers)?;
     let cx = model::resolve(&headers, &table, Perm::Delete).await?;
     let pk = primary_key(&cx.meta)?;
+    password::ensure_can_modify_user(&cx, pk, &id).await?;
 
     let removed = DynQuerySet::for_meta(&cx.meta)
         .filter_eq_string(&pk.name, &id)
@@ -390,7 +392,8 @@ async fn document(
     // The label is read from the raw row, before its foreign keys become links.
     let pk_value = row.get(&pk.name).cloned().unwrap_or(Value::Null);
     let key = labels::value_key(&pk_value).unwrap_or_else(|| id.to_string());
-    let label = labels::label_for_row(meta, &row).unwrap_or_else(|| key.clone());
+    let label =
+        labels::label_for_row_for(meta, &row, password_field).unwrap_or_else(|| key.clone());
 
     for col in &meta.fields {
         if labels::is_hidden_for(col, password_field) {
@@ -401,7 +404,13 @@ async fn document(
         }
     }
 
-    uploads::describe_in_place(meta, std::slice::from_mut(&mut row), cx.user.id).await;
+    uploads::describe_in_place_for(
+        meta,
+        std::slice::from_mut(&mut row),
+        cx.user.id,
+        password_field,
+    )
+    .await;
 
     let mut m2m = Map::new();
     for rel in &meta.m2m_relations {
@@ -510,9 +519,12 @@ async fn reverse_relations(state: &AdminState, cx: &ModelCx, pk_value: &str) -> 
             continue;
         }
         for col in &child.fields {
+            let child_pw = state
+                .config_for(&child.table)
+                .and_then(|c| c.password_field.as_deref());
             if matches!(col.ty, SqlType::ForeignKey)
                 && col.fk_target.as_deref() == Some(cx.meta.table.as_str())
-                && !labels::is_hidden_column(col)
+                && !labels::is_hidden_for(col, child_pw)
             {
                 related.push((state.registry.label_for(child), child, col.name.as_str()));
             }
@@ -644,12 +656,8 @@ fn plan(
         };
         // The same words as for a column that does not exist: a response must
         // not confirm that a secret column is there.
-        if labels::is_hidden_column(col) {
+        if labels::is_hidden_for(col, password_field) {
             plan.reject(name, "Unknown field.");
-            continue;
-        }
-        if password_field == Some(name.as_str()) {
-            plan.reject(name, "This field cannot be written through this endpoint.");
             continue;
         }
         if server_managed(col) {

@@ -289,21 +289,22 @@ pub(crate) fn query_field(e: &Exposed) -> Field {
                     ),
                 };
 
-                // You cannot order by a column you cannot see. Beyond the obvious, a cursor
-                // built on a hidden column would leak its values back out in the cursor
-                // itself — base64 is not encryption.
-                if !is_visible(&e, &sort) || !e.meta.fields.iter().any(|c| c.name == sort) {
-                    return Err(async_graphql::Error::new(format!(
-                        "cannot order by `{sort}`"
-                    )));
-                }
-
                 // A cursor page is a read like any other, so it carries the same field policy.
                 // Wiring the unlock into the list resolver and forgetting this one is exactly
                 // the kind of hole a per-resolver policy invites — there are four separate
                 // paths through the ORM in this plugin, and a test caught this one missing.
                 let unlocks = crate::privacy::from_ctx(&ctx);
                 let unlocked = unlocks.for_table(&e.meta.table);
+                let sort_col = e.meta.fields.iter().find(|c| c.name == sort);
+                if !is_visible(&e, &sort)
+                    || sort_col.is_none()
+                    || (sort_col.is_some_and(|c| c.private)
+                        && !unlocked.iter().any(|u| u == &sort))
+                {
+                    return Err(async_graphql::Error::new(format!(
+                        "cannot order by `{sort}`"
+                    )));
+                }
                 let refs: Vec<&str> = unlocked.iter().map(String::as_str).collect();
                 let mut qs = DynQuerySet::for_meta(&e.meta).allow_private(&refs);
                 // improvments #6: push the requested `edges { node { ... } }`
@@ -342,7 +343,12 @@ pub(crate) fn query_field(e: &Exposed) -> Field {
                     .limit(first + 1)
                     .fetch_as_json()
                     .await
-                    .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+                    .map_err(|err| {
+                        use async_graphql::ErrorExtensions;
+                        tracing::error!(error = %err, table = %e.meta.table, "umbral-graphql: connection query database error");
+                        async_graphql::Error::new("database error")
+                            .extend_with(|_, ext| ext.set("code", "database_error"))
+                    })?;
 
                 let has_next = rows.len() as u64 > first;
                 let edges: Vec<Edge> = rows

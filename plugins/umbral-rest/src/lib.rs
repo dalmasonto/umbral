@@ -1888,6 +1888,16 @@ impl RestPlugin {
         self.apply_overrides_depth(table, Some(meta), row, 0);
     }
 
+    pub(crate) fn apply_overrides_with_meta_and_identity(
+        &self,
+        table: &str,
+        meta: Option<&ModelMeta>,
+        row: &mut Map<String, Value>,
+        identity: Option<&Identity>,
+    ) {
+        self.apply_overrides_depth_inner(table, meta, row, 0, identity);
+    }
+
     fn apply_overrides_depth(
         &self,
         table: &str,
@@ -1895,7 +1905,26 @@ impl RestPlugin {
         row: &mut Map<String, Value>,
         depth: usize,
     ) {
+        self.apply_overrides_depth_inner(table, meta_hint, row, depth, None);
+    }
+
+    fn apply_overrides_depth_inner(
+        &self,
+        table: &str,
+        meta_hint: Option<&ModelMeta>,
+        row: &mut Map<String, Value>,
+        depth: usize,
+        identity: Option<&Identity>,
+    ) {
         const MAX_DEPTH: usize = 5;
+
+        let owned: Option<ModelMeta>;
+        let meta_opt: Option<&ModelMeta> = if let Some(m) = meta_hint {
+            Some(m)
+        } else {
+            owned = umbral::migrate::model_meta_for_table(table);
+            owned.as_ref()
+        };
 
         // --- Recurse into hydrated nested relations FIRST, so the
         // nested objects are scrubbed by their own table's overrides
@@ -1909,13 +1938,6 @@ impl RestPlugin {
         // clone across all N rows instead of N clones.  At depth > 0
         // (nested FK tables) we fall back to the cached lookup.
         if depth < MAX_DEPTH {
-            let owned: Option<ModelMeta>;
-            let meta_opt: Option<&ModelMeta> = if let Some(m) = meta_hint {
-                Some(m)
-            } else {
-                owned = umbral::migrate::model_meta_for_table(table);
-                owned.as_ref()
-            };
             if let Some(meta) = meta_opt {
                 for col in &meta.fields {
                     // File/image columns store a bare storage KEY, or an `https://`
@@ -1945,9 +1967,15 @@ impl RestPlugin {
                     };
                     if let Some(Value::Object(nested)) = row.get_mut(&col.name) {
                         // Nested FK targets are looked up fresh — `None` hint
-                        // means `apply_overrides_depth` falls back to
+                        // means `apply_overrides_depth_inner` falls back to
                         // `model_meta_for_table` for that FK's table.
-                        self.apply_overrides_depth(fk_target, None, nested, depth + 1);
+                        self.apply_overrides_depth_inner(
+                            fk_target,
+                            None,
+                            nested,
+                            depth + 1,
+                            identity,
+                        );
                     }
                 }
 
@@ -1964,11 +1992,12 @@ impl RestPlugin {
                     if let Some(Value::Array(items)) = row.get_mut(&rel.field_name) {
                         for item in items.iter_mut() {
                             if let Value::Object(child) = item {
-                                self.apply_overrides_depth(
+                                self.apply_overrides_depth_inner(
                                     &rel.target_table,
                                     None,
                                     child,
                                     depth + 1,
+                                    identity,
                                 );
                             }
                         }
@@ -1986,10 +2015,34 @@ impl RestPlugin {
                     if let Some(Value::Array(items)) = row.get_mut(field) {
                         for item in items.iter_mut() {
                             if let Value::Object(child) = item {
-                                self.apply_overrides_depth(child_table, None, child, depth + 1);
+                                self.apply_overrides_depth_inner(
+                                    child_table,
+                                    None,
+                                    child,
+                                    depth + 1,
+                                    identity,
+                                );
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Strip secret columns at every depth, and strip unlocked `private`
+        // columns from included/expanded related objects (`depth > 0`) so
+        // traversing a relation can never bypass column-level privacy.
+        if let Some(meta) = meta_opt {
+            let unlocked = if depth > 0 {
+                self.unlocked_private(table, identity)
+            } else {
+                Vec::new()
+            };
+            for col in &meta.fields {
+                if umbral::orm::is_secret_column(col)
+                    || (depth > 0 && col.private && !unlocked.iter().any(|u| u == &col.name))
+                {
+                    row.remove(&col.name);
                 }
             }
         }
@@ -4232,6 +4285,34 @@ async fn list_impl(
         .map(|v| v.as_slice())
         .unwrap_or(&[]);
 
+    // Resolve object scopes for any reverse-FK embed relation referenced in
+    // `params` before calling the synchronous filter parser.
+    let mut reverse_scopes: HashMap<String, ObjectScopeOutcome> = HashMap::new();
+    for (rel_field, child_table) in reverse_relations {
+        let prefix = format!("{rel_field}__");
+        if params.keys().any(|k| k.starts_with(&prefix))
+            && !reverse_scopes.contains_key(child_table)
+        {
+            let scope = cfg
+                .object_scope_hook(child_table, identity.as_ref(), &Action::List)
+                .await;
+            reverse_scopes.insert(child_table.clone(), scope);
+        }
+    }
+    let check_child = |child_table: &str| -> Result<(), ApiError> {
+        if !cfg.allow(child_table) {
+            return Err(ApiError::Forbidden);
+        }
+        match cfg
+            .permission_for(child_table)
+            .check(&Action::List, identity.as_ref())
+        {
+            Ok(()) => Ok(()),
+            Err(PermissionError::Unauthenticated) => Err(ApiError::Unauthenticated),
+            Err(PermissionError::Forbidden) => Err(ApiError::Forbidden),
+        }
+    };
+
     // Parse query-string filters when this resource has opted in.
     // Filters are ON by default; `filters_disabled` is the opt-out set.
     let mut filter = parse_filters_extended(
@@ -4243,6 +4324,8 @@ async fn list_impl(
         reverse_relations,
         &model.table,
         pk_name,
+        Some(&check_child),
+        Some(&reverse_scopes),
     )?;
 
     // Run custom query-param filters (gaps8 #1).
@@ -4319,7 +4402,12 @@ async fn list_impl(
     // parser rejects unknown / non-FK names with a 400 so clients
     // get loud feedback on typos instead of a silently-unexpanded
     // response that looks fine until they check it.
-    let include = parse_include(params.get("include").map(|s| s.as_str()), model)?;
+    let include = parse_include(
+        params.get("include").map(|s| s.as_str()),
+        model,
+        cfg,
+        identity.as_ref(),
+    )?;
     // `?expand=projects,favorite_software` — gaps4 #72. Only relations the
     // resource explicitly declared via `ResourceConfig::embed` (reverse-FK)
     // or `.expand_m2m` (M2M) are honored; see `parse_expand`. Not wired into
@@ -4350,7 +4438,7 @@ async fn list_impl(
         )
         .await?;
         for row in &mut rows {
-            cfg.apply_overrides_with_meta(&table, model, row);
+            cfg.apply_overrides_with_meta_and_identity(&table, Some(model), row, identity.as_ref());
             RestPlugin::apply_sparse_fields(row, fields_param);
         }
         return csv_response(&table, model, &rows);
@@ -4672,7 +4760,7 @@ async fn list_impl(
     // per-row override loop below, so the loop's hidden-column recursion (see
     // `apply_overrides_depth`) scrubs the embedded children same as it already
     // does for `?include=`.
-    apply_expand(cfg, model, &expand, &mut rows).await?;
+    apply_expand(cfg, model, &expand, &mut rows, identity.as_ref()).await?;
     // gaps8 #1: async per-page hydration runs ONCE per page after LIMIT/OFFSET
     // & expand so batched `ID.in_(page_ids)` queries enrich every row with zero
     // N+1. Runs before `apply_overrides` + sparse fields so hydrated keys can
@@ -4681,7 +4769,7 @@ async fn list_impl(
         rows = hydrator(rows, ctx.clone()).await?;
     }
     for row in &mut rows {
-        cfg.apply_overrides_with_meta(&table, model, row);
+        cfg.apply_overrides_with_meta_and_identity(&table, Some(model), row, identity.as_ref());
         RestPlugin::apply_sparse_fields(row, fields_param);
     }
 
@@ -4789,15 +4877,22 @@ fn rows_to_csv_into<W: std::io::Write>(
 }
 
 /// One CSV cell from a JSON value: scalars verbatim, null → empty,
-/// object/array → compact JSON.
+/// object/array → compact JSON. Neutralises spreadsheet formula injection
+/// by prefixing cells whose leading character (after trimming whitespace, or
+/// a raw tab/CR) is `=`, `+`, `-`, `@`, `\t`, or `\r` with `'`.
 fn csv_cell(v: Option<&Value>) -> String {
-    match v {
-        None | Some(Value::Null) => String::new(),
+    let raw = match v {
+        None | Some(Value::Null) => return String::new(),
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
         Some(Value::Bool(b)) => b.to_string(),
         Some(other) => other.to_string(),
-    }
+    };
+    let dangerous = raw.starts_with(|c| matches!(c, '\t' | '\r'))
+        || raw
+            .trim_start()
+            .starts_with(|c| matches!(c, '=' | '+' | '-' | '@'));
+    if dangerous { format!("'{raw}") } else { raw }
 }
 
 async fn retrieve(
@@ -4881,7 +4976,12 @@ async fn retrieve_impl(
     // /api/customer/123/?include=user` returns the customer with
     // its `user` FK expanded to the full AuthUser object. Same
     // parser, same 400-on-bad-name semantics.
-    let include = parse_include(params.get("include").map(|s| s.as_str()), &model)?;
+    let include = parse_include(
+        params.get("include").map(|s| s.as_str()),
+        &model,
+        cfg,
+        identity.as_ref(),
+    )?;
     // `?expand=` works the same on the retrieve path (gaps4 #72) — `GET
     // /api/developer/7?expand=projects,favorite_software` returns the
     // developer with its declared reverse-FK / M2M relations embedded.
@@ -4918,7 +5018,7 @@ async fn retrieve_impl(
             pk.name, id, table
         )));
     }
-    apply_expand(cfg, &model, &expand, &mut rows).await?;
+    apply_expand(cfg, &model, &expand, &mut rows, identity.as_ref()).await?;
     if let Some(hydrator) = cfg.page_hydrators.get(&table) {
         rows = hydrator(rows, ctx.clone()).await?;
     }
@@ -4929,7 +5029,7 @@ async fn retrieve_impl(
         )));
     };
     let cfg = CONFIG.get().expect("RestPlugin::routes was called");
-    cfg.apply_overrides(&table, &mut row);
+    cfg.apply_overrides_with_meta_and_identity(&table, Some(&model), &mut row, identity.as_ref());
     RestPlugin::apply_sparse_fields(&mut row, params.get("fields").map(|s| s.as_str()));
     Ok(Json(row))
 }
@@ -5117,6 +5217,14 @@ async fn create_impl(
 
     // WEB-2: a hidden field must not be writable (see strip_hidden_for_write).
     cfg.strip_hidden_for_write(&table, identity.as_ref(), &mut body);
+    // Prevent non-privileged callers from reassigning ownership via update.
+    if let Some(owner_col) = cfg.owner_fields.get(&table)
+        && !identity
+            .as_ref()
+            .is_some_and(|id| id.is_staff || id.is_superuser)
+    {
+        body.remove(owner_col);
+    }
 
     // gaps3 #16: owner-field injection — fill the declared owner column from the
     // authenticated identity and reject a body-supplied value (a client can't
@@ -5348,6 +5456,14 @@ async fn bulk_update(
         reject_undeclared_nested(&model, &body).map_err(|e| bulk_item_error(idx, "update", e))?;
         // SAME hidden-field denylist as single update.
         cfg.strip_hidden_for_write(&table, identity.as_ref(), &mut body);
+        // Prevent non-privileged callers from reassigning ownership via bulk update.
+        if let Some(owner_col) = cfg.owner_fields.get(&table)
+            && !identity
+                .as_ref()
+                .is_some_and(|id| id.is_staff || id.is_superuser)
+        {
+            body.remove(owner_col);
+        }
 
         let mut update_qs =
             umbral::orm::DynQuerySet::for_meta(&model).filter_eq_string(&pk, &pk_str);
@@ -6078,6 +6194,14 @@ async fn update_impl(
 
     // WEB-2: a hidden field must not be writable (see strip_hidden_for_write).
     cfg.strip_hidden_for_write(&table, identity.as_ref(), &mut body);
+    // Prevent non-privileged callers from reassigning ownership via update.
+    if let Some(owner_col) = cfg.owner_fields.get(&table)
+        && !identity
+            .as_ref()
+            .is_some_and(|id| id.is_staff || id.is_superuser)
+    {
+        body.remove(owner_col);
+    }
 
     // audit_2 H1/P2: object-level scope. DenyAll → 404; a Filter is ANDed into
     // the existence check, the UPDATE's WHERE, and the read-back, so a caller
@@ -6477,6 +6601,14 @@ async fn action_by_dispatch(
     // so scoped resources never leak out-of-scope rows and `resolved_row` never
     // carries stripped/hidden/hard-denied columns.
     let identity = cfg.authentication.authenticate(&headers).await;
+    let custom = Action::Custom(lookup_field.clone());
+    cfg.gate(&table, &custom, EndpointKind::Detail, identity.as_ref())?;
+    cfg.gate_throttle(
+        &table,
+        &custom,
+        identity.as_ref(),
+        throttle_client_ip(&headers).as_deref(),
+    )?;
     let mut filter = FilterClause::default();
     match cfg
         .object_scope(&table, identity.as_ref(), None, &Action::Retrieve)
@@ -6513,15 +6645,6 @@ async fn action_by_dispatch(
             .await
             .map(|Json(m)| Json(Value::Object(m)));
     };
-
-    let custom = Action::Custom(lookup_field.clone());
-    cfg.gate(&table, &custom, EndpointKind::Detail, identity.as_ref())?;
-    cfg.gate_throttle(
-        &table,
-        &custom,
-        identity.as_ref(),
-        throttle_client_ip(&headers).as_deref(),
-    )?;
     // Strip `.hide()`, `HARD_DENIED_FIELDS`, and run `transform`/`computed`
     // before exposing the row on `ctx.resolved_row`.
     cfg.apply_overrides(&table, &mut row);
@@ -6761,7 +6884,12 @@ async fn fetch_rows_annotated(
 /// because an unknown include is almost always a typo or a stale
 /// client expectation — silently ignoring it would let the caller
 /// think the field was expanded when it wasn't.
-fn parse_include(raw: Option<&str>, model: &ModelMeta) -> Result<Vec<String>, ApiError> {
+fn parse_include(
+    raw: Option<&str>,
+    model: &ModelMeta,
+    cfg: &RestPlugin,
+    identity: Option<&Identity>,
+) -> Result<Vec<String>, ApiError> {
     /// Hard cap on `?include=` chain depth. Pathologically deep
     /// chains (`?include=a.b.c.d.e.f`) are almost always a typo —
     /// fail loud rather than fan out a 6-query chain on a typo'd
@@ -6831,6 +6959,19 @@ fn parse_include(raw: Option<&str>, model: &ModelMeta) -> Result<Vec<String>, Ap
                     meta_ref.table
                 )));
             };
+            // Verify every traversed hop target is exposed and the caller holds
+            // read permission on it so `?include=` cannot bypass resource authz.
+            if !cfg.allow(&target) {
+                return Err(ApiError::Forbidden);
+            }
+            match cfg
+                .permission_for(&target)
+                .check(&Action::Retrieve, identity)
+            {
+                Ok(()) => {}
+                Err(PermissionError::Unauthenticated) => return Err(ApiError::Unauthenticated),
+                Err(PermissionError::Forbidden) => return Err(ApiError::Forbidden),
+            }
             current_table = target;
             hop_idx += 1;
         }
@@ -6908,7 +7049,10 @@ async fn apply_expand(
     model: &ModelMeta,
     expand: &[String],
     rows: &mut [Map<String, Value>],
+    identity: Option<&Identity>,
 ) -> Result<(), ApiError> {
+    const MAX_EXPAND_PER_PARENT: usize = 100;
+
     if expand.is_empty() || rows.is_empty() {
         return Ok(());
     }
@@ -6919,6 +7063,17 @@ async fn apply_expand(
         for (field, child_table) in specs {
             if !expand.iter().any(|e| e == field) {
                 continue;
+            }
+            if !cfg.allow(child_table) {
+                return Err(ApiError::Forbidden);
+            }
+            match cfg
+                .permission_for(child_table)
+                .check(&Action::List, identity)
+            {
+                Ok(()) => {}
+                Err(PermissionError::Unauthenticated) => return Err(ApiError::Unauthenticated),
+                Err(PermissionError::Forbidden) => return Err(ApiError::Forbidden),
             }
             let child = meta_for_table(child_table)?;
             let fk_col = child_fk_to(&child, &model.table)?.to_string();
@@ -6939,14 +7094,30 @@ async fn apply_expand(
             if parent_ids.is_empty() {
                 continue;
             }
-            let children = umbral::orm::DynQuerySet::for_meta(&child)
-                .filter_in_strings(&fk_col, &parent_ids)
-                .fetch_as_json()
-                .await?;
+            let scope = cfg
+                .object_scope_hook(child_table, identity, &Action::List)
+                .await;
+            let scope_cond = match scope {
+                ObjectScopeOutcome::DenyAll => continue,
+                ObjectScopeOutcome::Filter(cond) => Some(cond),
+                ObjectScopeOutcome::Unconstrained => None,
+            };
+            let unlocked = cfg.unlocked_private(child_table, identity);
+            let unlocked_refs: Vec<&str> = unlocked.iter().map(String::as_str).collect();
+            let mut qs = umbral::orm::DynQuerySet::for_meta(&child)
+                .allow_private(&unlocked_refs)
+                .filter_in_strings(&fk_col, &parent_ids);
+            if let Some(cond) = scope_cond {
+                qs = qs.filter_condition(cond);
+            }
+            let children = qs.fetch_as_json().await?;
             let mut by_parent: HashMap<String, Vec<Value>> = HashMap::new();
             for c in children {
                 if let Some(key) = c.get(&fk_col).and_then(json_scalar_to_string) {
-                    by_parent.entry(key).or_default().push(Value::Object(c));
+                    let bucket = by_parent.entry(key).or_default();
+                    if bucket.len() < MAX_EXPAND_PER_PARENT {
+                        bucket.push(Value::Object(c));
+                    }
                 }
             }
             for row in rows.iter_mut() {
@@ -6971,8 +7142,33 @@ async fn apply_expand(
             let Some(rel) = model.m2m_relations.iter().find(|r| &r.field_name == field) else {
                 continue;
             };
+            if !cfg.allow(&rel.target_table) {
+                return Err(ApiError::Forbidden);
+            }
+            match cfg
+                .permission_for(&rel.target_table)
+                .check(&Action::List, identity)
+            {
+                Ok(()) => {}
+                Err(PermissionError::Unauthenticated) => return Err(ApiError::Unauthenticated),
+                Err(PermissionError::Forbidden) => return Err(ApiError::Forbidden),
+            }
             let target = meta_for_table(&rel.target_table)?;
             let target_pk = pk_column(&target)?.name.clone();
+
+            let scope = cfg
+                .object_scope_hook(&rel.target_table, identity, &Action::List)
+                .await;
+            let scope_cond = match scope {
+                ObjectScopeOutcome::DenyAll => {
+                    for row in rows.iter_mut() {
+                        row.insert(field.clone(), Value::Array(Vec::new()));
+                    }
+                    continue;
+                }
+                ObjectScopeOutcome::Filter(cond) => Some(cond),
+                ObjectScopeOutcome::Unconstrained => None,
+            };
 
             let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
             let all_ids: Vec<String> = rows
@@ -6986,10 +7182,15 @@ async fn apply_expand(
             if all_ids.is_empty() {
                 continue;
             }
-            let children = umbral::orm::DynQuerySet::for_meta(&target)
-                .filter_in_strings(&target_pk, &all_ids)
-                .fetch_as_json()
-                .await?;
+            let unlocked = cfg.unlocked_private(&rel.target_table, identity);
+            let unlocked_refs: Vec<&str> = unlocked.iter().map(String::as_str).collect();
+            let mut qs = umbral::orm::DynQuerySet::for_meta(&target)
+                .allow_private(&unlocked_refs)
+                .filter_in_strings(&target_pk, &all_ids);
+            if let Some(cond) = scope_cond {
+                qs = qs.filter_condition(cond);
+            }
+            let children = qs.fetch_as_json().await?;
             let by_pk: HashMap<String, Value> = children
                 .into_iter()
                 .filter_map(|c| {

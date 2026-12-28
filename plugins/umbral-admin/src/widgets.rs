@@ -1340,19 +1340,19 @@ pub enum WidgetPayload {
 /// Quote a CSV field per RFC 4180: wrap in `"` when it contains a comma, a
 /// quote or a newline, and double any embedded quotes.
 ///
-/// Also neutralises the spreadsheet-formula injection vector: a cell whose text
-/// starts with `=`, `+`, `-` or `@` is executed as a formula when the file is
-/// opened in Excel or Sheets, so a row whose value someone typed into your app
-/// (`=HYPERLINK(...)`, `=cmd|...`) becomes code running on the machine of
-/// whoever opened the export. Prefixing a tab keeps the text readable while
-/// making it inert.
+/// Also neutralises the spreadsheet-formula injection vector: a cell whose
+/// trimmed start matches `=`, `+`, `-`, `@`, `\t`, or `\r` is executed as a
+/// formula when the file is opened in Excel or Sheets, so a row whose value
+/// someone typed into your app (`=HYPERLINK(...)`, `=cmd|...`) becomes code
+/// running on the machine of whoever opened the export. Prefixing a single
+/// quote keeps the text readable while making it inert.
 fn csv_field(value: &str) -> String {
-    let dangerous = value
-        .chars()
-        .next()
-        .is_some_and(|c| matches!(c, '=' | '+' | '-' | '@'));
+    let dangerous = value.starts_with(|c| matches!(c, '\t' | '\r'))
+        || value
+            .trim_start()
+            .starts_with(|c| matches!(c, '=' | '+' | '-' | '@'));
     let value = if dangerous {
-        format!("\t{value}")
+        format!("'{value}")
     } else {
         value.to_string()
     };
@@ -2541,11 +2541,14 @@ mod csv_tests {
             ("+1+1", "+1+1"),
             ("-2+3", "-2+3"),
             ("@SUM(A1)", "@SUM(A1)"),
+            ("  =1+1", "=1+1"),
+            ("\t=1+1", "=1+1"),
+            ("\r=1+1", "=1+1"),
         ] {
             let out = csv_field(payload);
-            // The tab may sit inside the RFC-4180 quoting, so accept either.
+            // The leading quote may sit inside RFC-4180 quoting, so accept either.
             assert!(
-                out.starts_with('\t') || out.starts_with("\"\t"),
+                out.starts_with('\'') || out.starts_with("\"'"),
                 "a formula-leading cell must be neutralised, got {out}"
             );
             assert!(

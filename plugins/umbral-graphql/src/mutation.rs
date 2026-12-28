@@ -868,6 +868,18 @@ pub(crate) fn build(
                         if matches!(scope, OwnerScope::DenyAnonymous) {
                             return Ok(None);
                         }
+                        // Prevent non-privileged callers from reassigning ownership
+                        // of a record they own via `update<T>`.
+                        if let Some(ref owner_col) = e.owner_field {
+                            let is_privileged = ctx
+                                .data_opt::<Option<umbral::auth::Identity>>()
+                                .and_then(|o| o.as_ref())
+                                .is_some_and(|id| id.is_staff || id.is_superuser);
+                            if !is_privileged {
+                                body.remove(owner_col);
+                                body.remove(&fk_nested_input_name(owner_col));
+                            }
+                        }
 
                         if needs_nested_write(&e.meta, &body, &cfg) {
                             // Verify the target row exists AND satisfies owner_scope

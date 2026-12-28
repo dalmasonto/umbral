@@ -157,12 +157,15 @@ pub(super) fn fk_action_key(action: FkAction) -> &'static str {
 /// `{ from, from_target, field, to, to_target, kind, nullable, on_delete }`,
 /// ordered by `from` then `field`. An edge whose target is not among `models` is dropped, and so is a
 /// column the API hides (secret or private).
-fn relation_edges(models: &[(String, ModelMeta)]) -> Vec<Value> {
+fn relation_edges(state: Option<&AdminState>, models: &[(String, ModelMeta)]) -> Vec<Value> {
     let visible: HashSet<&str> = models.iter().map(|(_, m)| m.table.as_str()).collect();
     let mut edges: Vec<(String, String, Value)> = Vec::new();
     for (_, meta) in models {
+        let pw_field = state
+            .and_then(|s| s.config_for(&meta.table))
+            .and_then(|c| c.password_field.as_deref());
         for col in &meta.fields {
-            if !matches!(col.ty, SqlType::ForeignKey) || labels::is_hidden_column(col) {
+            if !matches!(col.ty, SqlType::ForeignKey) || labels::is_hidden_for(col, pw_field) {
                 continue;
             }
             let Some(target) = col.fk_target.as_deref() else {
@@ -244,7 +247,7 @@ pub(crate) async fn graph(
         .collect();
 
     Ok(Json(
-        json!({ "nodes": nodes, "edges": relation_edges(&models) }),
+        json!({ "nodes": nodes, "edges": relation_edges(Some(&state), &models) }),
     ))
 }
 
@@ -266,10 +269,13 @@ pub(crate) async fn views(
         .iter()
         .filter(|(_, meta)| meta.view.is_some())
         .map(|(owner, meta)| {
+            let pw_field = state
+                .config_for(&meta.table)
+                .and_then(|c| c.password_field.as_deref());
             let fields: Vec<Value> = meta
                 .fields
                 .iter()
-                .filter(|c| !labels::is_hidden_column(c))
+                .filter(|c| !labels::is_hidden_for(c, pw_field))
                 .map(|c| {
                     json!({
                         "name": c.name,
@@ -307,12 +313,16 @@ pub(crate) async fn views(
 /// Errors, in order: 401/403 from the staff gate, 404 for an unknown model, 403
 /// when the viewer may not view it.
 pub(crate) async fn typescript(
+    State(state): State<AdminState>,
     headers: HeaderMap,
     Path(table): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let cx = model::resolve(&headers, &table, Perm::View).await?;
+    let pw_field = state
+        .config_for(&cx.meta.table)
+        .and_then(|c| c.password_field.as_deref());
     let mut shown = cx.meta.clone();
-    shown.fields.retain(|c| !labels::is_hidden_column(c));
+    shown.fields.retain(|c| !labels::is_hidden_for(c, pw_field));
     let context = umbral::migrate::registered_models();
     let typescript =
         umbral::typegen::typescript_resolving(std::slice::from_ref(&shown), &context, |_, _| false);
@@ -372,7 +382,7 @@ mod tests {
             ),
         ];
         assert_eq!(
-            relation_edges(&models),
+            relation_edges(None, &models),
             vec![json!({
                 "from": "post",
                 "from_target": "model",
@@ -401,7 +411,7 @@ mod tests {
                 ],
             ),
         ];
-        assert_eq!(relation_edges(&models)[0]["kind"], "o2o");
+        assert_eq!(relation_edges(None, &models)[0]["kind"], "o2o");
     }
 
     #[test]
@@ -414,7 +424,7 @@ mod tests {
         });
         let models = vec![post, model("tag", vec![column("id")])];
         assert_eq!(
-            relation_edges(&models),
+            relation_edges(None, &models),
             vec![json!({
                 "from": "post",
                 "from_target": "model",
@@ -438,7 +448,7 @@ mod tests {
                 vec![column("id"), fk("author", "author"), fk("vault", "vault")],
             ),
         ];
-        let edges = relation_edges(&models);
+        let edges = relation_edges(None, &models);
         assert_eq!(edges.len(), 1, "{edges:?}");
         assert_eq!(edges[0]["field"], "author");
     }
@@ -458,7 +468,7 @@ mod tests {
                 ],
             ),
         ];
-        assert!(relation_edges(&models).is_empty());
+        assert!(relation_edges(None, &models).is_empty());
     }
 
     #[test]
@@ -467,7 +477,7 @@ mod tests {
             model("b", vec![column("id"), fk("z", "a"), fk("y", "a")]),
             model("a", vec![column("id"), fk("self_ref", "a")]),
         ];
-        let order: Vec<(String, String)> = relation_edges(&models)
+        let order: Vec<(String, String)> = relation_edges(None, &models)
             .iter()
             .map(|e| {
                 (
@@ -516,7 +526,7 @@ mod tests {
             model(AUDIT_TABLE, vec![column("id")]),
             model("post", vec![column("id"), fk("trail", AUDIT_TABLE)]),
         ];
-        let edges = relation_edges(&models);
+        let edges = relation_edges(None, &models);
         let edge = &edges[0];
         assert_eq!(edge["from"], "post");
         assert_eq!(edge["from_target"], "model");
@@ -527,7 +537,7 @@ mod tests {
             model("post", vec![column("id")]),
             model(AUDIT_TABLE, vec![column("id"), fk("post", "post")]),
         ];
-        let edges = relation_edges(&reverse);
+        let edges = relation_edges(None, &reverse);
         let edge = &edges[0];
         assert_eq!(edge["from_target"], "audit");
         assert_eq!(edge["to_target"], "model");
@@ -586,7 +596,7 @@ mod tests {
             model("admin_audit_log", vec![column("id"), fk("entry", "post")]),
             model("comment", vec![column("id"), fk("pref", "admin_user_pref")]),
         ];
-        let edges = relation_edges(&models);
+        let edges = relation_edges(None, &models);
         let edge = |from: &str| {
             edges
                 .iter()

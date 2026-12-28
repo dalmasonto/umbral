@@ -126,8 +126,9 @@ pub(crate) async fn list(
         }
     }
 
+    let password_field = cfg.and_then(|c| c.password_field.as_deref());
     // A file cell is its descriptor, one `media_file` lookup for the whole page.
-    super::uploads::describe_in_place(meta, &mut rows, cx.user.id).await;
+    super::uploads::describe_in_place_for(meta, &mut rows, cx.user.id, password_field).await;
 
     let columns: Vec<Value> = display
         .iter()

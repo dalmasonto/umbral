@@ -66,3 +66,46 @@ Full write-ups for findings closed from `planning/gaps9.md`. Numbers are stable 
 
 ### 34. [LOW] umbral-auth — non-constant-time hash comparison in `verify_email`
 - **Fix:** Made `totp::ct_eq` `pub(crate)` and used it in `plugins/umbral-auth/src/challenge.rs` (`verify_email`).
+
+---
+
+## Batch 3 — Web APIs & RLS (`plugins/umbral-admin`, `plugins/umbral-rest`, `plugins/umbral-graphql`, `plugins/umbral-security`, `plugins/umbral-rls`)
+
+### 6. (REST half — now FULLY CLOSED) [HIGH] umbral-core / umbral-rest — secret, `Masked<T>`, and `private` columns leak via `select_related_dyn` / `?include=`
+- **REST fix landed:** `plugins/umbral-rest/src/lib.rs` adds `apply_overrides_with_meta_and_identity` / `apply_overrides_depth_inner` (existing `apply_overrides_depth` delegates with `identity: None` to fail closed) stripping `is_secret_column(col)` at all depths and unlocked `col.private` columns at `depth > 0`. Combined with Batch 1 core fix `fetch_related_as_json_by_pk_redacted`.
+
+### 9. [HIGH] umbral-rest — `?include=`, `?expand=`, and reverse-FK `EXISTS` filters bypass exposure, permission, and object-scope checks
+- **Fix:** `plugins/umbral-rest/src/lib.rs` validates every hop in `parse_include` and every target in `apply_expand` against `cfg.allow`, `cfg.permission_for`, and `cfg.object_scope_hook` (fail closed to `[]` on `DenyAll`), enforces `MAX_EXPAND_PER_PARENT = 100`, and passes `cfg.unlocked_private(...)`. `plugins/umbral-rest/src/filtering.rs` validates child tables via `check_child_access` and applies pre-resolved `object_scope_hook` outcomes (`1 = 0` on `DenyAll`).
+
+### 10. [HIGH] umbral-graphql — relation resolvers bypass the target model's `expose_if` access guard
+- **Fix:** `plugins/umbral-graphql/src/schema.rs` enforces `crate::guard(&ctx, target_access.as_ref(), &target_meta)?` in forward-FK, reverse-FK (1:1 and 1:N), `.nested` (single and list), and M2M resolvers before querying `Loaders`.
+
+### 11. [HIGH] umbral-admin — non-superuser staff with `change_auth_user` can reset a superuser's password
+- **Fix:** Added `ensure_can_modify_user` checking target `auth_user.is_superuser` when `!cx.user.is_superuser` (returning `ApiError::Forbidden`) in `plugins/umbral-admin/src/api/password.rs` (`set`) and `plugins/umbral-admin/src/api/records.rs` (`update`, `delete`).
+
+### 12. [HIGH] umbral-admin — `AdminModel::password_field(...)` bypassed in callers using `is_hidden_column` / `is_queryable_col`
+- **Fix:** Threaded `password_field: Option<&str>` via `is_hidden_for` / `label_for_row_for` / `is_queryable_col_for` / `describe_in_place_for` across `labels.rs`, `inline_rows.rs`, `list.rs`, `palette.rs`, `rows.rs`, `catalog.rs`, `schema_model.rs`, `records.rs`, and `uploads.rs`.
+
+### 13. (API halves) [HIGH] umbral-graphql / umbral-rest — owner column mutable on `update`
+- **Landed:** Stripped `owner_field` (and `<owner_field>_input` in GraphQL) on `update<T>` (`plugins/umbral-graphql/src/mutation.rs`), `update_impl`, and `bulk_update` (`plugins/umbral-rest/src/lib.rs`) unless caller has `is_staff || is_superuser`. Core `NestedWriteGate::scope_update` half in progress.
+
+### 24. [MEDIUM] umbral-graphql — `<models>Connection` allows `orderBy` and cursor keyset comparisons on un-unlocked `allow_private_if` columns
+- **Fix:** `plugins/umbral-graphql/src/connection.rs` checks `unlocks.for_table(&e.meta.table)` before allowing a `col.private` sort column, returning the same generic error.
+
+### 25. [MEDIUM] umbral-graphql — `fetch_list_projected` and `connection.rs` leak raw database errors
+- **Fix:** `plugins/umbral-graphql/src/loader.rs` and `connection.rs` log raw DB errors via `tracing::error!` and return `"database error"` with extension `code: "database_error"`.
+
+### 27. [MEDIUM] umbral-rest — `action_by_dispatch` queries the DB before permission and throttle checks
+- **Fix:** `plugins/umbral-rest/src/lib.rs` moves `cfg.gate` and `cfg.gate_throttle` for `Action::Custom(lookup_field)` before `fetch_rows`.
+
+### 28. [MEDIUM] umbral-rest / umbral-admin — CSV formula injection in `csv_cell` and `csv_field`
+- **Fix:** Prefixed cells starting with `\t`/`\r` or whose `trim_start()` starts with `=`, `+`, `-`, `@` with `'` in `plugins/umbral-rest/src/lib.rs` (`csv_cell`) and `plugins/umbral-admin/src/widgets.rs` (`csv_field`).
+
+### 29. [MEDIUM] umbral-rest — `build_predicate_for_table` calls `escape_like_literal` without `.escape('\\')`
+- **Fix:** `plugins/umbral-rest/src/filtering.rs` uses `.like(sea_query::LikeExpr::new(pat).escape('\\'))` for `contains`, `startswith`, and `icontains`.
+
+### 30. [MEDIUM] umbral-security — single-`Cookie`-header parsing, loose `is_bearer_exempt`, and unbound CSRF tokens in `production_hardened()`
+- **Fix:** `plugins/umbral-security/src/lib.rs` adds `find_cookie` iterating `headers.get_all(COOKIE)`, requires ASCII case-insensitive `Bearer ` scheme with non-empty token in `is_bearer_exempt`, and sets `session_bind_cookie: Some(SESSION_COOKIE.to_string())` in `production_hardened()`.
+
+### 31. [MEDIUM] umbral-rls — `drop_undeclared_policies` omits `schemaname = current_schema()`
+- **Fix:** `plugins/umbral-rls/src/lib.rs` adds `AND schemaname = current_schema()` to the `pg_policies` query in `drop_undeclared_policies`.
