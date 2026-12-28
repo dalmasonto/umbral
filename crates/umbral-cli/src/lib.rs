@@ -440,7 +440,7 @@ fn builtin_needs_ready(subcommand: Option<&str>) -> bool {
         Some(
             "serve" | "migrate" | "makemigrations" | "showmigrations" | "checkmigrations"
             | "squashmigrations" | "inspectdb" | "typegen" | "maskkeygen" | "doctor" | "dev"
-            | "help",
+            | "audit" | "help",
         ) => false,
         Some(_) => true,
     }
@@ -662,6 +662,12 @@ async fn audit_scrub(
         println!(
             "Scanned {} audit row(s) for `{table}`; scrubbed `{column}` in {} row(s).",
             report.scanned, report.scrubbed
+        );
+    }
+    if report.invalid_json > 0 {
+        eprintln!(
+            "Warning: {} audit row(s) for `{table}` contained unparseable JSON in `changes` and were skipped.",
+            report.invalid_json
         );
     }
     Ok(())

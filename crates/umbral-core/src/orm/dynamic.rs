@@ -1313,6 +1313,9 @@ impl<'a> DynQuerySet<'a> {
         let Some(col_meta) = self.meta.fields.iter().find(|c| c.name == col) else {
             return Ok(Vec::new());
         };
+        if !self.may_serialize(col_meta) {
+            return Ok(Vec::new());
+        }
         let mut q = Query::select();
         q.distinct();
         q.from(crate::db::router::schema_qualified_table(&self.meta.table));
@@ -1487,6 +1490,11 @@ impl<'a> DynQuerySet<'a> {
                 if let serde_json::Value::Object(map) = &mut row {
                     for f in &self.meta.signal_skip_fields {
                         map.remove(f);
+                    }
+                    for col in &self.meta.fields {
+                        if crate::orm::secrets::is_secret_column(col) {
+                            map.remove(&col.name);
+                        }
                     }
                 }
                 crate::signals::emit_post_delete_by_table(&self.meta.table, row).await;
@@ -5419,7 +5427,7 @@ async fn hydrate_select_related_into(
         dedup_by_pk_key(&mut ids);
         let mut levels: Vec<Vec<serde_json::Value>> = Vec::with_capacity(hops.len());
         levels.push(
-            crate::orm::queryset::hydration::fetch_related_as_json_by_pk(
+            crate::orm::queryset::hydration::fetch_related_as_json_by_pk_redacted(
                 &targets[0],
                 &hop_target_pk[0].0,
                 hop_target_pk[0].1,
@@ -5450,7 +5458,7 @@ async fn hydrate_select_related_into(
             }
             dedup_by_pk_key(&mut next_ids);
             levels.push(
-                crate::orm::queryset::hydration::fetch_related_as_json_by_pk(
+                crate::orm::queryset::hydration::fetch_related_as_json_by_pk_redacted(
                     hop_target,
                     &hop_target_pk[hop_idx].0,
                     hop_target_pk[hop_idx].1,

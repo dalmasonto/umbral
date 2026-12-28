@@ -4012,18 +4012,21 @@ fn expand_model(input: DeriveInput, mode: EmitMode) -> syn::Result<TokenStream2>
         }
     };
 
-    // audit_2 core-app-config #10: the field names (serde/JSON keys == idents)
-    // marked `#[umbral(signal_skip)]`, lowered to the SIGNAL_SKIP_FIELDS const
-    // so the signal emit path strips them from every payload. A field whose attr
-    // fails to parse is skipped here (its compile error is already emitted by the
-    // main field loop).
+    // audit_2 core-app-config #10 + gaps9 #18: the field names (serde/JSON keys
+    // == idents) marked `#[umbral(signal_skip)]`, `#[umbral(secret)]`, `Masked<T>`,
+    // or hard-denied (`password_hash`), lowered to SIGNAL_SKIP_FIELDS so every
+    // signal emit path strips them from payloads. A field whose attr fails to
+    // parse is skipped here (its compile error is already emitted by the main
+    // field loop).
     let signal_skip_fields: Vec<String> = fields
         .iter()
         .filter_map(|f| {
             let name = f.ident.as_ref()?.to_string();
-            parse_umbral_field_attr(&f.attrs)
+            let is_attr_skip = parse_umbral_field_attr(&f.attrs)
                 .ok()
-                .and_then(|a| a.signal_skip.then_some(name))
+                .is_some_and(|a| a.signal_skip || a.secret);
+            let is_implicit_secret = is_masked_field(&f.ty) || name == "password_hash";
+            (is_attr_skip || is_implicit_secret).then_some(name)
         })
         .collect();
     let signal_skip_tokens: TokenStream2 = if signal_skip_fields.is_empty() {

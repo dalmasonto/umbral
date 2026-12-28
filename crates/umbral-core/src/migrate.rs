@@ -4233,7 +4233,7 @@ pub(crate) fn is_env_preapproved(raw: Option<&str>, plugin: &str, migration: &st
     let target = format!("{plugin}/{migration}");
     raw.split(',')
         .map(str::trim)
-        .any(|entry| !entry.is_empty() && (entry == "*" || entry == target || entry == migration))
+        .any(|entry| !entry.is_empty() && (entry == "*" || entry == target))
 }
 
 /// Classify every operation inside a single migration JSON file on disk

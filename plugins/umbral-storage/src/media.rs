@@ -251,7 +251,30 @@ impl FsStorage {
         {
             return None;
         }
-        Some(self.dir.join(relative))
+        // Reject any existing symlink component along the relative path so a
+        // symlink inside the storage root can never redirect reads, stats,
+        // deletes, or writes outside `dir` (gaps9 #20).
+        let mut cursor = self.dir.clone();
+        for component in relative.components() {
+            cursor.push(component);
+            match std::fs::symlink_metadata(&cursor) {
+                Ok(meta) if meta.file_type().is_symlink() => return None,
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(_) => return None,
+            }
+        }
+        let target = self.dir.join(relative);
+        // When the storage root already exists, verify canonical containment of
+        // the target (or its nearest existing ancestor for not-yet-created writes).
+        if let Ok(canonical_root) = std::fs::canonicalize(&self.dir) {
+            let candidate = target.ancestors().find(|p| p.exists())?;
+            let canonical_candidate = std::fs::canonicalize(candidate).ok()?;
+            if !canonical_candidate.starts_with(&canonical_root) {
+                return None;
+            }
+        }
+        Some(target)
     }
 
     /// [`path_for`](Self::path_for) for a write: a key that escapes the root

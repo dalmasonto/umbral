@@ -449,6 +449,11 @@ impl<'tx, T: Model> QuerySetTx<'tx, T> {
                             for f in T::SIGNAL_SKIP_FIELDS {
                                 map.remove(*f);
                             }
+                            for f in T::FIELDS {
+                                if f.secret || crate::orm::secrets::is_hard_denied_field(f.name) {
+                                    map.remove(f.name);
+                                }
+                            }
                         }
                         let table = T::TABLE;
                         self.tx.push_pending_signal(Box::new(move || {

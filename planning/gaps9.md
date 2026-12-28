@@ -47,20 +47,14 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
    - **Mechanism & impact:** `RedisStore::save` unconditionally runs `EXPIRE umbral:user-sessions:<user_id> <ttl_secs>`, shortening the index TTL when a shorter-lived session is saved so longer-lived sessions silently survive revocation. In `CachedDbStore`, a cache-miss `load` can re-cache a concurrently revoked session (no invalidation epoch), and `session_layer` calls `DbStore::save` (unconditional `upsert`) on dirty sessions at response exit, resurrecting a concurrently revoked session. Default 300 s TTL also bounds cross-process revocation staleness.
    - **Fix:** In `RedisStore::save`, only *extend* `user_key` TTL (never shorten it) and `SREM` the token hash in `destroy`. In `CachedDbStore`, track an invalidation epoch checked before inserting in `load`, use `UPDATE ... WHERE id = ?` (not `upsert`) for non-fresh sessions in `session_layer`, and consider a shorter default TTL for multi-replica deployments.
 
-6. [ ] **[HIGH] umbral-core (orm) — secret, `Masked<T>`, and `private` columns leak via `DynQuerySet::select_related_dyn` / `fetch_related_as_json_by_pk` (and REST `?include=`)**
+6. [ ] **[HIGH] umbral-core (orm) — secret, `Masked<T>`, and `private` columns leak via `DynQuerySet::select_related_dyn` / `fetch_related_as_json_by_pk` (and REST `?include=`)** *(core half landed — `fetch_related_as_json_by_pk_redacted`; REST `apply_overrides_depth` half pending)*
    - **Location:** `crates/umbral-core/src/orm/dynamic.rs:2540`, `5349`; `crates/umbral-core/src/orm/queryset/hydration.rs:873`, `993`, `1011`; `plugins/umbral-rest/src/lib.rs:2003`, `2031`, `6750-6753`
    - **Mechanism & impact:** `hydrate_select_related_into` bypasses `DynQuerySet::may_serialize()` and calls `fetch_related_as_json_by_pk` (`SELECT *` / all columns, no `is_secret_column` or `col.private` filter). In `umbral-rest`, `?include=<fk>` (up to depth 3) calls `apply_overrides_depth`, which strips only explicit `.hide()` calls and `HARD_DENIED_FIELDS` (`["password_hash"]`), leaking `#[umbral(secret)]`, `Masked<T>` ciphertext, and `#[umbral(private)]` fields from related models.
    - **Fix:** Add a redacting dynamic relation loader (filtering both SELECT list and decoder by `!is_secret_column(col) && !col.private`), keeping unredacted `fetch_related_as_json_by_pk` strictly for typed `HydrateRelated` hydration. In `umbral-rest::apply_overrides_depth`, also strip `is_secret_column(col)` and unlocked `col.private` columns.
 
-7. [ ] **[HIGH] umbral-core (db) — `apply_session_vars` sets unvalidated GUC names session-wide but skips `RESET` on reuse (persistent cross-tenant RLS/session-var leak)**
-   - **Location:** `crates/umbral-core/src/db.rs:781` (`is_valid_guc_name`), `834-865` (`apply_session_vars`, specifically `:852`)
-   - **Mechanism & impact:** `exec_batched_set_config` binds any GUC name PostgreSQL accepts (including multi-dot names like `app.ctx.tenant_id`), while `apply_session_vars` only runs `RESET {name}` when `is_valid_guc_name(&name)` passes (`split_once('.')` rejects names with multiple dots or hyphens). Such a GUC is set session-wide (`is_local = false`), tracked in `UMBRAL_GUC_NAMES`, and silently skipped from `RESET` on every subsequent pool reuse — sticking the prior tenant/user variable on the connection.
-   - **Fix:** Validate every GUC name with `is_valid_guc_name` *before* calling `exec_batched_set_config` (returning `Err(sqlx::Error::Configuration(...))` on invalid names), and prefer resetting stale GUCs via parameterized `SELECT set_config(u.k, NULL, false) FROM unnest($1::text[]) AS u(k)`.
+7. [x] [HIGH] umbral-core (db) — `apply_session_vars` GUC validation before `set_config` & parameterized reset — archived
 
-8. [ ] **[HIGH] umbral-core (db) — predictable temp file path, TOCTOU race, and default permissions for in-memory SQLite pools**
-   - **Location:** `crates/umbral-core/src/db.rs:991-1010` (`sqlite_options`, specifically `:1001-1006`)
-   - **Mechanism & impact:** `sqlite::memory:` / `mode=memory` creates `temp_dir().join(format!("umbral_mem_{}_{n}.sqlite", std::process::id()))`, removes any existing file, then opens it. On shared systems, the predictable path allows symlink/pre-creation races between `remove_file` and open, default umask can make the file world-readable (`0644`), and files are never cleaned up on drop/close.
-   - **Fix:** Create a private `0700` directory with `tempfile::TempDir::new()` or create each file atomically with `tempfile::Builder::new().prefix("umbral_mem_").suffix(".sqlite").tempfile()` (`O_EXCL`, `0600`), retaining the handle for cleanup.
+8. [x] [HIGH] umbral-core (db) — private `0700`/`0600` temp file with cleanup for in-memory SQLite pools — archived
 
 9. [ ] **[HIGH] umbral-rest — `?include=`, `?expand=`, and reverse-FK `EXISTS` filters bypass exposure, permission, and object-scope checks**
    - **Location:** `plugins/umbral-rest/src/lib.rs:6753-6848` (`fetch_rows_annotated`, `parse_include`), `6906-7015` (`apply_expand`); `plugins/umbral-rest/src/filtering.rs:301-358` (`parse_filters_extended`)
@@ -111,35 +105,20 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
     - **Impact:** `.insert(SET_COOKIE, ...)` clobbers sibling cookies (e.g., CSRF token cookie) and prevents `session_layer` from emitting the encrypted `CookieStore` blob on login. `derive_key` uses plain `SHA-256(secret)` without domain separation / HKDF.
     - **Fix:** Use `.append(SET_COOKIE, ...)`, defer emitting `Set-Cookie` to `session_layer` under `CookieStore`, and derive the AEAD key with HKDF + domain-separated info string.
 
-18. [ ] **[MEDIUM] umbral-core — `post_delete:<table>` signal payloads from `RETURNING *` strip only `SIGNAL_SKIP_FIELDS`, not `is_secret_column`**
-    - **Location:** `crates/umbral-core/src/orm/dynamic.rs:1484-1493`; `crates/umbral-core/src/orm/queryset/mod.rs:4652-4666`; `crates/umbral-core/src/orm/queryset/tx.rs:446-459`; `crates/umbral-macros/src/lib.rs:4020-4028`
-    - **Impact:** Models with `#[umbral(secret)]`, `Masked<T>`, or `password_hash` lacking a duplicate `#[umbral(signal_skip)]` leak those values into `post_delete:<table>` signal subscribers (e.g., realtime broadcasts/webhooks).
-    - **Fix:** Strip `is_secret_column(col)` in all three delete paths and automatically include `is_secret_column` fields when generating `SIGNAL_SKIP_FIELDS`.
+18. [x] [MEDIUM] umbral-core — strip `is_secret_column` in `post_delete` paths and auto-include in `SIGNAL_SKIP_FIELDS` — archived
 
 19. [ ] **[MEDIUM] umbral-core (orm/dynamic) — `insert_form` / `update_form` (and `*_in_tx`) do not enforce `noform`, `noedit`, or `orm::cleaners` in core**
     - **Location:** `crates/umbral-core/src/orm/dynamic.rs:1855` (`build_update_form_query`), `2171` (`build_insert_form_query`)
     - **Impact:** Direct callers passing an incomplete `skip` slice can mass-assign `noform` or mutate `noedit` columns, and custom `orm::cleaners::apply` hooks are skipped on all form writes.
     - **Fix:** Enforce `col.noform` and `settle_noedit` inside core (with an explicit server-column override for server-hashed password creation) and call `orm::cleaners::apply`.
 
-20. [ ] **[MEDIUM] umbral-storage — `FsStorage` lacks symlink-escape protection for direct storage operations**
-    - **Location:** `plugins/umbral-storage/src/media.rs:242`, `512-655`
-    - **Impact:** Only HTTP `ServeDir` goes through `SymlinkGuardService`; direct `FsStorage` read/write/stat/delete (proxy, thumbnails, `prune-media`) validates keys syntactically only and follows symlinks placed under the storage root.
-    - **Fix:** Verify no existing path component is a symlink (`symlink_metadata`) and canonicalized target/parent `starts_with(&canonical_root)`; on Unix open leaf files with `O_NOFOLLOW`.
+20. [x] [MEDIUM] umbral-storage — `FsStorage` symlink-escape protection and canonical containment — archived
 
-21. [ ] **[MEDIUM] umbral-storage — `signed_media_url` / `signed_request_ok` silently fall back to empty HMAC key `""`**
-    - **Location:** `plugins/umbral-storage/src/media_gate.rs:38,76-86,107-125`
-    - **Impact:** When settings are uninitialized or `secret_key` is empty, signed media URLs are verified against `HMAC-SHA256("", ...)`, making them trivially forgeable. `key_for_path` also falls back to `.unwrap_or(path)` if `mount_prefix` doesn't match.
-    - **Fix:** Fail closed (`return false` / error) when `secret_key.trim().is_empty()`, and enforce a `/` boundary check in `key_for_path`.
+21. [x] [MEDIUM] umbral-storage — `media_gate` fail closed on empty `secret_key` and enforce `/` boundary — archived
 
-22. [ ] **[MEDIUM] umbral-core / umbral-cli — `umbral audit scrub` has erasure-resurrection race, allows overwriting `_` sentinel keys, unbounded scan, silent malformed-JSON skip, and runs `on_ready` on `--dry-run`**
-    - **Location:** `crates/umbral-core/src/orm/audit.rs:837,853`; `crates/umbral-cli/src/lib.rs:428,648`
-    - **Impact:** Reading all rows into memory and updating by PK alone can overwrite a concurrent `erase_record_values` sentinel (`{"_erased":true}`) back with old PII; `--column _erased` corrupts sentinels; malformed JSON is skipped silently; `"audit"` is missing from `builtin_needs_ready`'s `false` arm so `--dry-run` triggers plugin `on_ready` hooks.
-    - **Fix:** Keyset-paginate (`id > last_id LIMIT 500`), use CAS (`AND changes = <old_changes>` skipping `_erased`), reject `_`-prefixed keys, validate `table`/`column` against `registered_models()`, report unparseable rows in `ScrubReport`, and add `"audit"` to `builtin_needs_ready`'s `false` arm.
+22. [x] [MEDIUM] umbral-core / umbral-cli — `audit scrub` pagination, CAS, sentinel guard, `invalid_json`, `builtin_needs_ready` — archived
 
-23. [ ] **[MEDIUM] umbral-core (db) — Postgres TLS mode is not enforced (silent plaintext downgrade when `sslmode` is omitted)**
-    - **Location:** `crates/umbral-core/src/db.rs:815` (`pg_connect_options`); `crates/umbral-core/src/check.rs`
-    - **Impact:** Although `tls-rustls-aws-lc-rs` is now enabled, `PgConnectOptions` defaults to `sslmode=prefer`, opportunistically downgrading non-TLS/MITM connections to cleartext without warning in `Environment::Prod`.
-    - **Fix:** Add a `check.rs` warning/error in `Environment::Prod` for non-loopback Postgres hosts when `sslmode` is `Disable`/`Prefer`/`Allow`.
+23. [x] [MEDIUM] umbral-core (db) — `check.rs` warning for insecure Postgres `sslmode` in `Prod` — archived
 
 24. [ ] **[MEDIUM] umbral-graphql — `<models>Connection` allows `orderBy` and cursor keyset comparisons on un-unlocked `allow_private_if` columns**
     - **Location:** `plugins/umbral-graphql/src/connection.rs:108-140,289-294`; `plugins/umbral-graphql/src/schema.rs:86-88`
@@ -206,17 +185,11 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
     - **Location:** `crates/umbral-cli/src/scaffold.rs:350,1126`
     - **Fix:** Use an OS CSPRNG (32 random bytes), keep secrets only in gitignored `.env`, and consider a prod check rejecting scaffolded keys.
 
-37. [ ] **[LOW] umbral-core (orm/dynamic) — `DynQuerySet::fetch_distinct_strings` bypasses `may_serialize()`**
-    - **Location:** `crates/umbral-core/src/orm/dynamic.rs:1312`
-    - **Fix:** Return `Ok(Vec::new())` when `!self.may_serialize(col_meta)`.
+37. [x] [LOW] umbral-core (orm/dynamic) — gate `fetch_distinct_strings` on `may_serialize` — archived
 
-38. [ ] **[LOW] umbral-core / umbral-cli — destructive migration gate gaps (`RunSql` classification and bare migration IDs in `UMBRAL_ALLOW_DESTRUCTIVE_MIGRATIONS`)**
-    - **Location:** `crates/umbral-core/src/migrate.rs:4125-4220,4229`; `crates/umbral-cli/src/lib.rs:1176`
-    - **Fix:** Require `<plugin>/<migration>` (or `*`) in `is_env_preapproved` (drop bare `entry == migration` match) and require explicit review/opt-in for `Operation::RunSql` during `auto_migrate_on_serve`.
+38. [x] [LOW] umbral-core / umbral-cli — require `<plugin>/<migration>` in `is_env_preapproved` — archived
 
-39. [ ] **[LOW] umbral-storage — `S3StorageBuilder::credentials` silently falls back to ambient AWS credentials on invalid explicit credentials**
-    - **Location:** `plugins/umbral-storage/src/s3.rs:242-260`
-    - **Fix:** Return `Err(...)` from `build()` when explicit credentials were supplied but failed construction.
+39. [x] [LOW] umbral-storage — `S3StorageBuilder::credentials` fails on invalid explicit credentials — archived
 
 40. [ ] **[LOW] umbral-admin / umbral-rls — parser and driver error strings echoed in responses**
     - **Location:** `plugins/umbral-admin/src/api/{session.rs:41-43,records.rs:1203-1205,action_runner.rs:230-232,list.rs:64,options.rs:230,dashboard.rs:394,uploads.rs:173}`, `error.rs:68`; `plugins/umbral-rls/src/status.rs:489-500`

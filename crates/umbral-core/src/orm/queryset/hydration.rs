@@ -878,6 +878,33 @@ pub(crate) async fn fetch_related_as_json_by_pk(
     ids: &[JsonValue],
     pool: &DbPool,
 ) -> Result<Vec<JsonValue>, sqlx::Error> {
+    fetch_related_as_json_by_pk_inner(table, pk_col, pk_ty, soft_delete, ids, pool, false).await
+}
+
+/// Redacted sibling of [`fetch_related_as_json_by_pk`] for dynamic JSON reads
+/// (`DynQuerySet::fetch_as_json` → `hydrate_select_related_into`): excludes both
+/// secret (`is_secret_column`) and `private` columns from the SELECT list and
+/// from the row-to-JSON decoder.
+pub(crate) async fn fetch_related_as_json_by_pk_redacted(
+    table: &str,
+    pk_col: &str,
+    pk_ty: crate::orm::SqlType,
+    soft_delete: bool,
+    ids: &[JsonValue],
+    pool: &DbPool,
+) -> Result<Vec<JsonValue>, sqlx::Error> {
+    fetch_related_as_json_by_pk_inner(table, pk_col, pk_ty, soft_delete, ids, pool, true).await
+}
+
+async fn fetch_related_as_json_by_pk_inner(
+    table: &str,
+    pk_col: &str,
+    pk_ty: crate::orm::SqlType,
+    soft_delete: bool,
+    ids: &[JsonValue],
+    pool: &DbPool,
+    redact: bool,
+) -> Result<Vec<JsonValue>, sqlx::Error> {
     if ids.is_empty() {
         return Ok(vec![]);
     }
@@ -903,24 +930,31 @@ pub(crate) async fn fetch_related_as_json_by_pk(
 
     // The related model's metadata, when the registry is up (see the decode note below).
     let meta = crate::migrate::model_meta_ref_for_table(table);
+    let visible_cols: Option<Vec<&crate::migrate::Column>> = meta.map(|m| {
+        m.fields
+            .iter()
+            .filter(|c| !redact || (!crate::orm::secrets::is_secret_column(c) && !c.private))
+            .collect()
+    });
 
     let mut q = sea_query::Query::select();
     // gaps8 #71: a model with an xml / ltree / bit varying column cannot be `SELECT *`ed
     // (the decoder reads those as text, and sqlx refuses the native type), so its columns
-    // are listed with those three cast to text. Every other model keeps `SELECT *`
-    // byte for byte.
-    match meta {
-        Some(m)
-            if m.fields.iter().any(|c| {
-                matches!(
-                    c.ty,
-                    crate::orm::SqlType::Xml
-                        | crate::orm::SqlType::Ltree
-                        | crate::orm::SqlType::Bit
-                )
-            }) =>
+    // are listed with those three cast to text. When `redact` is true, always project the
+    // explicit filtered column list so secret/private columns are never fetched from the DB.
+    match visible_cols.as_deref() {
+        Some(cols)
+            if redact
+                || cols.iter().any(|c| {
+                    matches!(
+                        c.ty,
+                        crate::orm::SqlType::Xml
+                            | crate::orm::SqlType::Ltree
+                            | crate::orm::SqlType::Bit
+                    )
+                }) =>
         {
-            for col in &m.fields {
+            for col in cols {
                 super::push_typed_column(&mut q, &col.name, col.ty);
             }
         }
@@ -961,7 +995,7 @@ pub(crate) async fn fetch_related_as_json_by_pk(
                 .fetch_all(pool)
                 .await?;
             rows.iter()
-                .map(|row| prefetch_row_to_json(row, meta))
+                .map(|row| prefetch_row_to_json_filtered(row, visible_cols.as_deref(), redact))
                 .collect()
         }
         DbPool::Postgres(pool) => {
@@ -980,7 +1014,7 @@ pub(crate) async fn fetch_related_as_json_by_pk(
                     .await?
             };
             rows.iter()
-                .map(|row| prefetch_row_to_json_pg(row, meta))
+                .map(|row| prefetch_row_to_json_pg_filtered(row, visible_cols.as_deref(), redact))
                 .collect()
         }
     }
@@ -994,11 +1028,24 @@ fn prefetch_row_to_json(
     row: &sqlx::sqlite::SqliteRow,
     meta: Option<&crate::migrate::ModelMeta>,
 ) -> Result<JsonValue, sqlx::Error> {
-    let Some(meta) = meta else {
-        return Ok(backend_sqlite::row_to_json(row));
+    let cols: Option<Vec<&crate::migrate::Column>> = meta.map(|m| m.fields.iter().collect());
+    prefetch_row_to_json_filtered(row, cols.as_deref(), false)
+}
+
+fn prefetch_row_to_json_filtered(
+    row: &sqlx::sqlite::SqliteRow,
+    cols: Option<&[&crate::migrate::Column]>,
+    redact: bool,
+) -> Result<JsonValue, sqlx::Error> {
+    let Some(cols) = cols else {
+        let mut val = backend_sqlite::row_to_json(row);
+        if redact && let Some(map) = val.as_object_mut() {
+            map.retain(|k, _| !crate::orm::secrets::is_hard_denied_field(k));
+        }
+        return Ok(val);
     };
-    let mut obj = serde_json::Map::with_capacity(meta.fields.len());
-    for col in &meta.fields {
+    let mut obj = serde_json::Map::with_capacity(cols.len());
+    for col in cols {
         obj.insert(
             col.name.clone(),
             crate::orm::dynamic::decode_to_json(row, col)?,
@@ -1007,16 +1054,21 @@ fn prefetch_row_to_json(
     Ok(JsonValue::Object(obj))
 }
 
-/// Postgres counterpart to [`prefetch_row_to_json`].
-fn prefetch_row_to_json_pg(
+/// Postgres counterpart to [`prefetch_row_to_json_filtered`].
+fn prefetch_row_to_json_pg_filtered(
     row: &sqlx::postgres::PgRow,
-    meta: Option<&crate::migrate::ModelMeta>,
+    cols: Option<&[&crate::migrate::Column]>,
+    redact: bool,
 ) -> Result<JsonValue, sqlx::Error> {
-    let Some(meta) = meta else {
-        return Ok(backend_pg::row_to_json(row));
+    let Some(cols) = cols else {
+        let mut val = backend_pg::row_to_json(row);
+        if redact && let Some(map) = val.as_object_mut() {
+            map.retain(|k, _| !crate::orm::secrets::is_hard_denied_field(k));
+        }
+        return Ok(val);
     };
-    let mut obj = serde_json::Map::with_capacity(meta.fields.len());
-    for col in &meta.fields {
+    let mut obj = serde_json::Map::with_capacity(cols.len());
+    for col in cols {
         obj.insert(
             col.name.clone(),
             crate::orm::dynamic::decode_pg_to_json(row, col)?,

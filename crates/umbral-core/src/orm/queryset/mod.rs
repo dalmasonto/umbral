@@ -2560,9 +2560,7 @@ impl<T: Model> QuerySet<T> {
                     for row in &raw_rows {
                         let mut t = T::from_sqlite_row_indexed(row)?;
                         backend_sqlite::hydrate_joined_rels_with_plan::<T>(
-                            &mut t,
-                            row,
-                            &join_plan,
+                            &mut t, row, &join_plan,
                         )?;
                         typed.push(t);
                     }
@@ -4660,6 +4658,11 @@ impl<T: Model> QuerySet<T> {
                         if let JsonValue::Object(map) = &mut row {
                             for f in T::SIGNAL_SKIP_FIELDS {
                                 map.remove(*f);
+                            }
+                            for f in T::FIELDS {
+                                if f.secret || crate::orm::secrets::is_hard_denied_field(f.name) {
+                                    map.remove(f.name);
+                                }
                             }
                         }
                         crate::signals::emit_post_delete_by_table(T::TABLE, row).await;

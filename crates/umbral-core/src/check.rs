@@ -209,6 +209,10 @@ pub fn framework_checks() -> Vec<SystemCheck> {
             run: Box::new(settings_sqlite_in_prod),
         },
         SystemCheck {
+            id: "settings.postgres_sslmode",
+            run: Box::new(settings_postgres_sslmode),
+        },
+        SystemCheck {
             id: "settings.host_validation",
             run: Box::new(settings_host_validation),
         },
@@ -553,6 +557,65 @@ fn is_sqlite_in_prod(environment: &Environment, database_url: &str) -> bool {
             .split_once(':')
             .map(|(scheme, _)| scheme.eq_ignore_ascii_case("sqlite"))
             .unwrap_or(false)
+}
+
+/// Warn in `Environment::Prod` when a Postgres `database_url` points at a
+/// non-loopback host with a weak `sslmode` (`disable`, `prefer`, or `allow`)
+/// (gaps9 #23). `prefer` (sqlx's default) and `allow` permit plaintext fallback;
+/// `disable` skips TLS outright.
+fn settings_postgres_sslmode(ctx: &CheckContext<'_>) -> Vec<SystemCheckFinding> {
+    let Some(message) = pg_ssl_mode_warning(&ctx.settings.environment, &ctx.settings.database_url)
+    else {
+        return Vec::new();
+    };
+    vec![SystemCheckFinding {
+        check_id: "settings.postgres_sslmode",
+        severity: Severity::Warning,
+        location: CheckLocation::Settings,
+        message,
+        hint: Some(
+            "add `?sslmode=require` (or `verify-ca` / `verify-full`) to UMBRAL_DATABASE_URL for \
+             non-loopback production Postgres connections."
+                .to_string(),
+        ),
+    }]
+}
+
+/// Pure predicate behind [`settings_postgres_sslmode`]. Split out so it's
+/// testable without a live backend.
+fn pg_ssl_mode_warning(environment: &Environment, database_url: &str) -> Option<String> {
+    use std::str::FromStr;
+
+    if !matches!(environment, Environment::Prod) {
+        return None;
+    }
+    let scheme = database_url.split_once(':')?.0;
+    if !matches!(
+        scheme.to_ascii_lowercase().as_str(),
+        "postgres" | "postgresql"
+    ) {
+        return None;
+    }
+    let opts = sqlx::postgres::PgConnectOptions::from_str(database_url).ok()?;
+    let host = opts.get_host();
+    if host.starts_with('/') || is_loopback_bind(host) {
+        return None;
+    }
+    let mode = opts.get_ssl_mode();
+    if matches!(
+        mode,
+        sqlx::postgres::PgSslMode::Disable
+            | sqlx::postgres::PgSslMode::Prefer
+            | sqlx::postgres::PgSslMode::Allow
+    ) {
+        return Some(format!(
+            "database_url `{}` connects to non-loopback Postgres host `{host}` with \
+             sslmode={mode:?} in Environment::Prod. Connections may use plaintext or fall back \
+             from TLS.",
+            redact_url_userinfo(database_url),
+        ));
+    }
+    None
 }
 
 /// Warn when `log_level` is `debug` or `trace` in `Environment::Prod`.

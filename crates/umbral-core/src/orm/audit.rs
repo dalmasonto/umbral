@@ -830,65 +830,174 @@ pub struct ScrubReport {
     /// Audit rows that contained the target column in `changes` and were
     /// rewritten (or would be rewritten when `dry_run` is `true`).
     pub scrubbed: u64,
+    /// Audit rows whose `changes` column could not be parsed as JSON.
+    pub invalid_json: u64,
+}
+
+enum ScrubOutcome {
+    Unchanged,
+    Scrubbed(String),
+    InvalidJson,
 }
 
 /// Pure helper that rewrites `changes[column]` to [`SCRUBBED_COLUMN_VALUE`] if
-/// present and not already scrubbed, returning `Some(new_json)` when modified.
-fn scrub_column_in_changes(changes_json: &str, column: &str) -> Option<String> {
-    let mut parsed: Value = serde_json::from_str(changes_json).ok()?;
-    let obj = parsed.as_object_mut()?;
-    let entry = obj.get_mut(column)?;
+/// present and not already scrubbed, distinguishing unparseable JSON rows from
+/// unchanged rows (gaps9 #22).
+fn scrub_column_in_changes_checked(changes_json: &str, column: &str) -> ScrubOutcome {
+    let Ok(mut parsed) = serde_json::from_str::<Value>(changes_json) else {
+        return ScrubOutcome::InvalidJson;
+    };
+    let Some(obj) = parsed.as_object_mut() else {
+        return ScrubOutcome::InvalidJson;
+    };
+    // Never rewrite an erased sentinel record.
+    if obj.get("_erased").and_then(Value::as_bool) == Some(true) {
+        return ScrubOutcome::Unchanged;
+    }
+    let Some(entry) = obj.get_mut(column) else {
+        return ScrubOutcome::Unchanged;
+    };
     if entry.as_str() == Some(SCRUBBED_COLUMN_VALUE) {
-        return None;
+        return ScrubOutcome::Unchanged;
     }
     *entry = json!(SCRUBBED_COLUMN_VALUE);
-    serde_json::to_string(&parsed).ok()
+    match serde_json::to_string(&parsed) {
+        Ok(s) => ScrubOutcome::Scrubbed(s),
+        Err(_) => ScrubOutcome::InvalidJson,
+    }
+}
+
+#[cfg(test)]
+fn scrub_column_in_changes(changes_json: &str, column: &str) -> Option<String> {
+    match scrub_column_in_changes_checked(changes_json, column) {
+        ScrubOutcome::Scrubbed(s) => Some(s),
+        ScrubOutcome::Unchanged | ScrubOutcome::InvalidJson => None,
+    }
 }
 
 /// Scrub a single column's recorded values out of `umbral_audit.changes` for
 /// one table, leaving all other columns' history intact (gaps8 #48).
 ///
-/// Backend-neutral read-modify-write via [`DynQuerySet`](crate::orm::DynQuerySet).
+/// Keyset-paginates (`id > last_id LIMIT 500`) to stay bounded in memory,
+/// rejects `_`-prefixed sentinel keys, uses a compare-and-swap update so
+/// erased/concurrently-modified rows are never overwritten, and reports
+/// unparseable JSON rows in [`ScrubReport::invalid_json`] (gaps9 #22).
 /// When `dry_run` is `true`, scans and counts affected rows without writing.
 pub async fn scrub_column_values(
     table_name: &str,
     column: &str,
     dry_run: bool,
 ) -> Result<ScrubReport, String> {
-    let audit = audit_meta();
-    let rows = crate::orm::dynamic::DynQuerySet::for_meta(&audit)
-        .filter_eq_string("table_name", table_name)
-        .fetch_as_json()
-        .await
-        .map_err(|e| format!("failed to read audit rows for `{table_name}`: {e:?}"))?;
+    use sea_query::{Alias, Expr, Order, PostgresQueryBuilder, Query, SqliteQueryBuilder};
+    use sea_query_sqlx::SqlxBinder;
 
-    let scanned = rows.len() as u64;
-    let mut scrubbed = 0u64;
-
-    for row in rows {
-        let Some(changes) = row.get("changes").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(rewritten) = scrub_column_in_changes(changes, column) else {
-            continue;
-        };
-        scrubbed += 1;
-        if dry_run {
-            continue;
-        }
-        let Some(pk) = row.get("id") else {
-            continue;
-        };
-        let mut patch = Map::new();
-        patch.insert("changes".into(), json!(rewritten));
-        crate::orm::dynamic::DynQuerySet::for_meta(&audit)
-            .filter_pk_eq(pk)
-            .update_json(&patch)
-            .await
-            .map_err(|e| format!("failed to update audit row {pk}: {e:?}"))?;
+    if column.is_empty() || column.starts_with('_') {
+        return Err(format!(
+            "refusing to scrub internal sentinel or empty column name `{column}`"
+        ));
     }
 
-    Ok(ScrubReport { scanned, scrubbed })
+    const PAGE_SIZE: u64 = 500;
+    let pool = crate::db::pool_dispatched();
+    let table = crate::db::router::schema_qualified_table(AUDIT_TABLE);
+
+    let mut last_id: Option<i64> = None;
+    let mut scanned = 0u64;
+    let mut scrubbed = 0u64;
+    let mut invalid_json = 0u64;
+
+    loop {
+        let mut q = Query::select();
+        q.from(table.clone())
+            .columns([Alias::new("id"), Alias::new("changes")])
+            .and_where(Expr::col(Alias::new("table_name")).eq(table_name))
+            .order_by(Alias::new("id"), Order::Asc)
+            .limit(PAGE_SIZE);
+        if let Some(prev) = last_id {
+            q.and_where(Expr::col(Alias::new("id")).gt(prev));
+        }
+
+        let batch: Vec<(i64, String)> = match pool {
+            crate::db::DbPool::Sqlite(p) => {
+                let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
+                sqlx::query_as_with::<sqlx::Sqlite, (i64, String), _>(
+                    sqlx::AssertSqlSafe(sql.as_str()),
+                    values,
+                )
+                .fetch_all(p)
+                .await
+            }
+            crate::db::DbPool::Postgres(p) => {
+                let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
+                sqlx::query_as_with::<sqlx::Postgres, (i64, String), _>(
+                    sqlx::AssertSqlSafe(sql),
+                    values,
+                )
+                .fetch_all(p)
+                .await
+            }
+        }
+        .map_err(|e| format!("failed to read audit rows for `{table_name}`: {e:?}"))?;
+
+        if batch.is_empty() {
+            break;
+        }
+        let batch_len = batch.len() as u64;
+        for (id, changes) in batch {
+            last_id = Some(id);
+            scanned += 1;
+            let rewritten = match scrub_column_in_changes_checked(&changes, column) {
+                ScrubOutcome::Unchanged => continue,
+                ScrubOutcome::InvalidJson => {
+                    invalid_json += 1;
+                    continue;
+                }
+                ScrubOutcome::Scrubbed(s) => s,
+            };
+            if dry_run {
+                scrubbed += 1;
+                continue;
+            }
+            // CAS update: only write if the row still has the exact JSON we read
+            // and has not been marked erased in the meantime.
+            let mut upd = Query::update();
+            upd.table(table.clone())
+                .value(Alias::new("changes"), rewritten)
+                .and_where(Expr::col(Alias::new("id")).eq(id))
+                .and_where(Expr::col(Alias::new("changes")).eq(changes))
+                .and_where(Expr::col(Alias::new("changes")).ne(ERASED_CHANGES_JSON));
+
+            let affected = match pool {
+                crate::db::DbPool::Sqlite(p) => {
+                    let (sql, values) = upd.build_sqlx(SqliteQueryBuilder);
+                    sqlx::query_with::<sqlx::Sqlite, _>(sqlx::AssertSqlSafe(sql.as_str()), values)
+                        .execute(p)
+                        .await
+                        .map(|r| r.rows_affected())
+                }
+                crate::db::DbPool::Postgres(p) => {
+                    let (sql, values) = upd.build_sqlx(PostgresQueryBuilder);
+                    sqlx::query_with::<sqlx::Postgres, _>(sqlx::AssertSqlSafe(sql), values)
+                        .execute(p)
+                        .await
+                        .map(|r| r.rows_affected())
+                }
+            }
+            .map_err(|e| format!("failed to update audit row {id}: {e:?}"))?;
+            if affected > 0 {
+                scrubbed += 1;
+            }
+        }
+        if batch_len < PAGE_SIZE {
+            break;
+        }
+    }
+
+    Ok(ScrubReport {
+        scanned,
+        scrubbed,
+        invalid_json,
+    })
 }
 
 #[cfg(test)]

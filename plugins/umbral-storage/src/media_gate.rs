@@ -36,10 +36,12 @@ pub(crate) fn is_safe_key(key: &str) -> bool {
 /// (`/media/a%20b.jpg` → `Some("a b.jpg")`). Fails CLOSED (`None`) on invalid
 /// UTF-8 or any unsafe key (leading `/`, `..` segment, `\`, NUL, or empty).
 pub(crate) fn key_for_path(path: &str, mount_prefix: &str) -> Option<String> {
-    let raw_key = path
-        .strip_prefix(mount_prefix)
-        .unwrap_or(path)
-        .trim_start_matches('/');
+    let mount = mount_prefix.trim_end_matches('/');
+    let raw_key = if mount.is_empty() {
+        path.strip_prefix('/')?
+    } else {
+        path.strip_prefix(mount)?.strip_prefix('/')?
+    };
     let decoded = percent_encoding::percent_decode_str(raw_key)
         .decode_utf8()
         .ok()?
@@ -121,10 +123,20 @@ fn signed_request_ok(query: Option<&str>, key: &str) -> bool {
     if exp < chrono::Utc::now().timestamp() {
         return false; // expired
     }
-    let secret = umbral::settings::get_opt()
-        .map(|s| s.secret_key.clone())
-        .unwrap_or_default();
-    let expected = sign(&secret, key, exp);
+    let Some(settings) = umbral::settings::get_opt() else {
+        tracing::warn!(
+            "umbral-storage: rejecting signed media URL because settings are not initialized"
+        );
+        return false;
+    };
+    let secret = settings.secret_key.as_str();
+    if secret.trim().is_empty() {
+        tracing::warn!(
+            "umbral-storage: rejecting signed media URL because settings.secret_key is empty"
+        );
+        return false;
+    }
+    let expected = sign(secret, key, exp);
     // Constant-time compare — a byte-by-byte `==` leaks where the first
     // mismatch is, which is a signature-forgery oracle.
     expected.as_bytes().ct_eq(sig.as_bytes()).into()
@@ -188,19 +200,22 @@ mod tests {
         assert_eq!(key_for_path("/media/%FF", "/media"), None);
         assert_eq!(key_for_path("/media/", "/media"), None);
         assert_eq!(key_for_path("/media", "/media"), None);
+        // Must enforce a `/` boundary after the mount prefix (gaps9 #21).
+        assert_eq!(key_for_path("/media2/secret.jpg", "/media"), None);
+        assert_eq!(key_for_path("/other/secret.jpg", "/media"), None);
     }
 
-    // Without App::build the ambient secret is "", so sign() and
-    // signed_request_ok() agree on the same empty secret — the round-trip
-    // still holds and the key/exp binding is what's under test.
     fn query_for(key: &str, exp: i64) -> String {
         format!("exp={exp}&sig={}", sign("", key, exp))
     }
 
     #[test]
-    fn signed_request_ok_accepts_a_valid_future_signature() {
+    fn signed_request_ok_fails_closed_when_settings_uninitialized() {
         let exp = chrono::Utc::now().timestamp() + 300;
-        assert!(signed_request_ok(Some(&query_for("f.jpg", exp)), "f.jpg"));
+        assert!(
+            !signed_request_ok(Some(&query_for("f.jpg", exp)), "f.jpg"),
+            "must fail closed when settings::get_opt() is None"
+        );
     }
 
     #[test]
@@ -246,15 +261,15 @@ mod tests {
     }
 
     #[test]
-    fn signed_media_url_round_trips_through_the_verifier() {
+    fn signed_media_url_encodes_key_and_fails_closed_without_settings() {
         let url = signed_media_url("/media", "a b.jpg", std::time::Duration::from_secs(300));
         // Mount + percent-encoded key + query.
         assert!(url.starts_with("/media/a%20b.jpg?exp="));
         let query = url.split_once('?').unwrap().1;
-        // The verifier sees the DECODED key.
+        // Without initialized settings (and therefore no secret key), verification fails closed.
         assert!(
-            signed_request_ok(Some(query), "a b.jpg"),
-            "a freshly minted url must verify; got {url}"
+            !signed_request_ok(Some(query), "a b.jpg"),
+            "verifier must fail closed when settings are uninitialized; got {url}"
         );
     }
 }

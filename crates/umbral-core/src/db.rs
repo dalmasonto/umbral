@@ -705,6 +705,13 @@ async fn exec_batched_set_config(
     vars: &[(String, String)],
     is_local: bool,
 ) -> Result<(), sqlx::Error> {
+    for (name, _) in vars {
+        if !is_valid_guc_name(name) {
+            return Err(sqlx::Error::Configuration(
+                format!("umbral: invalid Postgres GUC name `{name}`").into(),
+            ));
+        }
+    }
     match vars {
         [] => Ok(()),
         [(name, value)] => {
@@ -834,6 +841,13 @@ pub fn connect_postgres_lazy(url: &str) -> Result<PgPool, sqlx::Error> {
 async fn apply_session_vars(conn: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
     let ctx = route_context::current();
     let vars = ctx.session_vars();
+    for (name, _) in vars {
+        if !is_valid_guc_name(name) {
+            return Err(sqlx::Error::Configuration(
+                format!("umbral: invalid Postgres GUC name `{name}`").into(),
+            ));
+        }
+    }
     if !vars.is_empty() {
         SESSION_VARS_IN_USE.store(true, std::sync::atomic::Ordering::Release);
     }
@@ -843,17 +857,17 @@ async fn apply_session_vars(conn: &mut sqlx::PgConnection) -> Result<(), sqlx::E
     // the `true` a prior request stored is always observed by the next
     // acquisition on a weakly-ordered CPU.
     if SESSION_VARS_IN_USE.load(std::sync::atomic::Ordering::Acquire) {
-        // gaps4 #16 + improvments #2: clear only umbra's OWN stale GUCs
-        // (tracked in a read-mostly Arc slice, zero Mutex/HashSet churn on
-        // steady-state acquires), then apply all active GUCs in ONE batched
-        // round-trip via `set_config` + `unnest`.
+        // gaps4 #16 + improvments #2 + gaps9 #7: clear only umbral's OWN stale
+        // GUCs via parameterized `set_config(u.k, NULL, false)` (never SQL
+        // interpolation), then apply all active GUCs in ONE batched round-trip
+        // via `set_config` + `unnest`.
         let stale = stale_and_register_gucs(vars);
-        for name in stale {
-            if is_valid_guc_name(&name) {
-                sqlx::query(sqlx::AssertSqlSafe(format!("RESET {name}")))
-                    .execute(&mut *conn)
-                    .await?;
-            }
+        if !stale.is_empty() {
+            let stale_refs: Vec<&str> = stale.iter().map(String::as_str).collect();
+            sqlx::query("SELECT set_config(u.k, NULL, false) FROM unnest($1::text[]) AS u(k)")
+                .bind(&stale_refs)
+                .execute(&mut *conn)
+                .await?;
         }
         let skip_set = RESET_ONLY_IN_BEFORE_ACQUIRE
             .try_with(|v| *v)
@@ -986,22 +1000,60 @@ fn statement_log_level() -> tracing::log::LevelFilter {
     }
 }
 
+/// Create a private `0700` temp directory holding a `0600` SQLite file for an
+/// in-memory URL (gaps9 #8). Avoids predictable `umbral_mem_{pid}_{n}.sqlite`
+/// names in a shared temp directory and keeps zero new dependencies.
+fn create_private_mem_sqlite_file() -> Result<std::path::PathBuf, sqlx::Error> {
+    let dir_name = format!("umbral_mem_{}", uuid::Uuid::new_v4());
+    let dir_path = std::env::temp_dir().join(dir_name);
+    let mut dir_builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        dir_builder.mode(0o700);
+    }
+    dir_builder.create(&dir_path).map_err(sqlx::Error::Io)?;
+
+    let db_path = dir_path.join("db.sqlite");
+    let mut file_opts = std::fs::OpenOptions::new();
+    file_opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        file_opts.mode(0o600);
+    }
+    file_opts.open(&db_path).map_err(sqlx::Error::Io)?;
+
+    // Track private temp dirs so `close()` (and tests) can clean them up.
+    MEM_SQLITE_DIRS
+        .get_or_init(|| std::sync::Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(dir_path);
+
+    Ok(db_path)
+}
+
+static MEM_SQLITE_DIRS: OnceLock<std::sync::Mutex<Vec<std::path::PathBuf>>> = OnceLock::new();
+
+/// Remove any private temp dirs created for in-memory SQLite pools.
+fn cleanup_mem_sqlite_dirs() {
+    if let Some(dirs) = MEM_SQLITE_DIRS.get() {
+        let mut guard = dirs.lock().unwrap_or_else(|e| e.into_inner());
+        for dir in guard.drain(..) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
 /// Shared SQLite options builder (pool knobs + connection PRAGMAs + in-memory
 /// temp-file handling) for the eager + lazy connect paths, so they never drift.
 fn sqlite_options(url: &str) -> Result<(SqlitePoolOptions, SqliteConnectOptions), sqlx::Error> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static MEM_SEQ: AtomicU64 = AtomicU64::new(0);
-
     let lower = url.to_ascii_lowercase();
     let in_memory = lower.contains(":memory:") || lower.contains("mode=memory");
 
     let opts = if in_memory {
-        let n = MEM_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("umbral_mem_{}_{n}.sqlite", std::process::id()));
-        // Best-effort: remove a stale file from a previous run with this
-        // exact (pid, seq) — pids recycle. WAL/SHM siblings are recreated.
-        let _ = std::fs::remove_file(&path);
+        let path = create_private_mem_sqlite_file()?;
         SqliteConnectOptions::new()
             .filename(&path)
             .create_if_missing(true)
@@ -1088,6 +1140,7 @@ pub async fn close() {
             DbPool::Postgres(p) => p.close().await,
         }
     }
+    cleanup_mem_sqlite_dirs();
 }
 
 // =============================================================================

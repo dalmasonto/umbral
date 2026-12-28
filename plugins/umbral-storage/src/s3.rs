@@ -205,7 +205,7 @@ pub struct S3StorageBuilder {
     endpoint: Option<String>,
     prefix: String,
     public_base: Option<String>,
-    credentials: Option<Credentials>,
+    credentials: Option<Result<Credentials, String>>,
     path_style: bool,
     presign_ttl: Option<u32>,
 }
@@ -245,14 +245,16 @@ impl S3StorageBuilder {
         secret: impl AsRef<str>,
         token: Option<&str>,
     ) -> Self {
-        self.credentials = Credentials::new(
-            Some(access.as_ref()),
-            Some(secret.as_ref()),
-            token,
-            None,
-            None,
-        )
-        .ok();
+        self.credentials = Some(
+            Credentials::new(
+                Some(access.as_ref()),
+                Some(secret.as_ref()),
+                token,
+                None,
+                None,
+            )
+            .map_err(|e| format!("invalid explicit S3 credentials: {e}")),
+        );
         self
     }
 
@@ -287,7 +289,8 @@ impl S3StorageBuilder {
         };
 
         let credentials = match self.credentials {
-            Some(c) => c,
+            Some(Ok(c)) => c,
+            Some(Err(e)) => return Err(e),
             None => Credentials::default()
                 .map_err(|e| format!("could not resolve AWS credentials: {e}"))?,
         };
