@@ -87,8 +87,11 @@ struct GoogleUserinfo {
 
 /// Parse Google's userinfo JSON into an [`Identity`]. Pure.
 fn parse_identity(body: &str) -> Result<Identity, OAuthError> {
-    let u: GoogleUserinfo = serde_json::from_str(body)
-        .map_err(|e| OAuthError::Provider(format!("google userinfo parse: {e}")))?;
+    // Don't interpolate the serde error: a non-JSON body can leak fragments
+    // of the raw provider response into logs / surfaced errors.
+    let u: GoogleUserinfo = serde_json::from_str(body).map_err(|_| {
+        OAuthError::Provider("google userinfo response was not valid JSON".to_string())
+    })?;
     Ok(Identity {
         uid: u.sub,
         email: u.email,
@@ -150,6 +153,7 @@ impl OAuthProvider for GoogleProvider {
             ])
             .send()
             .await
+            .and_then(|r| r.error_for_status())
             .map_err(|e| OAuthError::Http(e.to_string()))?;
         let body = resp
             .text()
@@ -164,6 +168,7 @@ impl OAuthProvider for GoogleProvider {
             .bearer_auth(&tokens.access_token)
             .send()
             .await
+            .and_then(|r| r.error_for_status())
             .map_err(|e| OAuthError::Http(e.to_string()))?;
         let body = resp
             .text()

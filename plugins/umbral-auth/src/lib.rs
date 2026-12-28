@@ -350,7 +350,7 @@ pub trait UserModel: Model + Send + Sync + 'static {
 /// doesn't yet accept `#[umbral(table = ...)]` so the snake_case
 /// round-trip is the only way to get a plugin-prefixed table name
 /// until the attribute lands.
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[derive(Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
 // gaps8 #31: user rows (emails, staff flags, last-login times) are framework
 // state, closed to REST by default. `RestPlugin::expose(["auth_user"])` is the
 // explicit opt-in, and `password_hash` is stripped even then.
@@ -424,6 +424,23 @@ pub struct AuthUser {
     /// built with `require_verified_email()`.
     #[umbral(help = "Empty until the email is verified.")]
     pub email_verified_at: Option<DateTime<Utc>>,
+}
+
+impl std::fmt::Debug for AuthUser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthUser")
+            .field("id", &self.id)
+            .field("username", &self.username)
+            .field("email", &self.email)
+            .field("password_hash", &"***")
+            .field("is_active", &self.is_active)
+            .field("is_staff", &self.is_staff)
+            .field("is_superuser", &self.is_superuser)
+            .field("date_joined", &self.date_joined)
+            .field("last_login", &self.last_login)
+            .field("email_verified_at", &self.email_verified_at)
+            .finish()
+    }
 }
 
 impl UserModel for AuthUser {

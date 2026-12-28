@@ -72,7 +72,7 @@ pub const TOKEN_PREFIX: &str = "umbral_";
 /// `last_used_at` is updated best-effort on every successful lookup
 /// (a failure to write does not fail the auth). Useful for "this
 /// token has not been used in 90 days, prune it" cleanup jobs.
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[derive(Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
 // gaps8 #31: who holds a credential, its label and when it was last used are
 // credential metadata, closed to REST by default.
 #[umbral(internal)]
@@ -109,6 +109,20 @@ pub struct AuthToken {
     /// never expires; when `Some(t)` and `t <= Utc::now()`, [`Self::lookup`]
     /// treats the token as invalid and lazily deletes the expired row.
     pub expires_at: Option<DateTime<Utc>>,
+}
+
+impl std::fmt::Debug for AuthToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthToken")
+            .field("id", &self.id)
+            .field("user_id", &self.user_id)
+            .field("key_hash", &"***")
+            .field("name", &self.name)
+            .field("created_at", &self.created_at)
+            .field("last_used_at", &self.last_used_at)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 /// Default bearer-token lifetime when `AuthPlugin::token_ttl` is not
@@ -154,8 +168,14 @@ pub fn configured_token_ttl() -> Option<chrono::Duration> {
 /// The plaintext key returned at creation time. Wraps the raw
 /// string so a caller sees the type and remembers this value is
 /// not recoverable from the database.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PlaintextToken(pub String);
+
+impl std::fmt::Debug for PlaintextToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("PlaintextToken").field(&"***").finish()
+    }
+}
 
 impl std::fmt::Display for PlaintextToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

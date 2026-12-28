@@ -271,7 +271,17 @@ impl OAuthPlugin {
     /// can't point the flow at `https://evil.example` and harvest a
     /// freshly minted token. With no allowlist set, `?next=` is ignored.
     pub fn allow_return(mut self, url_prefix: impl Into<String>) -> Self {
-        self.allowed_returns.push(url_prefix.into());
+        let prefix = url_prefix.into();
+        if let Ok(parsed) = url::Url::parse(&prefix)
+            && parsed.path().trim_end_matches('/').is_empty()
+        {
+            tracing::warn!(
+                origin = %prefix,
+                "oauth: allow_return entry is a bare origin with no path prefix — \
+                 every path on that origin will be accepted as a token-mode redirect target"
+            );
+        }
+        self.allowed_returns.push(prefix);
         self
     }
 
@@ -335,6 +345,10 @@ fn allowed_return_matches(allowed: &str, next: &str) -> bool {
     let (Ok(allowed), Ok(next)) = (url::Url::parse(allowed), url::Url::parse(next)) else {
         return false;
     };
+    // Reject embedded userinfo (e.g. `https://allowed.example@evil.example/`).
+    if !next.username().is_empty() || next.password().is_some() {
+        return false;
+    }
     if allowed.scheme() != next.scheme()
         || allowed.host_str() != next.host_str()
         || allowed.port_or_known_default() != next.port_or_known_default()

@@ -980,6 +980,48 @@ pub async fn set_data<T: Serialize>(
     Ok(())
 }
 
+/// Remove and return a typed value from a session's `data` map by key.
+///
+/// Unlike [`set_data`], for server-side stores (`DbStore`, `RedisStore`) this
+/// immediately persists the removal via `store.update_existing` even when
+/// called inside a request scope, so concurrent requests cannot re-read a
+/// one-time token (such as an OAuth `state` flow) before `session_layer` exits.
+pub async fn take_data<T: serde::de::DeserializeOwned>(
+    session_token: &str,
+    key: &str,
+) -> Result<Option<T>, SessionError> {
+    let removed_in_mem = current_mut(|s| {
+        if s.token() == session_token {
+            s.remove_raw(key)
+        } else {
+            None
+        }
+    });
+
+    let store = active_store();
+    let mut rec_value: Option<serde_json::Value> = None;
+    if !store.is_stateless_cookie()
+        && let Some(mut rec) = store.load(session_token).await?
+    {
+        let mut map: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&rec.data).unwrap_or_default();
+        rec_value = map.remove(key);
+        if rec_value.is_some() {
+            rec.data = serde_json::to_string(&serde_json::Value::Object(map))?;
+            store.update_existing(session_token, &rec).await?;
+        }
+    }
+
+    let raw = match removed_in_mem {
+        Some(Some(v)) => Some(v),
+        _ => rec_value,
+    };
+    match raw {
+        None => Ok(None),
+        Some(value) => Ok(Some(serde_json::from_value(value)?)),
+    }
+}
+
 // =========================================================================
 // Login / logout — user-agnostic primitives. Apps and plugins that
 // know which user model they're working with (umbral-auth's AuthUser,
@@ -1022,11 +1064,17 @@ pub async fn login_user_id(
         if let Some(old) = old_token {
             let _ = destroy_session(&old).await;
         }
-        let cookie = set_cookie_header(&new_token, None);
-        response_headers.insert(
-            header::SET_COOKIE,
-            cookie.parse().expect("cookie value parses"),
-        );
+        // Under a stateless CookieStore, the cookie value is the AEAD-encrypted
+        // blob produced by `store.save` when `session_layer` exits — emitting
+        // the raw UUID token here would set an unreadable cookie and suppress
+        // `session_layer` from emitting the real encrypted blob.
+        if !active_store().is_stateless_cookie() {
+            let cookie = set_cookie_header(&new_token, None);
+            response_headers.append(
+                header::SET_COOKIE,
+                cookie.parse().expect("cookie value parses"),
+            );
+        }
         return Ok(new_token);
     }
 
@@ -1054,7 +1102,7 @@ pub async fn login_user_id(
     let token = create_session_with_data(user_id_str, initial_data, None).await?;
 
     let cookie = set_cookie_header(&token, None);
-    response_headers.insert(
+    response_headers.append(
         header::SET_COOKIE,
         cookie.parse().expect("cookie value parses"),
     );
@@ -1114,7 +1162,7 @@ pub async fn logout(
     if let Some(token) = cookie_from_headers(request_headers) {
         destroy_session(&token).await?;
     }
-    response_headers.insert(
+    response_headers.append(
         header::SET_COOKIE,
         clear_cookie_header().parse().expect("cookie value parses"),
     );

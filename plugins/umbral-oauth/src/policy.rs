@@ -110,8 +110,16 @@ pub async fn resolve_user_with_policy(
         return Ok(user_id);
     }
 
-    // 2. Connect mode — attach to the logged-in user.
+    // 2. Connect mode — attach to the logged-in active user.
     if let Some(cu) = connect_user {
+        let active_user = AuthUser::objects()
+            .filter(auth_user::ID.eq(cu) & auth_user::IS_ACTIVE.eq(true))
+            .first()
+            .await
+            .map_err(db_err)?;
+        if active_user.is_none() {
+            return Err(OAuthError::Provider("this account is inactive".to_string()));
+        }
         create_social_account(cu, provider_key, identity, tokens).await?;
         return Ok(cu);
     }

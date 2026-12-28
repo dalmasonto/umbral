@@ -402,9 +402,19 @@ async fn json_password_reset_via_http() {
     // The test client sends no Host header, so reset_url_base falls back to
     // "/auth/reset", producing the text line:
     //   "Reset your password: /auth/reset?token=umbral_XXXXXX"
-    let mail = rec
-        .last_to("charlie@example.com")
-        .expect("a reset email must have been sent to charlie@example.com");
+    // Mail dispatch is offloaded via `tokio::spawn` to avoid a timing oracle;
+    // yield/poll briefly for the background task to deliver to the recorder.
+    let mail = {
+        let mut found = None;
+        for _ in 0..50 {
+            if let Some(m) = rec.last_to("charlie@example.com") {
+                found = Some(m);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+        found.expect("a reset email must have been sent to charlie@example.com")
+    };
     let token = mail
         .text
         .split("token=")

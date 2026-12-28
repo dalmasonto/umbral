@@ -47,22 +47,13 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
 
 ## MEDIUM (19)
 
-14. [ ] **[MEDIUM] umbral-oauth — non-atomic OAuth `state` consumption enables concurrent callback replay (and lacks short flow expiry)**
-    - **Location:** `plugins/umbral-oauth/src/routes.rs:259-279`; `plugins/umbral-sessions/src/lib.rs:930-980`, `1529`
-    - **Impact:** Under `session_layer`, `oauth_flow` is cleared only at middleware exit after `exchange_code` and `fetch_identity` complete, allowing concurrent callbacks with the same session cookie and `state` to race. `FlowState` also lacks a short TTL (lives for the full 14-day session).
-    - **Fix:** Store OAuth flow state in a dedicated short-TTL record (5–10 min) consumed atomically via `DELETE ... WHERE state_hash = ? AND expires_at > now` before calling `exchange_code`. Verify `current_session_user_id(&headers) == flow.connect_user` on connect callbacks.
+14. [x] [MEDIUM] umbral-oauth — 10-min flow TTL, atomic `take_data` + claim consume, `connect_user` check — archived
 
-15. [ ] **[MEDIUM] umbral-auth — low entropy (40-bit) and unsalted SHA-256 storage for TOTP recovery codes** *(80-bit `XXXX-XXXX-XXXX-XXXX` entropy landed; unsalted SHA-256 remains if HMAC/Argon2id desired)*
-    - **Location:** `plugins/umbral-auth/src/totp.rs:228-254` (`generate_recovery_codes`, `hash_recovery_code`)
-    - **Impact:** 8-char Base32 codes (40 bits each) hashed with unsalted SHA-256 are feasible to crack offline on a DB leak and reveal duplicate codes across users.
-    - **Fix:** Increase entropy to ≥80 bits (e.g., `XXXX-XXXX-XXXX-XXXX`) and hash with Argon2id or per-code salted/server-peppered HMAC-SHA256.
+15. [x] [MEDIUM] umbral-auth — 80-bit `XXXX-XXXX-XXXX-XXXX` recovery codes + peppered HMAC-SHA256 — archived
 
 16. [x] [MEDIUM] umbral-auth — validate `X-Forwarded-Proto`, honor `RESET_PATH_OVERRIDE`, HTML-escape 2FA reset email — archived
 
-17. [ ] **[MEDIUM] umbral-sessions — `CookieStore` login rotation emits raw UUID cookie instead of AEAD blob; `login_user_id` clobbers other `Set-Cookie` headers**
-    - **Location:** `plugins/umbral-sessions/src/lib.rs:1026,1057,1117,1529,1560,1586`; `plugins/umbral-sessions/src/cookie_store.rs:108` (`derive_key`)
-    - **Impact:** `.insert(SET_COOKIE, ...)` clobbers sibling cookies (e.g., CSRF token cookie) and prevents `session_layer` from emitting the encrypted `CookieStore` blob on login. `derive_key` uses plain `SHA-256(secret)` without domain separation / HKDF.
-    - **Fix:** Use `.append(SET_COOKIE, ...)`, defer emitting `Set-Cookie` to `session_layer` under `CookieStore`, and derive the AEAD key with HKDF + domain-separated info string.
+17. [x] [MEDIUM] umbral-sessions — `.append(SET_COOKIE)`, `CookieStore` defer, HKDF-SHA256 `derive_key` — archived
 
 18. [x] [MEDIUM] umbral-core — strip `is_secret_column` in `post_delete` paths and auto-include in `SIGNAL_SKIP_FIELDS` — archived
 
@@ -96,24 +87,17 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
 
 31. [x] [MEDIUM] umbral-rls — scope `drop_undeclared_policies` to `schemaname = current_schema()` — archived
 
-32. [ ] **[MEDIUM] umbral-auth — minor timing discrepancy on `/2fa/forgot` (and `/password-forgot`)**
-    - **Location:** `plugins/umbral-auth/src/totp.rs:719-760`; `plugins/umbral-auth/src/challenge.rs:367-400`
-    - **Impact:** Response bodies are identical (`202`), but inline DB insert + `active_mailer().send(...).await` only run when the account exists (and has 2FA enabled).
-    - **Fix:** Offload mail dispatch to a background task queue (`umbral_tasks::auth_mailer()`).
+32. [x] [MEDIUM] umbral-auth — offload `/2fa/forgot` and `/password-forgot` mail dispatch via `tokio::spawn` — archived
 
 ---
 
 ## LOW (10)
 
-33. [ ] **[LOW] umbral-auth — unredacted `Debug` (and `PlaintextToken::Display`) on secret-bearing structs**
-    - **Location:** `plugins/umbral-auth/src/totp.rs:50,72,381`; `token.rs:78,152-158`; `challenge.rs:31`; `lib.rs:367-398`
-    - **Fix:** Replace `#[derive(Debug)]` with manual `Debug` impls redacting secret/hash fields (matching `TokenSet` and `CookieStore`).
+33. [x] [LOW] umbral-auth — manual redacting `Debug` impls on secret-bearing structs — archived
 
 34. [x] [LOW] umbral-auth — constant-time `ct_eq` in `verify_email` — archived
 
-35. [ ] **[LOW] umbral-oauth — callback/provider/return-URL hardening gaps**
-    - **Location:** `plugins/umbral-oauth/src/policy.rs:113-117`; `routes.rs:367-376`; `providers/google.rs:89-95,134-174`; `providers/github.rs:95-98,143-181`; `lib.rs:334-345`; `models.rs:59-64`
-    - **Fix:** Filter `is_active = true` in `mint_login_token` and rule 2; drop raw serde error text from `parse_identity`/`parse_user` and call `.error_for_status()`; reject `next` URLs with embedded userinfo and warn on bare-origin allowlist entries; add `signal_skip` to `SocialAccount` token fields.
+35. [x] [LOW] umbral-oauth — `is_active` checks, `.error_for_status()`, drop raw serde errors, reject userinfo in `next`, `signal_skip` — archived
 
 36. [x] [LOW] umbral-cli — OS CSPRNG `random_token_hex(32)` for scaffold secret key, keep only in `.env` — archived
 

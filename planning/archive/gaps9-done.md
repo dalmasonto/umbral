@@ -122,3 +122,25 @@ Full write-ups for findings closed from `planning/gaps9.md`. Numbers are stable 
 
 ### 36. [LOW] umbral-cli — `scaffold::random_dev_secret_key` uses OS CSPRNG and keeps secret only in `.env`
 - **Fix:** `crates/umbral-cli/src/scaffold.rs` replaces `RandomState` with `umbral_core::random_token_hex(32)` (OS CSPRNG) and removes `secret_key = ...` from generated `umbral.toml` (only in gitignored `.env`). Updated `crates/umbral-cli/tests/scaffold.rs`.
+
+---
+
+## Batch 5 — Auth, OAuth & Sessions Wave 2 (`plugins/umbral-auth`, `plugins/umbral-oauth`, `plugins/umbral-sessions`)
+
+### 14. [MEDIUM] umbral-oauth — atomic short-TTL OAuth `state` consumption and `connect_user` check
+- **Fix:** `plugins/umbral-oauth/src/routes.rs` adds `FLOW_TTL_SECS` (10 min) and `created_at` on `FlowState` enforced on callback, verifies `current_session_user_id(&headers) == flow.connect_user`, adds single-use `CONSUMED_FLOW_STATES` claim set, and consumes flow state via `umbral_sessions::take_data` (persisted immediately via `store.update_existing`) before `exchange_code`.
+
+### 15. (FULLY CLOSED) [MEDIUM] umbral-auth — 80-bit entropy & peppered HMAC-SHA256 recovery code hashing
+- **Fix:** Combined with Batch 2's 80-bit `XXXX-XXXX-XXXX-XXXX` codes, `plugins/umbral-auth/src/totp.rs` upgrades `hash_recovery_code` from unsalted SHA-256 to domain-separated RFC 2104 HMAC-SHA256 (`umbral:recovery-code:v1:{canonical}`) keyed with `settings.secret_key`.
+
+### 17. [MEDIUM] umbral-sessions — `.append(SET_COOKIE)`, `CookieStore` rotation defer, and HKDF-SHA256
+- **Fix:** `plugins/umbral-sessions/src/lib.rs` replaces `.insert(SET_COOKIE, ...)` with `.append(SET_COOKIE, ...)` and defers emitting `Set-Cookie` to `session_layer` under `CookieStore` (`SessionStore::is_stateless_cookie`). `plugins/umbral-sessions/src/cookie_store.rs` upgrades `derive_key` to RFC 5869 HKDF-SHA256 with domain-separated salt/info.
+
+### 32. [MEDIUM] umbral-auth — non-blocking mail dispatch on `/2fa/forgot` and `/password-forgot`
+- **Fix:** `plugins/umbral-auth/src/totp.rs` (`start_totp_reset`) and `challenge.rs` (`start_password_reset`) offload `active_mailer().send(mail)` via `tokio::spawn` (avoiding dependency cycle with `umbral-tasks`). Updated test polling loops in `password_reset.rs`, `totp_2fa.rs`, and `json_surface.rs`.
+
+### 33. [LOW] umbral-auth — redacted manual `Debug` impls on secret-bearing structs
+- **Fix:** Replaced `#[derive(Debug)]` with manual redacting `Debug` impls (`"***"`) on `AuthTotp`, `AuthRecoveryCode`, `TotpSetup`, `AuthToken`, `PlaintextToken`, `AuthChallenge`, and `AuthUser`.
+
+### 35. [LOW] umbral-oauth — callback/provider/return-URL hardening
+- **Fix:** Filtered `is_active = true` in `mint_login_token` and policy rule 2; dropped raw serde error text and added `.error_for_status()` in `providers/{google,github}.rs`; rejected userinfo in `next` URLs and warned on bare-origin allowlist entries in `lib.rs`; added `signal_skip` to `SocialAccount` token fields in `models.rs`.

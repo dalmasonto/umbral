@@ -93,8 +93,10 @@ struct GitHubEmail {
 
 /// Parse `/user` into `(uid, login, name, public_email)`.
 fn parse_user(body: &str) -> Result<(String, String, Option<String>, Option<String>), OAuthError> {
+    // Don't interpolate the serde error: a non-JSON body can leak fragments
+    // of the raw provider response into logs / surfaced errors.
     let u: GitHubUser = serde_json::from_str(body)
-        .map_err(|e| OAuthError::Provider(format!("github user parse: {e}")))?;
+        .map_err(|_| OAuthError::Provider("github user response was not valid JSON".to_string()))?;
     Ok((u.id.to_string(), u.login, u.name, u.email))
 }
 
@@ -159,6 +161,7 @@ impl OAuthProvider for GitHubProvider {
             ])
             .send()
             .await
+            .and_then(|r| r.error_for_status())
             .map_err(|e| OAuthError::Http(e.to_string()))?;
         let body = resp
             .text()
@@ -175,6 +178,7 @@ impl OAuthProvider for GitHubProvider {
             .header(reqwest::header::USER_AGENT, USER_AGENT)
             .send()
             .await
+            .and_then(|r| r.error_for_status())
             .map_err(|e| OAuthError::Http(e.to_string()))?
             .text()
             .await

@@ -133,7 +133,19 @@ async fn reset_flow_changes_password_and_revokes_tokens() {
     umbral_auth::start_password_reset("carol@example.com", "https://app/reset")
         .await
         .unwrap();
-    let mail = rec.last().expect("reset email should have been sent");
+    // Mail dispatch is offloaded via `tokio::spawn` to avoid a timing oracle;
+    // yield/poll briefly for the background task to deliver to the recorder.
+    let mail = {
+        let mut found = None;
+        for _ in 0..50 {
+            if let Some(m) = rec.last() {
+                found = Some(m);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+        found.expect("reset email should have been sent")
+    };
     assert_eq!(mail.to, "carol@example.com");
     // Extract token from the URL in the text body.
     let token = mail

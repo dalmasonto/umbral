@@ -23,7 +23,8 @@
 //! erroring the request — a client that hands us garbage is treated exactly
 //! like a client with no cookie.
 //!
-//! The 256-bit key is derived from the app `secret_key` via SHA-256. A
+//! The 256-bit key is derived from the app `secret_key` via HKDF-SHA256 with a
+//! domain-separated info string. A
 //! stateless cookie session with an EMPTY (or insecure-default) key is
 //! trivially forgeable (anyone can mint a valid-looking session). Two guards
 //! cover this: `SessionsPlugin::on_ready` HARD-FAILS boot in `Prod` when a
@@ -104,15 +105,54 @@ impl std::fmt::Debug for CookieStore {
     }
 }
 
-/// Derive the 32-byte cipher key from a secret: `SHA-256(secret)`.
-fn derive_key(secret: &str) -> [u8; 32] {
+/// Domain-separated salt & info strings for HKDF-SHA256 key derivation.
+const KDF_SALT: &[u8] = b"umbral-sessions-cookie-store-salt-v1";
+const KDF_INFO: &[u8] = b"umbral-sessions:cookie-store:xchacha20poly1305:v1";
+
+/// RFC 2104 HMAC-SHA256.
+fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
     use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(secret.as_bytes());
-    let digest = hasher.finalize();
-    let mut key = [0u8; 32];
-    key.copy_from_slice(&digest);
-    key
+    const BLOCK_SIZE: usize = 64;
+    let mut k_block = [0u8; BLOCK_SIZE];
+    if key.len() > BLOCK_SIZE {
+        let digest = Sha256::digest(key);
+        k_block[..32].copy_from_slice(&digest);
+    } else {
+        k_block[..key.len()].copy_from_slice(key);
+    }
+
+    let mut ipad = [0x36u8; BLOCK_SIZE];
+    let mut opad = [0x5Cu8; BLOCK_SIZE];
+    for i in 0..BLOCK_SIZE {
+        ipad[i] ^= k_block[i];
+        opad[i] ^= k_block[i];
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(message);
+    let inner_digest = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_digest);
+    let outer_digest = outer.finalize();
+
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&outer_digest);
+    out
+}
+
+/// Derive the 32-byte cipher key from a secret using RFC 5869 HKDF-SHA256
+/// with a domain-separated salt and info string.
+fn derive_key(secret: &str) -> [u8; 32] {
+    // HKDF-Extract: PRK = HMAC-SHA256(salt, IKM)
+    let prk = hmac_sha256(KDF_SALT, secret.as_bytes());
+    // HKDF-Expand (single 32-byte block): OKM = HMAC-SHA256(PRK, info || 0x01)
+    let mut expand_input = Vec::with_capacity(KDF_INFO.len() + 1);
+    expand_input.extend_from_slice(KDF_INFO);
+    expand_input.push(0x01);
+    hmac_sha256(&prk, &expand_input)
 }
 
 impl CookieStore {
@@ -294,6 +334,10 @@ impl SessionStore for CookieStore {
     /// not depend on the ambient secret.
     fn requires_ambient_secret(&self) -> bool {
         self.explicit_key.is_none()
+    }
+
+    fn is_stateless_cookie(&self) -> bool {
+        true
     }
 }
 

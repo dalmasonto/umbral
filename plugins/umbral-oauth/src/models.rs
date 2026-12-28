@@ -55,12 +55,12 @@ pub struct SocialAccount {
     pub email_verified: bool,
 
     /// The OAuth access token — encrypted at rest.
-    #[umbral(noform)]
+    #[umbral(noform, signal_skip)]
     pub access_token: Masked<String>,
 
     /// The OAuth refresh token, if the provider issued one — encrypted
     /// at rest. `None` for providers / grants without refresh.
-    #[umbral(noform)]
+    #[umbral(noform, signal_skip)]
     pub refresh_token: Option<Masked<String>>,
 
     /// Space-separated granted scopes (e.g. the Drive scope once the app

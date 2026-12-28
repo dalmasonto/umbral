@@ -10,6 +10,9 @@
 //! session via `umbral_sessions::login_user_id`; connect leaves the
 //! existing session alone (the user is already that user).
 
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
 use axum::Extension;
 use axum::extract::{Path, Query};
 use serde::{Deserialize, Serialize};
@@ -19,6 +22,7 @@ use umbral::web::{Html, IntoResponse, Json, Redirect, Response, Router, StatusCo
 use umbral_auth::{AuthToken, AuthUser, auth_user, current_session_user_id};
 use umbral_sessions::{
     SessionToken, cookie_from_headers, current_session, get_data, login_user_id, set_data,
+    take_data,
 };
 
 use crate::OAuthPlugin;
@@ -27,6 +31,28 @@ use crate::policy::resolve_user_with_policy;
 use crate::provider::OAuthError;
 
 const FLOW_KEY: &str = "oauth_flow";
+/// Maximum lifetime of an in-flight OAuth flow (10 minutes).
+const FLOW_TTL_SECS: i64 = 10 * 60;
+
+/// In-process single-use claim set keyed by `(session_token, state)` -> expiry
+/// unix timestamp. Prevents concurrent callback requests carrying the same
+/// session cookie + `state` from both passing validation and calling
+/// `exchange_code` — even under stateless `CookieStore`.
+static CONSUMED_FLOW_STATES: LazyLock<Mutex<HashMap<String, i64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn claim_flow_state(session_token: &str, state: &str, now_secs: i64) -> bool {
+    let mut map = CONSUMED_FLOW_STATES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, exp| *exp > now_secs);
+    let key = format!("{session_token}:{state}");
+    if map.contains_key(&key) {
+        return false;
+    }
+    map.insert(key, now_secs + FLOW_TTL_SECS);
+    true
+}
 
 /// Render a server-error (500) response for an unrecoverable OAuth
 /// failure — an unconfigured provider, a provider-communication error,
@@ -72,6 +98,10 @@ struct FlowState {
     /// deserializes (it exchanges with an empty verifier, as it did before).
     #[serde(default)]
     code_verifier: String,
+    /// Unix timestamp (seconds) when this flow was created. Checked against
+    /// [`FLOW_TTL_SECS`] on callback so stale flows are rejected.
+    #[serde(default)]
+    created_at: i64,
 }
 
 /// `?next=<url>` on a login/connect start — the SPA return URL.
@@ -185,6 +215,7 @@ async fn begin_flow(
         connect_user,
         return_to,
         code_verifier,
+        created_at: chrono::Utc::now().timestamp(),
     };
     if let Err(e) = set_data(token, FLOW_KEY, &flow).await {
         return server_error(&format!("failed to store flow state: {e}"));
@@ -274,8 +305,29 @@ async fn oauth_callback(
     let Some(raw_session_token) = cookie_from_headers(&headers) else {
         return (StatusCode::BAD_REQUEST, "missing oauth session").into_response();
     };
-    if let Err(e) = set_data(&raw_session_token, FLOW_KEY, &serde_json::Value::Null).await {
-        return server_error(&format!("failed to consume oauth flow state: {e}"));
+    let now_secs = chrono::Utc::now().timestamp();
+    if flow.created_at <= 0 || (now_secs - flow.created_at) > FLOW_TTL_SECS {
+        let _ = take_data::<serde_json::Value>(&raw_session_token, FLOW_KEY).await;
+        return (StatusCode::BAD_REQUEST, "oauth flow expired").into_response();
+    }
+    if let Some(expected_user) = flow.connect_user
+        && current_session_user_id(&headers).await != Some(expected_user)
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            "session user does not match oauth connect flow",
+        )
+            .into_response();
+    }
+    // Atomically consume the flow state before calling `exchange_code` so
+    // concurrent callbacks with the same session cookie + `state` cannot race.
+    if !claim_flow_state(&raw_session_token, &flow.state, now_secs) {
+        return (StatusCode::BAD_REQUEST, "oauth flow already consumed").into_response();
+    }
+    match take_data::<FlowState>(&raw_session_token, FLOW_KEY).await {
+        Ok(Some(consumed)) if ct_eq(&consumed.state, &flow.state) => {}
+        Ok(_) => return (StatusCode::BAD_REQUEST, "oauth flow already consumed").into_response(),
+        Err(e) => return server_error(&format!("failed to consume oauth flow state: {e}")),
     }
     let Some(code) = query.code else {
         return (StatusCode::BAD_REQUEST, "missing authorization code").into_response();
@@ -400,11 +452,11 @@ async fn oauth_callback(
 /// back (it was just written/looked-up, so this is a cheap point read).
 async fn mint_login_token(user_id: i64) -> Result<String, String> {
     let user = AuthUser::objects()
-        .filter(auth_user::ID.eq(user_id))
+        .filter(auth_user::ID.eq(user_id) & auth_user::IS_ACTIVE.eq(true))
         .first()
         .await
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("resolved user {user_id} not found"))?;
+        .ok_or_else(|| format!("resolved active user {user_id} not found"))?;
     let (_row, plaintext) = AuthToken::create_for(&user, "oauth")
         .await
         .map_err(|e| e.to_string())?;

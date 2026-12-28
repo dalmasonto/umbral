@@ -121,6 +121,18 @@ impl RequestSession {
         self.dirty = true;
     }
 
+    /// Remove `key` from the in-memory record's JSON `data` map and return its
+    /// previous value (if any), marking the session dirty.
+    pub fn remove_raw(&mut self, key: &str) -> Option<serde_json::Value> {
+        let record = self.record.as_mut()?;
+        let mut map: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&record.data).ok()?;
+        let removed = map.remove(key)?;
+        record.data = serde_json::Value::Object(map).to_string();
+        self.dirty = true;
+        Some(removed)
+    }
+
     /// Sliding expiry: extend the loaded record's `expires_at` and mark
     /// the session dirty so `session_layer`'s exit save persists the new
     /// window. No-op if no record was loaded (a fresh session never gets a

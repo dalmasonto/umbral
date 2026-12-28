@@ -11,6 +11,8 @@
 //! `otpauth://totp/...` URI ready for any client/server QR encoder) and
 //! `secret_base32` (for manual entry).
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -20,7 +22,6 @@ use umbral::orm::ForeignKey;
 use crate::AuthUser;
 use crate::challenge::{AuthChallenge, PURPOSE_TOTP_LOGIN, PURPOSE_TOTP_RESET};
 use crate::mailer::{MailKind, OutgoingMail, active_mailer};
-use crate::token::digest_token;
 
 /// Standard TOTP time-step period in seconds (RFC 6238 / Google Authenticator).
 pub const TOTP_PERIOD_SECS: u64 = 30;
@@ -45,7 +46,7 @@ const RECOVERY_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 // =========================================================================
 
 /// Per-user TOTP enrollment state.
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[derive(Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
 #[umbral(internal)]
 pub struct AuthTotp {
     pub id: i64,
@@ -66,8 +67,24 @@ pub struct AuthTotp {
     pub updated_at: DateTime<Utc>,
 }
 
-/// Single-use hashed recovery code (SHA-256) for a 2FA-enabled user.
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+impl std::fmt::Debug for AuthTotp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthTotp")
+            .field("id", &self.id)
+            .field("user_id", &self.user_id)
+            .field("secret_base32", &"***")
+            .field("enabled", &self.enabled)
+            .field("last_used_step", &self.last_used_step)
+            .field("confirmed_at", &self.confirmed_at)
+            .field("skipped_at", &self.skipped_at)
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}
+
+/// Single-use hashed recovery code (HMAC-SHA256) for a 2FA-enabled user.
+#[derive(Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
 #[umbral(internal)]
 pub struct AuthRecoveryCode {
     pub id: i64,
@@ -77,6 +94,18 @@ pub struct AuthRecoveryCode {
     pub code_hash: String,
     pub used_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+}
+
+impl std::fmt::Debug for AuthRecoveryCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthRecoveryCode")
+            .field("id", &self.id)
+            .field("user_id", &self.user_id)
+            .field("code_hash", &"***")
+            .field("used_at", &self.used_at)
+            .field("created_at", &self.created_at)
+            .finish()
+    }
 }
 
 // =========================================================================
@@ -244,14 +273,58 @@ pub fn generate_recovery_codes(count: usize) -> Vec<String> {
     codes
 }
 
-/// Normalize and SHA-256 hash a recovery code for storage/lookup.
+/// Normalize and hash a recovery code with server-peppered, domain-separated
+/// HMAC-SHA256 (using `settings.secret_key` when initialized, falling back
+/// cleanly in pure unit tests where ambient settings are unset).
 pub fn hash_recovery_code(code: &str) -> String {
     let canonical: String = code
         .chars()
         .filter(|c| !matches!(c, ' ' | '-'))
         .map(|c| c.to_ascii_uppercase())
         .collect();
-    digest_token(&canonical)
+    let pepper = umbral::settings::get_opt()
+        .map(|s| s.secret_key.as_bytes().to_vec())
+        .filter(|k| !k.is_empty())
+        .unwrap_or_else(|| b"umbral-recovery-code-dev-fallback".to_vec());
+    let mac = hmac_sha256(
+        &pepper,
+        format!("umbral:recovery-code:v1:{canonical}").as_bytes(),
+    );
+    URL_SAFE_NO_PAD.encode(mac)
+}
+
+/// RFC 2104 HMAC-SHA256.
+fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    const BLOCK_SIZE: usize = 64;
+    let mut k_block = [0u8; BLOCK_SIZE];
+    if key.len() > BLOCK_SIZE {
+        let digest = Sha256::digest(key);
+        k_block[..32].copy_from_slice(&digest);
+    } else {
+        k_block[..key.len()].copy_from_slice(key);
+    }
+
+    let mut ipad = [0x36u8; BLOCK_SIZE];
+    let mut opad = [0x5Cu8; BLOCK_SIZE];
+    for i in 0..BLOCK_SIZE {
+        ipad[i] ^= k_block[i];
+        opad[i] ^= k_block[i];
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(message);
+    let inner_digest = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_digest);
+    let outer_digest = outer.finalize();
+
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&outer_digest);
+    out
 }
 
 /// Constant-time string comparison.
@@ -394,12 +467,23 @@ fn sha1(data: &[u8]) -> [u8; 20] {
 // =========================================================================
 
 /// Returned by [`begin_totp_setup`].
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct TotpSetup {
     pub secret_base32: String,
     pub otpauth_uri: String,
     pub issuer: String,
     pub account: String,
+}
+
+impl std::fmt::Debug for TotpSetup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TotpSetup")
+            .field("secret_base32", &"***")
+            .field("otpauth_uri", &"***")
+            .field("issuer", &self.issuer)
+            .field("account", &self.account)
+            .finish()
+    }
 }
 
 /// Returned by [`get_totp_status`].
@@ -852,17 +936,22 @@ pub async fn start_totp_reset(email: &str, reset_url_base: &str) -> Result<(), c
     let html = format!(
         "<p>Hello {escaped_username},</p><p>Use this link to reset two-factor authentication on your account:</p><p><a href=\"{escaped_url}\">{escaped_url}</a></p><p>If you did not request this, you can ignore this email.</p>"
     );
-    active_mailer()
-        .send(OutgoingMail {
-            to: user.email.clone(),
-            username: user.username.clone(),
-            kind: MailKind::TotpReset { reset_url },
-            subject: "Reset two-factor authentication".into(),
-            html,
-            text,
-        })
-        .await
-        .map_err(|e| crate::AuthError::Mail(e.to_string()))?;
+    let mail = OutgoingMail {
+        to: user.email.clone(),
+        username: user.username.clone(),
+        kind: MailKind::TotpReset { reset_url },
+        subject: "Reset two-factor authentication".into(),
+        html,
+        text,
+    };
+    // Offload mail dispatch so inline mailer latency does not create an
+    // account-existence timing oracle on `/2fa/forgot`.
+    let mailer = active_mailer();
+    tokio::spawn(async move {
+        if let Err(e) = mailer.send(mail).await {
+            tracing::warn!(error = %e, "totp reset: failed to dispatch email");
+        }
+    });
     Ok(())
 }
 

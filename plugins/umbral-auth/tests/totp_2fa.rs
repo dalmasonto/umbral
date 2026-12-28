@@ -366,7 +366,19 @@ async fn full_totp_2fa_lifecycle() {
     )
     .await;
     assert_eq!(status, StatusCode::ACCEPTED);
-    let reset_token = mailer.take_last_reset_token().expect("reset email sent");
+    // Mail dispatch is offloaded via `tokio::spawn` to avoid a timing oracle;
+    // yield/poll briefly for the background task to deliver to the recorder.
+    let reset_token = {
+        let mut found = None;
+        for _ in 0..50 {
+            if let Some(tok) = mailer.take_last_reset_token() {
+                found = Some(tok);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+        found.expect("reset email sent")
+    };
 
     let (status, _, _) = post_json(
         &router,

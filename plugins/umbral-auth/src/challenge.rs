@@ -22,7 +22,7 @@ pub const PURPOSE_TOTP_RESET: &str = "totp_reset";
 /// One pending challenge. The plaintext (6-digit code or opaque token) is
 /// never stored — only `base64(sha256(plaintext))`. Single-use (`used_at`),
 /// time-boxed (`expires_at`), and (for codes) attempt-capped (`attempts`).
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
+#[derive(Clone, sqlx::FromRow, Serialize, Deserialize, umbral::orm::Model)]
 // gaps8 #31: pending verification and password-reset challenges are
 // authentication state, closed to REST by default (`secret_hash` is also
 // `#[umbral(secret)]`, so it never leaves the server even if an operator
@@ -43,6 +43,21 @@ pub struct AuthChallenge {
     pub attempts: i32,
     pub used_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+}
+
+impl std::fmt::Debug for AuthChallenge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthChallenge")
+            .field("id", &self.id)
+            .field("user_id", &self.user_id)
+            .field("purpose", &self.purpose)
+            .field("secret_hash", &"***")
+            .field("expires_at", &self.expires_at)
+            .field("attempts", &self.attempts)
+            .field("used_at", &self.used_at)
+            .field("created_at", &self.created_at)
+            .finish()
+    }
 }
 
 // =========================================================================
@@ -401,17 +416,22 @@ pub async fn start_password_reset(
         .map_err(|e| crate::AuthError::Template(e.to_string()))?;
     let text = render("auth/email/reset_link.txt", &ctx)
         .map_err(|e| crate::AuthError::Template(e.to_string()))?;
-    active_mailer()
-        .send(OutgoingMail {
-            to: user.email.clone(),
-            username: user.username.clone(),
-            kind: crate::mailer::MailKind::PasswordReset { reset_url },
-            subject: "Reset your password".into(),
-            html,
-            text,
-        })
-        .await
-        .map_err(|e| crate::AuthError::Mail(e.to_string()))?;
+    let mail = OutgoingMail {
+        to: user.email.clone(),
+        username: user.username.clone(),
+        kind: crate::mailer::MailKind::PasswordReset { reset_url },
+        subject: "Reset your password".into(),
+        html,
+        text,
+    };
+    // Offload mail dispatch so inline mailer latency does not create an
+    // account-existence timing oracle on `/password-forgot`.
+    let mailer = active_mailer();
+    tokio::spawn(async move {
+        if let Err(e) = mailer.send(mail).await {
+            tracing::warn!(error = %e, "password reset: failed to dispatch email");
+        }
+    });
     Ok(())
 }
 

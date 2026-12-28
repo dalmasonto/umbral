@@ -183,6 +183,14 @@ pub trait SessionStore: Send + Sync + std::fmt::Debug {
         false
     }
 
+    /// Returns `true` when this store serializes the entire session record into
+    /// the cookie value itself (i.e. [`crate::CookieStore`]). When `true`,
+    /// `login_user_id` defers emitting `Set-Cookie` to `session_layer`, which
+    /// holds the AEAD-encrypted cookie value returned by `store.save`.
+    fn is_stateless_cookie(&self) -> bool {
+        false
+    }
+
     /// Invalidation hook: a session row with this **stored id** (the hashed
     /// token — the `session.id` column value) changed, through or outside
     /// this store. [`install_store`] subscribes to the ORM's
