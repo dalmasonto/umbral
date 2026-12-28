@@ -28,7 +28,7 @@ umbral-cli = { path = "../../crates/umbral-cli" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 chrono = { version = "0.4", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
-sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio"] }
+sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runtime-tokio", "derive"] }
 # `App::serve` logs the bound address through `tracing::info!`. Installing a
 # subscriber here turns that into visible stdout so an operator can see the
 # server is up. Mirrors the choice in umbral-cli for the same reason.

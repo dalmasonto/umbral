@@ -56,4 +56,4 @@ ecommerce = { path = "plugins/ecommerce" }
 [dev-dependencies]
 # Only for the connection-cost / WAL benchmark controls under examples/.
 axum = "0.8"
-sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio"] }
+sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runtime-tokio", "derive"] }

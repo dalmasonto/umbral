@@ -7,5 +7,5 @@ edition = "2024"
 umbral = { path = "../../../../crates/umbral" }
 umbral-auth = { path = "../../../../plugins/umbral-auth" }
 serde = { version = "1", features = ["derive"] }
-sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio", "chrono"] }
+sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runtime-tokio", "derive", "chrono"] }
 chrono = { version = "0.4", features = ["serde"] }

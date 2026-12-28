@@ -39,7 +39,7 @@ tower = { version = "0.5", features = ["util"] }
 tower-layer = "0.3"
 chrono = { version = "0.4", features = ["serde"] }
 cron = "0.12"
-sqlx = { version = "0.9", features = ["sqlite", "postgres", "runtime-tokio", "chrono"] }
+sqlx = { version = "0.9", default-features = false, features = ["sqlite", "postgres", "runtime-tokio", "derive", "chrono"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "time", "sync", "macros"] }
 tracing = "0.1"
 clap = { version = "4" }

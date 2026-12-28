@@ -2649,6 +2649,23 @@ impl<'a> DynQuerySet<'a> {
                     }
                     _ => rows.len(),
                 };
+                // Resolve each visible column's ordinal index ONCE from the first
+                // row so the hot loop decodes positionally (`row.try_get(ord)`)
+                // instead of doing a HashMap name lookup per cell per row.
+                let col_ordinals: Vec<Option<usize>> = if let Some(first) = rows.first() {
+                    use sqlx::Column as _;
+                    let cols = first.columns();
+                    selected_cols
+                        .iter()
+                        .map(|(_, c)| cols.iter().position(|rc| rc.name() == c.name))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let col_masked: Vec<bool> = selected_cols
+                    .iter()
+                    .map(|(_, c)| crate::orm::write::is_masked_col(c))
+                    .collect();
                 buf.reserve(max_emit * (selected_cols.len() * 24 + 8));
                 for (row_idx, row) in rows.iter().take(max_emit).enumerate() {
                     if row_idx > 0 {
@@ -2656,13 +2673,17 @@ impl<'a> DynQuerySet<'a> {
                     }
                     buf.push(b'{');
                     let mut first_field = true;
-                    for ((_, col_meta), key_prefix) in selected_cols.iter().zip(&col_prefixes) {
+                    for (((_, col_meta), key_prefix), (&ord, &masked)) in selected_cols
+                        .iter()
+                        .zip(&col_prefixes)
+                        .zip(col_ordinals.iter().zip(&col_masked))
+                    {
                         if !first_field {
                             buf.push(b',');
                         }
                         first_field = false;
                         buf.extend_from_slice(key_prefix);
-                        write_sqlite_col_json(&mut buf, row, col_meta, &self)?;
+                        write_sqlite_col_json(&mut buf, row, col_meta, ord, masked, &self)?;
                     }
                     for (alias, key_prefix) in &extra_visible {
                         if !first_field {
@@ -2704,6 +2725,20 @@ impl<'a> DynQuerySet<'a> {
                     }
                     _ => rows.len(),
                 };
+                let col_ordinals: Vec<Option<usize>> = if let Some(first) = rows.first() {
+                    use sqlx::Column as _;
+                    let cols = first.columns();
+                    selected_cols
+                        .iter()
+                        .map(|(_, c)| cols.iter().position(|rc| rc.name() == c.name))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let col_masked: Vec<bool> = selected_cols
+                    .iter()
+                    .map(|(_, c)| crate::orm::write::is_masked_col(c))
+                    .collect();
                 buf.reserve(max_emit * (selected_cols.len() * 24 + 8));
                 for (row_idx, row) in rows.iter().take(max_emit).enumerate() {
                     if row_idx > 0 {
@@ -2711,13 +2746,17 @@ impl<'a> DynQuerySet<'a> {
                     }
                     buf.push(b'{');
                     let mut first_field = true;
-                    for ((_, col_meta), key_prefix) in selected_cols.iter().zip(&col_prefixes) {
+                    for (((_, col_meta), key_prefix), (&ord, &masked)) in selected_cols
+                        .iter()
+                        .zip(&col_prefixes)
+                        .zip(col_ordinals.iter().zip(&col_masked))
+                    {
                         if !first_field {
                             buf.push(b',');
                         }
                         first_field = false;
                         buf.extend_from_slice(key_prefix);
-                        write_pg_col_json(&mut buf, row, col_meta, &self)?;
+                        write_pg_col_json(&mut buf, row, col_meta, ord, masked, &self)?;
                     }
                     for (alias, key_prefix) in &extra_visible {
                         if !first_field {
@@ -2756,31 +2795,56 @@ impl<'a> DynQuerySet<'a> {
     }
 }
 
+/// Zero-alloc decimal integer writer for the JSON bytes fast path (avoids `std::fmt`).
+#[inline]
+fn push_i64_ascii(buf: &mut Vec<u8>, mut n: i64) {
+    let neg = n < 0;
+    let mut u = if neg {
+        n.wrapping_neg() as u64
+    } else {
+        n as u64
+    };
+    let mut tmp = [0u8; 20];
+    let mut i = tmp.len();
+    if u == 0 {
+        buf.push(b'0');
+        return;
+    }
+    while u > 0 {
+        i -= 1;
+        tmp[i] = b'0' + (u % 10) as u8;
+        u /= 10;
+    }
+    if neg {
+        buf.push(b'-');
+    }
+    buf.extend_from_slice(&tmp[i..]);
+    let _ = &mut n;
+}
+
 /// Write one SQLite column value straight into `buf` as JSON without
-/// allocating an intermediate `serde_json::Value` for common scalar types
-/// (improvments #4). Masked and complex column types fall back cleanly to
-/// `reveal_value(col, decode_to_json)`.
+/// allocating an intermediate `serde_json::Value` or doing a HashMap column
+/// lookup for common scalar types (improvments #4). Masked and complex column
+/// types fall back cleanly to `reveal_value(col, decode_to_json)`.
 fn write_sqlite_col_json(
     buf: &mut Vec<u8>,
     row: &sqlx::sqlite::SqliteRow,
     col: &Column,
+    ord: Option<usize>,
+    is_masked: bool,
     qs: &DynQuerySet<'_>,
 ) -> Result<(), sqlx::Error> {
-    use std::io::Write;
-    if !crate::orm::write::is_masked_col(col) {
-        let name = col.name.as_str();
+    if !is_masked && let Some(idx) = ord {
         match col.ty {
             SqlType::SmallInt | SqlType::Integer | SqlType::BigInt => {
-                match row.try_get::<Option<i64>, _>(name)? {
-                    Some(n) => {
-                        let _ = write!(buf, "{n}");
-                    }
+                match row.try_get::<Option<i64>, _>(idx)? {
+                    Some(n) => push_i64_ascii(buf, n),
                     None => buf.extend_from_slice(b"null"),
                 }
                 return Ok(());
             }
             SqlType::Boolean => {
-                match row.try_get::<Option<bool>, _>(name)? {
+                match row.try_get::<Option<bool>, _>(idx)? {
                     Some(true) => buf.extend_from_slice(b"true"),
                     Some(false) => buf.extend_from_slice(b"false"),
                     None => buf.extend_from_slice(b"null"),
@@ -2788,7 +2852,7 @@ fn write_sqlite_col_json(
                 return Ok(());
             }
             SqlType::Real | SqlType::Double => {
-                match row.try_get::<Option<f64>, _>(name)? {
+                match row.try_get::<Option<f64>, _>(idx)? {
                     Some(f) if f.is_finite() => {
                         let _ = serde_json::to_writer(&mut *buf, &f);
                     }
@@ -2797,7 +2861,7 @@ fn write_sqlite_col_json(
                 return Ok(());
             }
             SqlType::Text => {
-                match row.try_get::<Option<String>, _>(name)? {
+                match row.try_get::<Option<String>, _>(idx)? {
                     Some(s) => {
                         let _ = serde_json::to_writer(&mut *buf, &s);
                     }
@@ -2818,41 +2882,35 @@ fn write_pg_col_json(
     buf: &mut Vec<u8>,
     row: &sqlx::postgres::PgRow,
     col: &Column,
+    ord: Option<usize>,
+    is_masked: bool,
     qs: &DynQuerySet<'_>,
 ) -> Result<(), sqlx::Error> {
-    use std::io::Write;
-    if !crate::orm::write::is_masked_col(col) {
-        let name = col.name.as_str();
+    if !is_masked && let Some(idx) = ord {
         match col.ty {
             SqlType::SmallInt => {
-                match row.try_get::<Option<i16>, _>(name)? {
-                    Some(n) => {
-                        let _ = write!(buf, "{n}");
-                    }
+                match row.try_get::<Option<i16>, _>(idx)? {
+                    Some(n) => push_i64_ascii(buf, i64::from(n)),
                     None => buf.extend_from_slice(b"null"),
                 }
                 return Ok(());
             }
             SqlType::Integer => {
-                match row.try_get::<Option<i32>, _>(name)? {
-                    Some(n) => {
-                        let _ = write!(buf, "{n}");
-                    }
+                match row.try_get::<Option<i32>, _>(idx)? {
+                    Some(n) => push_i64_ascii(buf, i64::from(n)),
                     None => buf.extend_from_slice(b"null"),
                 }
                 return Ok(());
             }
             SqlType::BigInt => {
-                match row.try_get::<Option<i64>, _>(name)? {
-                    Some(n) => {
-                        let _ = write!(buf, "{n}");
-                    }
+                match row.try_get::<Option<i64>, _>(idx)? {
+                    Some(n) => push_i64_ascii(buf, n),
                     None => buf.extend_from_slice(b"null"),
                 }
                 return Ok(());
             }
             SqlType::Boolean => {
-                match row.try_get::<Option<bool>, _>(name)? {
+                match row.try_get::<Option<bool>, _>(idx)? {
                     Some(true) => buf.extend_from_slice(b"true"),
                     Some(false) => buf.extend_from_slice(b"false"),
                     None => buf.extend_from_slice(b"null"),
@@ -2860,7 +2918,7 @@ fn write_pg_col_json(
                 return Ok(());
             }
             SqlType::Real => {
-                match row.try_get::<Option<f32>, _>(name)? {
+                match row.try_get::<Option<f32>, _>(idx)? {
                     Some(f) if f.is_finite() => {
                         let _ = serde_json::to_writer(&mut *buf, &f);
                     }
@@ -2869,7 +2927,7 @@ fn write_pg_col_json(
                 return Ok(());
             }
             SqlType::Double => {
-                match row.try_get::<Option<f64>, _>(name)? {
+                match row.try_get::<Option<f64>, _>(idx)? {
                     Some(f) if f.is_finite() => {
                         let _ = serde_json::to_writer(&mut *buf, &f);
                     }
@@ -2878,7 +2936,7 @@ fn write_pg_col_json(
                 return Ok(());
             }
             SqlType::Text => {
-                match pg_text_or_enum(row, name)? {
+                match pg_text_or_enum(row, col.name.as_str())? {
                     Some(s) => {
                         let _ = serde_json::to_writer(&mut *buf, &s);
                     }

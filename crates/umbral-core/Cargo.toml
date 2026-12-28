@@ -74,7 +74,7 @@ serde_urlencoded = "0.7"
 # SHA-256 for snapshot_hash drift detection in the umbral_migrations
 # tracking table.
 sha2 = "0.10"
-sqlx = { version = "0.9", features = ["sqlite", "postgres", "any", "runtime-tokio", "chrono", "uuid", "json", "ipnetwork", "mac_address", "rust_decimal", "bigdecimal"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "derive", "sqlite", "postgres", "chrono", "uuid", "json", "ipnetwork", "mac_address", "rust_decimal", "bigdecimal"] }
 # BUG-10: NUMERIC field type backed by `rust_decimal::Decimal`. The
 # sqlx + sea-query features above enable Encode/Decode/Type; this
 # direct dep is so user code (and generated `models.rs` from

@@ -9,7 +9,7 @@ license = "MIT OR Apache-2.0"
 umbral = { path = "../../crates/umbral" }
 umbral-tenants = { path = "../../plugins/umbral-tenants" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-sqlx = { version = "0.9", features = ["postgres", "runtime-tokio"] }
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "derive"] }
 serde = { version = "1", features = ["derive"] }
 chrono = { version = "0.4", features = ["serde"] }
 tracing = "0.1"

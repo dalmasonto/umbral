@@ -11,7 +11,7 @@ path = "src/main.rs"
 umbral = { path = "../../../../../crates/umbral" }
 umbral-cli = { path = "../../../../../crates/umbral-cli" }
 umbral-tasks = { path = "../../.." }
-sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio"] }
+sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runtime-tokio", "derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 
 [workspace]

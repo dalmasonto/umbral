@@ -10,7 +10,7 @@ umbral = { path = "../../crates/umbral" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 # The model derives sqlx::FromRow + serde; the schema bootstrap runs a raw
 # CREATE TABLE on the pool (an example shortcut — a real app uses migrations).
-sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio"] }
+sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runtime-tokio", "derive"] }
 serde = { version = "1", features = ["derive"] }
 chrono = { version = "0.4", features = ["serde"] }
 # The router logs each routing decision so the read/write split is visible.
