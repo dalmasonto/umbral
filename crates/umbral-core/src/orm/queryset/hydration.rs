@@ -1079,7 +1079,8 @@ pub async fn __fetch_typed_by_pk<T>(ids: &[JsonValue], pool: &DbPool) -> Result<
 where
     T: Model
         + for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>
-        + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>,
+        + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>
+        + crate::orm::model::HydrateRelated,
 {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -1125,18 +1126,11 @@ where
     }
 
     let mut q = sea_query::Query::select();
-    // gaps8 #45: `T` decodes through its own `FromRow`, and sqlx refuses a `String` for an
-    // xml / ltree / bit varying column, so a model that has one lists its columns with those
-    // cast to text. Every other model keeps `SELECT *`.
-    if T::FIELDS
-        .iter()
-        .any(|f| crate::orm::write::is_text_backed_pg_type(f.ty))
-    {
-        for f in T::FIELDS {
-            super::push_typed_column(&mut q, f.name, f.ty);
-        }
-    } else {
-        q.column(sea_query::Asterisk);
+    // Always project `T::FIELDS` in declaration order (casting Postgres
+    // text-backed types as needed) so positional `from_*_row_indexed` matches
+    // struct field indices even if the table's physical column order drifted.
+    for f in T::FIELDS {
+        super::push_typed_column(&mut q, f.name, f.ty);
     }
     q.from(crate::db::router::schema_qualified_table(T::TABLE));
     if soft_delete {
@@ -1160,9 +1154,7 @@ where
                 .await?;
             let mut out = Vec::with_capacity(rows.len());
             for row in &rows {
-                out.push(<T as sqlx::FromRow<'_, sqlx::sqlite::SqliteRow>>::from_row(
-                    row,
-                )?);
+                out.push(T::from_sqlite_row_indexed(row)?);
             }
             Ok(out)
         }
@@ -1183,9 +1175,7 @@ where
             };
             let mut out = Vec::with_capacity(rows.len());
             for row in &rows {
-                out.push(<T as sqlx::FromRow<'_, sqlx::postgres::PgRow>>::from_row(
-                    row,
-                )?);
+                out.push(T::from_pg_row_indexed(row)?);
             }
             Ok(out)
         }

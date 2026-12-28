@@ -1013,6 +1013,11 @@ fn sqlite_options(url: &str) -> Result<(SqlitePoolOptions, SqliteConnectOptions)
         .synchronous(SqliteSynchronous::Normal)
         .busy_timeout(Duration::from_secs(5))
         .foreign_keys(true)
+        // Core read-performance PRAGMAs: 16 MiB page cache, in-memory temp
+        // tables, and 64 MiB mmap to cut `pread` syscalls on reads.
+        .pragma("cache_size", "-16384")
+        .pragma("temp_store", "MEMORY")
+        .pragma("mmap_size", "67108864")
         // Disable per-statement logging — sqlx's statement logger reads
         // every statement before execution, which adds a measurable
         // per-query overhead under load. Profilers opt in with

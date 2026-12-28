@@ -73,81 +73,103 @@ pub(super) fn row_to_json(row: &sqlx::sqlite::SqliteRow) -> JsonValue {
 /// Unknown fields / unregistered related models / models without a
 /// PK are silently skipped — the SQL build path emitted no JOIN for
 /// them either, so the columns wouldn't be in the row.
-pub(super) fn hydrate_joined_rels<T: Model + HydrateRelated>(
+/// Precomputed metadata + column aliases for one `join_related` query, hoisted
+/// out of the per-row loop so we don't clone `registered_models()`, re-parse
+/// `RelPath`, or `format!` column aliases on every row.
+pub(super) struct JoinPlanHop {
+    pub(super) meta: &'static crate::migrate::ModelMeta,
+    pub(super) pk_idx: usize,
+    pub(super) pk_alias: String,
+    pub(super) col_aliases: Vec<String>,
+    pub(super) onward_key: Option<String>,
+}
+
+pub(super) struct JoinPlanField {
+    pub(super) root_seg: String,
+    /// Stored in outer-to-inner order; iteration walks `.rev()` bottom-up.
+    pub(super) hops: Vec<Option<JoinPlanHop>>,
+}
+
+pub(super) struct JoinPlan {
+    pub(super) fields: Vec<JoinPlanField>,
+}
+
+impl JoinPlan {
+    pub(super) fn build<T: Model>(join_fields: &[String]) -> Self {
+        let mut fields = Vec::with_capacity(join_fields.len());
+        for field_name in join_fields {
+            let Ok(path) = crate::orm::relation::RelPath::from_path::<T>(field_name) else {
+                continue;
+            };
+            let segs: Vec<&str> = field_name.split("__").collect();
+            let mut hops = Vec::with_capacity(path.hops.len());
+            for (idx, hop) in path.hops.iter().enumerate() {
+                let Some(meta) = crate::migrate::model_meta_ref_for_table(hop.to_table) else {
+                    hops.push(None);
+                    continue;
+                };
+                let Some(pk_idx) = meta.fields.iter().position(|c| c.primary_key) else {
+                    hops.push(None);
+                    continue;
+                };
+                let prefix = segs[..=idx].join("__");
+                let pk_alias = format!("{prefix}__{}", meta.fields[pk_idx].name);
+                let col_aliases = meta
+                    .fields
+                    .iter()
+                    .map(|col| format!("{prefix}__{}", col.name))
+                    .collect();
+                let onward_key = segs.get(idx + 1).map(|s| (*s).to_string());
+                hops.push(Some(JoinPlanHop {
+                    meta,
+                    pk_idx,
+                    pk_alias,
+                    col_aliases,
+                    onward_key,
+                }));
+            }
+            fields.push(JoinPlanField {
+                root_seg: segs[0].to_string(),
+                hops,
+            });
+        }
+        Self { fields }
+    }
+}
+
+pub(super) fn hydrate_joined_rels_with_plan<T: Model + HydrateRelated>(
     t: &mut T,
     row: &sqlx::sqlite::SqliteRow,
-    join_fields: &[String],
+    plan: &JoinPlan,
 ) -> Result<(), sqlx::Error> {
-    let registered = crate::migrate::registered_models();
-    for field_name in join_fields {
-        // Resolve the (possibly nested) FK chain. The deepest hop's
-        // columns are the only ones SELECTed — aliased by the full
-        // dotted path — so we rebuild the nested object bottom-up and
-        // hand the chain to `hydrate_fk`, whose macro body recursively
-        // deserialises nested `ForeignKey<U>` slots.
-        //
-        // gaps6 #4: reads hop tables off `RelPath::from_path` — the SAME
-        // resolver `apply_join_related` used to build this JOIN's `ON`
-        // clauses and `<dotted-path>__<col>` aliases, so hop `idx` here is
-        // guaranteed to line up with that column prefix by construction.
-        let Ok(path) = crate::orm::relation::RelPath::from_path::<T>(field_name) else {
-            continue;
-        };
-        let hops = &path.hops;
-        let segs: Vec<&str> = field_name.split("__").collect();
-        // Build the nested object bottom-up. Each level's columns are
-        // aliased by its cumulative dotted prefix (`plugin`,
-        // `plugin__author`). `deeper` is the already-built object for
-        // the next level down; it nests under the current level's
-        // onward FK-field key. A NULL PK at any level means that level
-        // is a LEFT-JOIN miss: the deeper chain is dropped and (for
-        // level 0) hydration is skipped entirely so the FK stays
-        // unresolved — no bogus child from all-null columns.
+    for field in &plan.fields {
         let mut deeper: Option<serde_json::Value> = None;
         let mut hop0_missing = false;
-        for idx in (0..hops.len()).rev() {
-            let hop = &hops[idx];
-            let prefix = segs[..=idx].join("__");
-            let Some(meta) = registered.iter().find(|m| m.table == hop.to_table) else {
+        for (idx, hop_opt) in field.hops.iter().enumerate().rev() {
+            let Some(hop) = hop_opt else {
                 deeper = None;
                 if idx == 0 {
                     hop0_missing = true;
                 }
                 continue;
             };
-            let Some(pk_col) = meta.fields.iter().find(|c| c.primary_key) else {
-                deeper = None;
-                if idx == 0 {
-                    hop0_missing = true;
-                }
-                continue;
-            };
-            let pk_alias = format!("{prefix}__{}", pk_col.name);
-            // PK-agnostic presence check: decode the related PK via its
-            // column's SqlType, not i64 — so a String/slug- or Uuid-keyed
-            // joined row isn't mistaken for a left-join miss.
-            let pk_is_null = joined_pk_is_null(row, pk_col, &pk_alias);
-            if pk_is_null {
-                // This level missed; the deeper object can't attach to
-                // anything, and the level above sees no object here.
+            let pk_col = &hop.meta.fields[hop.pk_idx];
+            if joined_pk_is_null(row, pk_col, &hop.pk_alias) {
                 deeper = None;
                 if idx == 0 {
                     hop0_missing = true;
                 }
                 continue;
             }
-            let mut obj = serde_json::Map::with_capacity(meta.fields.len());
-            for col in &meta.fields {
-                let alias = format!("{prefix}__{}", col.name);
-                let val = crate::orm::dynamic::decode_to_json_aliased(row, col, &alias)?;
+            let mut obj = serde_json::Map::with_capacity(hop.meta.fields.len());
+            for (col, alias) in hop.meta.fields.iter().zip(hop.col_aliases.iter()) {
+                let val = crate::orm::dynamic::decode_to_json_aliased(row, col, alias)?;
                 obj.insert(col.name.clone(), val);
             }
-            // Nest the already-built deeper level under the onward
-            // FK-field key (the NEXT segment in the path).
             if let Some(child) = deeper.take()
-                && let Some(next_seg) = segs.get(idx + 1)
+                && let Some(ref next_seg) = hop.onward_key
             {
-                obj.insert((*next_seg).to_string(), child);
+                obj.insert(next_seg.clone(), child);
             }
             deeper = Some(serde_json::Value::Object(obj));
         }
@@ -155,10 +177,20 @@ pub(super) fn hydrate_joined_rels<T: Model + HydrateRelated>(
             continue;
         }
         if let Some(nested) = deeper {
-            t.hydrate_fk(segs[0], &nested);
+            t.hydrate_fk(&field.root_seg, &nested);
         }
     }
     Ok(())
+}
+
+#[allow(dead_code)]
+pub(super) fn hydrate_joined_rels<T: Model + HydrateRelated>(
+    t: &mut T,
+    row: &sqlx::sqlite::SqliteRow,
+    join_fields: &[String],
+) -> Result<(), sqlx::Error> {
+    let plan = JoinPlan::build::<T>(join_fields);
+    hydrate_joined_rels_with_plan(t, row, &plan)
 }
 
 /// Extract one M2M child row from a JOIN'd row. `field_name` is the

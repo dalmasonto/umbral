@@ -294,6 +294,15 @@ impl<T> Predicate<T> {
             _ => self.cond.clone(),
         }
     }
+
+    /// Consuming form of [`cond_for`](Self::cond_for) — moves `SimpleExpr`
+    /// without cloning on owning query-builder paths (`take_query_for`).
+    pub(crate) fn into_cond_for(self, backend_name: &str) -> sea_query::SimpleExpr {
+        match backend_name {
+            "sqlite" => self.cond_sqlite.unwrap_or(self.cond),
+            _ => self.cond,
+        }
+    }
 }
 
 impl<T: model::Model> Predicate<T> {

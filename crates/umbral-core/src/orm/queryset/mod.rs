@@ -835,7 +835,7 @@ impl<T> QuerySet<T> {
         }
         let mut q = std::mem::replace(&mut self.query, sea_query::Query::select().take());
         for p in self.predicates.drain(..) {
-            q.and_where(p.cond_for(backend_name));
+            q.and_where(p.into_cond_for(backend_name));
         }
         for implicit in self.implicit_predicates() {
             q.and_where(implicit);
@@ -2529,31 +2529,41 @@ impl<T: Model> QuerySet<T> {
             });
         let has_m2m_join = !m2m_join_fields.is_empty();
 
-        let mut rows = match resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Read)
-        {
-            DbPool::Sqlite(pool) => {
+        let resolved_pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Read);
+        let mut rows = match resolved_pool {
+            DbPool::Sqlite(ref pool) => {
                 let mut q = self.build_query_for("sqlite");
                 self.apply_join_related(&mut q);
                 let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
                 if join_fields.is_empty() {
-                    sqlx::query_as_with::<sqlx::Sqlite, T, _>(
+                    let raw_rows = sqlx::query_with::<sqlx::Sqlite, _>(
                         sqlx::AssertSqlSafe(sql.as_str()),
                         values,
                     )
-                    .fetch_all(&pool)
-                    .await?
+                    .fetch_all(pool)
+                    .await?;
+                    let mut typed = Vec::with_capacity(raw_rows.len());
+                    for row in &raw_rows {
+                        typed.push(T::from_sqlite_row_indexed(row)?);
+                    }
+                    typed
                 } else if !has_m2m_join {
                     // FK-only JOIN path: one row in → one T out.
                     let raw_rows = sqlx::query_with::<sqlx::Sqlite, _>(
                         sqlx::AssertSqlSafe(sql.as_str()),
                         values,
                     )
-                    .fetch_all(&pool)
+                    .fetch_all(pool)
                     .await?;
+                    let join_plan = backend_sqlite::JoinPlan::build::<T>(&fk_join_fields);
                     let mut typed = Vec::with_capacity(raw_rows.len());
                     for row in &raw_rows {
                         let mut t = T::from_sqlite_row_indexed(row)?;
-                        backend_sqlite::hydrate_joined_rels::<T>(&mut t, row, &fk_join_fields)?;
+                        backend_sqlite::hydrate_joined_rels_with_plan::<T>(
+                            &mut t,
+                            row,
+                            &join_plan,
+                        )?;
                         typed.push(t);
                     }
                     typed
@@ -2565,33 +2575,39 @@ impl<T: Model> QuerySet<T> {
                         sqlx::AssertSqlSafe(sql.as_str()),
                         values,
                     )
-                    .fetch_all(&pool)
+                    .fetch_all(pool)
                     .await?;
                     dedup_decode_sqlite::<T>(&raw_rows, &fk_join_fields, &m2m_join_fields)?
                 }
             }
-            DbPool::Postgres(pool) => {
+            DbPool::Postgres(ref pool) => {
                 let mut q = self.build_query_for("postgres");
                 self.apply_join_related(&mut q);
                 let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
                 if join_fields.is_empty() {
-                    sqlx::query_as_with::<sqlx::Postgres, T, _>(
+                    let raw_rows = sqlx::query_with::<sqlx::Postgres, _>(
                         sqlx::AssertSqlSafe(sql.as_str()),
                         values,
                     )
-                    .fetch_all(&pool)
-                    .await?
+                    .fetch_all(pool)
+                    .await?;
+                    let mut typed = Vec::with_capacity(raw_rows.len());
+                    for row in &raw_rows {
+                        typed.push(T::from_pg_row_indexed(row)?);
+                    }
+                    typed
                 } else if !has_m2m_join {
                     let raw_rows = sqlx::query_with::<sqlx::Postgres, _>(
                         sqlx::AssertSqlSafe(sql.as_str()),
                         values,
                     )
-                    .fetch_all(&pool)
+                    .fetch_all(pool)
                     .await?;
+                    let join_plan = backend_sqlite::JoinPlan::build::<T>(&fk_join_fields);
                     let mut typed = Vec::with_capacity(raw_rows.len());
                     for row in &raw_rows {
                         let mut t = T::from_pg_row_indexed(row)?;
-                        backend_pg::hydrate_joined_rels::<T>(&mut t, row, &fk_join_fields)?;
+                        backend_pg::hydrate_joined_rels_with_plan::<T>(&mut t, row, &join_plan)?;
                         typed.push(t);
                     }
                     typed
@@ -2600,7 +2616,7 @@ impl<T: Model> QuerySet<T> {
                         sqlx::AssertSqlSafe(sql.as_str()),
                         values,
                     )
-                    .fetch_all(&pool)
+                    .fetch_all(pool)
                     .await?;
                     dedup_decode_pg::<T>(&raw_rows, &fk_join_fields, &m2m_join_fields)?
                 }
@@ -2609,16 +2625,16 @@ impl<T: Model> QuerySet<T> {
         // BUG-16 step 2: wire each row's PK into its `M2M<U>` slots so
         // `add`/`remove`/`clear` know which parent they belong to.
         // No-op for models with no M2M fields.
-        for r in &mut rows {
-            r.set_m2m_parent_ids();
+        if !T::M2M_RELATIONS.is_empty() {
+            for r in &mut rows {
+                r.set_m2m_parent_ids();
+            }
         }
         if !sr_fields.is_empty() {
-            let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Read);
-            hydrate_select_related::<T>(&mut rows, &sr_fields, &pool).await?;
+            hydrate_select_related::<T>(&mut rows, &sr_fields, &resolved_pool).await?;
         }
         if !prefetch_fields.is_empty() {
-            let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Read);
-            hydrate_prefetch_related::<T>(&mut rows, &prefetch_fields, &pool).await?;
+            hydrate_prefetch_related::<T>(&mut rows, &prefetch_fields, &resolved_pool).await?;
         }
         if is_unbounded {
             maybe_warn_unbounded_fetch::<T>(rows.len(), caller);
@@ -3025,21 +3041,46 @@ impl<T: Model> QuerySet<T> {
     /// M1 keeps the simple form: add LIMIT 1, fetch, check non-empty.
     /// A later milestone may swap the projection for `SELECT 1` to
     /// skip column materialisation.
-    pub async fn exists(self) -> Result<bool, sqlx::Error>
+    pub async fn exists(mut self) -> Result<bool, sqlx::Error>
     where
         T: for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow>
             + for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>
             + HydrateRelated,
     {
-        // Heavy-relations epic, Task 2b: check the cache BEFORE `.limit(1)`
-        // — that builder call clears `prefetched` (it's one of the
-        // narrowing methods), so the check has to come first or every
-        // `exists()` call would defeat its own cache hit.
+        // Heavy-relations epic, Task 2b: check the cache BEFORE modifying
+        // the query — otherwise `exists()` would defeat its own cache hit.
         if let Some(rows) = &self.prefetched {
             return Ok(!rows.is_empty());
         }
-        let rows = self.limit(1).fetch().await?;
-        Ok(!rows.is_empty())
+        self.check_annotations()?;
+        let pool = resolve_pool::<T>(self.explicit_pool.clone(), crate::db::RouteOp::Read);
+        self.query.limit(1);
+        match pool {
+            DbPool::Sqlite(pool) => {
+                let mut q = self.take_query_for("sqlite");
+                q.clear_selects().expr(sea_query::Expr::val(1i32));
+                let (sql, values) = q.build_sqlx(SqliteQueryBuilder);
+                let found: Option<(i32,)> = sqlx::query_as_with::<sqlx::Sqlite, _, _>(
+                    sqlx::AssertSqlSafe(sql.as_str()),
+                    values,
+                )
+                .fetch_optional(&pool)
+                .await?;
+                Ok(found.is_some())
+            }
+            DbPool::Postgres(pool) => {
+                let mut q = self.take_query_for("postgres");
+                q.clear_selects().expr(sea_query::Expr::val(1i32));
+                let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
+                let found: Option<(i32,)> = sqlx::query_as_with::<sqlx::Postgres, _, _>(
+                    sqlx::AssertSqlSafe(sql.as_str()),
+                    values,
+                )
+                .fetch_optional(&pool)
+                .await?;
+                Ok(found.is_some())
+            }
+        }
     }
 
     /// `.get()` — the exactly-one terminal.

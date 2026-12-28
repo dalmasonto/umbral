@@ -104,9 +104,11 @@ tokio::task_local! {
 /// router then falls back to the default DB / `public` schema; it never
 /// silently inherits or guesses a tenant.
 pub fn current() -> Arc<RouteContext> {
+    static DEFAULT_CTX: std::sync::LazyLock<Arc<RouteContext>> =
+        std::sync::LazyLock::new(|| Arc::new(RouteContext::default()));
     ROUTE_CONTEXT
         .try_with(|c| c.clone())
-        .unwrap_or_else(|_| Arc::new(RouteContext::default()))
+        .unwrap_or_else(|_| Arc::clone(&DEFAULT_CTX))
 }
 
 /// The authenticated caller's id for this request, or `None`.

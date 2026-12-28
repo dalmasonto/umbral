@@ -199,8 +199,11 @@ pub fn router() -> Arc<dyn DatabaseRouter> {
 /// (see the design spec); today the contract is "no schema router on SQLite".
 pub fn schema_qualified_table(table: &str) -> sea_query::TableRef {
     use sea_query::{Alias as SqAlias, IntoTableRef};
+    let Some(r) = ROUTER.get() else {
+        return SqAlias::new(table).into_table_ref();
+    };
     let ctx = crate::db::route_context::current();
-    match router().schema_for_table(&ctx, table) {
+    match r.schema_for_table(&ctx, table) {
         Some(schema) => (SqAlias::new(schema.as_str()), SqAlias::new(table)).into_table_ref(),
         None => SqAlias::new(table).into_table_ref(),
     }

@@ -58,63 +58,39 @@ pub(super) fn row_to_json(row: &sqlx::postgres::PgRow) -> JsonValue {
 /// Postgres counterpart to
 /// [`super::backend_sqlite::hydrate_joined_rels`]. See that function
 /// for the algorithm; the only difference is the row type.
-pub(super) fn hydrate_joined_rels<T: Model + HydrateRelated>(
+pub(super) fn hydrate_joined_rels_with_plan<T: Model + HydrateRelated>(
     t: &mut T,
     row: &sqlx::postgres::PgRow,
-    join_fields: &[String],
+    plan: &super::backend_sqlite::JoinPlan,
 ) -> Result<(), sqlx::Error> {
-    let registered = crate::migrate::registered_models();
-    for field_name in join_fields {
-        // See `super::backend_sqlite::hydrate_joined_rels` for the
-        // nested-chain algorithm; only the row type and decode helper
-        // differ. gaps6 #4: hop tables read off `RelPath::from_path`, the
-        // same resolver the JOIN emission used.
-        let Ok(path) = crate::orm::relation::RelPath::from_path::<T>(field_name) else {
-            continue;
-        };
-        let hops = &path.hops;
-        let segs: Vec<&str> = field_name.split("__").collect();
+    for field in &plan.fields {
         let mut deeper: Option<serde_json::Value> = None;
         let mut hop0_missing = false;
-        for idx in (0..hops.len()).rev() {
-            let hop = &hops[idx];
-            let prefix = segs[..=idx].join("__");
-            let Some(meta) = registered.iter().find(|m| m.table == hop.to_table) else {
+        for (idx, hop_opt) in field.hops.iter().enumerate().rev() {
+            let Some(hop) = hop_opt else {
                 deeper = None;
                 if idx == 0 {
                     hop0_missing = true;
                 }
                 continue;
             };
-            let Some(pk_col) = meta.fields.iter().find(|c| c.primary_key) else {
-                deeper = None;
-                if idx == 0 {
-                    hop0_missing = true;
-                }
-                continue;
-            };
-            let pk_alias = format!("{prefix}__{}", pk_col.name);
-            // PK-agnostic presence check: decode the related PK via its
-            // column's SqlType, not i64 — so a String/slug- or Uuid-keyed
-            // joined row isn't mistaken for a left-join miss.
-            let pk_is_null = joined_pk_is_null(row, pk_col, &pk_alias);
-            if pk_is_null {
+            let pk_col = &hop.meta.fields[hop.pk_idx];
+            if joined_pk_is_null(row, pk_col, &hop.pk_alias) {
                 deeper = None;
                 if idx == 0 {
                     hop0_missing = true;
                 }
                 continue;
             }
-            let mut obj = serde_json::Map::with_capacity(meta.fields.len());
-            for col in &meta.fields {
-                let alias = format!("{prefix}__{}", col.name);
-                let val = crate::orm::dynamic::decode_pg_to_json_aliased(row, col, &alias)?;
+            let mut obj = serde_json::Map::with_capacity(hop.meta.fields.len());
+            for (col, alias) in hop.meta.fields.iter().zip(hop.col_aliases.iter()) {
+                let val = crate::orm::dynamic::decode_pg_to_json_aliased(row, col, alias)?;
                 obj.insert(col.name.clone(), val);
             }
             if let Some(child) = deeper.take()
-                && let Some(next_seg) = segs.get(idx + 1)
+                && let Some(ref next_seg) = hop.onward_key
             {
-                obj.insert((*next_seg).to_string(), child);
+                obj.insert(next_seg.clone(), child);
             }
             deeper = Some(serde_json::Value::Object(obj));
         }
@@ -122,10 +98,20 @@ pub(super) fn hydrate_joined_rels<T: Model + HydrateRelated>(
             continue;
         }
         if let Some(nested) = deeper {
-            t.hydrate_fk(segs[0], &nested);
+            t.hydrate_fk(&field.root_seg, &nested);
         }
     }
     Ok(())
+}
+
+#[allow(dead_code)]
+pub(super) fn hydrate_joined_rels<T: Model + HydrateRelated>(
+    t: &mut T,
+    row: &sqlx::postgres::PgRow,
+    join_fields: &[String],
+) -> Result<(), sqlx::Error> {
+    let plan = super::backend_sqlite::JoinPlan::build::<T>(join_fields);
+    hydrate_joined_rels_with_plan(t, row, &plan)
 }
 
 /// Postgres counterpart of
