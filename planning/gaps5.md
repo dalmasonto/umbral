@@ -72,10 +72,10 @@ Local evidence anchors used repeatedly:
 
 ## Identity, Auth, and Security
 
-9. [tf#222] [HIGH] Enterprise SSO is not there.
+9. [tf#222] [HIGH] Enterprise SSO is not there *(partial: pluggable `OAuthPlugin::provider_dyn` shipped in gaps8 #135; generic OIDC discovery/JWKS and SAML 2.0 remain open)*.
    Evidence: OAuth has Google/GitHub built-ins only (`plugins/umbral-oauth/src/providers/mod.rs:1-10`), and the OAuth design explicitly defers SAML and broader OIDC discovery. Recommended fix: add generic OIDC discovery/JWKS/ID-token verification, SAML 2.0, enterprise domain mapping, and provider metadata.
 
-10. [tf#223] [HIGH] MFA/passkeys are missing.
+10. [tf#223] [HIGH] MFA/passkeys are missing *(partial: opt-in pure-Rust RFC 6238 TOTP 2FA + 80-bit peppered recovery codes shipped in `umbral-auth/src/totp.rs`; WebAuthn/passkeys and org admin enforcement remain open)*.
     Evidence: auth design defers TOTP/2FA (`docs/decisions/2026-06-28-auth-full-surface.md:165-170`). Firebase/Supabase-style adoption expects MFA, WebAuthn/passkeys, recovery codes, backup factors, and step-up auth. Recommended fix: create `umbral-mfa` with TOTP, WebAuthn/passkeys, recovery codes, remembered devices, and admin enforcement policies.
 
 11. [tf#224] [HIGH] There is no organization identity lifecycle: SCIM, JIT provisioning, domain verification, group sync.
@@ -87,11 +87,9 @@ Local evidence anchors used repeatedly:
 13. [tf#226] [HIGH] Session/device management is incomplete for account security.
     Evidence: logout revokes only the current bearer token (`plugins/umbral-auth/src/lib.rs:1179-1183`). That is a valid primitive, but users and admins need to view devices, revoke all sessions, revoke one device, enforce max session age, and respond to account compromise. Recommended fix: add session/device inventory, revocation APIs, admin UI, and security event notifications.
 
-14. [tf#227] [MEDIUM] Magic-link/passwordless login is missing.
-    Evidence: explicitly out of scope in `docs/decisions/2026-06-28-auth-full-surface.md:165-170`. Recommended fix: add a passwordless flow built on the challenge/reset infrastructure with throttling and replay protection.
+14. [x] [tf#227] [MEDIUM] Magic-link/passwordless login — SHIPPED (opt-in via `AuthPlugin::with_magic_link()`). `plugins/umbral-auth/src/magic_link.rs` (`PURPOSE_MAGIC_LINK`, `MailKind::MagicLink`, 15-min single-use atomic `mark_used_if_active`, non-blocking `tokio::spawn` mail dispatch, HTML-escaped URLs, 2FA challenge gating) + `POST {prefix}/magic-link/{request,verify}`. Test: `plugins/umbral-auth/tests/magic_link.rs`.
 
-15. [tf#228] [MEDIUM] Change-password — HTML + JSON endpoints DONE; session-rotation/revoke-others remain.
-    The `POST {prefix}/change-password` endpoint (authenticated, current-password verification + strength policy + hash rotation) already existed as JSON (gaps3 #20). Now a new `JsonOrForm<T>` extractor (`plugins/umbral-auth/src/auth_routes.rs`) content-negotiates EVERY built-in auth POST body — register/login/change-password/verify-email/resend-verification/password-forgot/password-reset all accept a JSON body (REST) OR an `application/x-www-form-urlencoded` body (a plain HTML `<form>` submit); JSON stays the default so existing clients are unaffected. Test: `plugins/umbral-auth/tests/json_surface.rs::auth_endpoints_accept_form_encoded_bodies`. STILL OPEN: session rotation on password change (invalidate the current cookie's server-side session so a stolen cookie dies) and optional revoke-other-devices (`SessionStore::destroy_user` exists but the handler doesn't yet have the current session token to keep it) — heavier, needs the session-token in the change-password handler.
+15. [x] [tf#228] [MEDIUM] Change-password — SHIPPED. HTML + JSON (`JsonOrForm`) plus `change_password_keeping` / `revoke_credentials_after_password_change` (`SessionStore::destroy_user_except`, warns loudly on unsupported stores). Verified in `plugins/umbral-auth/src/challenge.rs` and `tests/change_password_unsupported_store_warns.rs`.
 
 16. [tf#229] [HIGH] Authorization needs an organization-grade policy model.
     Evidence: permissions/RLS exist, but orgs need ABAC, named policies, auditability, policy simulation, tenant role templates, and admin-editable role assignment with guardrails. Recommended fix: layer a policy engine over permissions/RLS with typed predicates, dry-run explanations, and policy tests.
@@ -105,7 +103,7 @@ Local evidence anchors used repeatedly:
 19. [tf#232] [MEDIUM] Abuse controls stop short of a WAF/bot-management layer.
     Evidence: throttles and CSRF exist, but no bot score/CAPTCHA/challenge framework, IP reputation, automated lockout policy, or request firewall DSL was found. Recommended fix: add an abuse plugin that can compose throttles, captcha providers, IP deny/allow lists, honeypots, and event-based lockouts.
 
-20. [tf#233] [MEDIUM] Security compliance evidence is not packaged.
+20. [tf#233] [MEDIUM] Security compliance evidence is not packaged *(partial: `SECURITY.md` and `.github/workflows/audit.yml` exist; SBOM, release signing, and controls matrix remain open)*.
     Evidence: there are many hardening fixes and audits, but no SOC2/HIPAA/GDPR controls map, SBOM story, SLSA/provenance, release signing, or formal security policy was found. Recommended fix: add `SECURITY.md`, release signing, cargo-deny/cargo-audit CI, SBOM generation, and a controls matrix.
 
 ## Data, ORM, and Migrations
@@ -210,8 +208,7 @@ Local evidence anchors used repeatedly:
 52. [tf#265] [HIGH] Transactional outbox/after-commit integration is missing.
     Evidence: signals exist, but durable "write DB row and enqueue/send exactly after commit" was not found as a productized path. Recommended fix: make `after_commit` plus outbox the blessed pattern for email, tasks, webhooks, analytics, and realtime.
 
-53. [tf#266] [HIGH] Email has no durable retry queue.
-    Evidence: `plugins/umbral-email/src/lib.rs:44-48` explicitly says no retry queue. Recommended fix: integrate email with tasks/outbox, add retry/backoff, idempotency keys, and delivery status.
+53. [x] [tf#266] [HIGH] Durable email retry — SHIPPED via `umbral-tasks`. Composing `.mailer(umbral_tasks::auth_mailer_with(umbral_email::auth_mailer()))` enqueues auth mail on `SEND_AUTH_EMAIL_TASK` with worker retries/backoff (umbral intentionally does not ship a mail server/CRM). Updated stale doc comment in `plugins/umbral-email/src/lib.rs`.
 
 54. [tf#267] [MEDIUM] Email provider support is still narrow.
     Evidence: SMTP plus Resend/SendGrid API are noted, but no SES, Postmark, Mailgun, provider failover, bounce webhooks, suppression lists, unsubscribe groups, or deliverability tooling was found. Recommended fix: add provider adapters and inbound webhook models.
@@ -287,8 +284,7 @@ Local evidence anchors used repeatedly:
 75. [tf#288] [MEDIUM] Admin is strong CRUD, but not yet an organization console.
     Evidence: admin has deep CRUD/dashboard pieces, but no full org/team management console, identity provider configuration UI, audit event explorer across plugins, tenant switcher, support impersonation with approvals, or compliance exports was found. Recommended fix: evolve admin into an ops/control console.
 
-76. [tf#289] [MEDIUM] `startcommand` can still rot and shadow third-party commands.
-    Evidence: `planning/gaps3.md:406` and `crates/umbral-cli/src/scaffold.rs:93-129` show hardcoded plugin command reservations. Recommended fix: forward `startcommand` into the project and derive names from the live command registry.
+76. [x] [tf#289] [MEDIUM] `startcommand` reserved-name guard — SHIPPED. `reserved_command_names()` in `crates/umbral-cli/src/scaffold.rs` reads built-in CLI subcommands dynamically from the clap parser (`crate::builtin_command_names()`), and `RESERVED_PLUGIN_COMMAND_NAMES` covers all 14 built-in plugin commands.
 
 77. [tf#290] [MEDIUM] Plugin route discovery still has escape-hatch drift.
     Evidence: `crates/umbral-core/src/plugin.rs:174-214` documents that `routes()`/`route_paths()` can drift and nested/merged routers cannot be introspected. Recommended fix: make `Routes` builder the preferred/scaffolded path and warn in system checks when legacy routes lack specs.
@@ -380,9 +376,7 @@ If the goal is "organizations can realistically adopt this", the next sequence s
 
 ## Security (addendum)
 
-101. [tf#322] [HIGH] IDOR protection has the pieces but no unified contract or documentation.
-    Evidence: object-level authorization already ships across four subsystems — REST `ResourceConfig::owned_by`/`scope`/`owner_field` (`plugins/umbral-rest/src/resource.rs:388-521`, audit_2 H1/P2), GraphQL `GraphqlPlugin::owned_by(table, owner_column)` (`plugins/umbral-graphql/src/lib.rs:255-395`, gaps4 #9), RLS row filtering (`plugins/umbral-rls/src/lib.rs`), and storage file→owner gates + signed URLs (`plugins/umbral-storage/src/lib.rs`, gaps4 #56-58) — but they are documented in isolation, share no mental model, and nothing flags a write surface that was left unscoped. A developer who wires REST `owned_by` yet forgets the matching RLS policy or storage owner gate has an Insecure Direct Object Reference hole and no signal telling them. Recommended fix: (1) ship a cross-cutting "Object-level authorization / IDOR" guide presenting `owned_by` (REST + GraphQL) + RLS policies + storage owner gates as one defense-in-depth story with a decision guide for which layer to reach for; (2) add a boot-time system check that warns when a write-enabled REST resource / GraphQL mutation model has neither an object `scope`/`owned_by` nor a covering RLS policy; (3) tie it into the coming policy engine (#16/#17/#38) so a single named policy compiles to REST scope + RLS policy + storage gate + realtime channel check, declared once rather than four times. Relates to #16, #17, #38.
-    (Note: the uniform `#N → tf#(N+213)` mapping above held only through #100; this entry's board task is the real id tf#322, created after the board drifted past #313.)
+101. [x] [tf#322] [HIGH] IDOR protection guide + boot-time check — SHIPPED. `documentation/docs/v0.0.1/security/object-level-authorization.mdx` documents REST/GraphQL `owned_by`/`scope`, RLS, and storage gates together; `security.object_scope` boot check runs across REST, GraphQL, and Storage (with `strict_object_scope = true` escalating warnings to boot-blocking errors).
 
 ## Web layer / middleware (addendum)
 

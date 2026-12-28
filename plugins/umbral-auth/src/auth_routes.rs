@@ -1678,3 +1678,138 @@ async fn totp_reset_h(JsonOrForm(b): JsonOrForm<TotpResetIn>) -> Response {
         ),
     }
 }
+
+// =========================================================================
+// Opt-in magic-link / passwordless login routes (gaps5 #14)
+// =========================================================================
+
+pub(crate) fn build_magic_link_router(prefix: &str) -> Router {
+    Router::new()
+        .route(
+            &format!("{prefix}/magic-link/request"),
+            post(magic_link_request_h),
+        )
+        .route(
+            &format!("{prefix}/magic-link/request/"),
+            post(magic_link_request_h),
+        )
+        .route(
+            &format!("{prefix}/magic-link/verify"),
+            post(magic_link_verify_h),
+        )
+        .route(
+            &format!("{prefix}/magic-link/verify/"),
+            post(magic_link_verify_h),
+        )
+}
+
+#[derive(Debug, Deserialize)]
+struct MagicLinkVerifyIn {
+    token: String,
+}
+
+async fn magic_link_request_h(
+    headers: HeaderMap,
+    JsonOrForm(b): JsonOrForm<EmailOnlyIn>,
+) -> Response {
+    let ip = client_ip(&headers);
+    if !crate::email_action_throttle_check(&ip, &b.email) {
+        return err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "too many requests; try again later",
+        );
+    }
+    let app_url = umbral::settings::get_opt().and_then(|s| s.app_url.clone());
+    let base = reset_url_base_with_path(app_url.as_deref(), &headers, "/auth/magic-link/verify");
+    let _ = crate::magic_link::start_magic_link(&b.email, &base).await;
+    accepted("If the address matches an active account, a sign-in link has been sent.")
+}
+
+async fn magic_link_verify_h(
+    headers: HeaderMap,
+    JsonOrForm(b): JsonOrForm<MagicLinkVerifyIn>,
+) -> Response {
+    let ip = client_ip(&headers);
+    if !crate::login_throttle_check(&ip, "magic_link") {
+        return err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "too many attempts; try again later",
+        );
+    }
+    let user = match crate::magic_link::consume_magic_link(&b.token).await {
+        Ok(u) => u,
+        Err(crate::magic_link::MagicLinkError::InvalidOrExpired) => {
+            return err(
+                StatusCode::UNAUTHORIZED,
+                "invalid_magic_link",
+                "magic link is invalid or expired",
+            );
+        }
+        Err(crate::magic_link::MagicLinkError::Auth(e)) => {
+            tracing::error!(error = %e, "umbral-auth: magic link consume failed");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "auth_failed",
+                "could not complete login",
+            );
+        }
+    };
+    if crate::totp_enabled() {
+        match crate::totp::is_totp_enabled_for_user(user.id).await {
+            Ok(true) => match crate::totp::issue_totp_login_challenge(user.id).await {
+                Ok(challenge_token) => {
+                    return Json(serde_json::json!({
+                        "two_factor_required": true,
+                        "challenge_token": challenge_token,
+                    }))
+                    .into_response();
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "umbral-auth: totp challenge issue failed");
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "totp_challenge_failed",
+                        "could not complete login",
+                    );
+                }
+            },
+            Ok(false) => {}
+            Err(e) => {
+                tracing::error!(error = %e, "umbral-auth: totp status check failed");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "auth_failed",
+                    "could not complete login",
+                );
+            }
+        }
+    }
+    let _ = AuthToken::prune_expired_for_user(user.id).await;
+    let (_token_row, plaintext) = match AuthToken::create_for(&user, "magic_link").await {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::error!(error = %e, "umbral-auth: magic link token mint failed");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "token_failed",
+                "could not complete login",
+            );
+        }
+    };
+    let body = LoginOut {
+        user: UserOut::from(&user),
+        token: plaintext.0,
+    };
+    let mut response = Json(body).into_response();
+    if let Err(e) = crate::login_with_request(&headers, response.headers_mut(), &user).await {
+        tracing::error!(error = %e, "umbral-auth: magic link session write failed");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "session_failed",
+            "could not complete login",
+        );
+    }
+    response
+}

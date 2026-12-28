@@ -28,6 +28,8 @@ pub enum MailKind {
     /// Two-factor authentication (TOTP) reset / recovery link. Single-use,
     /// expires in 30 minutes, and revokes existing sessions/tokens on use.
     TotpReset { reset_url: String },
+    /// Passwordless magic-link sign-in. Single-use, expires in 15 minutes.
+    MagicLink { login_url: String },
 }
 
 /// An auth email handed to the configured [`AuthMailer`].

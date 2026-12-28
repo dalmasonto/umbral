@@ -43,9 +43,10 @@
 //!
 //! ## v1 scope
 //!
-//! - No retry queue. Transient SMTP failures bubble up as
-//!   `EmailError::Smtp`. Wiring this through `umbral-tasks` lands in a
-//!   future round (`enqueue("send_email", payload)`).
+//! - Durable retry queue is provided by composing with `umbral-tasks`:
+//!   `.mailer(umbral_tasks::auth_mailer_with(umbral_email::auth_mailer()))`
+//!   enqueues auth mail on `SEND_AUTH_EMAIL_TASK` with worker retries/backoff
+//!   (direct `umbral_email::send` surfaces transient SMTP errors immediately).
 //! - File attachments shipped via [`EmailMessage::attach`]. Inline
 //!   images (`cid:` references from HTML) and CC / BCC are still
 //!   future work — the gap a real consumer surfaces first wins.

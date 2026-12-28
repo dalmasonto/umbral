@@ -341,7 +341,7 @@ pub(crate) fn ct_eq(a: &str, b: &str) -> bool {
 }
 
 /// Escape HTML special characters for safe embedding in email markup.
-fn html_escape(input: &str) -> String {
+pub(crate) fn html_escape(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
         match ch {

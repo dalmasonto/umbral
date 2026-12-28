@@ -96,6 +96,7 @@ pub mod challenge;
 pub mod extractors;
 pub mod form_routes;
 pub mod login_required;
+pub mod magic_link;
 pub mod mailer;
 pub mod password_validation;
 pub mod session_user;
@@ -125,6 +126,7 @@ pub use login_required::{
     LoggedIn, LoginRequired, LoginRequiredLayer, current_session_user_id, current_session_user_pk,
     login_required, login_required_html, resolve_user as current_user_as,
 };
+pub use magic_link::{MagicLinkError, magic_link_enabled};
 pub use session_user::{
     OptionalUser, SessionAuthentication, User, current_user, db_session_var_layer, login,
     login_with_request, resolve_session_identity, user_context_layer,
@@ -622,6 +624,8 @@ pub struct AuthPlugin<U: UserModel = AuthUser> {
     totp_enabled: bool,
     /// Optional issuer label embedded in `otpauth://totp/...` URIs.
     totp_issuer: Option<String>,
+    /// Opt-in passwordless magic-link login (gaps5 #14).
+    magic_link_enabled: bool,
     _u: PhantomData<U>,
 }
 
@@ -653,6 +657,7 @@ impl<U: UserModel> Default for AuthPlugin<U> {
             user_identity_cache: None,
             totp_enabled: false,
             totp_issuer: None,
+            magic_link_enabled: false,
             _u: PhantomData,
         }
     }
@@ -1157,6 +1162,13 @@ impl AuthPlugin<AuthUser> {
         self.totp_issuer = Some(issuer.into());
         self
     }
+
+    /// Enable opt-in passwordless magic-link login (`POST {prefix}/magic-link/request`
+    /// and `POST {prefix}/magic-link/verify`).
+    pub fn with_magic_link(mut self) -> Self {
+        self.magic_link_enabled = true;
+        self
+    }
 }
 
 // The extra bounds beyond `UserModel` are what `resolve_user::<U>` needs to load
@@ -1268,6 +1280,9 @@ where
                 if self.totp_enabled {
                     router = router.merge(auth_routes::build_totp_router(&prefix));
                 }
+                if self.magic_link_enabled {
+                    router = router.merge(auth_routes::build_magic_link_router(&prefix));
+                }
                 router
             }
             None => umbral::web::Router::new(),
@@ -1370,6 +1385,8 @@ where
         let _ = REQUIRE_VERIFIED.set(self.require_verified);
         // Seal opt-in TOTP 2FA configuration.
         totp::seal_totp_config(self.totp_enabled, self.totp_issuer.clone());
+        // Seal opt-in magic-link login configuration.
+        magic_link::seal_magic_link_config(self.magic_link_enabled);
         // Seal the argon2 concurrency cap BEFORE any request hashing runs, so
         // the gate's semaphore is sized from it (audit_2 plugin-auth #4). Only
         // when the builder set an explicit value; otherwise the lazy default
