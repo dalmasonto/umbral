@@ -341,26 +341,12 @@ fn rust_ident(name: &str) -> String {
     name.replace('-', "_")
 }
 
-/// A random 64-hex-char dev secret key, unique per scaffold (audit_2
-/// macros-cli #7). Replaces the old shared `umbral-insecure-dev-key-change-me`
-/// literal so two scaffolded projects never share a key. Dev-only — production
-/// still requires a real key (the boot guard rejects a default/dev key under
-/// `environment = "Prod"`). Entropy comes from the OS-seeded `RandomState`; a
-/// crypto dependency isn't warranted for a dev-only, prod-boot-guarded value.
+/// A cryptographically random 64-hex-char dev secret key, unique per scaffold
+/// (audit_2 macros-cli #7, gaps9 #36). Uses the OS CSPRNG via
+/// [`umbral_core::random_token_hex`] (32 random bytes). Written only to the
+/// gitignored `.env`, never to tracked `umbral.toml`.
 fn random_dev_secret_key() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    // Each `RandomState::new()` pulls a fresh OS-seeded random state, so the
-    // key differs across scaffold runs. Fold four seeded hashes into 64 hex
-    // chars (256 bits of key material).
-    let seed = std::collections::hash_map::RandomState::new();
-    let mut out = String::with_capacity(64);
-    for i in 0..4u64 {
-        let mut h = seed.build_hasher();
-        h.write_u64(i);
-        h.write_u64(i.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        out.push_str(&format!("{:016x}", h.finish()));
-    }
-    out
+    umbral_core::random_token_hex(32)
 }
 /// Where the generated templates point their "Docs" links.
 const DOCS_URL: &str = "https://dalmasonto.github.io/umbral/docs/v0.0.1";
@@ -1121,8 +1107,8 @@ fn posts_card() -> Widget {
     // ------------------------------------------------------------------ //
     // umbral.toml                                                           //
     // ------------------------------------------------------------------ //
-    // A random dev secret, unique per scaffolded project (audit_2 macros-cli #7)
-    // — shared into both umbral.toml and the working .env below so they match.
+    // Keep secrets out of tracked umbral.toml (gaps9 #36); the generated
+    // CSPRNG key lives only in the gitignored `.env` below.
     let dev_secret = random_dev_secret_key();
     let umbral_toml = format!(
         r#"# umbral settings for {name}.
@@ -1137,9 +1123,8 @@ bind_addr = "127.0.0.1:8000"
 
 environment = "Dev"
 
-# A random dev-only key, unique to this project. CHANGE THIS IN PRODUCTION —
-# the framework errors at boot if a dev key is used with environment = "Prod".
-secret_key = "{dev_secret}"
+# Set UMBRAL_SECRET_KEY in your gitignored `.env` (already generated for you)
+# or environment. Never commit secret keys to `umbral.toml`.
 "#
     );
     write_file(&root, "umbral.toml", &umbral_toml, &mut files)?;

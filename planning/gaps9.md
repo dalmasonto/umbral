@@ -41,10 +41,7 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
 
 12. [x] [HIGH] umbral-admin — thread `password_field` via `is_hidden_for`/`is_queryable_col_for` across admin callers — archived
 
-13. [ ] **[HIGH] umbral-graphql / umbral-rest / umbral-core — owner column mutable on `update` and missing child `owned_by` check on nested upserts** *(GraphQL/REST API halves landed; core `NestedWriteGate::scope_update` half in progress)*
-    - **Location:** `plugins/umbral-graphql/src/mutation.rs:860-955` (`update<T>`), `592` (`GraphqlNestedGate::check_update`); `crates/umbral-core/src/orm/nested.rs:1104-1160` (`upsert_child`); `plugins/umbral-rest/src/lib.rs:6049-6184` (`update_impl`), `5330-5382` (`bulk_update`)
-    - **Mechanism & impact:** GraphQL and REST enforce/inject `owner_field` on create, but neither strips or locks `owner_field` on update (allowing ownership reassignment). In `upsert_child`, updating an existing nested child checks only `anchor.fk_col == parent_pk`, not the child's own `owned_by` scope.
-    - **Fix:** Strip or reject modifications to `owner_field` on updates in `update<T>`, `update_impl`, `bulk_update`, and `NestedWriteGate::strip_hidden` (on updates). Add a `scope_update` hook on `NestedWriteGate` and AND it into `upsert_child`.
+13. [x] [HIGH] umbral-graphql / umbral-rest / umbral-core — lock `owner_field` on update & add `NestedWriteGate::scope_update` in `upsert_child` — archived
 
 ---
 
@@ -69,10 +66,7 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
 
 18. [x] [MEDIUM] umbral-core — strip `is_secret_column` in `post_delete` paths and auto-include in `SIGNAL_SKIP_FIELDS` — archived
 
-19. [ ] **[MEDIUM] umbral-core (orm/dynamic) — `insert_form` / `update_form` (and `*_in_tx`) do not enforce `noform`, `noedit`, or `orm::cleaners` in core**
-    - **Location:** `crates/umbral-core/src/orm/dynamic.rs:1855` (`build_update_form_query`), `2171` (`build_insert_form_query`)
-    - **Impact:** Direct callers passing an incomplete `skip` slice can mass-assign `noform` or mutate `noedit` columns, and custom `orm::cleaners::apply` hooks are skipped on all form writes.
-    - **Fix:** Enforce `col.noform` and `settle_noedit` inside core (with an explicit server-column override for server-hashed password creation) and call `orm::cleaners::apply`.
+19. [x] [MEDIUM] umbral-core (orm/dynamic) — enforce `noform`, `settle_noedit`, `orm::cleaners::apply` in `insert_form`/`update_form` — archived
 
 20. [x] [MEDIUM] umbral-storage — `FsStorage` symlink-escape protection and canonical containment — archived
 
@@ -93,7 +87,8 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
 
 27. [x] [MEDIUM] umbral-rest — run `gate` and `gate_throttle` before `fetch_rows` in `action_by_dispatch` — archived
 
-28. [x] [MEDIUM] umbral-rest / umbral-admin — prefix leading formula triggers (incl. `	`/``/whitespace) with `'` in CSV helpers — archived
+28. [x] [MEDIUM] umbral-rest / umbral-admin — prefix leading formula triggers (incl. `	`/`
+`/whitespace) with `'` in CSV helpers — archived
 
 29. [x] [MEDIUM] umbral-rest — add `.escape('\')` on `LIKE` in `build_predicate_for_table` — archived
 
@@ -120,9 +115,7 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
     - **Location:** `plugins/umbral-oauth/src/policy.rs:113-117`; `routes.rs:367-376`; `providers/google.rs:89-95,134-174`; `providers/github.rs:95-98,143-181`; `lib.rs:334-345`; `models.rs:59-64`
     - **Fix:** Filter `is_active = true` in `mint_login_token` and rule 2; drop raw serde error text from `parse_identity`/`parse_user` and call `.error_for_status()`; reject `next` URLs with embedded userinfo and warn on bare-origin allowlist entries; add `signal_skip` to `SocialAccount` token fields.
 
-36. [ ] **[LOW] umbral-cli — `scaffold::random_dev_secret_key` uses non-CSPRNG `RandomState` and writes it to tracked `umbral.toml`**
-    - **Location:** `crates/umbral-cli/src/scaffold.rs:350,1126`
-    - **Fix:** Use an OS CSPRNG (32 random bytes), keep secrets only in gitignored `.env`, and consider a prod check rejecting scaffolded keys.
+36. [x] [LOW] umbral-cli — OS CSPRNG `random_token_hex(32)` for scaffold secret key, keep only in `.env` — archived
 
 37. [x] [LOW] umbral-core (orm/dynamic) — gate `fetch_distinct_strings` on `may_serialize` — archived
 

@@ -173,6 +173,12 @@ pub struct DynQuerySet<'a> {
     /// audit_2 H3). The REST/admin layer fills this from the requester's
     /// authorization (e.g. only a superuser may set `is_superuser`).
     allow_privileged: Vec<String>,
+    /// Names of `noform` (or `noedit`) columns the caller has explicitly
+    /// authorized for server-produced values on form writes (e.g. a freshly
+    /// hashed password on user create). Empty by default → `noform` columns
+    /// are stripped and `noedit` changes are refused in core even if omitted
+    /// from `skip`.
+    allow_server_cols: Vec<String>,
     /// `#[umbral(private)]` columns this READ has unlocked. Empty by default → every
     /// private column is stripped. The read-path twin of `allow_privileged`.
     allow_private: Vec<String>,
@@ -449,6 +455,7 @@ impl<'a> DynQuerySet<'a> {
             hard_delete: false,
             select_related: Vec::new(),
             allow_privileged: Vec::new(),
+            allow_server_cols: Vec::new(),
             allow_private: Vec::new(),
             unredacted: false,
             presealed: false,
@@ -639,6 +646,17 @@ impl<'a> DynQuerySet<'a> {
     pub fn allow_privileged(mut self, cols: &[&str]) -> Self {
         self.allow_privileged
             .extend(cols.iter().map(|c| c.to_string()));
+        self
+    }
+
+    /// Explicitly authorize writing server-produced values for named `noform`
+    /// (or `noedit`) columns on form writes (e.g. a freshly hashed password on
+    /// user create). Empty by default → `noform` columns are stripped and
+    /// `noedit` changes are refused inside core even if omitted from `skip`.
+    /// Never pass raw client input for these columns.
+    pub fn allow_server_columns(mut self, cols: &[&str]) -> Self {
+        self.allow_server_cols
+            .extend(cols.iter().map(|c| (*c).to_string()));
         self
     }
 
@@ -1817,6 +1835,14 @@ impl<'a> DynQuerySet<'a> {
         skip: &[String],
     ) -> Result<u64, DynError> {
         self.ensure_writable()?;
+        let echo_skip = self.settle_form_noedit(form, skip, None).await?;
+        let effective_skip: Vec<String>;
+        let skip = if echo_skip.is_empty() {
+            skip
+        } else {
+            effective_skip = skip.iter().cloned().chain(echo_skip).collect();
+            &effective_skip
+        };
         let plan = self.build_update_form_query(form, skip)?;
         self.check_form_write(&plan.checked, FormWrite::Update, None, plan.coercion)
             .await?;
@@ -1853,6 +1879,48 @@ impl<'a> DynQuerySet<'a> {
         Ok(rows_affected)
     }
 
+    /// Resolve `noedit` columns present in a form update (gaps9 #19): refuse
+    /// any change with the same `NOEDIT_UPDATE_REFUSED` error as `update_json`,
+    /// and return echoed (unchanged) column names to omit from the `UPDATE`.
+    async fn settle_form_noedit(
+        &self,
+        form: &HashMap<String, String>,
+        skip: &[String],
+        tx: Option<&mut crate::db::Transaction>,
+    ) -> Result<Vec<String>, DynError> {
+        let mut candidate = serde_json::Map::new();
+        for col in &self.meta.fields {
+            if col.primary_key
+                || skip.iter().any(|s| s == &col.name)
+                || self.allow_server_cols.iter().any(|c| c == &col.name)
+                || !col.refuses_update()
+                || is_unauthorized_privileged(col, &self.allow_privileged)
+            {
+                continue;
+            }
+            if let Some(raw) = form.get(&col.name) {
+                candidate.insert(col.name.clone(), form_value_for_checks(col, raw));
+            }
+        }
+        if candidate.is_empty() {
+            return Ok(Vec::new());
+        }
+        let named = noedit_named(self.meta, &candidate);
+        if named.is_empty() {
+            return Ok(Vec::new());
+        }
+        let before = match tx {
+            Some(tx) => audit_snapshot_in_tx(self.meta, &self.live_where_clauses(), tx).await?,
+            None => audit_snapshot(self.meta, &self.live_where_clauses()).await?,
+        };
+        let settled = settle_noedit(&named, &candidate, &before)?;
+        Ok(named
+            .into_iter()
+            .filter(|c| !settled.contains_key(&c.name))
+            .map(|c| c.name.clone())
+            .collect())
+    }
+
     /// Build the `UPDATE` statement (SET clauses + accumulated WHERE)
     /// for [`Self::update_form`] / [`Self::update_form_in_tx`]. Returns
     /// `None` when no column would be written (the callers translate
@@ -1881,6 +1949,11 @@ impl<'a> DynQuerySet<'a> {
             // untrusted form update path unless explicitly authorized (mirrors
             // the JSON path + the insert form path).
             if is_unauthorized_privileged(col, &self.allow_privileged) {
+                continue;
+            }
+            // gaps9 #19: enforce `noform` inside core unless the caller
+            // explicitly authorized this column for a server-produced value.
+            if col.noform && !self.allow_server_cols.iter().any(|c| c == &col.name) {
                 continue;
             }
             // `auto_now` columns refresh on every update — push
@@ -1927,6 +2000,14 @@ impl<'a> DynQuerySet<'a> {
             {
                 continue;
             }
+            let cleaned = match apply_form_cleaner(&self.meta.table, col, raw) {
+                Ok(v) => v,
+                Err(e) => {
+                    coercion.push(e);
+                    continue;
+                }
+            };
+            let raw = cleaned.as_deref().unwrap_or(raw);
             checked.insert(col.name.clone(), form_value_for_checks(col, raw));
             let sea_value = match form_str_to_sea_value(col, raw) {
                 Ok(v) => v,
@@ -1975,6 +2056,14 @@ impl<'a> DynQuerySet<'a> {
         skip: &[String],
     ) -> Result<u64, DynError> {
         self.ensure_writable()?;
+        let echo_skip = self.settle_form_noedit(form, skip, Some(&mut *tx)).await?;
+        let effective_skip: Vec<String>;
+        let skip = if echo_skip.is_empty() {
+            skip
+        } else {
+            effective_skip = skip.iter().cloned().chain(echo_skip).collect();
+            &effective_skip
+        };
         let plan = self.build_update_form_query(form, skip)?;
         self.check_form_write(
             &plan.checked,
@@ -2197,6 +2286,11 @@ impl<'a> DynQuerySet<'a> {
             if is_unauthorized_privileged(col, &self.allow_privileged) {
                 continue;
             }
+            // gaps9 #19: enforce `noform` inside core unless the caller
+            // explicitly authorized this column for a server-produced value.
+            if col.noform && !self.allow_server_cols.iter().any(|c| c == &col.name) {
+                continue;
+            }
             // Auto-increment PK: omit when the form supplies no value
             // or an empty one; the backend hands out the next id.
             if col.primary_key
@@ -2230,6 +2324,14 @@ impl<'a> DynQuerySet<'a> {
                 continue;
             }
             let raw = form.get(&col.name).map(|s| s.as_str()).unwrap_or("");
+            let cleaned = match apply_form_cleaner(&self.meta.table, col, raw) {
+                Ok(v) => v,
+                Err(e) => {
+                    coercion.push(e);
+                    continue;
+                }
+            };
+            let raw = cleaned.as_deref().unwrap_or(raw);
             checked.insert(col.name.clone(), form_value_for_checks(col, raw));
             let sea_value = match form_str_to_sea_value(col, raw) {
                 Ok(v) => v,
@@ -6857,6 +6959,27 @@ struct FormPlan<Q> {
 enum FormWrite {
     Create,
     Update,
+}
+
+/// Run any registered `orm::cleaners::apply` hook on a form column value.
+/// Returns `Ok(None)` when no cleaner modified the value, `Ok(Some(new_raw))`
+/// when a cleaner returned a replacement value, or `Err(WriteError)` when the
+/// cleaner rejected the value.
+fn apply_form_cleaner(
+    table: &str,
+    col: &crate::migrate::Column,
+    raw: &str,
+) -> Result<Option<String>, WriteError> {
+    let json = form_value_for_checks(col, raw);
+    let Some(cleaned) = crate::orm::cleaners::apply(table, &col.name, &json)? else {
+        return Ok(None);
+    };
+    let next = match cleaned {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::String(s) => s,
+        other => other.to_string(),
+    };
+    Ok(Some(next))
 }
 
 /// A form field's text as the JSON value the shared validators read (gaps8

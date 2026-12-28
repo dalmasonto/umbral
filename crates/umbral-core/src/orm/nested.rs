@@ -215,6 +215,16 @@ pub trait NestedWriteGate: Send + Sync {
         Ok(())
     }
 
+    /// Optional row-level scope predicate for updating an existing child on the
+    /// upsert path. When `Ok(Some(cond))` is returned, `cond` is ANDed into
+    /// both the ownership check `SELECT` and the `UPDATE` WHERE clause in
+    /// `upsert_child` so nested child updates cannot bypass the child's own
+    /// `owned_by` scope. Default: `Ok(None)`.
+    async fn scope_update(&self, table: &str) -> Result<Option<sea_query::Condition>, Self::Error> {
+        let _ = table;
+        Ok(None)
+    }
+
     /// Apply response-shaping overrides to a written row before it is returned.
     /// Default: no-op.
     fn apply_overrides(&self, table: &str, row: &mut Map<String, Value>) {
@@ -1118,14 +1128,20 @@ async fn upsert_child<G: NestedWriteGate>(
         NestedError::BadInput(format!("nested `{}`: invalid primary key", meta.table))
     })?;
     gate.check_update(&meta.table)?;
+    let update_scope = gate.scope_update(&meta.table).await?;
 
-    // Ownership gate: the row must exist AND belong to THIS parent. Checked as
-    // an explicit read (not via the update's affected count) so the not-found
-    // can name the cross-parent case, and so a body with no scalar columns
-    // still verifies ownership before recursing into grandchildren.
-    let owned = DynQuerySet::for_meta(meta)
+    // Ownership gate: the row must exist AND belong to THIS parent (and satisfy
+    // the child's own update scope predicate, if any). Checked as an explicit
+    // read (not via the update's affected count) so the not-found can name the
+    // cross-parent case, and so a body with no scalar columns still verifies
+    // ownership before recursing into grandchildren.
+    let mut owned_qs = DynQuerySet::for_meta(meta)
         .filter_eq_string(&pk_col, &pk_str)
-        .filter_eq_string(anchor.fk_col, anchor.pk_str)
+        .filter_eq_string(anchor.fk_col, anchor.pk_str);
+    if let Some(ref cond) = update_scope {
+        owned_qs = owned_qs.filter_condition(cond.clone());
+    }
+    let owned = owned_qs
         .fetch_one_json_in_tx(tx)
         .await
         .map_err(NestedError::from)?;
@@ -1160,8 +1176,13 @@ async fn upsert_child<G: NestedWriteGate>(
     // Anything array-shaped still here is an undeclared nested relation.
     reject_undeclared_nested(meta, &body)?;
     resolve_object_relations(gate, spec, meta, &mut body, tx, depth, nodes, path).await?;
-    DynQuerySet::for_meta(meta)
+    let mut update_qs = DynQuerySet::for_meta(meta)
         .filter_eq_string(&pk_col, &pk_str)
+        .filter_eq_string(anchor.fk_col, anchor.pk_str);
+    if let Some(cond) = update_scope {
+        update_qs = update_qs.filter_condition(cond);
+    }
+    update_qs
         .update_json_in_tx(&body, tx)
         .await
         .map_err(|w| NestedError::from(w.into_prefixed(path)))?;

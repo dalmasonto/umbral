@@ -109,3 +109,16 @@ Full write-ups for findings closed from `planning/gaps9.md`. Numbers are stable 
 
 ### 31. [MEDIUM] umbral-rls — `drop_undeclared_policies` omits `schemaname = current_schema()`
 - **Fix:** `plugins/umbral-rls/src/lib.rs` adds `AND schemaname = current_schema()` to the `pg_policies` query in `drop_undeclared_policies`.
+
+---
+
+## Batch 4 — Core & CLI Wave 2 (`crates/umbral-core`, `crates/umbral-cli`)
+
+### 13. (core half — now FULLY CLOSED) [HIGH] umbral-core — missing child `owned_by` check on nested upserts
+- **Core fix landed:** `crates/umbral-core/src/orm/nested.rs` adds `NestedWriteGate::scope_update(&self, table: &str) -> Result<Option<sea_query::Condition>, Self::Error>` (default `Ok(None)`) and ANDs both `anchor.fk_col == anchor.pk_str` and `update_scope` into `upsert_child`'s ownership check `SELECT` and `UPDATE` WHERE clause. Combined with Batch 3 GraphQL/REST API halves.
+
+### 19. [MEDIUM] umbral-core (orm/dynamic) — `insert_form` / `update_form` enforce `noform`, `noedit`, and `orm::cleaners`
+- **Fix:** `crates/umbral-core/src/orm/dynamic.rs` adds `DynQuerySet::allow_server_columns(&[&str])`, enforces `col.noform` in `build_insert_form_query`/`build_update_form_query` unless authorized, calls `settle_form_noedit` in `update_form`/`update_form_in_tx`, and runs `orm::cleaners::apply` on form writes. (`plugins/umbral-admin/src/rows.rs` follow-up handed to Web APIs Wave 2.)
+
+### 36. [LOW] umbral-cli — `scaffold::random_dev_secret_key` uses OS CSPRNG and keeps secret only in `.env`
+- **Fix:** `crates/umbral-cli/src/scaffold.rs` replaces `RandomState` with `umbral_core::random_token_hex(32)` (OS CSPRNG) and removes `secret_key = ...` from generated `umbral.toml` (only in gitignored `.env`). Updated `crates/umbral-cli/tests/scaffold.rs`.
