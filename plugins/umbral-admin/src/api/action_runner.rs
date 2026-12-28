@@ -218,7 +218,8 @@ fn invalid(field: &str, message: &str) -> ApiError {
 
 fn parse_selection(body: &Bytes) -> Result<Selection, ApiError> {
     let Value::Object(map) = serde_json::from_slice::<Value>(body).map_err(|e| {
-        ApiError::BadRequest(format!("The request body must be a JSON object: {e}"))
+        tracing::warn!(error = %e, "umbral-admin: api action: malformed JSON body");
+        ApiError::BadRequest("The request body must be a JSON object.".to_string())
     })?
     else {
         return Err(ApiError::BadRequest(

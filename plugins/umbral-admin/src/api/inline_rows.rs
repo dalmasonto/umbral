@@ -361,14 +361,16 @@ pub(super) async fn prepare(
         }
     }
 
-    // 3. Every row's own values, validated like the parent's.
+    // 3. Every named row id must belong to this record BEFORE reading stored
+    //    `noedit`/`nolink` values or validating rows (gaps9 #41).
+    let mut skipped_by_work: Vec<HashSet<usize>> = Vec::with_capacity(work.len());
     for w in &work {
-        validate_rows(w, plan).await?;
+        skipped_by_work.push(check_ownership(w, parent_pk, plan).await?);
     }
 
-    // 4. Every named row id must belong to this record.
-    for w in &work {
-        check_ownership(w, parent_pk, plan).await?;
+    // 4. Every owned/new row's own values, validated like the parent's.
+    for (w, skipped) in work.iter().zip(skipped_by_work.iter()) {
+        validate_rows(w, skipped, plan).await?;
     }
 
     // 5. The formset pairs the save path parses.
@@ -523,10 +525,19 @@ fn parse_row(r: &Resolved<'_>, index: usize, item: &Value, plan: &mut WritePlan)
     }
 }
 
-/// Validate each insert/update row with the form's own rules.
-async fn validate_rows(w: &Work<'_, '_>, plan: &mut WritePlan) -> Result<(), ApiError> {
+/// Validate each insert/update row with the form's own rules, skipping rows
+/// that failed ownership verification (`skip_indices`).
+async fn validate_rows(
+    w: &Work<'_, '_>,
+    skip_indices: &HashSet<usize>,
+    plan: &mut WritePlan,
+) -> Result<(), ApiError> {
     let child = &w.r.child;
-    for row in w.rows.iter().filter(|row| row.intent != Intent::Delete) {
+    for row in w
+        .rows
+        .iter()
+        .filter(|row| row.intent != Intent::Delete && !skip_indices.contains(&row.index))
+    {
         let mode = if row.intent == Intent::Insert {
             WriteMode::Create
         } else {
@@ -622,18 +633,20 @@ fn required_file(col: &Column) -> bool {
 }
 
 /// A row id the client names must be a row of THIS record, once.
+/// Returns the row indices that failed ownership checks so validation skips them.
 async fn check_ownership(
     w: &Work<'_, '_>,
     parent_pk: Option<&str>,
     plan: &mut WritePlan,
-) -> Result<(), ApiError> {
+) -> Result<HashSet<usize>, ApiError> {
+    let mut failed = HashSet::new();
     let named: Vec<(usize, &str)> = w
         .rows
         .iter()
         .filter_map(|row| row.id.as_deref().map(|id| (row.index, id)))
         .collect();
     if named.is_empty() {
-        return Ok(());
+        return Ok(failed);
     }
     let table = w.r.child.table.as_str();
     let Some(parent) = parent_pk else {
@@ -642,8 +655,9 @@ async fn check_ownership(
                 &key(table, *index, None),
                 "A new record cannot refer to existing rows.",
             );
+            failed.insert(*index);
         }
-        return Ok(());
+        return Ok(failed);
     };
     let child_pk = pk_column(&w.r.child).ok_or(ApiError::Internal)?;
     let ids: Vec<String> = named.iter().map(|(_, id)| (*id).to_string()).collect();
@@ -668,6 +682,7 @@ async fn check_ownership(
                 &key(table, index, None),
                 "This record has no row with that id.",
             );
+            failed.insert(index);
         } else if !seen.insert(id) {
             plan.reject(
                 &key(table, index, None),
@@ -675,7 +690,7 @@ async fn check_ownership(
             );
         }
     }
-    Ok(())
+    Ok(failed)
 }
 
 /// Write the rows as the formset pairs `save_inlines_in_tx` parses, and note

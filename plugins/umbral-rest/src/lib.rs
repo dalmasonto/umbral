@@ -3925,15 +3925,35 @@ async fn api_root(headers: umbral::web::HeaderMap) -> Json<Value> {
 }
 
 /// Best-effort absolute origin (`scheme://host`) from request headers,
-/// honoring `X-Forwarded-Proto` behind a proxy. `None` when there's no
-/// usable `Host` header (then the API root omits absolute `url`s and a
-/// client falls back to the relative `path`).
+/// honoring `X-Forwarded-Proto` only when `trusted_proxy_hops > 0` and only for
+/// `"http"` / `"https"` (gaps9 #42). `None` when there's no usable `Host`
+/// header (then the API root omits absolute `url`s and a client falls back to
+/// the relative `path`).
 fn request_origin(headers: &umbral::web::HeaderMap) -> Option<String> {
     let host = headers.get("host")?.to_str().ok()?;
-    let scheme = headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("http");
+    let trusted = umbral::settings::get_opt()
+        .map(|s| s.trusted_proxy_hops)
+        .unwrap_or(0)
+        > 0;
+    let scheme = if trusted {
+        headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|raw| raw.split(',').next())
+            .map(str::trim)
+            .and_then(|s| {
+                if s.eq_ignore_ascii_case("https") {
+                    Some("https")
+                } else if s.eq_ignore_ascii_case("http") {
+                    Some("http")
+                } else {
+                    None
+                }
+            })
+            .unwrap_or("http")
+    } else {
+        "http"
+    };
     Some(format!("{scheme}://{host}"))
 }
 

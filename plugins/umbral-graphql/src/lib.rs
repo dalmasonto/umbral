@@ -157,6 +157,65 @@ pub(crate) fn is_csrf_safe(headers: &umbral::web::HeaderMap) -> bool {
         })
 }
 
+/// Default HTTP request body limit for the GraphQL endpoint (1 MiB, gaps9 #26).
+const DEFAULT_MAX_BODY_BYTES: usize = 1024 * 1024;
+
+/// Reject cross-origin or cookied-without-Origin WebSocket upgrade requests
+/// (gaps7 #14 / GRAPHQL-1, gaps9 #42).
+fn ws_origin_allowed(headers: &umbral::web::HeaderMap) -> bool {
+    let Some(origin_val) = headers.get(axum::http::header::ORIGIN) else {
+        // Under cookie auth, browsers always include `Origin` on WS upgrades;
+        // rejecting missing `Origin` when cookies are present blocks CSWSH.
+        return headers.get(axum::http::header::COOKIE).is_none();
+    };
+    let (Ok(origin), Some(host)) = (
+        origin_val.to_str(),
+        headers
+            .get(axum::http::header::HOST)
+            .and_then(|v| v.to_str().ok()),
+    ) else {
+        return false;
+    };
+    let Ok(origin_uri) = origin.parse::<axum::http::Uri>() else {
+        return false;
+    };
+    let Some(scheme) = origin_uri.scheme_str() else {
+        return false;
+    };
+    let default_port = if scheme.eq_ignore_ascii_case("https") {
+        443
+    } else if scheme.eq_ignore_ascii_case("http") {
+        80
+    } else {
+        return false;
+    };
+    let Some(origin_host) = origin_uri.host() else {
+        return false;
+    };
+    let origin_port = origin_uri.port_u16().unwrap_or(default_port);
+
+    let (host_name, host_port) = split_host_port(host);
+    if !origin_host.eq_ignore_ascii_case(host_name) {
+        return false;
+    }
+    origin_port == host_port.unwrap_or(default_port)
+}
+
+fn split_host_port(host: &str) -> (&str, Option<u16>) {
+    if let Some(rest) = host.strip_prefix('[')
+        && let Some((ipv6, after)) = rest.split_once(']')
+    {
+        let port = after.strip_prefix(':').and_then(|p| p.parse::<u16>().ok());
+        return (ipv6, port);
+    }
+    if let Some((name, port_str)) = host.rsplit_once(':')
+        && let Ok(port) = port_str.parse::<u16>()
+    {
+        return (name, Some(port));
+    }
+    (host, None)
+}
+
 /// Reject any POST that a cross-site HTML form could have produced. See [`is_csrf_safe`].
 async fn csrf_content_type_guard(
     req: axum::extract::Request,
@@ -898,31 +957,15 @@ impl Plugin for GraphqlPlugin {
                         let auth = ws_auth.clone();
                         let exposed = ws_exposed.clone();
                         async move {
-                            // gaps7 #14 / GRAPHQL-1: reject cross-origin WS
-                            // upgrades (a browser sends `Origin` on WS handshakes;
-                            // mismatching `Host` indicates a cross-site page).
-                            if let (Some(origin), Some(host)) = (
-                                headers
-                                    .get(axum::http::header::ORIGIN)
-                                    .and_then(|v| v.to_str().ok()),
-                                headers
-                                    .get(axum::http::header::HOST)
-                                    .and_then(|v| v.to_str().ok()),
-                            ) {
-                                let origin_host = origin
-                                    .split_once("://")
-                                    .map(|(_, rest)| rest)
-                                    .unwrap_or(origin)
-                                    .split('/')
-                                    .next()
-                                    .unwrap_or(origin);
-                                if !origin_host.eq_ignore_ascii_case(host) {
-                                    return (
-                                        axum::http::StatusCode::FORBIDDEN,
-                                        "cross-origin WebSocket rejected",
-                                    )
-                                        .into_response();
-                                }
+                            // gaps7 #14 / GRAPHQL-1, gaps9 #42: validate WS
+                            // `Origin` (scheme + host + effective port) and
+                            // reject missing `Origin` under cookie auth.
+                            if !ws_origin_allowed(&headers) {
+                                return (
+                                    axum::http::StatusCode::FORBIDDEN,
+                                    "cross-origin WebSocket rejected",
+                                )
+                                    .into_response();
                             }
                             // Resolve identity from the UPGRADE request's headers
                             // (a WS upgrade is a GET — a session cookie / bearer
@@ -980,7 +1023,9 @@ impl Plugin for GraphqlPlugin {
         // As a LAYER applied AFTER all GraphQL routes (POST query, WS, and SSE)
         // so extraction never runs before the content-type CSRF guard and SSE
         // POSTs are protected too (gaps7 #14 / GRAPHQL-1).
-        router = router.route_layer(axum::middleware::from_fn(csrf_content_type_guard));
+        router = router
+            .route_layer(axum::middleware::from_fn(csrf_content_type_guard))
+            .route_layer(axum::extract::DefaultBodyLimit::max(DEFAULT_MAX_BODY_BYTES));
 
         if show_ide {
             router = router.route(
@@ -1004,5 +1049,61 @@ impl Plugin for GraphqlPlugin {
         }
 
         router
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+    use axum::http::header::{COOKIE, HOST, ORIGIN};
+
+    fn headers_with(pairs: &[(&axum::http::HeaderName, &str)]) -> umbral::web::HeaderMap {
+        let mut h = umbral::web::HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(*k, HeaderValue::from_str(v).unwrap());
+        }
+        h
+    }
+
+    #[test]
+    fn ws_origin_accepts_same_origin_and_effective_ports() {
+        assert!(ws_origin_allowed(&headers_with(&[
+            (&ORIGIN, "https://example.com"),
+            (&HOST, "example.com"),
+        ])));
+        assert!(ws_origin_allowed(&headers_with(&[
+            (&ORIGIN, "https://example.com:443"),
+            (&HOST, "example.com"),
+        ])));
+        assert!(ws_origin_allowed(&headers_with(&[
+            (&ORIGIN, "http://localhost:3000"),
+            (&HOST, "localhost:3000"),
+        ])));
+        assert!(ws_origin_allowed(&headers_with(&[(&HOST, "example.com")])));
+    }
+
+    #[test]
+    fn ws_origin_rejects_mismatch_bad_scheme_and_cookied_missing_origin() {
+        assert!(!ws_origin_allowed(&headers_with(&[
+            (&ORIGIN, "https://evil.example"),
+            (&HOST, "example.com"),
+        ])));
+        assert!(!ws_origin_allowed(&headers_with(&[
+            (&ORIGIN, "http://example.com:8080"),
+            (&HOST, "example.com"),
+        ])));
+        assert!(!ws_origin_allowed(&headers_with(&[
+            (&ORIGIN, "javascript://example.com"),
+            (&HOST, "example.com"),
+        ])));
+        assert!(!ws_origin_allowed(&headers_with(&[
+            (&ORIGIN, "https://example.com"),
+            (&HOST, "example.com:8443"),
+        ])));
+        assert!(!ws_origin_allowed(&headers_with(&[
+            (&COOKIE, "umbral_session=abc"),
+            (&HOST, "example.com"),
+        ])));
     }
 }

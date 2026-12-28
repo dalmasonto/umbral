@@ -271,8 +271,8 @@ async fn server_and_coop_headers_are_on_by_default() {
     let (_, headers, _) = body_string(app().oneshot(req).await.unwrap()).await;
     assert_eq!(
         headers.get("server"),
-        Some(&HeaderValue::from_static("umbral")),
-        "umbral advertises a Server header by default"
+        None,
+        "Server header is omitted by default"
     );
     assert_eq!(
         headers.get("cross-origin-opener-policy"),

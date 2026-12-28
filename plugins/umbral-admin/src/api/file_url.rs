@@ -77,10 +77,12 @@ pub(crate) fn route_specs(base: &str) -> Vec<RouteSpec> {
     )]
 }
 
-/// The app's signing secret, or `None` before settings exist (never in a served
-/// request: `App::build` sets them first).
+/// The app's signing secret, or `None` before settings exist or when empty /
+/// whitespace-only (fail closed; gaps9 #42).
 fn secret() -> Option<String> {
-    umbral::settings::get_opt().map(|s| s.secret_key.clone())
+    umbral::settings::get_opt()
+        .map(|s| s.secret_key.clone())
+        .filter(|s| !s.trim().is_empty())
 }
 
 /// `hex(HMAC-SHA256(secret, key NUL user_id NUL exp))`. NUL cannot occur in a

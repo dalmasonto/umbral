@@ -39,7 +39,8 @@ pub(crate) async fn login(headers: HeaderMap, body: Bytes) -> Result<Response, A
     csrf::verify(&headers)?;
 
     let creds: Credentials = serde_json::from_slice(&body).map_err(|e| {
-        ApiError::BadRequest(format!("The request body must be a JSON object: {e}"))
+        tracing::warn!(error = %e, "umbral-admin: api login: malformed JSON body");
+        ApiError::BadRequest("The request body must be a JSON object.".to_string())
     })?;
 
     // Blank fields are a form mistake, reported per field, and they must not

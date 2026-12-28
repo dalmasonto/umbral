@@ -274,18 +274,22 @@ pub(crate) async fn insert_row_in_tx(
     };
 
     let mut skip = readonly_set(model, cfg, WriteMode::Create);
-    // gaps7 #11 / ADMIN-4: the password hash above is server-produced from the
-    // validated plaintext, so retain `pw_col` even though it is marked `noform`.
-    if let Some(pw_col) = cfg.and_then(|c| c.password_field.as_deref()) {
+    // gaps7 #11 / ADMIN-4, gaps9 #19: the password hash above is server-produced
+    // from the validated plaintext, so retain `pw_col` and explicitly authorize
+    // it even though it is marked `noform`.
+    let pw_col = cfg.and_then(|c| c.password_field.as_deref());
+    if let Some(pw_col) = pw_col {
         skip.retain(|c| c != pw_col);
     }
     // gaps4 #26: the ORM now returns the new row's PK in its true shape for every
     // PK type, so the old `match pk_col { non-integer => read it back out of the
     // form }` workaround is gone — an integer PK, a String PK, and a Uuid PK all
     // come back correct straight from the insert.
-    let new_pk = allow_privileged_if(DynQuerySet::for_meta(model), model, authorize_privileged)
-        .insert_form_in_tx(tx, form, &skip)
-        .await?;
+    let mut qs = allow_privileged_if(DynQuerySet::for_meta(model), model, authorize_privileged);
+    if let Some(pw_col) = pw_col {
+        qs = qs.allow_server_columns(&[pw_col]);
+    }
+    let new_pk = qs.insert_form_in_tx(tx, form, &skip).await?;
     Ok(new_pk.to_string())
 }
 

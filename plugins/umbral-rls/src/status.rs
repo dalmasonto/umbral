@@ -652,24 +652,20 @@ pub async fn inspect_postgres(snap: &RlsSnapshot, pg_pool: &sqlx::PgPool) -> Rls
             reconcile_status(snap, Some((&live_tables, &live_policies)))
         }
         (t_res, p_res) => {
-            let err_msg = match (t_res.err(), p_res.err()) {
-                (Some(e), _) | (_, Some(e)) => {
-                    tracing::warn!(
-                        plugin = "umbral-rls",
-                        error = %e,
-                        "umbral-rls: failed to inspect pg_class/pg_policies"
-                    );
-                    e.to_string()
-                }
-                (None, None) => unreachable!(),
-            };
+            if let Some(e) = t_res.err().or_else(|| p_res.err()) {
+                tracing::warn!(
+                    plugin = "umbral-rls",
+                    error = %e,
+                    "umbral-rls: failed to inspect pg_class/pg_policies"
+                );
+            }
             let mut report = reconcile_status(snap, None);
             report.backend = RlsBackendState::ActivePostgres;
             report.findings.push(RlsHealthFinding {
                 severity: HealthCheckSeverity::Error,
                 code: "catalog_query_failed",
                 target: "global".to_string(),
-                message: format!("Failed to read pg_class/pg_policies: {err_msg}"),
+                message: "Failed to read pg_class/pg_policies.".to_string(),
             });
             report
         }

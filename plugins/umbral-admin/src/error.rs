@@ -65,7 +65,7 @@ impl IntoResponse for AdminError {
                 // handler returns a `WriteError` outside the form
                 // submit flow (rare).
                 tracing::error!(error = %e, "admin: validator error");
-                (StatusCode::BAD_REQUEST, e.to_string()).into_response()
+                (StatusCode::BAD_REQUEST, "validation error").into_response()
             }
             AdminError::BadInput(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
             AdminError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg).into_response(),

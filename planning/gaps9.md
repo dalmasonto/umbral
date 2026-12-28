@@ -7,7 +7,7 @@ Source: three parallel defensive source-code security audits of `main` (`1059980
 
 Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; never renumber or reuse them. Append new entries at the end (`max + 1`). When closing, archive the full write-up to `planning/archive/gaps9-done.md` under the same number and leave a one-line `[x] … — archived` stub in place.
 
-**Summary:** **42 open findings** — **2 CRITICAL**, **11 HIGH**, **19 MEDIUM**, **10 LOW**.
+**Summary:** **0 open findings** — **42 of 42 closed and archived** in `planning/archive/gaps9-done.md` (2 CRITICAL, 11 HIGH, 19 MEDIUM, 10 LOW).
 
 ---
 
@@ -71,10 +71,7 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
 
 25. [x] [MEDIUM] umbral-graphql — sanitize raw DB errors in `fetch_list_projected` and `connection.rs` — archived
 
-26. [ ] **[MEDIUM] umbral-graphql — complexity limit does not weight list/connection multipliers (`limit: 200`)**
-    - **Location:** `plugins/umbral-graphql/src/schema.rs:209-210,706-711`
-    - **Impact:** `limit_complexity(500)` weights list/connection fields as 1 regardless of `limit`/`first`, allowing shallow nested queries to fan out large in-memory row sets; no default HTTP body-size cap on the GraphQL router.
-    - **Fix:** Add `.complexity(...)` multipliers factoring in `limit`/`first` and set a sensible default body limit on the GraphQL router.
+26. [x] [MEDIUM] umbral-graphql — `ListComplexityGuard` list/connection multipliers & 1 MiB `DefaultBodyLimit` — archived
 
 27. [x] [MEDIUM] umbral-rest — run `gate` and `gate_throttle` before `fetch_rows` in `action_by_dispatch` — archived
 
@@ -107,22 +104,11 @@ Conventions (same as `gaps8.md`): `[ ]` = open. Numbers are stable identifiers; 
 
 39. [x] [LOW] umbral-storage — `S3StorageBuilder::credentials` fails on invalid explicit credentials — archived
 
-40. [ ] **[LOW] umbral-admin / umbral-rls — parser and driver error strings echoed in responses**
-    - **Location:** `plugins/umbral-admin/src/api/{session.rs:41-43,records.rs:1203-1205,action_runner.rs:230-232,list.rs:64,options.rs:230,dashboard.rs:394,uploads.rs:173}`, `error.rs:68`; `plugins/umbral-rls/src/status.rs:489-500`
-    - **Fix:** Log details server-side and return static generic error messages to callers.
+40. [x] [LOW] umbral-admin / umbral-rls — scrub raw parser/driver error strings to static messages — archived
 
-41. [ ] **[LOW] umbral-admin — `inline_rows::prepare` reads stored `noedit`/`nolink` values before verifying row ownership**
-    - **Location:** `plugins/umbral-admin/src/api/inline_rows.rs:348-356`
-    - **Fix:** Run `check_ownership` before `validate_rows` and skip validation for rows that fail ownership checks.
+41. [x] [LOW] umbral-admin — run `check_ownership` before `validate_rows` in `inline_rows::prepare` — archived
 
-42. [ ] **[LOW] Defense-in-depth hardening across admin, rest, graphql, and security**
-    - **Locations & fixes:**
-      - `plugins/umbral-admin/src/api/uploads.rs:67-73,268-271,365-368`: remove `"image/svg+xml"` from default `IMAGE_TYPES` (opt-in) or sanitize SVG uploads.
-      - `plugins/umbral-admin/src/api/dashboard.rs:514-525`: add `X-Content-Type-Options: nosniff` directly on dashboard CSV export.
-      - `plugins/umbral-rest/src/lib.rs:3878-3885`: gate `X-Forwarded-Proto` in `request_origin` on `trusted_proxy_hops > 0`.
-      - `plugins/umbral-graphql/src/lib.rs:885-907`: parse WebSocket `Origin` with `url::Url` (scheme + host + effective port) and reject missing `Origin` under cookie auth.
-      - `plugins/umbral-admin/src/api/file_url.rs:80-82,152-155`: reject empty/whitespace `secret_key`.
-      - `plugins/umbral-security/src/lib.rs:268`: consider omitting default `Server: umbral` header.
+42. [x] [LOW] defense-in-depth cluster (SVG opt-in, CSV `nosniff`, `request_origin` `X-Forwarded-Proto`, WS `Origin`, `file_url` empty key, omit default `Server` header) — archived
 
 ---
 

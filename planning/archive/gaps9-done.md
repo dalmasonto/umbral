@@ -144,3 +144,28 @@ Full write-ups for findings closed from `planning/gaps9.md`. Numbers are stable 
 
 ### 35. [LOW] umbral-oauth — callback/provider/return-URL hardening
 - **Fix:** Filtered `is_active = true` in `mint_login_token` and policy rule 2; dropped raw serde error text and added `.error_for_status()` in `providers/{google,github}.rs`; rejected userinfo in `next` URLs and warned on bare-origin allowlist entries in `lib.rs`; added `signal_skip` to `SocialAccount` token fields in `models.rs`.
+
+---
+
+## Batch 6 — Web APIs & RLS Wave 2 (`plugins/umbral-admin`, `plugins/umbral-rest`, `plugins/umbral-graphql`, `plugins/umbral-security`, `plugins/umbral-rls`)
+
+### 26. [MEDIUM] umbral-graphql — complexity limit weights list/connection multipliers & default body limit
+- **Fix:** `plugins/umbral-graphql/src/schema.rs` adds `ListComplexityGuard` `Extension` multiplying root list (`limit`) and Relay connection (`first`) fields by `effective_limit.clamp(1, MAX_LIMIT) * (child_complexity + 1)` using actual variables/defaults with fragment expansion and cycle protection. `plugins/umbral-graphql/src/lib.rs` adds `DefaultBodyLimit::max(1024 * 1024)` (1 MiB).
+
+### 40. [LOW] umbral-admin / umbral-rls — scrub raw parser and driver error strings from responses
+- **Fix:** Logged detailed errors server-side via `tracing::warn!`/`error!` and returned static generic messages across `plugins/umbral-admin/src/api/{session,records,action_runner,list,options,dashboard,uploads}.rs`, `error.rs`, and `plugins/umbral-rls/src/status.rs`.
+
+### 41. [LOW] umbral-admin — `inline_rows::prepare` runs `check_ownership` before `validate_rows`
+- **Fix:** `plugins/umbral-admin/src/api/inline_rows.rs` runs `check_ownership` first (returning `HashSet<usize>` of failed row indices) and skips `validate_rows` for rows that fail ownership checks.
+
+### 42. [LOW] Defense-in-depth hardening cluster
+- **Fix:**
+  - `plugins/umbral-admin/src/api/uploads.rs`: removed `"image/svg+xml"` from default `IMAGE_TYPES`.
+  - `plugins/umbral-admin/src/api/dashboard.rs`: added `X-Content-Type-Options: nosniff` on CSV export.
+  - `plugins/umbral-rest/src/lib.rs`: gated `X-Forwarded-Proto` in `request_origin` on `trusted_proxy_hops > 0` with `"http"`/`"https"` validation.
+  - `plugins/umbral-graphql/src/lib.rs`: parsed WS `Origin` with `axum::http::Uri` (scheme + host + effective port) and rejected missing `Origin` under cookie auth.
+  - `plugins/umbral-admin/src/api/file_url.rs`: filtered empty/whitespace `secret_key` to `None` (fail closed).
+  - `plugins/umbral-security/src/lib.rs`: defaulted `server_header` to `None` (updated `tests/integration.rs`).
+
+### 19. (admin follow-up) `plugins/umbral-admin/src/rows.rs`
+- Chained `.allow_server_columns(&[pw_col])` onto `DynQuerySet` in `create_row_in_tx` when `cfg.password_field` is `Some`.

@@ -64,13 +64,9 @@ const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
 const JSON_ALLOWANCE: usize = 1024 * 1024;
 
 /// What an image field accepts unless its `AdminModel` says otherwise.
-pub(crate) const IMAGE_TYPES: [&str; 5] = [
-    "image/png",
-    "image/jpeg",
-    "image/gif",
-    "image/webp",
-    "image/svg+xml",
-];
+/// SVG is excluded by default because it can carry active script; opt in per
+/// field with `file_field("icon").accept(["image/svg+xml"])` (gaps9 #42).
+pub(crate) const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 /// The limits of one file field.
 #[derive(Debug, Clone)]
@@ -170,7 +166,8 @@ fn multipart_error(e: MultipartError) -> ApiError {
             ApiError::BadRequest("The multipart body has no boundary.".to_string())
         }
         MultipartError::Parse(why) => {
-            ApiError::BadRequest(format!("The multipart body could not be read: {why}"))
+            tracing::warn!(error = %why, "umbral-admin: api upload: multipart parse failed");
+            ApiError::BadRequest("The multipart body could not be read.".to_string())
         }
     }
 }

@@ -408,8 +408,10 @@ fn check_window(widget: &Widget, query: &str) -> Result<(), ApiError> {
     if !instants && !days {
         return Ok(());
     }
-    let params: HashMap<String, String> = serde_urlencoded::from_str(query)
-        .map_err(|e| ApiError::BadRequest(format!("The query string is malformed: {e}")))?;
+    let params: HashMap<String, String> = serde_urlencoded::from_str(query).map_err(|e| {
+        tracing::warn!(error = %e, "umbral-admin: api dashboard: malformed query string");
+        ApiError::BadRequest("The query string is malformed.".to_string())
+    })?;
     let mut problems: BTreeMap<String, Vec<String>> = BTreeMap::new();
     // A widget declares one range filter (see `Widget::filter`), so it is one or the other.
     let (has_start, has_end) = if instants {
@@ -514,6 +516,7 @@ pub(crate) async fn export(
     Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "text/csv; charset=utf-8")
+        .header(axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(
             CONTENT_DISPOSITION,
             format!("attachment; filename=\"{}.csv\"", widget.key),

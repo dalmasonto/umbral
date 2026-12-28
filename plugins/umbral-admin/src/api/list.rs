@@ -62,8 +62,10 @@ pub(crate) async fn list(
     // The query as ordered pairs: a filter may repeat a key, which a map would
     // collapse to its last value.
     let pairs: Vec<(String, String)> =
-        serde_urlencoded::from_str(raw_query.as_deref().unwrap_or(""))
-            .map_err(|e| ApiError::BadRequest(format!("The query string is malformed: {e}")))?;
+        serde_urlencoded::from_str(raw_query.as_deref().unwrap_or("")).map_err(|e| {
+            tracing::warn!(error = %e, "umbral-admin: api list: malformed query string");
+            ApiError::BadRequest("The query string is malformed.".to_string())
+        })?;
     let params: HashMap<String, String> = pairs.iter().cloned().collect();
     let filters = parse_column_filters(&pairs);
     let (search, _, sort_col, sort_order, page, page_size) = parse_list_params(&params, cfg, pk);

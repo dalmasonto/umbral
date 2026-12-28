@@ -280,6 +280,8 @@ pub fn build_with_config(
 
     let mut query = Object::new("Query");
     let mut objects: Vec<Object> = Vec::new();
+    let mut list_multipliers: std::collections::HashMap<String, &'static str> =
+        std::collections::HashMap::new();
 
     for e in exposed {
         let meta = e.meta.clone();
@@ -615,6 +617,7 @@ pub fn build_with_config(
         let (edge, conn) = crate::connection::types_for(e);
         objects.push(edge);
         objects.push(conn);
+        list_multipliers.insert(format!("{}Connection", plural(&meta.name)), "first");
         query = query.field(crate::connection::query_field(e));
 
         // ---- Query.post(id:) ------------------------------------------------
@@ -638,6 +641,7 @@ pub fn build_with_config(
         // ---- Query.posts(limit:, offset:) -------------------------------------
         let list_meta = meta.clone();
         let list_access = e.access.clone();
+        list_multipliers.insert(list_field_name(&meta), "limit");
         query = query.field(
             Field::new(
                 list_field_name(&meta),
@@ -716,11 +720,196 @@ pub fn build_with_config(
     }
     if let Some(c) = max_complexity {
         schema = schema.limit_complexity(c);
+        // gaps9 #26: async-graphql's dynamic schema builder exposes no
+        // per-field `.complexity(...)` hook, so enforce list/connection
+        // fan-out multipliers (`limit` / `first`) at parse time using the
+        // request's actual variables.
+        schema = schema.extension(ListComplexityGuard::new(c, list_multipliers));
     }
     // improvments #6: cache parsed GraphQL ExecutableDocuments by query text
     // so repeated API queries skip parsing on every request.
     schema = schema.extension(QueryParseCache::new(1024));
     schema.finish()
+}
+
+/// Enforce query complexity weighted by `limit`/`first` multipliers on root
+/// list and Relay connection fields (gaps9 #26).
+struct ListComplexityGuard {
+    max_complexity: usize,
+    multipliers: Arc<std::collections::HashMap<String, &'static str>>,
+}
+
+impl ListComplexityGuard {
+    fn new(
+        max_complexity: usize,
+        multipliers: std::collections::HashMap<String, &'static str>,
+    ) -> Self {
+        Self {
+            max_complexity,
+            multipliers: Arc::new(multipliers),
+        }
+    }
+}
+
+impl async_graphql::extensions::ExtensionFactory for ListComplexityGuard {
+    fn create(&self) -> Arc<dyn async_graphql::extensions::Extension> {
+        Arc::new(ListComplexityGuardExt {
+            max_complexity: self.max_complexity,
+            multipliers: self.multipliers.clone(),
+        })
+    }
+}
+
+struct ListComplexityGuardExt {
+    max_complexity: usize,
+    multipliers: Arc<std::collections::HashMap<String, &'static str>>,
+}
+
+#[async_trait::async_trait]
+impl async_graphql::extensions::Extension for ListComplexityGuardExt {
+    async fn parse_query(
+        &self,
+        ctx: &async_graphql::extensions::ExtensionContext<'_>,
+        query: &str,
+        variables: &async_graphql::Variables,
+        next: async_graphql::extensions::NextParseQuery<'_>,
+    ) -> async_graphql::ServerResult<async_graphql::parser::types::ExecutableDocument> {
+        let doc = next.run(ctx, query, variables).await?;
+        let cost = weighted_doc_complexity(&doc, variables, &self.multipliers);
+        if cost > self.max_complexity {
+            return Err(async_graphql::ServerError::new(
+                "Query is too complex.",
+                None,
+            ));
+        }
+        Ok(doc)
+    }
+}
+
+fn weighted_doc_complexity(
+    doc: &async_graphql::parser::types::ExecutableDocument,
+    variables: &async_graphql::Variables,
+    multipliers: &std::collections::HashMap<String, &'static str>,
+) -> usize {
+    use async_graphql::parser::types::DocumentOperations;
+    let ops: Vec<&async_graphql::parser::types::OperationDefinition> = match &doc.operations {
+        DocumentOperations::Single(op) => vec![&op.node],
+        DocumentOperations::Multiple(map) => map.values().map(|op| &op.node).collect(),
+    };
+    ops.into_iter()
+        .map(|op| {
+            let mut visited = HashSet::new();
+            weighted_selection_complexity(
+                &op.selection_set.node.items,
+                doc,
+                variables,
+                &op.variable_definitions,
+                multipliers,
+                true,
+                &mut visited,
+            )
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+fn resolve_arg_u64(
+    field: &async_graphql::parser::types::Field,
+    arg_name: &str,
+    variables: &async_graphql::Variables,
+    var_defs: &[async_graphql::Positioned<async_graphql::parser::types::VariableDefinition>],
+) -> Option<u64> {
+    let raw = field
+        .arguments
+        .iter()
+        .find(|(name, _)| name.node.as_str() == arg_name)
+        .map(|(_, val)| &val.node)?;
+    if let Ok(resolved) = raw.clone().into_const_with(|var_name| {
+        if let Some(v) = variables.get(&var_name) {
+            return Ok::<_, ()>(v.clone());
+        }
+        if let Some(def) = var_defs.iter().find(|d| d.node.name.node == var_name)
+            && let Some(default) = &def.node.default_value
+        {
+            return Ok(default.node.clone());
+        }
+        Err(())
+    }) {
+        match resolved {
+            Value::Number(n) => n.as_u64(),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+fn weighted_selection_complexity(
+    items: &[async_graphql::Positioned<async_graphql::parser::types::Selection>],
+    doc: &async_graphql::parser::types::ExecutableDocument,
+    variables: &async_graphql::Variables,
+    var_defs: &[async_graphql::Positioned<async_graphql::parser::types::VariableDefinition>],
+    multipliers: &std::collections::HashMap<String, &'static str>,
+    is_root: bool,
+    visited_fragments: &mut HashSet<String>,
+) -> usize {
+    use async_graphql::parser::types::Selection;
+    let mut total: usize = 0;
+    for item in items {
+        match &item.node {
+            Selection::Field(field) => {
+                let child = weighted_selection_complexity(
+                    &field.node.selection_set.node.items,
+                    doc,
+                    variables,
+                    var_defs,
+                    multipliers,
+                    false,
+                    visited_fragments,
+                );
+                let field_cost = 1usize.saturating_add(child);
+                if is_root && let Some(arg_name) = multipliers.get(field.node.name.node.as_str()) {
+                    let mult = resolve_arg_u64(&field.node, arg_name, variables, var_defs)
+                        .unwrap_or(crate::DEFAULT_LIMIT)
+                        .clamp(1, crate::MAX_LIMIT) as usize;
+                    total = total.saturating_add(mult.saturating_mul(field_cost));
+                } else {
+                    total = total.saturating_add(field_cost);
+                }
+            }
+            Selection::InlineFragment(frag) => {
+                let cost = weighted_selection_complexity(
+                    &frag.node.selection_set.node.items,
+                    doc,
+                    variables,
+                    var_defs,
+                    multipliers,
+                    is_root,
+                    visited_fragments,
+                );
+                total = total.saturating_add(cost);
+            }
+            Selection::FragmentSpread(spread) => {
+                let name = spread.node.fragment_name.node.as_str();
+                if visited_fragments.insert(name.to_string()) {
+                    if let Some(frag) = doc.fragments.get(name) {
+                        let cost = weighted_selection_complexity(
+                            &frag.node.selection_set.node.items,
+                            doc,
+                            variables,
+                            var_defs,
+                            multipliers,
+                            is_root,
+                            visited_fragments,
+                        );
+                        total = total.saturating_add(cost);
+                    }
+                    visited_fragments.remove(name);
+                }
+            }
+        }
+    }
+    total
 }
 
 /// Number of parsed-document cache hits across GraphQL requests (improvments #6;

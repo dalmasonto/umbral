@@ -82,11 +82,11 @@
 //!
 //! Enabled by default: `X-Content-Type-Options: nosniff`, `X-Frame-Options:
 //! DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-XSS-Protection:
-//! 0` (modern guidance disables the legacy auditor), `Cross-Origin-Opener-Policy:
-//! same-origin`, and a `Server: umbral` header. Opt-in
+//! 0` (modern guidance disables the legacy auditor), and `Cross-Origin-Opener-Policy:
+//! same-origin`. Opt-in
 //! (default off, each a field on [`SecurityConfig`]): `Strict-Transport-Security`,
 //! `Content-Security-Policy`, `Permissions-Policy`, `Cross-Origin-Resource-Policy`,
-//! `Cross-Origin-Embedder-Policy`. CSP and HSTS are off by default because a wrong
+//! `Cross-Origin-Embedder-Policy`, and `Server`. CSP and HSTS are off by default because a wrong
 //! value breaks apps (HSTS bricks `http://` dev; a strict CSP breaks the CDN-using
 //! admin).
 //!
@@ -204,9 +204,9 @@ pub struct SecurityConfig {
     pub cross_origin_embedder_policy: Option<String>,
 
     // ---- Server identity ----
-    /// Set the `Server` response header. Default `Some("umbral")` — a bare
-    /// product name (no version, so no info disclosure), the way many app
-    /// servers advertise one. Set `None` to omit. Prefer no version.
+    /// Set the `Server` response header. Default `None` (omitted — avoid
+    /// advertising stack identity by default; gaps9 #42). Set e.g.
+    /// `Some("umbral".into())` to emit one. Prefer no version.
     pub server_header: Option<String>,
     /// Strip any `Server` header the stack set. Default `false`. Ignored when
     /// `server_header` is `Some` (the set wins) — to strip, also set
@@ -262,10 +262,10 @@ impl Default for SecurityConfig {
             cross_origin_opener_policy: Some("same-origin".to_string()),
             cross_origin_resource_policy: None,
             cross_origin_embedder_policy: None,
-            // Advertise the framework (no version, no info disclosure). Many app
-            // servers emit a `Server` header. Set `None` to omit
-            // or pair `None` + `hide_server_header` to strip an upstream one.
-            server_header: Some("umbral".to_string()),
+            // Omit `Server` by default to avoid advertising stack identity
+            // (gaps9 #42). Set `Some(...)` to advertise one, or pair `None` +
+            // `hide_server_header: true` to strip an upstream header.
+            server_header: None,
             hide_server_header: false,
             request_body_limit: None,
             redact_sensitive_headers: true,

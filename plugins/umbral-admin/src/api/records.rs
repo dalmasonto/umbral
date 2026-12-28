@@ -1120,9 +1120,12 @@ pub(super) fn json_object(body: &Bytes) -> Result<Map<String, Value>, ApiError> 
         Ok(_) => Err(ApiError::BadRequest(
             "The request body must be a JSON object.".to_string(),
         )),
-        Err(e) => Err(ApiError::BadRequest(format!(
-            "The request body must be a JSON object: {e}"
-        ))),
+        Err(e) => {
+            tracing::warn!(error = %e, "umbral-admin: api record: malformed JSON body");
+            Err(ApiError::BadRequest(
+                "The request body must be a JSON object.".to_string(),
+            ))
+        }
     }
 }
 

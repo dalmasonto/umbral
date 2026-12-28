@@ -228,8 +228,10 @@ fn items(target: &Target, rows: &[serde_json::Map<String, Value>]) -> Vec<Value>
 }
 
 fn query_pairs(raw: Option<&str>) -> Result<Vec<(String, String)>, ApiError> {
-    serde_urlencoded::from_str(raw.unwrap_or(""))
-        .map_err(|e| ApiError::BadRequest(format!("The query string is malformed: {e}")))
+    serde_urlencoded::from_str(raw.unwrap_or("")).map_err(|e| {
+        tracing::warn!(error = %e, "umbral-admin: api options: malformed query string");
+        ApiError::BadRequest("The query string is malformed.".to_string())
+    })
 }
 
 fn refused(param: &str, message: &str) -> ApiError {
