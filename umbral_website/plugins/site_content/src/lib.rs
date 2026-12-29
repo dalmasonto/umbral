@@ -151,14 +151,14 @@ struct ChangelogRow {
     released: String,
 }
 
-/// Load + render `/changelog`: published entries by display order. Honest
+/// Load + render `/changelog`: published entries newest first. Honest
 /// empty state when nothing's recorded. Public so a render smoke-test can
 /// drive it without an axum runtime.
 pub async fn render_changelog() -> Result<String, String> {
     let entries: Vec<ChangelogRow> = ChangelogEntry::objects()
         .filter(changelog_entry::PUBLISHED.eq(true))
-        .order_by(changelog_entry::DISPLAY_ORDER.asc())
-        .order_by(changelog_entry::ID.asc())
+        .order_by(changelog_entry::DISPLAY_ORDER.desc())
+        .order_by(changelog_entry::ID.desc())
         .fetch()
         .await
         .map_err(|e| e.to_string())?
