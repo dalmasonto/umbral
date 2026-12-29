@@ -1,0 +1,60 @@
+---
+title: Magic-link login
+description: Opt-in passwordless sign-in via single-use emailed links, built on AuthChallenge with 2FA gating.
+sidebar_position: 7
+icon: mail-check
+tags: [auth, passwordless, magic-link]
+---
+
+`umbral-auth` supports opt-in passwordless sign-in using single-use magic links sent by email. It is disabled by default.
+
+## Enable magic-link login
+
+Chain `.with_magic_link()` onto `AuthPlugin`:
+
+```rust
+use umbral_auth::{AuthPlugin, AuthUser};
+
+let auth = AuthPlugin::<AuthUser>::default()
+    .with_default_routes_at("/api/auth")
+    .with_magic_link()
+    .mailer(umbral_tasks::auth_mailer_with(umbral_email::auth_mailer()));
+```
+
+No extra table is required. Magic links reuse `AuthChallenge` with `purpose = "magic_link"`.
+
+## HTTP endpoints
+
+Both endpoints accept JSON or `application/x-www-form-urlencoded` and work with or without a trailing slash.
+
+| Method | Path | Auth required | Purpose |
+|---|---|---|---|
+| `POST` | `{prefix}/magic-link/request` | No | Always returns `202`. Emails a 15-minute single-use link to active accounts. |
+| `POST` | `{prefix}/magic-link/verify` | No | Consumes the token, marks `email_verified_at` if unset, and signs the user in. |
+
+### Request a link
+
+```json
+POST /api/auth/magic-link/request
+{ "email": "alice@example.com" }
+```
+
+The endpoint always responds `202 Accepted` with a generic message so callers cannot probe whether an address exists. Mail dispatch runs in a background task (`MailKind::MagicLink { login_url }`). Issuing a new link invalidates prior active magic-link challenges for that user.
+
+### Verify a link
+
+```json
+POST /api/auth/magic-link/verify
+{ "token": "<token-from-url>" }
+```
+
+- On success without 2FA, returns `{ "user": ..., "token": "..." }` and sets the session cookie.
+- If opt-in TOTP 2FA is enabled for the account, returns `{ "two_factor_required": true, "challenge_token": "..." }`. Complete login with `POST {prefix}/2fa/verify`.
+- Missing, unknown, expired, reused, or inactive-user tokens return `401`.
+
+## Security behavior
+
+- Tokens are 256-bit CSPRNG values stored only as SHA-256 hashes.
+- Consumption uses an atomic conditional update (`used_at IS NULL`) and constant-time digest comparison.
+- Both endpoints are throttled by IP (and email on request).
+- Usernames and URLs in the emailed HTML body are escaped.

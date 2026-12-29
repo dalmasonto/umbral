@@ -1,0 +1,101 @@
+---
+title: Two-factor authentication (TOTP)
+description: Opt-in RFC 6238 TOTP two-factor authentication compatible with Authy, Google Authenticator, and any standard authenticator app. Covers setup, recovery codes, login gating, and forgot/reset flows.
+sidebar_position: 6
+icon: shield-check
+tags: [auth, 2fa, totp, security]
+---
+
+`umbral-auth` includes opt-in TOTP two-factor authentication (RFC 6238, SHA-1, 6 digits, 30-second window, plus/minus 1 step skew). It works with Authy, Google Authenticator, 1Password, Bitwarden, and any standard authenticator app.
+
+2FA is off by default. Existing apps do not get new tables or routes unless you opt in.
+
+## Enable 2FA
+
+Chain `.with_totp()` or `.with_totp_issuer("MyApp")` onto `AuthPlugin`:
+
+```rust
+use umbral_auth::{AuthPlugin, AuthUser};
+
+let auth = AuthPlugin::<AuthUser>::default()
+    .with_default_routes_at("/api/auth")
+    .with_totp_issuer("MyApp")
+    .mailer(umbral_tasks::auth_mailer_with(umbral_email::auth_mailer()));
+```
+
+When enabled, `umbral-auth`:
+
+- Registers `AuthTotp` and `AuthRecoveryCode` in migrations (run `umbral makemigrations && umbral migrate`).
+- Mounts the `{prefix}/2fa/*` endpoints alongside your default auth routes.
+- Gates sign-in across JSON login, HTML form login (`do_login`), OAuth login callbacks, and magic-link verification when a user has 2FA enabled.
+
+## HTTP endpoints
+
+All paths are relative to the prefix passed to `with_default_routes_at(prefix)` (default `{api_base}/auth`). Each route accepts both with and without a trailing slash, and POST bodies accept JSON or `application/x-www-form-urlencoded`.
+
+| Method | Path | Auth required | Purpose |
+|---|---|---|---|
+| `GET` | `{prefix}/2fa/status` | Yes | Returns whether 2FA is enabled, skipped, and how many unused recovery codes remain. |
+| `POST` | `{prefix}/2fa/skip` | Yes | Records that the user skipped 2FA setup during onboarding. |
+| `POST` | `{prefix}/2fa/setup` | Yes | Generates a 160-bit Base32 secret and an `otpauth://totp/...` URI for QR rendering. |
+| `POST` | `{prefix}/2fa/confirm` | Yes | Verifies a 6-digit code, enables 2FA, and returns single-use recovery codes once. |
+| `POST` | `{prefix}/2fa/verify` | No (uses `challenge_token`) | Completes a pending login with either a 6-digit TOTP code or a recovery code. |
+| `POST` | `{prefix}/2fa/disable` | Yes (password or code) | Disables 2FA after re-authentication. |
+| `POST` | `{prefix}/2fa/recovery-codes/regenerate` | Yes (password or code) | Replaces all recovery codes and returns the new set once. |
+| `POST` | `{prefix}/2fa/forgot` | No | Always returns `202`. Sends a single-use reset link when the email matches an account with 2FA enabled. |
+| `POST` | `{prefix}/2fa/reset` | No (uses `token`) | Disables 2FA using the emailed reset token and revokes existing sessions and bearer tokens. |
+
+## User flow
+
+### 1. Onboarding (enroll or skip)
+
+After signup, ask whether the user wants to turn on 2FA now or skip it:
+
+- To skip: `POST {prefix}/2fa/skip`.
+- To enroll: `POST {prefix}/2fa/setup`.
+
+`setup` returns:
+
+- `secret_base32`: enter manually in Authy or Google Authenticator.
+- `otpauth_uri`: render as a QR code on the client (`otpauth://totp/Issuer:email?secret=...&issuer=...`).
+- `issuer` and `account`: display metadata.
+
+### 2. Confirm enrollment
+
+The user enters the 6-digit code shown in their authenticator app and submits `POST {prefix}/2fa/confirm` with `{ "code": "123456" }`.
+
+On success, the server enables 2FA inside a transaction and returns `recovery_codes`. Display them once and tell the user to save them offline. The server stores only peppered HMAC-SHA256 hashes of 80-bit codes formatted as `XXXX-XXXX-XXXX-XXXX`.
+
+### 3. Sign in with 2FA active
+
+When a user with 2FA enabled passes their first factor:
+
+- **JSON login (`POST {prefix}/login`)** returns `{ "two_factor_required": true, "challenge_token": "..." }` without issuing a session cookie or bearer token.
+- **Magic-link verify (`POST {prefix}/magic-link/verify`)** returns the same challenge payload.
+- **HTML form login (`do_login`)** redirects `303` to `/auth/2fa?challenge=...` (preserving a safe `?redirect=`).
+- **OAuth callback** redirects to `{return_to}#two_factor_required=true&challenge_token=...` in SPA token mode, or `/auth/2fa?challenge=...` for same-origin sessions.
+
+Submit `POST {prefix}/2fa/verify` with:
+
+```json
+{ "challenge_token": "<token>", "code": "123456" }
+```
+
+`code` accepts either a current 6-digit TOTP code or one unused recovery code. On success, the server issues the session cookie and bearer token and clears the login throttle.
+
+### 4. Lost device recovery
+
+- If the user still has a recovery code, submit it as `code` to `POST {prefix}/2fa/verify`. Each recovery code works once.
+- If the user lost both their authenticator app and recovery codes, submit `POST {prefix}/2fa/forgot` with `{ "email": "user@example.com" }`. The server emails a single-use reset link valid for 30 minutes (`MailKind::TotpReset`).
+- Submit `POST {prefix}/2fa/reset` with `{ "token": "<token>" }`. Resetting disables 2FA and revokes the user's existing sessions and bearer tokens so they must sign in again.
+
+The reset link path respects `AuthPlugin::reset_path(...)` and defaults to `/auth/2fa/reset`.
+
+## Security behavior
+
+- **Replay protection:** `last_used_step`, recovery-code `used_at`, and challenge `used_at` are updated with conditional atomic `UPDATE` statements (`rows_affected == 1`). Reusing the same TOTP step or recovery code fails even under concurrent requests.
+- **Challenge hygiene:** Issuing a new `totp_login` challenge invalidates prior active login challenges for that user. Attempt counts are reserved atomically before checking the code.
+- **Throttling:** A shared per-user and per-IP `totp_attempts` failure budget (default 5 failures per 15 minutes) protects `verify`, `confirm`, and the `code` branch of re-authenticated routes (`disable`, `recovery-codes/regenerate`). Login throttling is cleared only after 2FA passes.
+- **Secret handling:** `secret_base32` and `code_hash` are marked secret/redacted in `Debug` output and excluded from default REST/GraphQL/admin exposure.
+- **Non-blocking reset mail:** `/2fa/forgot` dispatches email in a background task and always returns `202` to avoid account-existence timing leaks.
+- **HTML escaping:** Usernames and reset URLs are HTML-escaped in the reset email body.

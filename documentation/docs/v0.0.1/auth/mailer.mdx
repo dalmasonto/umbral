@@ -12,14 +12,16 @@ umbral-auth never talks to an SMTP server or a mail API directly. When a flow ne
 
 ## Which emails exist
 
-umbral-auth sends exactly **two** kinds of email today — there is no welcome, magic-link, or notification email built in (add those as your own tasks/jobs if you need them):
+umbral-auth sends **four** built-in email kinds (the last two are opt-in):
 
 | Email | When | `MailKind` | Template (overridable) | Lifetime |
 |---|---|---|---|---|
 | **Email verification** | Registration (with `require_verified_email()`), resend endpoint | `EmailVerification { code }` | `auth/email/verify_code.{html,txt}` | 6-digit code, 15 min, 5 attempts |
-| **Password reset** | Password-forgot endpoint (always 202 — no enumeration) | `PasswordReset { reset_url }` | `auth/email/reset_link.{html,txt}` | Tokenized link, 1 hour, single-use |
+| **Password reset** | Password-forgot endpoint (always 202, no enumeration) | `PasswordReset { reset_url }` | `auth/email/reset_link.{html,txt}` | Tokenized link, 1 hour, single-use |
+| **2FA (TOTP) reset** | `{prefix}/2fa/forgot` (with `with_totp()`, always 202) | `TotpReset { reset_url }` | Built-in HTML/text (escaped) | Tokenized link, 30 min, single-use |
+| **Magic-link sign-in** | `{prefix}/magic-link/request` (with `with_magic_link()`, always 202) | `MagicLink { login_url }` | Built-in HTML/text (escaped) | Tokenized link, 15 min, single-use |
 
-Both are rendered from the shipped templates (drop same-named files in your app's `templates/` dir to override — new projects scaffold starter copies) and handed to your mailer as one `OutgoingMail` each. If no mailer is wired, `ConsoleMailer` prints them to stderr in Dev/Test and suppresses bodies (with a loud warning) elsewhere; a boot-time `auth.mailer_configured` check warns when no mailer is wired outside Dev/Test.
+The first two are rendered from shipped templates (drop same-named files in your app's `templates/` dir to override; new projects scaffold starter copies). All four are handed to your mailer as one `OutgoingMail` each. If no mailer is wired, `ConsoleMailer` prints them to stderr in Dev/Test and suppresses bodies (with a loud warning) elsewhere; a boot-time `auth.mailer_configured` check warns when no mailer is wired outside Dev/Test.
 
 ## What your mailer receives
 
@@ -40,6 +42,8 @@ Your sender is called with one [`OutgoingMail`] per email. It carries **both** a
 pub enum MailKind {
     EmailVerification { code: String },     // the 6-digit one-time code
     PasswordReset { reset_url: String },    // the tokenized link to your reset page
+    TotpReset { reset_url: String },        // single-use 2FA reset link (opt-in)
+    MagicLink { login_url: String },        // single-use passwordless login link (opt-in)
 }
 ```
 
