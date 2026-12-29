@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-logs-v0.0.13...umbral-logs-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(admin)* the widget payload types are #[non_exhaustive] and built with new + setters ([#18052](https://github.com/dalmasonto/umbral/pull/18052))
+- *(admin)* default dashboard widgets, an "At a glance" section that is never empty
+- *(admin,logs)* bundle local vendor assets, semantic badges, user avatars, and logs widgets (gaps8 #15, #27-#29)
+
+### Fixed
+
+- *(logs,analytics)* skip the admin bundle's prefix, not the old static mount
+- *(rest)* close framework tables by default via #[umbral(internal)]
+- *(plugins)* close gaps7 #149-#166 remaining plugin LOWs
+
+### Other
+
+- *(sqlx)* enable tls-rustls-aws-lc-rs, drop default any/macros/migrate; perf(orm): positional ordinal decode in DynQuerySet::fetch_as_json_bytes
+- *(workspace)* collapse nested ifs into let chains and use is_multiple_of (clippy at MSRV 1.94)
+- Merge main (3907e799) into chore/sqlx-0.9
+- Merge main (f9c60715, the admin flip) into feat/admin-default-widgets
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+
 ## [0.0.12](https://github.com/dalmasonto/umbral/compare/umbral-logs-v0.0.11...umbral-logs-v0.0.12) - 2026-08-16
 
 ### Other

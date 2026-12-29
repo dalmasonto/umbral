@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-health-v0.0.13...umbral-health-v0.0.14) - 2026-12-29
+
+### Fixed
+
+- *(plugins)* close gaps7 #149-#166 remaining plugin LOWs
+
 ## [0.0.12](https://github.com/dalmasonto/umbral/compare/umbral-health-v0.0.11...umbral-health-v0.0.12) - 2026-08-16
 
 ### Other

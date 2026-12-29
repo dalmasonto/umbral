@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-security-v0.0.13...umbral-security-v0.0.14) - 2026-12-29
+
+### Fixed
+
+- *(security)* gaps9 #26,#40-#42 + #19 admin allow_server_columns
+- *(security)* gaps9 #6,#9-#12,#24,#25,#27-#31 + #13 API halves
+- *(security)* answer a rejected CSRF check in the client's format
+- *(plugins)* close gaps7 #149-#166 remaining plugin LOWs
+- *(admin,cache,oauth,rls,security,core)* close Batch 6 MEDIUM gaps
+- *(auth,sessions,tasks,oauth,security,orm)* close gaps7 #2/#12/#22/#23/#26/#27 and gaps8 #9/#12/#13
+
+### Other
+
+- *(workspace)* collapse nested ifs into let chains and use is_multiple_of (clippy at MSRV 1.94)
+- apply cargo fmt across touched crates
+- *(security)* cut per-request allocations and header layers
+
 ## [0.0.13](https://github.com/dalmasonto/umbral/compare/umbral-security-v0.0.12...umbral-security-v0.0.13) - 2026-09-24
 
 ### Other

@@ -10,8 +10,8 @@ authors.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-umbral = { path = "../../crates/umbral", version = "0.0.13" }
-umbral-admin = { path = "../umbral-admin", version = "0.0.13", optional = true }
+umbral = { path = "../../crates/umbral", version = "0.0.14" }
+umbral-admin = { path = "../umbral-admin", version = "0.0.14", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio"] }

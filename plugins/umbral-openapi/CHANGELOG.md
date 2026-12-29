@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-openapi-v0.0.13...umbral-openapi-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(orm)* #[umbral(nolink)] marks a file or image field that takes an upload only
+- *(plugin-contract)* a plugin states its own title
+- *(orm,realtime,docs)* grouped conditional counts, to_identity fan-out, and doc/DTO cleanup (gaps6 #20, #21, #28, #29)
+
+### Fixed
+
+- *(rest)* close framework tables by default via #[umbral(internal)]
+- *(plugins)* close gaps7 #130-#148 plugin LOWs and fix nested REST test boot race
+- *(gaps7)* close batch 14 (#53, #69, #70, #75, #108, #110, #115)
+
+### Other
+
+- *(sqlx)* enable tls-rustls-aws-lc-rs, drop default any/macros/migrate; perf(orm): positional ordinal decode in DynQuerySet::fetch_as_json_bytes
+- *(workspace)* collapse nested ifs into let chains and use is_multiple_of (clippy at MSRV 1.94)
+- Merge main (3907e799) into chore/sqlx-0.9
+- Merge main (adc654f1) into feat/admin-api
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+
 ## [0.0.13](https://github.com/dalmasonto/umbral/compare/umbral-openapi-v0.0.12...umbral-openapi-v0.0.13) - 2026-09-24
 
 ### Added

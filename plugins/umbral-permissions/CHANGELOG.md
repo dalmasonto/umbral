@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-permissions-v0.0.13...umbral-permissions-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(admin)* noedit is write-once; admin_create = false refuses creates
+
+### Fixed
+
+- *(core)* explain a current-thread Postgres stall, never refuse work
+- *(core)* fail fast when block_on_ready meets current-thread Postgres
+- *(rest)* close framework tables by default via #[umbral(internal)]
+- *(plugins)* close gaps7 #149-#166 remaining plugin LOWs
+
+### Other
+
+- *(sqlx)* enable tls-rustls-aws-lc-rs, drop default any/macros/migrate; perf(orm): positional ordinal decode in DynQuerySet::fetch_as_json_bytes
+- Merge main (3907e799) into chore/sqlx-0.9
+- *(workspace)* satisfy sqlx 0.9's SqlSafeStr in the test suites
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+- Merge fix/rollout-0.0.14-tests (F2 narrowing and rustfmt) into fix/rc-0.0.14-security
+- Merge fix/rollout-0.0.14-tests into fix/rc-0.0.14-security
+- *(ci)* clear remaining Rust 1.100 clippy warnings across workspace
+
 ## [0.0.13](https://github.com/dalmasonto/umbral/compare/umbral-permissions-v0.0.12...umbral-permissions-v0.0.13) - 2026-09-24
 
 ### Added

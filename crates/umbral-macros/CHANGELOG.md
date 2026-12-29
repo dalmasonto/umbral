@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-macros-v0.0.13...umbral-macros-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(orm)* #[umbral(nolink)] marks a file or image field that takes an upload only
+- *(admin)* noedit is write-once; admin_create = false refuses creates
+- *(admin)* name plugins and unlabelled models in words, and default the icon to a table
+- *(admin,logs)* bundle local vendor assets, semantic badges, user avatars, and logs widgets (gaps8 #15, #27-#29)
+- *(orm)* close gaps8 Batch 2 (#16, #18, #19, #20)
+- *(orm,cli,storage)* close gaps8 Batch 1 (#5, #21, #22, #23, #26)
+
+### Fixed
+
+- *(security)* gaps9 #7,#8,#18,#20-#23,#37-#39 + #6 core half
+- *(macros)* the display_icon tests and the docs name the default icon "table"
+- *(workspace)* cap inventory below 0.3.26 (qnx unexpected_cfgs leak)
+- *(rest)* close framework tables by default via #[umbral(internal)]
+- *(gaps7)* close batch 19 (#117-#129: macros, facade, cli, casing, testing)
+- *(macros,casing,core)* close Batch 12 (gaps7 #34/#51/#52/#66/#91/#99/#100)
+- *(core,graphql,macros,realtime)* close Batch 11 (gaps7 #54/#58/#59/#63/#65/#71/#94) and add gaps8 #26
+- *(rest,graphql,realtime,macros,storage)* close gaps7 #14-#20 and #25
+- *(orm)* decode prefetch hydration through column metadata
+
+### Other
+
+- *(sqlx)* enable tls-rustls-aws-lc-rs, drop default any/macros/migrate; perf(orm): positional ordinal decode in DynQuerySet::fetch_as_json_bytes
+- *(orm)* emit positional row decoding in #[derive(Model)] (1.96x faster 500-row scan, 1.73x faster than raw FromRow)
+- *(workspace)* collapse nested ifs into let chains and use is_multiple_of (clippy at MSRV 1.94)
+- Merge main (3907e799) into chore/sqlx-0.9
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+- Merge main (e856bccf) into feat/admin-api
+- Merge fix/rollout-0.0.14-tests into fix/rc-0.0.14-security
+- *(auth,db,rest)* request auth memo + user cache, batched RLS GUCs, and single-query/cursor REST pagination (improvments #1, #2, #3)
+- *(orm)* re-land the typed prefetch
+- typed prefetch (measured slower in the ORM wall)
+- *(orm)* typed prefetch decodes related rows via FromRow
+
 ## [0.0.13](https://github.com/dalmasonto/umbral/compare/umbral-macros-v0.0.12...umbral-macros-v0.0.13) - 2026-09-24
 
 ### Added

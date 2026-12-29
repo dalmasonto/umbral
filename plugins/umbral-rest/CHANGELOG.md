@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-rest-v0.0.13...umbral-rest-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(gaps8)* close #34,#36,#40,#48,#85,#120,#121,#131-#133,#135,#136; archive #31-#33,#35; add query fast path & bench report
+- *(orm)* #[umbral(nolink)] marks a file or image field that takes an upload only
+- *(plugin-contract)* a plugin states its own title
+- *(orm)* refuse an update that changes a noedit column ([#104](https://github.com/dalmasonto/umbral/pull/104))
+- *(rest)* expose public nested_create/nested_update/nested_bulk_create helpers and ApiError for custom views
+- *(realtime,rest)* close gaps8 Batch 3 (#1, #2)
+- *(orm,rest)* support 1:1 nested objects and verify 5-level graph creation
+- *(orm,rest)* add natural-key get-or-create for nested and bulk writes (gaps8 #24)
+
+### Fixed
+
+- *(security)* gaps9 #26,#40-#42 + #19 admin allow_server_columns
+- *(security)* gaps9 #6,#9-#12,#24,#25,#27-#31 + #13 API halves
+- *(rest)* a stored https link is served as the link, not as a media path (R1)
+- *(rest)* refuse filters on hidden columns through a reverse relation
+- *(rest)* close framework tables by default via #[umbral(internal)]
+- *(rest,ablation)* type-aware scope binding for numeric/UUID/string PKs and PG RLS bootstrap
+- *(orm,migrate,rest)* typed temporal/uuid filters, FK migration order, max_length, cleaners on update_values, update_values_and_emit (gaps6 #22,#23,#27,#31,#32)
+- *(plugins)* close gaps7 #130-#148 plugin LOWs and fix nested REST test boot race
+- *(gaps7)* close batch 14 (#53, #69, #70, #75, #108, #110, #115)
+- *(core,email,rest,sessions,storage)* close Batch 8 MEDIUM gaps and add gaps7 #178
+- *(core,email,graphql,rest,tasks)* close Batch 7 MEDIUM gaps (#42/#48/#49/#56/#60/#64/#73/#80)
+- *(rest,graphql,realtime,macros,storage)* close gaps7 #14-#20 and #25
+
+### Other
+
+- *(rest)* skip unlocked_private/hidden allocs when no rules or private fields exist
+- remove dead prefetch_row_to_json and apply_overrides_with_meta wrappers
+- *(sqlx)* enable tls-rustls-aws-lc-rs, drop default any/macros/migrate; perf(orm): positional ordinal decode in DynQuerySet::fetch_as_json_bytes
+- *(workspace)* collapse nested ifs into let chains and use is_multiple_of (clippy at MSRV 1.94)
+- Merge main (3907e799) into chore/sqlx-0.9
+- Merge main (adc654f1) into feat/admin-api
+- Merge branch 'feat/admin-flip' into feat/plugin-title
+- Merge main (f30083a3) into wip/codex-file-links-merged
+- *(workspace)* satisfy sqlx 0.9's SqlSafeStr in the test suites
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+- *(orm,rest,graphql,middleware)* zero-DOM JSON streaming, sync middleware, GraphQL cache/projection, and PG ANY() (improvments #4, #5, #6, #7)
+- *(auth,db,rest)* request auth memo + user cache, batched RLS GUCs, and single-query/cursor REST pagination (improvments #1, #2, #3)
+- *(rest)* deflake superuser_sees_every_row on shared OnceCell DB
+- *(ci)* allow result_large_err on public exists_or_404 (Rust 1.100)
+- apply cargo fmt across touched crates
+- *(rest)* isolate owner_or_read_only_scope's shared rows
+- *(rest)* give private_unlock's mutating tests their own rows
+- close two shared-state flakes the suite gate surfaced
+
 ## [0.0.13](https://github.com/dalmasonto/umbral/compare/umbral-rest-v0.0.12...umbral-rest-v0.0.13) - 2026-09-24
 
 ### Added

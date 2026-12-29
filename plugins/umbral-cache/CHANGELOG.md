@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-cache-v0.0.13...umbral-cache-v0.0.14) - 2026-12-29
+
+### Fixed
+
+- *(sessions,cache,realtime)* bound the Redis connect so an unreachable server errors fast
+- *(plugins)* close gaps7 #149-#166 remaining plugin LOWs
+- *(admin,cache,oauth,rls,security,core)* close Batch 6 MEDIUM gaps
+
+### Other
+
+- *(sqlx)* enable tls-rustls-aws-lc-rs, drop default any/macros/migrate; perf(orm): positional ordinal decode in DynQuerySet::fetch_as_json_bytes
+- *(workspace)* collapse nested ifs into let chains and use is_multiple_of (clippy at MSRV 1.94)
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+- *(cache)* scope the Redis clear test to its own key prefix
+
 ## [0.0.13](https://github.com/dalmasonto/umbral/compare/umbral-cache-v0.0.12...umbral-cache-v0.0.13) - 2026-09-24
 
 ### Added
