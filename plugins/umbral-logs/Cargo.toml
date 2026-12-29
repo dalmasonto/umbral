@@ -34,7 +34,7 @@ axum = "0.8"
 # logging from a `tracing_subscriber::registry()`, even in a base build. Only
 # the OTLP span-export *layer* is gated behind `otel`.
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt", "registry"] }
-tracing-opentelemetry = { version = "0.33", optional = true }
+tracing-opentelemetry = { version = "0.34", optional = true }
 opentelemetry = { version = "0.32", optional = true }
 opentelemetry_sdk = { version = "0.32", optional = true, features = ["rt-tokio"] }
 opentelemetry-otlp = { version = "0.32", optional = true, features = ["grpc-tonic", "trace"] }
