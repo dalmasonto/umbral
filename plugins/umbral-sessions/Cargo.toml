@@ -33,7 +33,7 @@ sha2 = "0.10"
 # which is exactly what a stateless cookie store needs (a fresh nonce per save
 # with no risk of reuse). The 32-byte key is derived from `secret_key` via
 # SHA-256 (sha2, above).
-chacha20poly1305 = "0.10"
+chacha20poly1305 = "0.11"
 # base64url-encode the `nonce || ciphertext` blob so it survives as a cookie
 # value (cookies are ASCII; URL-safe alphabet avoids `+`/`/` quoting issues).
 base64 = "0.22"
