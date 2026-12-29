@@ -110,7 +110,7 @@ regex = "1"
 # pulls toml in transitively but doesn't re-export it; the direct dep
 # keeps the public API of `Settings` stable when figment internals
 # move.
-toml = "0.8"
+toml = "1.2"
 # A pasted `https://` link in a file/image column is parsed with the WHATWG
 # parser (host, port, IDNA) instead of a hand-rolled one. Already in the lock
 # through sqlx.

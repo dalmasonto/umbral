@@ -5149,7 +5149,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
- "toml 0.8.23",
+ "toml 1.2.3+spec-1.1.0",
  "umbral-core",
  "umbral-macros",
 ]
@@ -5317,7 +5317,7 @@ dependencies = [
  "syntect",
  "tempfile",
  "tokio",
- "toml 0.8.23",
+ "toml 1.2.3+spec-1.1.0",
  "tower",
  "tower-http",
  "tracing",
