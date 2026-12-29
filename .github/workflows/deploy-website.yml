@@ -110,7 +110,7 @@ jobs:
           file dist/umbral_website || true
 
       - name: Upload binary
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: umbral_website-binary
           path: dist/umbral_website
