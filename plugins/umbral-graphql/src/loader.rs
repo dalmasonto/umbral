@@ -170,13 +170,19 @@ pub struct Loaders {
 impl Loaders {
     pub fn new(unlocks: Arc<crate::privacy::PrivateUnlocks>) -> Self {
         Self {
-            rows: Arc::new(DataLoader::new(
-                RowLoader {
-                    unlocks: unlocks.clone(),
-                },
-                tokio::spawn,
-            )),
-            children: Arc::new(DataLoader::new(ChildLoader { unlocks }, tokio::spawn)),
+            rows: Arc::new(
+                DataLoader::new(
+                    RowLoader {
+                        unlocks: unlocks.clone(),
+                    },
+                    tokio::spawn,
+                )
+                .delay(std::time::Duration::ZERO),
+            ),
+            children: Arc::new(
+                DataLoader::new(ChildLoader { unlocks }, tokio::spawn)
+                    .delay(std::time::Duration::ZERO),
+            ),
         }
     }
 
@@ -258,9 +264,7 @@ impl Default for Loaders {
 }
 
 pub fn meta_for(table: &str) -> Option<ModelMeta> {
-    umbral::migrate::registered_models()
-        .into_iter()
-        .find(|m| m.table == table)
+    umbral::migrate::model_meta_for_table(table)
 }
 
 pub fn pk_name(meta: &ModelMeta) -> String {
@@ -356,18 +360,26 @@ async fn fetch_children_batch(
     Ok(rows.into_iter().map(Json::Object).collect())
 }
 
-/// `col IN (ids)` as an OR of typed equalities, skipping ids that cannot be that column's
-/// type at all.
+/// `col IN (ids)` using typed `sea_query::Value` binds (falling back to
+/// skipping ids that cannot coerce to the column's declared type). Compact
+/// `IN (...)` beats an `OR` chain on both SQLite and Postgres query planners.
 fn sea_or(meta: &ModelMeta, col: &str, ids: &[String]) -> Option<sea_query::Condition> {
-    let mut cond = sea_query::Condition::any();
-    let mut matched = false;
+    use sea_query::ExprTrait as _;
+    let col_meta = meta.fields.iter().find(|c| c.name == col)?;
+    let mut vals: Vec<sea_query::SimpleExpr> = Vec::with_capacity(ids.len());
     for id in ids {
-        if let Some(c) = umbral::orm::typed_eq_condition(meta, col, id) {
-            cond = cond.add(c);
-            matched = true;
+        let json_val = serde_json::Value::String(id.clone());
+        if let Ok(v) =
+            umbral::orm::write::json_to_sea_value(col_meta.ty, &json_val, false, col, None)
+        {
+            vals.push(sea_query::SimpleExpr::Value(v));
         }
     }
-    matched.then_some(cond)
+    if vals.is_empty() {
+        return None;
+    }
+    let expr = sea_query::Expr::col(sea_query::Alias::new(col)).is_in(vals);
+    Some(sea_query::Condition::all().add(expr))
 }
 
 /// A plain list read for a top-level `Query.posts(...)`, optionally restricted

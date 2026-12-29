@@ -1039,7 +1039,7 @@ pub(crate) fn projected_columns_from_selection<'a>(
         for col in &meta.fields {
             if col.fk_target.is_some() {
                 let base = col.name.strip_suffix("_id").unwrap_or(&col.name);
-                if name == base || name == format!("{base}_id") {
+                if name == base || name.strip_suffix("_id") == Some(base) {
                     push_unique(&col.name);
                 }
             }

@@ -5417,7 +5417,6 @@ fn validate_sr_chain(root_meta: &crate::migrate::ModelMeta, chain: &str) -> Opti
     if hops.is_empty() {
         return None;
     }
-    let registered = crate::migrate::registered_models();
     let mut targets: Vec<String> = Vec::with_capacity(hops.len());
     let mut current_table: String = root_meta.table.clone();
     let mut current_meta: Option<crate::migrate::ModelMeta> = None;
@@ -5426,10 +5425,7 @@ fn validate_sr_chain(root_meta: &crate::migrate::ModelMeta, chain: &str) -> Opti
             if current_table == root_meta.table && current_meta.is_none() {
                 root_meta
             } else {
-                current_meta = registered
-                    .iter()
-                    .find(|m| m.table == current_table)
-                    .cloned();
+                current_meta = crate::migrate::model_meta_for_table(&current_table);
                 current_meta.as_ref()?
             };
         let col = meta_ref.fields.iter().find(|c| &c.name == hop)?;
@@ -5483,13 +5479,14 @@ async fn hydrate_select_related_into(
         // so String / UUID / mixed-PK chains all hydrate without
         // the pre-fix `.as_i64()` silently dropping non-integer
         // links.
-        let registered = crate::migrate::registered_models();
-        let hop_target_pk: Vec<(String, SqlType)> = targets
+        let hop_metas: Vec<Option<crate::migrate::ModelMeta>> = targets
             .iter()
-            .filter_map(|t| {
-                registered
-                    .iter()
-                    .find(|m| &m.table == t)
+            .map(|t| crate::migrate::model_meta_for_table(t))
+            .collect();
+        let hop_target_pk: Vec<(String, SqlType)> = hop_metas
+            .iter()
+            .filter_map(|m| {
+                m.as_ref()
                     .and_then(|m| m.pk_column().map(|c| (c.name.clone(), c.ty)))
             })
             .collect();
@@ -5499,14 +5496,9 @@ async fn hydrate_select_related_into(
             // practice). Skip the chain rather than crash.
             continue;
         }
-        let hop_target_soft_delete: Vec<bool> = targets
+        let hop_target_soft_delete: Vec<bool> = hop_metas
             .iter()
-            .map(|t| {
-                registered
-                    .iter()
-                    .find(|m| &m.table == t)
-                    .is_some_and(|m| m.soft_delete)
-            })
+            .map(|m| m.as_ref().is_some_and(|m| m.soft_delete))
             .collect();
 
         // Phase 1: per-hop fetch, top-down. levels[i] holds the
