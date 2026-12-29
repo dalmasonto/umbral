@@ -69,13 +69,8 @@ pub fn recent_activity_feed() -> Widget {
                 .unwrap_or_default()
                 .into_iter()
                 .map(|p| {
-                    FeedItem::new(
-                        p.author,
-                        "listed",
-                        p.name,
-                        p.created_at.format("%b %-d").to_string(),
-                    )
-                    .object_link(format!("/plugins/{}", p.crate_name))
+                    FeedItem::new(p.author, "listed", p.name, p.created_at.to_rfc3339())
+                        .object_link(format!("/plugins/{}", p.crate_name))
                 })
                 .collect();
             WidgetPayload::Feed(FeedPayload::new(items).view_all_for::<pd::Plugin>())
