@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-cli-v0.0.13...umbral-cli-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(gaps8)* close #34,#36,#40,#48,#85,#120,#121,#131-#133,#135,#136; archive #31-#33,#35; add query fast path & bench report
+- *(storage)* prune-media removes the media_file rows of files that are gone
+- *(cli)* startproject lists the default dashboard widgets
+- *(orm,cli,storage)* close gaps8 Batch 1 (#5, #21, #22, #23, #26)
+- *(umbral-cli)* scaffold auth email template starters
+
+### Fixed
+
+- *(security)* gaps9 #13 (core half), #19, #36
+- *(security)* gaps9 #7,#8,#18,#20-#23,#37-#39 + #6 core half
+- *(cli)* reserve prune-tokens and resetforeignpasswords for startcommand
+- *(migrate)* a drop of a table the same run creates is not destructive
+- *(gaps7)* close batch 19 (#117-#129: macros, facade, cli, casing, testing)
+- *(gaps7)* close batch 18 (#92, #95, #102, #103, #104, #107, #109, #111, #116) + fix CLI AlreadyExists test
+- *(gaps7)* close batch 15 (#35, #38, #55, #62, #82, #96)
+- *(cli,core,tasks,testing,livereload,analytics)* close Batch 9 (gaps8 #3, gaps7 #46/#83/#86-#89)
+
+### Other
+
+- *(sqlx)* enable tls-rustls-aws-lc-rs, drop default any/macros/migrate; perf(orm): positional ordinal decode in DynQuerySet::fetch_as_json_bytes
+- *(workspace)* collapse nested ifs into let chains and use is_multiple_of (clippy at MSRV 1.94)
+- Merge main (3907e799) into chore/sqlx-0.9
+- rustfmt the default-widgets files
+- *(deps)* scaffold sqlx 0.9 and raise the MSRV to Rust 1.94
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+- *(orm,rest,graphql,middleware)* zero-DOM JSON streaming, sync middleware, GraphQL cache/projection, and PG ANY() (improvments #4, #5, #6, #7)
+
 ## [0.0.13](https://github.com/dalmasonto/umbral/compare/umbral-cli-v0.0.12...umbral-cli-v0.0.13) - 2026-09-24
 
 ### Added

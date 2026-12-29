@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-auth-v0.0.13...umbral-auth-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(auth)* opt-in magic-link login (gaps5 #14); close gaps5 #15,#53,#76,#101
+- *(gaps8)* close #34,#36,#40,#48,#85,#120,#121,#131-#133,#135,#136; archive #31-#33,#35; add query fast path & bench report
+- *(admin)* a model's singular and plural label come from one source (F2)
+- *(admin)* noedit is write-once; admin_create = false refuses creates
+- *(auth)* share the post-password-change revocation as one function
+- *(core,auth)* per-route timeouts and auth registration/token/password hardening (gaps6 #24, #25, #26, #30)
+- *(orm,cli,storage)* close gaps8 Batch 1 (#5, #21, #22, #23, #26)
+- *(umbral-auth)* boot warning when no mailer wired outside Dev/Test
+
+### Fixed
+
+- *(security)* gaps9 #14,#15,#17,#32,#33,#35
+- *(security)* gaps9 #1-#5,#16,#34 + #15 80-bit recovery codes
+- *(gaps8)* close #45, #46, #49, #70, #97, #109, #134; archive #52, #53, #81, #82, #83, #119
+- *(auth)* help text for a blank field says "Empty", not "NULL"
+- *(auth)* run the password policy in createsuperuser
+- *(sessions)* revoke a user's other sessions on password change with Redis
+- *(rest)* close framework tables by default via #[umbral(internal)]
+- *(auth)* mark token and challenge digests #[umbral(secret)]
+- *(plugins)* close gaps7 #130-#148 plugin LOWs and fix nested REST test boot race
+- *(gaps7)* close final 4 MEDIUMs in batch 17 (#32, #39, #40, #47)
+- *(auth,sessions,tasks,oauth,security,orm)* close gaps7 #2/#12/#22/#23/#26/#27 and gaps8 #9/#12/#13
+- *(security,orm,rls)* close gaps7 #1/#13/#21/#45 and gaps8 #4/#6/#7/#8/#10/#11/#14
+
+### Other
+
+- *(sqlx)* enable tls-rustls-aws-lc-rs, drop default any/macros/migrate; perf(orm): positional ordinal decode in DynQuerySet::fetch_as_json_bytes
+- *(workspace)* collapse nested ifs into let chains and use is_multiple_of (clippy at MSRV 1.94)
+- Merge main (3907e799) into chore/sqlx-0.9
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+- *(auth,db,rest)* request auth memo + user cache, batched RLS GUCs, and single-query/cursor REST pagination (improvments #1, #2, #3)
+- apply cargo fmt across touched crates
+- *(umbral-auth)* prove app template override wins over shipped email copy
+
 ## [0.0.13](https://github.com/dalmasonto/umbral/compare/umbral-auth-v0.0.12...umbral-auth-v0.0.13) - 2026-09-24
 
 ### Added

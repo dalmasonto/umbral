@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-sessions-v0.0.13...umbral-sessions-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(sessions)* SessionStore::active_count, how many sessions are live
+- *(core,auth)* per-route timeouts and auth registration/token/password hardening (gaps6 #24, #25, #26, #30)
+- *(sessions)* CachedDbStore -- signal-driven session cache
+
+### Fixed
+
+- *(security)* gaps9 #14,#15,#17,#32,#33,#35
+- *(security)* gaps9 #1-#5,#16,#34 + #15 80-bit recovery codes
+- *(sessions,cache,realtime)* bound the Redis connect so an unreachable server errors fast
+- *(sessions)* revoke a user's other sessions on password change with Redis
+- *(rest)* close framework tables by default via #[umbral(internal)]
+- *(plugins)* close gaps7 #130-#148 plugin LOWs and fix nested REST test boot race
+- *(gaps7)* close batch 16 (#41, #43, #78, #81, #176, #177)
+- *(core,email,rest,sessions,storage)* close Batch 8 MEDIUM gaps and add gaps7 #178
+- *(auth,sessions,tasks,oauth,security,orm)* close gaps7 #2/#12/#22/#23/#26/#27 and gaps8 #9/#12/#13
+
+### Other
+
+- *(sqlx)* enable tls-rustls-aws-lc-rs, drop default any/macros/migrate; perf(orm): positional ordinal decode in DynQuerySet::fetch_as_json_bytes
+- *(workspace)* collapse nested ifs into let chains and use is_multiple_of (clippy at MSRV 1.94)
+- Merge main (3907e799) into chore/sqlx-0.9
+- rustfmt the default-widgets files
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+- *(orm,rest,graphql,middleware)* zero-DOM JSON streaming, sync middleware, GraphQL cache/projection, and PG ANY() (improvments #4, #5, #6, #7)
+- *(ci)* clear workspace clippy warnings under -D warnings
+- apply cargo fmt across touched crates
+
 ## [0.0.13](https://github.com/dalmasonto/umbral/compare/umbral-sessions-v0.0.12...umbral-sessions-v0.0.13) - 2026-09-24
 
 ### Other

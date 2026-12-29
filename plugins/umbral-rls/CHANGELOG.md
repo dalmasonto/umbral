@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-rls-v0.0.13...umbral-rls-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(admin)* a table widget column says what it holds (ColumnKind), and TableColumn is non_exhaustive
+- *(plugin-contract)* a plugin states its own title
+- *(rls,admin)* close gaps7 #178 read-only RLS admin surface and fix CI test flakes
+
+### Fixed
+
+- *(security)* gaps9 #26,#40-#42 + #19 admin allow_server_columns
+- *(security)* gaps9 #6,#9-#12,#24,#25,#27-#31 + #13 API halves
+- *(rls,admin)* name a custom view where the single-page admin serves it
+- *(core)* explain a current-thread Postgres stall, never refuse work
+- *(core)* fail fast when block_on_ready meets current-thread Postgres
+- *(rls)* make the admin integration opt-in, and guard every plugin's defaults
+- *(plugins)* close gaps7 #149-#166 remaining plugin LOWs
+- *(gaps7)* close batch 14 (#53, #69, #70, #75, #108, #110, #115)
+- *(admin,cache,oauth,rls,security,core)* close Batch 6 MEDIUM gaps
+- *(security,orm,rls)* close gaps7 #1/#13/#21/#45 and gaps8 #4/#6/#7/#8/#10/#11/#14
+
+### Other
+
+- *(sqlx)* enable tls-rustls-aws-lc-rs, drop default any/macros/migrate; perf(orm): positional ordinal decode in DynQuerySet::fetch_as_json_bytes
+- *(workspace)* collapse nested ifs into let chains and use is_multiple_of (clippy at MSRV 1.94)
+- Merge main (3907e799) into chore/sqlx-0.9
+- Merge feat/plugin-title (a plugin states its own title, P2)
+- Merge main (1e897f37) into wip/codex-table-kind
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+- *(rls)* read the RLS page through the views API
+- Merge fix/rollout-0.0.14-tests (F2 narrowing and rustfmt) into fix/rc-0.0.14-security
+- *(orm,rls)* apply rustfmt to the array, text-type and RLS test code
+- Merge fix/rollout-0.0.14-tests into fix/rc-0.0.14-security
+- *(rls)* re-apply policies instead of a second App::build
+
 ## [0.0.12](https://github.com/dalmasonto/umbral/compare/umbral-rls-v0.0.11...umbral-rls-v0.0.12) - 2026-08-16
 
 ### Other

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-realtime-v0.0.13...umbral-realtime-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(orm,realtime,docs)* grouped conditional counts, to_identity fan-out, and doc/DTO cleanup (gaps6 #20, #21, #28, #29)
+- *(realtime,rest)* close gaps8 Batch 3 (#1, #2)
+
+### Fixed
+
+- *(sessions,cache,realtime)* bound the Redis connect so an unreachable server errors fast
+- *(plugins)* close gaps7 #130-#148 plugin LOWs and fix nested REST test boot race
+- *(core,graphql,macros,realtime)* close Batch 11 (gaps7 #54/#58/#59/#63/#65/#71/#94) and add gaps8 #26
+- *(rest,graphql,realtime,macros,storage)* close gaps7 #14-#20 and #25
+
+### Other
+
+- *(sqlx)* enable tls-rustls-aws-lc-rs, drop default any/macros/migrate; perf(orm): positional ordinal decode in DynQuerySet::fetch_as_json_bytes
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+- *(ci)* clear remaining Rust 1.100 clippy warnings across workspace
+
 ## [0.0.12](https://github.com/dalmasonto/umbral/compare/umbral-realtime-v0.0.11...umbral-realtime-v0.0.12) - 2026-08-16
 
 ### Other

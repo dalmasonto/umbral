@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-testing-v0.0.13...umbral-testing-v0.0.14) - 2026-12-29
+
+### Fixed
+
+- *(gaps7)* close batch 19 (#117-#129: macros, facade, cli, casing, testing)
+- *(core,tenants,testing,repo)* close Batch 10 (gaps7 #44/#84/#85/#90/#93/#97/#98)
+- *(cli,core,tasks,testing,livereload,analytics)* close Batch 9 (gaps8 #3, gaps7 #46/#83/#86-#89)
+- *(core,admin,testing,ci)* close final gaps7 HIGHs (#3, #9, #10, #28, #29)
+
+### Other
+
+- *(workspace)* satisfy sqlx 0.9's SqlSafeStr in the test suites
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+- *(ci)* clear remaining Rust 1.100 clippy warnings across workspace
+
 ## [0.0.12](https://github.com/dalmasonto/umbral/compare/umbral-testing-v0.0.11...umbral-testing-v0.0.12) - 2026-08-16
 
 ### Other

@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-storage-v0.0.13...umbral-storage-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(storage)* prune-media removes the media_file rows of files that are gone
+- *(admin)* Media files is named by its filename and shown read-only (MF2, MF3)
+- *(orm)* a file field reads a value written before the rule and reports it invalid ([#1719](https://github.com/dalmasonto/umbral/pull/1719))
+- *(storage)* code that treats a file value as a key skips a link
+- *(admin)* noedit is write-once; admin_create = false refuses creates
+- *(orm,realtime,docs)* grouped conditional counts, to_identity fan-out, and doc/DTO cleanup (gaps6 #20, #21, #28, #29)
+- *(orm,cli,storage)* close gaps8 Batch 1 (#5, #21, #22, #23, #26)
+- *(rls,admin)* close gaps7 #178 read-only RLS admin surface and fix CI test flakes
+
+### Fixed
+
+- *(security)* gaps9 #7,#8,#18,#20-#23,#37-#39 + #6 core half
+- *(storage)* a file deleted with its record leaves no media_file row, as a removed one does (MF1, gaps8 #128)
+- *(orm)* a URL-shaped value that is no valid link has no URL, and a key never starts or ends with whitespace (F2, F3)
+- *(storage)* every backend refuses a key that leaves its root or prefix
+- *(storage)* FsStorage never reads, stats, deletes or writes outside its root
+- *(rest)* close framework tables by default via #[umbral(internal)]
+- *(plugins)* close gaps7 #130-#148 plugin LOWs and fix nested REST test boot race
+- *(core,email,rest,sessions,storage)* close Batch 8 MEDIUM gaps and add gaps7 #178
+- *(core,admin,storage)* close gaps7 #4-#8, #11, and #24
+- *(rest,graphql,realtime,macros,storage)* close gaps7 #14-#20 and #25
+- *(security,orm,rls)* close gaps7 #1/#13/#21/#45 and gaps8 #4/#6/#7/#8/#10/#11/#14
+
+### Other
+
+- *(sqlx)* enable tls-rustls-aws-lc-rs, drop default any/macros/migrate; perf(orm): positional ordinal decode in DynQuerySet::fetch_as_json_bytes
+- *(workspace)* collapse nested ifs into let chains and use is_multiple_of (clippy at MSRV 1.94)
+- Merge main (3907e799) into chore/sqlx-0.9
+- *(storage)* moving the name flag to filename writes no migration for an upgrading app (MF2)
+- *(storage)* the ledger row follows the blob when a delete is refused or the file is gone (MF1)
+- Merge main (de9ab8cb) into feat/admin-api
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+
 ## [0.0.13](https://github.com/dalmasonto/umbral/compare/umbral-storage-v0.0.12...umbral-storage-v0.0.13) - 2026-09-24
 
 ### Added

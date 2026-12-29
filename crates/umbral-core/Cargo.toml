@@ -19,7 +19,7 @@ rust-version.workspace = true
 # Lift the cap once upstream `inventory` (or rustc) agrees on `qnx`.
 inventory = ">=0.3, <0.3.26"
 # Shared casing helpers (to_snake_case, pascal_case variants).
-umbral-casing = { path = "../umbral-casing", version = "0.0.13" }
+umbral-casing = { path = "../umbral-casing", version = "0.0.14" }
 axum = "0.8"
 # tower is the Service/Layer trait core that axum builds on. We need
 # it as a regular (not dev) dep because the trailing-slash redirect

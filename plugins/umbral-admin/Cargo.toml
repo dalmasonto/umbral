@@ -12,25 +12,25 @@ authors.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-umbral = { path = "../../crates/umbral", version = "0.0.13" }
+umbral = { path = "../../crates/umbral", version = "0.0.14" }
 # axum is needed for State + Query extractors used by the new AdminConfig
 # routing surface. umbral's web re-exports don't include State.
 axum = "0.8"
 # Required for the auth gate. The admin uses umbral-auth's
 # `authenticate` helper to verify credentials on `POST /api/login`.
-umbral-auth = { path = "../umbral-auth", version = "0.0.13" }
+umbral-auth = { path = "../umbral-auth", version = "0.0.14" }
 # Feature #75: per-model permission checks. The admin calls
 # `umbral_permissions::has_perm_for_superuser` at the top of every
 # CRUD handler. When PermissionsPlugin is NOT installed, all checks
 # short-circuit to allow (preserves pre-#75 staff-only gating).
-umbral-permissions = { path = "../umbral-permissions", version = "0.0.13" }
+umbral-permissions = { path = "../umbral-permissions", version = "0.0.14" }
 # Session management: create_session, login, logout, current_user.
 # Used by the JSON login and logout endpoints.
-umbral-sessions = { path = "../umbral-sessions", version = "0.0.13" }
+umbral-sessions = { path = "../umbral-sessions", version = "0.0.14" }
 # CSRF token generation and the cookie name. The Data API sends the token to the client and
 # verifies the `X-CSRF-Token` header on every mutation (`src/api/csrf.rs`). We reuse
 # umbral-security's generate_token() rather than rolling our own.
-umbral-security = { path = "../umbral-security", version = "0.0.13" }
+umbral-security = { path = "../umbral-security", version = "0.0.14" }
 # Query-string decoding (`serde_urlencoded`) and JSON bodies for the Data API.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

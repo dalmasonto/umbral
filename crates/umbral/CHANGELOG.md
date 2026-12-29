@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-v0.0.13...umbral-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(gaps8)* close #34,#36,#40,#48,#85,#120,#121,#131-#133,#135,#136; archive #31-#33,#35; add query fast path & bench report
+- *(typegen)* expose the type each interface line writes, field by field
+- *(admin)* search the audit log by actor, model or record
+- *(plugin-contract)* a plugin states its own title
+- *(orm)* refuse an update that changes a noedit column ([#104](https://github.com/dalmasonto/umbral/pull/104))
+- *(admin)* deprecate the six template-dashboard builders
+- *(core)* publish plugin_info() so a built app can describe its plugins
+- *(orm)* add typed_timestamp_window for half-open timestamptz ranges
+- *(core)* add DbPool stats, server_version and installed_extensions
+- *(core)* add typescript_resolving to emit one model against the registry
+- *(realtime,rest)* close gaps8 Batch 3 (#1, #2)
+- *(orm)* close gaps8 Batch 2 (#16, #18, #19, #20)
+- *(orm,cli,storage)* close gaps8 Batch 1 (#5, #21, #22, #23, #26)
+
+### Fixed
+
+- *(storage)* every backend refuses a key that leaves its root or prefix
+- *(core)* explain a current-thread Postgres stall, never refuse work
+- *(core)* fail fast when block_on_ready meets current-thread Postgres
+- *(rls)* make the admin integration opt-in, and guard every plugin's defaults
+- *(sessions,cache,realtime)* bound the Redis connect so an unreachable server errors fast
+- *(rest)* close framework tables by default via #[umbral(internal)]
+- *(orm,migrate,rest)* typed temporal/uuid filters, FK migration order, max_length, cleaners on update_values, update_values_and_emit (gaps6 #22,#23,#27,#31,#32)
+- *(gaps7)* close batch 19 (#117-#129: macros, facade, cli, casing, testing)
+- *(gaps7)* close batch 14 (#53, #69, #70, #75, #108, #110, #115)
+- *(orm)* decode prefetch hydration through column metadata
+
+### Other
+
+- *(sqlx)* enable tls-rustls-aws-lc-rs, drop default any/macros/migrate; perf(orm): positional ordinal decode in DynQuerySet::fetch_as_json_bytes
+- Merge main (3907e799) into chore/sqlx-0.9
+- Merge commit '22ebfb72e8166abb8f31cdd4720c485cf3eb452c' into feat/plugin-title
+- Merge commit '4e0d10f983befd188d6fb187798036a1135e261b' into feat/plugin-title
+- Merge branch 'feat/admin-flip' into feat/plugin-title
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+- Merge main (0d717625) into feat/admin-api-system
+- Merge fix/rollout-0.0.14-tests (F2 narrowing and rustfmt) into fix/rc-0.0.14-security
+- Merge fix/rollout-0.0.14-tests into fix/rc-0.0.14-security
+- *(orm,rest,graphql,middleware)* zero-DOM JSON streaming, sync middleware, GraphQL cache/projection, and PG ANY() (improvments #4, #5, #6, #7)
+- *(auth,db,rest)* request auth memo + user cache, batched RLS GUCs, and single-query/cursor REST pagination (improvments #1, #2, #3)
+- *(orm)* bring typed-prefetch diagnostic benchmark helpers onto main
+- *(orm)* re-land the typed prefetch
+- typed prefetch (measured slower in the ORM wall)
+- *(orm)* typed prefetch decodes related rows via FromRow
+
 ## [0.0.13](https://github.com/dalmasonto/umbral/compare/umbral-v0.0.12...umbral-v0.0.13) - 2026-09-24
 
 ### Added

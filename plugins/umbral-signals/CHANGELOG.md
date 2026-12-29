@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-signals-v0.0.13...umbral-signals-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(orm,realtime,docs)* grouped conditional counts, to_identity fan-out, and doc/DTO cleanup (gaps6 #20, #21, #28, #29)
+
+### Fixed
+
+- *(plugins)* close gaps7 #149-#166 remaining plugin LOWs
+
+### Other
+
+- *(sqlx)* enable tls-rustls-aws-lc-rs, drop default any/macros/migrate; perf(orm): positional ordinal decode in DynQuerySet::fetch_as_json_bytes
+- *(workspace)* satisfy sqlx 0.9's SqlSafeStr in the test suites
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+
 ## [0.0.13](https://github.com/dalmasonto/umbral/compare/umbral-signals-v0.0.12...umbral-signals-v0.0.13) - 2026-09-24
 
 ### Added

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-email-v0.0.13...umbral-email-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(auth)* opt-in magic-link login (gaps5 #14); close gaps5 #15,#53,#76,#101
+- *(umbral-auth)* boot warning when no mailer wired outside Dev/Test
+
+### Fixed
+
+- *(plugins)* close gaps7 #149-#166 remaining plugin LOWs
+- *(core,email,rest,sessions,storage)* close Batch 8 MEDIUM gaps and add gaps7 #178
+- *(core,email,graphql,rest,tasks)* close Batch 7 MEDIUM gaps (#42/#48/#49/#56/#60/#64/#73/#80)
+
 ## [0.0.13](https://github.com/dalmasonto/umbral/compare/umbral-email-v0.0.12...umbral-email-v0.0.13) - 2026-09-24
 
 ### Added

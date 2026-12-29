@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-playground-v0.0.13...umbral-playground-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(plugin-contract)* a plugin states its own title
+
+### Fixed
+
+- *(plugins)* close gaps7 #149-#166 remaining plugin LOWs
+
 ## [0.0.13](https://github.com/dalmasonto/umbral/compare/umbral-playground-v0.0.12...umbral-playground-v0.0.13) - 2026-09-24
 
 ### Other

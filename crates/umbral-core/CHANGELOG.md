@@ -7,6 +7,167 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/dalmasonto/umbral/compare/umbral-core-v0.0.13...umbral-core-v0.0.14) - 2026-12-29
+
+### Added
+
+- *(gaps8)* close #34,#36,#40,#48,#85,#120,#121,#131-#133,#135,#136; archive #31-#33,#35; add query fast path & bench report
+- *(core)* PluginCommandInfo is non_exhaustive, built with new(name, about)
+- *(core)* PluginInfo is non_exhaustive, built with new() and chainable setters
+- *(typegen)* expose the type each interface line writes, field by field
+- *(migrate)* render a CREATE TABLE in parts, one column definition at a time
+- *(admin)* search the audit log by actor, model or record
+- *(orm)* a file field reads a value written before the rule and reports it invalid ([#1719](https://github.com/dalmasonto/umbral/pull/1719))
+- *(orm)* FileField::looks_like_link and link_problem for code that gets a bare string
+- *(storage)* code that treats a file value as a key skips a link
+- *(orm)* a no-link file column refuses a link, and every link is checked on write
+- *(orm)* #[umbral(nolink)] marks a file or image field that takes an upload only
+- *(orm)* a file or image field can hold an https link
+- *(plugin-contract)* a plugin states its own title
+- *(orm)* refuse an update that changes a noedit column ([#104](https://github.com/dalmasonto/umbral/pull/104))
+- *(admin)* noedit is write-once; admin_create = false refuses creates
+- *(admin)* name plugins and unlabelled models in words, and default the icon to a table
+- *(orm)* add DynQuerySet::filter_is_null
+- *(core)* publish plugin_info() so a built app can describe its plugins
+- *(orm)* add typed_timestamp_window for half-open timestamptz ranges
+- *(core)* add DbPool stats, server_version and installed_extensions
+- *(core)* add typescript_resolving to emit one model against the registry
+- *(orm,realtime,docs)* grouped conditional counts, to_identity fan-out, and doc/DTO cleanup (gaps6 #20, #21, #28, #29)
+- *(core,auth)* per-route timeouts and auth registration/token/password hardening (gaps6 #24, #25, #26, #30)
+- *(admin,logs)* bundle local vendor assets, semantic badges, user avatars, and logs widgets (gaps8 #15, #27-#29)
+- *(realtime,rest)* close gaps8 Batch 3 (#1, #2)
+- *(orm)* close gaps8 Batch 2 (#16, #18, #19, #20)
+- *(orm,cli,storage)* close gaps8 Batch 1 (#5, #21, #22, #23, #26)
+- *(orm,rest)* support 1:1 nested objects and verify 5-level graph creation
+- *(orm,rest)* add natural-key get-or-create for nested and bulk writes (gaps8 #24)
+- *(sessions)* CachedDbStore -- signal-driven session cache
+- *(db)* make UMBRAL_DB_LOG_STATEMENTS a real knob on both backends
+
+### Fixed
+
+- *(security)* gaps9 #13 (core half), #19, #36
+- *(security)* gaps9 #7,#8,#18,#20-#23,#37-#39 + #6 core half
+- *(gaps8)* close #45, #46, #49, #70, #97, #109, #134; archive #52, #53, #81, #82, #83, #119
+- *(migrate)* keep SQLite's bigint declaration under sea-query 1.0, pin the parenthesised default
+- *(orm)* the file-value rules run where a value is written, and reads never judge it (gaps8 #116)
+- *(orm)* media_url resolves a stored value through FileField::url, and url() judges a value the way a browser reads it (N1, N2)
+- *(orm)* a URL-shaped value that is no valid link has no URL, and a key never starts or ends with whitespace (F2, F3)
+- *(orm)* a form update judges a link for a no-link column like a JSON update (F1)
+- *(orm)* a number sent as text meets the min and max check
+- *(orm)* form writes run the same pre-write checks as JSON writes
+- *(storage)* every backend refuses a key that leaves its root or prefix
+- *(transfer)* quote the identifiers in reset_sequence ([#105](https://github.com/dalmasonto/umbral/pull/105))
+- *(orm)* a refused link says why in the words the admin's form uses
+- *(db)* let pool connection recycling be turned off
+- *(core)* clamp the pool's idle count so a wrapped counter reads 0
+- *(migrate)* a drop of a table the same run creates is not destructive
+- *(orm)* cast xml, ltree and bit columns in typed relation reads
+- *(orm)* refuse an audited write whose before-image cannot be read
+- *(orm)* record an audit row on every dynamic and typed write path
+- *(orm)* write xml, ltree and bit varying values through the ORM on Postgres
+- *(orm)* read stored xml, ltree and bit varying values through every dynamic path
+- *(core)* explain a current-thread Postgres stall, never refuse work
+- *(orm)* read xml, ltree and bit varying columns through typed selects
+- *(orm)* bind array operators as one native array parameter
+- *(core)* fail fast when block_on_ready meets current-thread Postgres
+- *(workspace)* cap inventory below 0.3.26 (qnx unexpected_cfgs leak)
+- *(rls)* make the admin integration opt-in, and guard every plugin's defaults
+- *(sessions,cache,realtime)* bound the Redis connect so an unreachable server errors fast
+- *(orm)* keep secret column values out of umbral_audit, on every write path
+- *(rest)* close framework tables by default via #[umbral(internal)]
+- *(orm,migrate,rest)* typed temporal/uuid filters, FK migration order, max_length, cleaners on update_values, update_values_and_emit (gaps6 #22,#23,#27,#31,#32)
+- *(plugins)* close gaps7 #149-#166 remaining plugin LOWs
+- *(plugins)* close gaps7 #130-#148 plugin LOWs and fix nested REST test boot race
+- *(gaps7)* close batch 19 (#117-#129: macros, facade, cli, casing, testing)
+- *(gaps7)* close batch 18 (#92, #95, #102, #103, #104, #107, #109, #111, #116) + fix CLI AlreadyExists test
+- *(gaps7)* close final 4 MEDIUMs in batch 17 (#32, #39, #40, #47)
+- *(gaps7)* close batch 16 (#41, #43, #78, #81, #176, #177)
+- *(gaps7)* close batch 15 (#35, #38, #55, #62, #82, #96)
+- *(gaps7)* close batch 14 (#53, #69, #70, #75, #108, #110, #115)
+- *(core)* close Batch 13 (gaps7 #50/#101/#105/#106/#112-#114)
+- *(macros,casing,core)* close Batch 12 (gaps7 #34/#51/#52/#66/#91/#99/#100)
+- *(core,graphql,macros,realtime)* close Batch 11 (gaps7 #54/#58/#59/#63/#65/#71/#94) and add gaps8 #26
+- *(core,tenants,testing,repo)* close Batch 10 (gaps7 #44/#84/#85/#90/#93/#97/#98)
+- *(cli,core,tasks,testing,livereload,analytics)* close Batch 9 (gaps8 #3, gaps7 #46/#83/#86-#89)
+- *(core,email,rest,sessions,storage)* close Batch 8 MEDIUM gaps and add gaps7 #178
+- *(core,email,graphql,rest,tasks)* close Batch 7 MEDIUM gaps (#42/#48/#49/#56/#60/#64/#73/#80)
+- *(admin,cache,oauth,rls,security,core)* close Batch 6 MEDIUM gaps
+- *(core,admin,testing,ci)* close final gaps7 HIGHs (#3, #9, #10, #28, #29)
+- *(core,admin,storage)* close gaps7 #4-#8, #11, and #24
+- *(auth,sessions,tasks,oauth,security,orm)* close gaps7 #2/#12/#22/#23/#26/#27 and gaps8 #9/#12/#13
+- *(security,orm,rls)* close gaps7 #1/#13/#21/#45 and gaps8 #4/#6/#7/#8/#10/#11/#14
+- *(orm)* fetch typed prefetch rows without the slow QueryAs path
+- *(orm)* fetch_annotated composes with select_related
+- *(orm)* decode prefetch hydration through column metadata
+- *(migrate)* carry only the index groups an alter can actually build
+- *(migrate)* refuse an index group naming a column the table lacks
+
+### Other
+
+- *(graphql,orm)* DataLoader zero delay, O(1) model_meta_for_table, typed IN binds
+- remove dead prefetch_row_to_json and apply_overrides_with_meta wrappers
+- *(sqlx)* enable tls-rustls-aws-lc-rs, drop default any/macros/migrate; perf(orm): positional ordinal decode in DynQuerySet::fetch_as_json_bytes
+- *(orm,db)* JoinPlan zero-copy meta, cached default RouteContext, exists SELECT 1, select_related indexed decode, SQLite PRAGMAs
+- *(orm)* emit positional row decoding in #[derive(Model)] (1.96x faster 500-row scan, 1.73x faster than raw FromRow)
+- *(workspace)* collapse nested ifs into let chains and use is_multiple_of (clippy at MSRV 1.94)
+- *(orm)* satisfy sqlx 0.9's SqlSafeStr in the postgis_field test
+- *(orm)* write the PostGIS sqlx codec ourselves, drop geozero's sqlx feature
+- *(orm)* pin the Postgres codec of the PostGIS Geometry type
+- *(core)* point the serial-or-IDENTITY comment at gaps8 #117, not #104
+- *(db)* drop the wrapped-counter branch of settled_idle now that sqlx 0.9.1 is in (gaps8 #94)
+- *(workspace)* satisfy sqlx 0.9's SqlSafeStr in the tests main added
+- Merge main (3907e799) into chore/sqlx-0.9
+- Merge main (4910030a) into feat/file-field-write-boundary
+- *(orm)* skip the normalising copy for a value with no colon, and document media_url's link rule (Atlas's nits on N1/N2)
+- rustfmt the review-fix tests and drop a needless Option::as_deref_mut
+- Merge main (b2f2d899) into feat/admin-api
+- *(#116)* FileField reads any stored string; the file-value rules run where a value is written
+- Merge main (adc654f1) into feat/admin-api
+- Merge main (9e6a9dce) into feat/admin-api
+- Merge commit '22ebfb72e8166abb8f31cdd4720c485cf3eb452c' into feat/plugin-title
+- Merge commit '4e0d10f983befd188d6fb187798036a1135e261b' into feat/plugin-title
+- Merge main (4e0d10f9) into feat/admin-api
+- Merge branch 'feat/schema-v2' into feat/schema-v2-ui
+- Merge main (de9ab8cb) into feat/admin-api
+- Merge commit '0bb4c97b' into feat/plugin-title
+- *(deps)* scaffold sqlx 0.9 and raise the MSRV to Rust 1.94
+- Merge main (d1c37191) into wip/codex-file-links-main2
+- *(transfer)* pin reset_sequence for awkward table names ([#105](https://github.com/dalmasonto/umbral/pull/105)), RED
+- *(core)* rewrap the plugin_info test's doc comment
+- Merge branch 'feat/admin-flip' into feat/plugin-title
+- Merge main (f30083a3) into wip/codex-file-links-merged
+- *(orm)* an ignored test waits for gaps8 #116 (FileField's Deserialize runs the write rules)
+- Merge main (b5a062da) into fix/rc-0.0.14-security
+- *(workspace)* satisfy sqlx 0.9's SqlSafeStr in the test suites
+- *(deps)* upgrade to sqlx 0.9.1 and sea-query 1.0.2 (library crates)
+- Merge main (e856bccf) into feat/admin-api
+- Merge fix/rc-0.0.14-security@7720fc47 (E1/#91 write-once noedit + admin_create, E5 legacy redirects unmounted, E6 deprecations, #103 pool recycling off)
+- Merge main (db60dff1) into feat/admin-api
+- *(core)* pin the Model trait's default icon, which no test saw
+- Merge main (e534cd7f) into feat/admin-api
+- *(orm)* prove deep-chain leaf selects cast xml/ltree/bit ([#45](https://github.com/dalmasonto/umbral/pull/45))
+- Merge branch 'main' into fix/rc-0.0.14-security
+- *(migrate)* pin the widget-only and choice-label-only cases of diff
+- Merge feat/admin-api-system@5506855f (admin Data API, system/audit/schema endpoints, contract fixtures)
+- Merge main (0d717625) into feat/admin-api-system
+- Merge fix/rollout-0.0.14-tests (F2 narrowing and rustfmt) into fix/rc-0.0.14-security
+- *(orm,rls)* apply rustfmt to the array, text-type and RLS test code
+- Merge fix/rollout-0.0.14-tests into fix/rc-0.0.14-security
+- *(orm)* drop an unused import from the audit secret-column test
+- *(orm,rest,graphql,middleware)* zero-DOM JSON streaming, sync middleware, GraphQL cache/projection, and PG ANY() (improvments #4, #5, #6, #7)
+- *(auth,db,rest)* request auth memo + user cache, batched RLS GUCs, and single-query/cursor REST pagination (improvments #1, #2, #3)
+- *(deps)* patch RustSec advisories and make cargo-audit green
+- *(ci)* clear remaining Rust 1.100 clippy warnings across workspace
+- *(ci)* fix clippy for_kv_map and question_mark lints (Rust 1.100)
+- apply cargo fmt across touched crates
+- *(orm)* bring typed-prefetch diagnostic benchmark helpers onto main
+- *(orm)* cache typed-prefetch metadata, add escape switch
+- *(orm)* re-land the typed prefetch
+- typed prefetch (measured slower in the ORM wall)
+- *(orm)* typed prefetch decodes related rows via FromRow
+- *(orm)* borrow cached metadata in prefetch and FK hints
+- *(db)* rustfmt connect_postgres
+
 ## [0.0.13](https://github.com/dalmasonto/umbral/compare/umbral-core-v0.0.12...umbral-core-v0.0.13) - 2026-09-24
 
 ### Added
