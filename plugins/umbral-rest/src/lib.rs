@@ -2018,7 +2018,8 @@ impl RestPlugin {
         // columns from included/expanded related objects (`depth > 0`) so
         // traversing a relation can never bypass column-level privacy.
         if let Some(meta) = meta_opt {
-            let unlocked = if depth > 0 {
+            let has_private = depth > 0 && meta.fields.iter().any(|c| c.private);
+            let unlocked = if has_private {
                 self.unlocked_private(table, identity)
             } else {
                 Vec::new()
@@ -2038,15 +2039,17 @@ impl RestPlugin {
         // which fields are hidden. `self.hidden` carries both the
         // plugin-level hides and the resource-level ones (merged in at
         // `RestPlugin::resource`), so iterating its keys covers both.
-        let to_remove: Vec<String> = self
-            .hidden
-            .iter()
-            .filter(|(t, _)| t == table)
-            .map(|(_, f)| f.clone())
-            .filter(|f| self.is_field_hidden(table, f))
-            .collect();
-        for f in to_remove {
-            row.remove(&f);
+        if !self.hidden.is_empty() && self.hidden.iter().any(|(t, _)| t == table) {
+            let to_remove: Vec<String> = self
+                .hidden
+                .iter()
+                .filter(|(t, _)| t == table)
+                .map(|(_, f)| f.clone())
+                .filter(|f| self.is_field_hidden(table, f))
+                .collect();
+            for f in to_remove {
+                row.remove(&f);
+            }
         }
         for (t, f, func) in &self.transforms {
             if t == table
@@ -2239,6 +2242,9 @@ impl RestPlugin {
     /// result is handed to `DynQuerySet::allow_private`, so an approved column is SELECTed and
     /// a denied one never leaves the database.
     pub(crate) fn unlocked_private(&self, table: &str, identity: Option<&Identity>) -> Vec<String> {
+        if self.private_unlocks.is_empty() {
+            return Vec::new();
+        }
         self.private_unlocks
             .iter()
             .filter(|(t, _, check)| t == table && check(identity))
@@ -2252,6 +2258,9 @@ impl RestPlugin {
     /// an approved column is SELECTed + decrypted and a denied one is never
     /// fetched.
     pub(crate) fn revealed_cols(&self, table: &str, identity: Option<&Identity>) -> Vec<String> {
+        if self.reveal_unlocks.is_empty() {
+            return Vec::new();
+        }
         self.reveal_unlocks
             .iter()
             .filter(|(t, _, check)| t == table && check(identity))
