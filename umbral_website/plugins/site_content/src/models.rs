@@ -6,9 +6,8 @@ use umbral::prelude::*;
 use umbral_auth::AuthUser;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
 #[choices(rename_all = "lowercase")]
-#[serde(rename_all = "lowercase")]
 pub enum PublishStatus {
     Draft,
     Published,
@@ -16,9 +15,8 @@ pub enum PublishStatus {
     Archived,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum BlogPostKind {
     Release,
     Tutorial,
@@ -28,9 +26,8 @@ pub enum BlogPostKind {
     Community,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum PageTemplate {
     Default,
     FullWidth,
@@ -38,9 +35,8 @@ pub enum PageTemplate {
     DocsIndex,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices, Default)]
 #[choices(rename_all = "lowercase")]
-#[serde(rename_all = "lowercase")]
 pub enum ContactStatus {
     #[default]
     New,
@@ -50,9 +46,8 @@ pub enum ContactStatus {
     Spam,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
 #[choices(rename_all = "lowercase")]
-#[serde(rename_all = "lowercase")]
 pub enum NavigationPlacement {
     Header,
     Footer,
@@ -345,9 +340,8 @@ impl Default for ContactMessage {
 
 /// Whether a [`ChangelogEntry`] is shipped or still planned. Drives the
 /// status pill (and lets the page split shipped vs. roadmap).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices, Default)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum ChangelogKind {
     #[default]
     Released,

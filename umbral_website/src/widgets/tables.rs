@@ -25,18 +25,9 @@ pub fn recent_plugins_table() -> Widget {
         filters: Vec::new(),
         data: WidgetDataFn::new(|_user| async move {
             let columns = vec![
-                TableColumn {
-                    key: "name".to_string(),
-                    label: "Plugin".to_string(),
-                },
-                TableColumn {
-                    key: "status".to_string(),
-                    label: "Status".to_string(),
-                },
-                TableColumn {
-                    key: "maturity".to_string(),
-                    label: "Maturity".to_string(),
-                },
+                TableColumn::new("name", "Plugin"),
+                TableColumn::new("status", "Status"),
+                TableColumn::new("maturity", "Maturity"),
             ];
             let rows: Vec<serde_json::Value> = pd::Plugin::objects()
                 .order_by(plugin::CREATED_AT.desc())
@@ -77,12 +68,14 @@ pub fn recent_activity_feed() -> Widget {
                 .await
                 .unwrap_or_default()
                 .into_iter()
-                .map(|p| FeedItem {
-                    actor: p.author,
-                    verb: "listed".to_string(),
-                    object: p.name,
-                    object_link: Some(format!("/plugins/{}", p.crate_name)),
-                    at: p.created_at.format("%b %-d").to_string(),
+                .map(|p| {
+                    FeedItem::new(
+                        p.author,
+                        "listed",
+                        p.name,
+                        p.created_at.format("%b %-d").to_string(),
+                    )
+                    .object_link(format!("/plugins/{}", p.crate_name))
                 })
                 .collect();
             WidgetPayload::Feed(FeedPayload::new(items).view_all_for::<pd::Plugin>())

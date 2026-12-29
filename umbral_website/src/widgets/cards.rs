@@ -161,12 +161,11 @@ pub fn shipped_kpi() -> Widget {
                 .await
                 .unwrap_or(0);
             let trail = daily_plugins_trail(14).await;
-            WidgetPayload::Kpi(KpiPayload {
-                value: umbral_admin::humanize_number(shipped as f64),
-                unit: Some("shipped".to_string()),
-                delta: None,
-                sparkline: Some(trail),
-            })
+            WidgetPayload::Kpi(
+                KpiPayload::new(umbral_admin::humanize_number(shipped as f64))
+                    .unit("shipped")
+                    .sparkline(trail),
+            )
         }),
     }
 }

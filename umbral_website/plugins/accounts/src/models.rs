@@ -9,9 +9,8 @@ use serde::{Deserialize, Serialize};
 use umbral::prelude::*;
 use umbral_auth::AuthUser;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum GitHubAccountStatus {
     Pending,
     Connected,
@@ -20,9 +19,8 @@ pub enum GitHubAccountStatus {
     Revoked,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum TrustGateKind {
     DeveloperReview,
     PluginSubmission,
@@ -30,9 +28,8 @@ pub enum TrustGateKind {
     ShowcaseSubmission,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum TrustGateStatus {
     Deferred,
     Pending,

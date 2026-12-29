@@ -35,31 +35,31 @@ members = ["plugins/*"]
 # these versions. See README.md -> "Why crates.io deps".
 
 # ----- Framework core (always required) ------------------------------------
-umbral = "0.0.11"
-umbral-cli = "0.0.11"
+umbral = "0.0.14"
+umbral-cli = "0.0.14"
 
 # ----- Active by default ---------------------------------------------------
 # What `src/main.rs` wires in. Comment any of these out only if you also remove
 # the matching `.plugin(...)` line.
-umbral-auth = "0.0.11"
-umbral-sessions = "0.0.11"
-umbral-admin = "0.0.11"
-umbral-rest = "0.0.11"
-umbral-openapi = "0.0.11"
-umbral-security = "0.0.11"
-umbral-storage = "0.0.11"  # Unified storage: static-file serving + uploaded-file storage (local FS + S3).
-umbral-playground = "0.0.11"  # Interactive API playground UI (think mini-Postman) at /playground/.
-umbral-oauth = "0.0.11"  # OAuth / social login (Google, GitHub) + account connection.
-umbral-realtime = "0.0.11"  # SSE + WebSocket real-time push (live note feed).
-umbral-livereload = "0.0.11"  # Dev-only browser live-reload (SSE push + file watcher). Opt-in, inert outside Dev.
+umbral-auth = "0.0.14"
+umbral-sessions = "0.0.14"
+umbral-admin = "0.0.14"
+umbral-rest = "0.0.14"
+umbral-openapi = "0.0.14"
+umbral-security = "0.0.14"
+umbral-storage = "0.0.14"  # Unified storage: static-file serving + uploaded-file storage (local FS + S3).
+umbral-playground = "0.0.14"  # Interactive API playground UI (think mini-Postman) at /playground/.
+umbral-oauth = "0.0.14"  # OAuth / social login (Google, GitHub) + account connection.
+umbral-realtime = "0.0.14"  # SSE + WebSocket real-time push (live note feed).
+umbral-livereload = "0.0.14"  # Dev-only browser live-reload (SSE push + file watcher). Opt-in, inert outside Dev.
 
 # ----- Available built-ins (uncomment + register in main.rs to enable) -----
-# umbral-tasks = "0.0.11"  # DB-backed background task queue (Celery-equivalent).
-# umbral-permissions = "0.0.11"  # ContentType + Group + Permission model.
-# umbral-rls = "0.0.11"  # Postgres row-level security policy registration.
-umbral-cache = "0.0.11"  # In-memory/SQLite/Redis cache + cache_page middleware.
-# umbral-email = "0.0.11"  # SMTP + MIME email composer + sender.
-# umbral-signals = "0.0.11"  # Pre/post save/delete signal dispatch.
+# umbral-tasks = "0.0.14"  # DB-backed background task queue (Celery-equivalent).
+# umbral-permissions = "0.0.14"  # ContentType + Group + Permission model.
+# umbral-rls = "0.0.14"  # Postgres row-level security policy registration.
+umbral-cache = "0.0.14"  # In-memory/SQLite/Redis cache + cache_page middleware.
+# umbral-email = "0.0.14"  # SMTP + MIME email composer + sender.
+# umbral-signals = "0.0.14"  # Pre/post save/delete signal dispatch.
 
 # ----- Third-party + framework runtime deps --------------------------------
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
@@ -68,7 +68,7 @@ tracing = "0.1"  # admin-notification superuser-lookup logging.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"  # dashboard Table widget rows are `Vec<serde_json::Value>`.
 chrono = { version = "0.4", features = ["serde"] }
-sqlx = { version = "0.8", features = ["macros", "sqlite", "postgres", "chrono", "runtime-tokio"] }
+sqlx = { version = "0.9", features = ["macros", "sqlite", "postgres", "chrono", "runtime-tokio"] }
 clap = "4"          # website seed management commands.
 async-trait = "0.1" # `PluginCommand` is an async trait.
 

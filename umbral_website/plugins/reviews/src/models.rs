@@ -9,9 +9,8 @@ use serde::{Deserialize, Serialize};
 use umbral::prelude::*;
 use umbral_auth::AuthUser;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices, Default)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum ReviewModeration {
     #[default]
     Pending,
@@ -21,9 +20,8 @@ pub enum ReviewModeration {
     Hidden,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices, Default)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum ReviewUsageContext {
     #[default]
     SideProject,

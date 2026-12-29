@@ -15,9 +15,8 @@ use umbral::prelude::*;
 use umbral_auth::AuthUser;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices, Default)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum PluginStatus {
     #[default]
     Shipped,
@@ -28,9 +27,8 @@ pub enum PluginStatus {
     Deprecated,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices, Default)]
 #[choices(rename_all = "lowercase")]
-#[serde(rename_all = "lowercase")]
 pub enum PluginMaturity {
     #[default]
     Stable,
@@ -39,9 +37,8 @@ pub enum PluginMaturity {
     Design,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices, Default)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum AuditStatus {
     #[default]
     NotReviewed,
@@ -51,9 +48,8 @@ pub enum AuditStatus {
     NeedsReview,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices, Default)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum SecurityStatus {
     #[default]
     Normal,
@@ -66,9 +62,8 @@ pub enum SecurityStatus {
 /// Where a plugin in the directory comes from. The only differentiator
 /// between "official" and "community" plugins is this enum — the rest
 /// of the schema is shared.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices, Default)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum PluginSource {
     Official,
     #[default]
@@ -80,9 +75,8 @@ pub enum PluginSource {
 /// Moderation lifecycle for community-submitted rows (a `Plugin`
 /// submitted with `source = Community` and `moderation = Pending` is
 /// invisible to the public site until an admin approves it).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices, Default)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum PluginModeration {
     #[default]
     Pending,
@@ -93,9 +87,8 @@ pub enum PluginModeration {
 
 /// What kind of post a [`PluginComment`] is. Drives the comment
 /// thread UI's icon + filter and the OpenAPI `enum` schema.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices, Default)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum CommentKind {
     #[default]
     General,
@@ -108,9 +101,8 @@ pub enum CommentKind {
 
 /// Lifecycle for plugin comments. Hidden / flagged / deleted are
 /// moderator-set; locked is the maintainer freezing a thread.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices, Default)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum CommentModeration {
     #[default]
     Pending,

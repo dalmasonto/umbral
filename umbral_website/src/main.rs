@@ -197,6 +197,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // --- Admin/API/security --------------------------------------------
         .plugin(
             RestPlugin::default()
+                .default_permission(umbral_rest::ReadOnly)
+                .exclude([
+                    "accounts_website_profile",
+                    "accounts_git_hub_account",
+                    "accounts_trust_gate_check",
+                    "site_content_contact_message",
+                    "sponsor_sponsor_inquiry",
+                ])
                 .resource(ResourceConfig::for_::<AuthUser>().hide(["password_hash"])),
         )
         .plugin(OpenApiPlugin::new())
@@ -208,7 +216,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .plugin(
             StoragePlugin::new()
                 .static_files("/static", "./static")
-                .media("/media", "./media"),
+                .media("/media", "./media")
+                .media_public(),
         )
         .plugin(SecurityPlugin::with_config(SecurityConfig {
             csrf_exempt_paths: vec!["/api".to_string()],
@@ -272,7 +281,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "/dashboard",
             get(dashboard).layer(login_required_html("/login")),
         ))
-        .build()?;
+        .build_deferred()?;
 
     umbral_cli::dispatch(app).await
 }

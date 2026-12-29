@@ -111,15 +111,11 @@ pub fn submissions_chart() -> Widget {
             let points: Vec<ChartPoint> = day_labels(days)
                 .into_iter()
                 .zip(trail)
-                .map(|(x, y)| ChartPoint { x, y })
+                .map(|(x, y)| ChartPoint::new(x, y))
                 .collect();
-            WidgetPayload::Line(LinePayload {
-                series: vec![Series {
-                    name: "Plugins".to_string(),
-                    points,
-                }],
-                x_type: "date".to_string(),
-            })
+            WidgetPayload::Line(
+                LinePayload::new(vec![Series::new("Plugins", points)]).x_type("date"),
+            )
         }),
     }
 }
@@ -140,21 +136,23 @@ pub fn activity_chart() -> Widget {
             let (plugins, comments) =
                 tokio::join!(daily_plugins_trail(days), daily_comments_trail(days));
             let labels = day_labels(days);
-            let mk_series = |name: &str, values: Vec<f64>| Series {
-                name: name.to_string(),
-                points: labels
-                    .iter()
-                    .zip(values)
-                    .map(|(x, y)| ChartPoint { x: x.clone(), y })
-                    .collect(),
+            let mk_series = |name: &str, values: Vec<f64>| {
+                Series::new(
+                    name,
+                    labels
+                        .iter()
+                        .zip(values)
+                        .map(|(x, y)| ChartPoint::new(x.clone(), y))
+                        .collect(),
+                )
             };
-            WidgetPayload::Line(LinePayload {
-                series: vec![
+            WidgetPayload::Line(
+                LinePayload::new(vec![
                     mk_series("New plugins", plugins),
                     mk_series("Discussion notes", comments),
-                ],
-                x_type: "date".to_string(),
-            })
+                ])
+                .x_type("date"),
+            )
         }),
     }
 }
@@ -180,19 +178,12 @@ pub fn submissions_bar() -> Widget {
                 .map(|(i, y)| {
                     let back = weeks - 1 - i as i64;
                     let wk = now - chrono::Duration::weeks(back);
-                    ChartPoint {
-                        x: wk.format("%b %-d").to_string(),
-                        y,
-                    }
+                    ChartPoint::new(wk.format("%b %-d").to_string(), y)
                 })
                 .collect();
-            WidgetPayload::Bar(BarPayload {
-                series: vec![Series {
-                    name: "Plugins".to_string(),
-                    points,
-                }],
-                x_type: "category".to_string(),
-            })
+            WidgetPayload::Bar(
+                BarPayload::new(vec![Series::new("Plugins", points)]).x_type("category"),
+            )
         }),
     }
 }

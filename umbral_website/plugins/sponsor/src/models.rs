@@ -13,9 +13,8 @@ use umbral::prelude::*;
 /// Sponsorship tier for a [`Partner`]. A closed set (the ORM doesn't allow
 /// `Option<choices>` — a nullable tier would need a `None` variant, so the
 /// default is the catch-all `Community`). Drives the badge on the card.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices, Default)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum PartnerTier {
     #[default]
     Community,
@@ -41,9 +40,8 @@ impl PartnerTier {
 }
 
 /// How far along a sponsor inquiry is in the pipeline. Admin-set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices, Default)]
 #[choices(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum InquiryStatus {
     #[default]
     New,

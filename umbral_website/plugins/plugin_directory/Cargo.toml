@@ -4,10 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-umbral = "0.0.11"
-umbral-auth = "0.0.11"
+umbral = "0.0.14"
+umbral-auth = "0.0.14"
 # Live note feed: broadcast a posted note to the plugin's SSE watchers.
-umbral-realtime = "0.0.11"
+umbral-realtime = "0.0.14"
 # The global header search (/search) spans plugins + blog posts.
 # Sibling-relative: `../../../umbral_website/plugins/site_content` escaped the
 # Docker build context (up out of umbral_website, then back in) and broke
@@ -15,7 +15,7 @@ umbral-realtime = "0.0.11"
 site_content = { path = "../site_content" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sqlx = { version = "0.8", default-features = false, features = ["macros", "runtime-tokio", "chrono", "uuid", "json"] }
+sqlx = { version = "0.9", default-features = false, features = ["macros", "runtime-tokio", "chrono", "uuid", "json"] }
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["serde"] }
 
