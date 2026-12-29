@@ -57,7 +57,7 @@ bench-support = ["umbral-core/bench-support"]
 # `tests/plugin_default_features.rs` reads every `plugins/*/Cargo.toml` to
 # enforce that no plugin's default features pull another plugin crate in
 # (gaps8 #33). Same version umbral-core already uses.
-toml = "0.8"
+toml = "1.2"
 # `tests/models_macro.rs` declares throwaway `#[derive(Model)]`
 # structs to exercise the `models![T, U, V]` macro expansion.
 # `Model` requires `serde::{Serialize, Deserialize} + sqlx::FromRow`.
